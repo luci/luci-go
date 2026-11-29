@@ -44,7 +44,7 @@ const (
 	sourceVerdictPageSize    = 200
 	maxSourceVerdictPages    = 3
 	maxSuggestionBranchProbe = 5
-	antsCLIBinaryPath        = "/google/bin/releases/android/ants_cli/ants_cli"
+	antsCLIBinaryPath        = "/google/bin/releases/ants-cli/ants_cli"
 )
 
 type androidBranchHistoryOptions struct {

@@ -1272,7 +1272,7 @@ func TestAndroidSourceVerdictHistory(t *testing.T) {
 			assert.Loosely(t, stdout, should.NotContainSubstring("Did you mean"))
 			assert.Loosely(t, stdout, should.ContainSubstring(`Hint: LUCI Analysis only indexes Android runs anchored to a submitted build (sources.submittedAndroidBuild) on branch "git_main".`))
 			assert.Loosely(t, stdout, should.ContainSubstring("retry with -branch <branch>"))
-			assert.Loosely(t, stdout, should.ContainSubstring("ants_cli test-history --test_identifier_id=<ID>"))
+			assert.Loosely(t, stdout, should.ContainSubstring("/google/bin/releases/ants-cli/ants_cli test-history --test_identifier_id=<ID>"))
 
 			thSurviving := &mockTestHistoryClient{
 				queryTests: func(ctx context.Context, in *analysispb.QueryTestsRequest, opts ...grpc.CallOption) (*analysispb.QueryTestsResponse, error) {
@@ -1469,7 +1469,7 @@ func TestAndroidSourceVerdictHistory(t *testing.T) {
 			code2, _, errArsp := execTestHistoryCmd(thDenied, fixedNow, "-project", "arsp", "-testid", androidTestID)
 			assert.Loosely(t, code2, should.Equal(1))
 			assert.Loosely(t, errArsp, should.ContainSubstring(`project "arsp" is not accessible in LUCI Analysis`))
-			assert.Loosely(t, errArsp, should.ContainSubstring("ants_cli test-history --test_identifier_id=<ID>"))
+			assert.Loosely(t, errArsp, should.ContainSubstring("/google/bin/releases/ants-cli/ants_cli test-history --test_identifier_id=<ID>"))
 		})
 	})
 }
