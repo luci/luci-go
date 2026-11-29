@@ -61,12 +61,17 @@ describe('RepairListPage', () => {
   const renderComponent = (
     workspace: AndroidPageWorkspace = 'Android',
     mockClient = createMockUseFleetConsoleClient(),
+    initialUrl = '/',
   ) => {
     mockUseFleetConsoleClient.mockImplementation(mockClient);
 
     render(
       <QueryClientProvider client={queryClient}>
-        <FakeContextProvider>
+        <FakeContextProvider
+          routerOptions={{
+            initialEntries: [initialUrl],
+          }}
+        >
           <SettingsProvider>
             <ShortcutProvider>
               <RepairListPage workspace={workspace} />
@@ -271,6 +276,27 @@ describe('RepairListPage', () => {
         totalDevices: 2,
       });
     });
+  });
+
+  it('strips view query param from cross-page device links', () => {
+    renderComponent(
+      'Android',
+      createMockUseFleetConsoleClient(),
+      '/?view=metrics',
+    );
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+
+    fireEvent(
+      screen.getByText('Need Manual Repair'),
+      new MouseEvent('auxclick', { bubbles: true }),
+    );
+
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const targetUrl = new URL(
+      openSpy.mock.calls[0][0] as string,
+      'http://localhost',
+    );
+    expect(targetUrl.searchParams.has('view')).toBe(false);
   });
 
   describe('explore devices link', () => {

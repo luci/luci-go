@@ -113,7 +113,8 @@ export const enableUnifiedTaskHistory = createFleetFeatureFlag({
 });
 
 export const enableAndroidRepairQueue = createFleetFeatureFlag({
-  description: 'Enable the manual repair queue dashboard for Android and Pixel',
+  description:
+    'Shows a switcher button to toggle between repair metrics and the manual repair queue for Android and Pixel.',
   name: 'android-repair-queue',
   percentage: { dev: 100, prod: 0 },
   trackingBug: '568290011',

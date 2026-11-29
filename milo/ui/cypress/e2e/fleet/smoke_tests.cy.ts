@@ -33,13 +33,34 @@ describe('Fleet Console Smoke Tests', () => {
   });
 
   it('should load Android Repairs Page', () => {
+    mockPrpcEndpoint('ListRepairMetrics', undefined, 'listRepairMetrics');
+    mockPrpcEndpoint('CountRepairMetrics', undefined, 'countRepairMetrics');
+    mockPrpcEndpoint(
+      'GetRepairMetricsDimensions',
+      undefined,
+      'getRepairMetricsDimensions',
+    );
     mockPrpcEndpoint(
       'ListAndroidRepairQueue',
       undefined,
       'listAndroidRepairQueue',
     );
+    mockPrpcEndpoint(
+      'ListAndroidPriorityRules',
+      undefined,
+      'listAndroidPriorityRules',
+    );
+    mockPrpcEndpoint('CheckPermission', undefined, 'checkPermission');
 
     cy.visit('/ui/fleet/p/android/repairs');
+    cy.wait('@listRepairMetrics');
+    cy.contains('Repair metrics').should('be.visible');
+    cy.get('table').should('be.visible');
+
+    cy.contains('button', 'Switch to repair queue')
+      .should('be.visible')
+      .click();
+    cy.url().should('include', 'view=queue');
     cy.wait('@listAndroidRepairQueue');
     cy.contains('Android Manual Repair Dashboard').should('be.visible');
     cy.get('table').should('be.visible');

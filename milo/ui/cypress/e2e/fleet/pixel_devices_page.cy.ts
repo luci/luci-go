@@ -14,7 +14,7 @@
 
 /// <reference types="cypress" />
 
-import { mockPrpc } from './common/utils';
+import { mockPrpc, mockPrpcEndpoint } from './common/utils';
 
 describe('Pixel Devices Page', () => {
   beforeEach(() => {
@@ -261,15 +261,12 @@ describe('Pixel Devices Page', () => {
   });
 
   it('should navigate to repairs page using keyboard shortcut', () => {
-    mockPrpc(
-      '**/prpc/fleetconsole.FleetConsole/ListAndroidRepairQueue',
-      {
-        repairQueueItems: [],
-        nextPageToken: '',
-        totalSize: 0,
-        inProgressCount: 0,
-      },
-      'listAndroidRepairQueue',
+    mockPrpcEndpoint('ListRepairMetrics', undefined, 'listRepairMetrics');
+    mockPrpcEndpoint('CountRepairMetrics', undefined, 'countRepairMetrics');
+    mockPrpcEndpoint(
+      'GetRepairMetricsDimensions',
+      undefined,
+      'getRepairMetricsDimensions',
     );
 
     const targetUrl = '/ui/fleet/p/pixel/devices';
@@ -280,7 +277,8 @@ describe('Pixel Devices Page', () => {
     // Press g then r to navigate to repairs page
     cy.get('body').type('gr');
     cy.url().should('include', '/ui/fleet/p/pixel/repairs');
-    cy.contains('Pixel Manual Repair Dashboard').should('be.visible');
+    cy.contains('Repair metrics').should('be.visible');
+    cy.contains('button', 'Switch to repair queue').should('be.visible');
 
     // Press g then d to navigate back to devices page
     cy.get('body').type('gd');

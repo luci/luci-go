@@ -14,10 +14,12 @@
 
 import DoneIcon from '@mui/icons-material/Done';
 import ErrorIcon from '@mui/icons-material/Error';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import WarningIcon from '@mui/icons-material/Warning';
-import { Alert, Typography } from '@mui/material';
+import { Alert, Box, Button, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { type ReactNode, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import {
@@ -34,7 +36,10 @@ import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { SingleMetric } from '@/fleet/components/summary_header/single_metric';
 import { MetricsContainer } from '@/fleet/constants/css_snippets';
 import { BLANK_VALUE } from '@/fleet/constants/filters';
-import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
+import {
+  COLUMNS_PARAM_KEY,
+  FILTERS_PARAM_KEY,
+} from '@/fleet/constants/param_keys';
 import { generateDeviceListURL } from '@/fleet/constants/paths';
 import { enableAndroidRepairQueue } from '@/fleet/features';
 import { ORDER_BY_PARAM_KEY } from '@/fleet/hooks/order_by';
@@ -56,6 +61,11 @@ import {
   RepairMetric_Priority,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import {
+  ANDROID_REPAIR_VIEW_PARAM_KEY,
+  AndroidRepairView,
+  parseAndroidRepairView,
+} from './repair_view';
 import { getPriorityIcon } from './repairs_columns.utils';
 import { RepairsTable } from './repairs_table';
 import { useRepairsColumns } from './use_repairs_columns';
@@ -66,8 +76,10 @@ const DEFAULT_PAGE_SIZE = 100;
 
 export const RepairListPage = ({
   workspace,
+  headerAction,
 }: {
   workspace: AndroidPageWorkspace;
+  headerAction?: ReactNode;
 }) => {
   const pagerCtx = usePagerContext({
     pageSizeOptions: DEFAULT_PAGE_SIZE_OPTIONS,
@@ -116,6 +128,7 @@ export const RepairListPage = ({
         filters={combinedAip160}
         pagerContext={pagerCtx}
         filterValues={filterValues}
+        headerAction={headerAction}
       />
       <div
         css={{
@@ -154,11 +167,13 @@ function Metrics({
   filters,
   pagerContext,
   filterValues,
+  headerAction,
 }: {
   workspace: AndroidPageWorkspace;
   filters: string;
   pagerContext: PagerContext;
   filterValues: Record<string, FilterCategory> | undefined;
+  headerAction?: ReactNode;
 }) {
   const client = useFleetConsoleClient();
   const [searchParams] = useSyncedSearchParams();
@@ -171,7 +186,8 @@ function Metrics({
 
   const crossPageSearchParams = new URLSearchParams(searchParams);
   crossPageSearchParams.delete(ORDER_BY_PARAM_KEY);
-  crossPageSearchParams.delete('c');
+  crossPageSearchParams.delete(COLUMNS_PARAM_KEY);
+  crossPageSearchParams.delete(ANDROID_REPAIR_VIEW_PARAM_KEY);
   const rawCrossPageFilters = crossPageSearchParams.get(FILTERS_PARAM_KEY);
   if (rawCrossPageFilters) {
     const strippedFilters = rawCrossPageFilters
@@ -411,7 +427,18 @@ function Metrics({
 
   return (
     <MetricsContainer>
-      <Typography variant="h6">Repair metrics</Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+        }}
+      >
+        <Typography variant="h6">Repair metrics</Typography>
+        {headerAction}
+      </Box>
       <div css={{ marginTop: 16 }}>{getContent()}</div>
     </MetricsContainer>
   );
@@ -423,10 +450,41 @@ function AndroidRepairsPageContent({
   workspace: AndroidPageWorkspace;
 }) {
   const isRepairQueueEnabled = useFeatureFlag(enableAndroidRepairQueue);
-  if (isRepairQueueEnabled) {
-    return <AndroidRepairDashboard workspace={workspace} />;
+  const [searchParams] = useSyncedSearchParams();
+  const navigate = useNavigate();
+
+  const activeView: AndroidRepairView = isRepairQueueEnabled
+    ? parseAndroidRepairView(searchParams.get(ANDROID_REPAIR_VIEW_PARAM_KEY))
+    : 'metrics';
+
+  const nextView: AndroidRepairView =
+    activeView === 'queue' ? 'metrics' : 'queue';
+
+  const viewSwitcher = isRepairQueueEnabled ? (
+    <Button
+      variant="toolbar"
+      startIcon={<SwapHorizIcon />}
+      onClick={() =>
+        navigate({
+          search: `?${ANDROID_REPAIR_VIEW_PARAM_KEY}=${nextView}`,
+        })
+      }
+    >
+      {activeView === 'queue'
+        ? 'Switch to repair metrics'
+        : 'Switch to repair queue'}
+    </Button>
+  ) : undefined;
+
+  if (activeView === 'queue') {
+    return (
+      <AndroidRepairDashboard
+        workspace={workspace}
+        headerAction={viewSwitcher}
+      />
+    );
   }
-  return <RepairListPage workspace={workspace} />;
+  return <RepairListPage workspace={workspace} headerAction={viewSwitcher} />;
 }
 
 export function Component({ workspace }: { workspace: AndroidPageWorkspace }) {

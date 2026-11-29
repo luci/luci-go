@@ -13,14 +13,14 @@
 // limitations under the License.
 
 import { Box, Divider, Typography } from '@mui/material';
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
 import { generateRepairsWorkforceURL } from '@/fleet/constants/paths';
 import { enableAndroidWorkforceActivity } from '@/fleet/features';
-import { surfaceCardSx } from '@/fleet/theme/recipes';
+import { actionRowSx, surfaceCardSx } from '@/fleet/theme/recipes';
 import { AndroidPageWorkspace, workspaces } from '@/fleet/workspaces';
 import { ListAndroidRepairQueueRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
@@ -32,10 +32,12 @@ import { useAndroidRepairQueue } from './use_android_repair_queue';
 
 export interface AndroidRepairDashboardProps {
   workspace: AndroidPageWorkspace;
+  headerAction?: ReactNode;
 }
 
 export const AndroidRepairDashboard = ({
   workspace,
+  headerAction,
 }: AndroidRepairDashboardProps) => {
   const navigate = useNavigate();
   const isWorkforceEnabled = useFeatureFlag(enableAndroidWorkforceActivity);
@@ -77,15 +79,20 @@ export const AndroidRepairDashboard = ({
             repair queue.
           </Typography>
         </div>
-        {isWorkforceEnabled && (
-          <WorkforceActivityButton
-            inProgressCount={inProgressCount}
-            onClick={() =>
-              navigate(
-                generateRepairsWorkforceURL(workspaces[workspace].baseUrl),
-              )
-            }
-          />
+        {(headerAction || isWorkforceEnabled) && (
+          <Box sx={{ ...actionRowSx, gap: 1.5 }}>
+            {headerAction}
+            {isWorkforceEnabled && (
+              <WorkforceActivityButton
+                inProgressCount={inProgressCount}
+                onClick={() =>
+                  navigate(
+                    generateRepairsWorkforceURL(workspaces[workspace].baseUrl),
+                  )
+                }
+              />
+            )}
+          </Box>
         )}
       </Box>
 
