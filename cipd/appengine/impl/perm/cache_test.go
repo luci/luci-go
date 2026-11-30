@@ -269,7 +269,7 @@ func TestCacheHasPermGroups(t *testing.T) {
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
-	has, err = viewerCache.HasPerm(viewerCtx, realm, ListInstances)
+	has, err = viewerCache.HasPerm(viewerCtx, realm, ReadLegacyRoles)
 	assert.NoErr(t, err)
 	assert.That(t, has, should.BeTrue)
 	assert.That(t, db.groupCalls, should.Equal(1))

@@ -505,9 +505,17 @@ func TestCheckGroups(t *testing.T) {
 		wantErrLike string
 	}{
 		{
-			name:  "implied_group_prefixes_viewers_allows_read",
+			name:  "implied_group_prefixes_viewers_allows_diagnose_acl",
 			user:  "user:viewer@admins.example.com",
-			perms: ListInstances,
+			perms: DiagnoseACL,
+		},
+		{
+			name:        "implied_group_prefixes_viewers_denies_list_instances",
+			user:        "user:viewer@admins.example.com",
+			perms:       ListInstances,
+			realm:       testRealm,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `"user:viewer@admins.example.com" is missing the cipd.packages.listInstances permission in prefix "a/b" (realm "proj:realm")`,
 		},
 		{
 			name:        "implied_group_prefixes_viewers_denies_write_with_detailed_error",
@@ -542,7 +550,7 @@ func TestCheckGroups(t *testing.T) {
 			name:        "authdb_group_check_error",
 			user:        "user:viewer@admins.example.com",
 			dbOverride:  authtest.NewFakeDB(authtest.MockError(errors.New("authdb group boom"))),
-			perms:       ListInstances,
+			perms:       DiagnoseACL,
 			realm:       testRealm,
 			wantErrLike: "authdb group boom",
 		},

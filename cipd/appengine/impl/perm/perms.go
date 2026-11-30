@@ -21,8 +21,7 @@ import (
 
 var (
 	readerPermOpts = permOpts{
-		role:  repopb.Role_READER,
-		group: PrefixesViewers,
+		role: repopb.Role_READER,
 	}
 	writerPermOpts = permOpts{
 		role:    repopb.Role_WRITER,
@@ -37,9 +36,12 @@ var (
 // Realm permissions that CIPD will check.
 var (
 	// READER permissions
-	ListInstances          = definePerm("cipd.packages.listInstances", readerPermOpts)
+	ListInstances = definePerm("cipd.packages.listInstances", readerPermOpts)
+	DiagnoseACL   = definePerm("cipd.packages.diagnoseACL", permOpts{
+		role:  repopb.Role_READER,
+		group: PrefixesViewers,
+	})
 	ListRefs               = definePerm("cipd.packages.listRefs", readerPermOpts)
-	DiagnoseACL            = definePerm("cipd.packages.diagnoseACL", readerPermOpts)
 	ReadInstanceData       = definePerm("cipd.packages.readInstanceData", readerPermOpts)
 	ReadInstanceInfo       = definePerm("cipd.packages.readInstanceInfo", readerPermOpts)
 	ReadInstanceProcessors = definePerm("cipd.packages.readInstanceProcessors", readerPermOpts)
