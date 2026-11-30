@@ -232,6 +232,14 @@ export function getSnipItShortlinkLabel(url: string): string {
   return trimmed;
 }
 
+export interface PlatformRepairSiteOption {
+  readonly id: string;
+  readonly displayName: string;
+  readonly label: string;
+  readonly filter: string;
+  readonly brokenCount: number | null;
+}
+
 /**
  * Builds repair-selector options for sites matching `platform`, formatting
  * labels with optional broken-device counts and sorting by broken count
@@ -241,18 +249,20 @@ export function resolvePlatformRepairSites(
   sites: readonly PhysicalSite[],
   platform: Platform,
   brokenCounts: Readonly<Record<string, number | null>> = {},
-) {
+): PlatformRepairSiteOption[] {
   return filterAndSortSites(sites, '', platform)
     .map((s) => {
       const filter = platformFiltersToMap(s.platformFilters)[platform] ?? '';
       const brokenCount = brokenCounts[s.id] ?? null;
-      const base =
+      const displayName =
         s.name && !s.name.includes('(') && !s.name.includes(s.id)
           ? `${s.name} (${s.id})`
           : s.name || s.id;
       const label =
-        brokenCount !== null ? `${base} · ${brokenCount} broken` : base;
-      return { id: s.id, label, filter, brokenCount };
+        brokenCount !== null
+          ? `${displayName} · ${brokenCount} broken`
+          : displayName;
+      return { id: s.id, displayName, label, filter, brokenCount };
     })
     .sort((a, b) => (b.brokenCount ?? -1) - (a.brokenCount ?? -1));
 }

@@ -193,6 +193,7 @@ export const useDeleteAndroidPriorityRule = (
 export const useAndroidPriorityRules = (
   workspace: AndroidPageWorkspace,
   siteId = '',
+  enabled = true,
 ) => {
   const client = useFleetConsoleClient();
   const protoWorkspace = toAndroidWorkspaceEnum(workspace);
@@ -204,6 +205,7 @@ export const useAndroidPriorityRules = (
       siteId,
     }),
     queryKey,
+    enabled,
   });
 
   const rules = rulesQuery.data?.priorityRules ?? EMPTY_RULES;

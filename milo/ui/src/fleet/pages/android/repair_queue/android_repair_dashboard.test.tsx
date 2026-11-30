@@ -21,10 +21,12 @@ import * as FeatureFlagsModule from '@/common/feature_flags';
 import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
 import * as PrpcClientsModule from '@/fleet/hooks/prpc_clients';
+import * as UseAndroidPriorityRulesModule from '@/fleet/pages/android/repair_queue/use_android_priority_rules';
 import * as UseAndroidRepairQueueModule from '@/fleet/pages/android/repair_queue/use_android_repair_queue';
 import { getAndroidRepairQueueRowId } from '@/fleet/pages/android/repair_queue/use_android_repair_queue_columns';
 import * as UseClaimAndroidRepairTaskModule from '@/fleet/pages/android/repair_queue/use_claim_android_repair_task';
 import { Component as AndroidRepairsPageComponent } from '@/fleet/pages/android/repairs/repairs_page';
+import * as UsePhysicalSitesModule from '@/fleet/pages/sites_page/use_physical_sites';
 import { createMockUseFleetConsoleClient } from '@/fleet/testing_tools/mocks/fleet_console_client';
 import {
   getMobileHarnessDeviceListLink,
@@ -35,10 +37,14 @@ import {
   AndroidMachineType,
   AndroidRepairQueueItem,
   AndroidWorkspace,
+  PhysicalSite,
+  Platform,
+  PlatformDeviceFilter,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 import { AndroidRepairDashboard } from './android_repair_dashboard';
+import { resolveAndroidRepairSiteOptions } from './use_android_repair_site';
 
 const mockTrackEvent = jest.fn();
 jest.mock('@/generic_libs/components/google_analytics', () => ({
@@ -445,6 +451,314 @@ describe('<AndroidRepairDashboard />', () => {
     expect(cells[4]).toBe('-');
     expect(cells[5]).toBe('-');
     expect(cells[8]).toBe('72% / -');
+  });
+
+  it('scopes priority rules and repair queue by selected physical site', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    jest.spyOn(UsePhysicalSitesModule, 'usePhysicalSites').mockReturnValue({
+      sites: [
+        PhysicalSite.fromPartial({
+          id: 'SITE-ALPHA',
+          name: 'Alpha Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "custom-lab"',
+            }),
+          ],
+        }),
+        PhysicalSite.fromPartial({
+          id: 'SITE-BETA',
+          name: 'Beta Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "beta-lab"',
+            }),
+          ],
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+
+    const mockUseRules = jest.spyOn(
+      UseAndroidPriorityRulesModule,
+      'useAndroidPriorityRules',
+    );
+    const mockUseQueue = jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: {
+          repairQueueItems: MOCK_QUEUE_ITEMS,
+          totalSize: 2,
+          nextPageToken: '',
+        },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/p/:platform/repairs"
+          routerOptions={{
+            initialEntries: ['/p/android/repairs?site=SITE-ALPHA'],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(mockUseRules).toHaveBeenCalledWith('Android', 'SITE-ALPHA', true);
+    expect(mockUseRules).not.toHaveBeenCalledWith('Android', '', true);
+    for (const call of mockUseRules.mock.calls) {
+      expect(call).toEqual(['Android', 'SITE-ALPHA', true]);
+    }
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
+        siteId: 'SITE-ALPHA',
+        filter: '',
+      }),
+    );
+
+    const siteBtn = screen.getByTestId('android-repair-site-select');
+    expect(siteBtn).toHaveTextContent('Site: SITE-ALPHA');
+    fireEvent.click(siteBtn);
+    expect(
+      screen.getByTestId('android-repair-manage-sites-link'),
+    ).toHaveAttribute('href', '/ui/fleet/sites');
+    mockUseQueue.mockClear();
+    fireEvent.click(screen.getByTestId('android-repair-site-option-all'));
+    expect(siteBtn).toHaveTextContent('All sites');
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
+        siteId: '',
+        filter: '',
+      }),
+    );
+  });
+
+  it('falls back to All sites when ?site= does not match an Android PhysicalSite', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    jest.spyOn(UsePhysicalSitesModule, 'usePhysicalSites').mockReturnValue({
+      sites: [
+        PhysicalSite.fromPartial({
+          id: 'SITE-CROS-ONLY',
+          name: 'ChromeOS Only Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.CHROMEOS,
+              filter: 'labels.zone = "cros"',
+            }),
+          ],
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+    const mockUseQueue = jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: { repairQueueItems: [], totalSize: 0, nextPageToken: '' },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/p/:platform/repairs"
+          routerOptions={{
+            initialEntries: ['/p/android/repairs?site=SITE-CROS-ONLY'],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('android-repair-site-select')).toHaveTextContent(
+      'All sites',
+    );
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: '', filter: '' }),
+    );
+  });
+
+  it('sorts Android repair site options by broken device count', () => {
+    const options = resolveAndroidRepairSiteOptions(
+      [
+        PhysicalSite.fromPartial({
+          id: 'SITE-BETA',
+          name: 'Beta Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "beta-lab"',
+            }),
+          ],
+        }),
+        PhysicalSite.fromPartial({
+          id: 'SITE-ALPHA',
+          name: 'Alpha Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "custom-lab"',
+            }),
+          ],
+        }),
+      ],
+      { 'SITE-BETA': 2, 'SITE-ALPHA': 42 },
+    );
+    expect(options.map((o) => o.id)).toEqual(['', 'SITE-ALPHA', 'SITE-BETA']);
+    expect(options.map((o) => o.displayName)).toEqual([
+      'All sites',
+      'Alpha Lab (SITE-ALPHA)',
+      'Beta Lab (SITE-BETA)',
+    ]);
+    expect(options.map((o) => o.label)).toEqual([
+      'All sites',
+      'Alpha Lab (SITE-ALPHA) · 42 broken',
+      'Beta Lab (SITE-BETA) · 2 broken',
+    ]);
+  });
+
+  it('gates queue and priority rules while PhysicalSites load and renders broken count pills in the site menu', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    const mockUseSites = jest
+      .spyOn(UsePhysicalSitesModule, 'usePhysicalSites')
+      .mockReturnValue({
+        sites: [],
+        isLoading: true,
+        isError: false,
+        error: null,
+      } as unknown as ReturnType<
+        typeof UsePhysicalSitesModule.usePhysicalSites
+      >);
+    jest
+      .spyOn(UsePhysicalSitesModule, 'usePlatformSiteBrokenCounts')
+      .mockReturnValue({ 'SITE-ALPHA': 14, 'SITE-BETA': 0 });
+    const mockUseRules = jest.spyOn(
+      UseAndroidPriorityRulesModule,
+      'useAndroidPriorityRules',
+    );
+    const mockUseQueue = jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: { repairQueueItems: [], totalSize: 0, nextPageToken: '' },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/p/:platform/repairs"
+          routerOptions={{
+            initialEntries: ['/p/android/repairs?site=SITE-ALPHA'],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(mockUseRules).toHaveBeenCalledWith('Android', 'SITE-ALPHA', false);
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: 'SITE-ALPHA' }),
+      { enabled: false },
+    );
+    unmount();
+
+    mockUseSites.mockReturnValue({
+      sites: [
+        PhysicalSite.fromPartial({
+          id: 'SITE-ALPHA',
+          name: 'Alpha Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "alpha"',
+            }),
+          ],
+        }),
+        PhysicalSite.fromPartial({
+          id: 'SITE-BETA',
+          name: 'Beta Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "beta"',
+            }),
+          ],
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/p/:platform/repairs"
+          routerOptions={{
+            initialEntries: ['/p/android/repairs?site=SITE-ALPHA'],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('android-repair-site-select'));
+    expect(
+      screen.getByTestId('android-repair-site-option-SITE-ALPHA'),
+    ).toHaveTextContent('Alpha Lab (SITE-ALPHA)14 broken');
+    expect(
+      screen.getByTestId('android-repair-site-option-SITE-BETA'),
+    ).toHaveTextContent('Beta Lab (SITE-BETA)0 broken');
   });
 
   describe('RepairsPage feature flag routing', () => {

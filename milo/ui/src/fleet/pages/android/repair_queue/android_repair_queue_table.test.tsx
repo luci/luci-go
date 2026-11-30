@@ -94,21 +94,18 @@ describe('<AndroidRepairQueueTable />', () => {
       </QueryClientProvider>,
     );
 
-  it('disables ListAndroidRepairQueue while siteFilter is null', () => {
+  it('disables ListAndroidRepairQueue while isSitePending is true', () => {
     renderTable({
       siteId: 'SITE-ALPHA',
-      siteFilter: null,
-      filter: 'state = "DYING"',
+      isSitePending: true,
     });
 
     expect(mockListQueue).not.toHaveBeenCalled();
   });
 
-  it('combines siteFilter and filter and forwards siteId to ListAndroidRepairQueue', async () => {
+  it('forwards siteId without raw filter to ListAndroidRepairQueue', async () => {
     renderTable({
       siteId: 'SITE-ALPHA',
-      siteFilter: 'lab_name = "mock-lab"',
-      filter: 'state = "DYING"',
     });
 
     expect(await screen.findByText('android-dut-1')).toBeInTheDocument();
@@ -117,17 +114,15 @@ describe('<AndroidRepairQueueTable />', () => {
         expect.objectContaining({
           workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
           siteId: 'SITE-ALPHA',
-          filter: '(lab_name = "mock-lab") AND (state = "DYING")',
+          filter: '',
         }),
       ),
     );
   });
 
-  it('forwards filter without a site wrapper when siteFilter is empty', async () => {
+  it('forwards empty siteId and empty filter for All sites', async () => {
     renderTable({
       siteId: '',
-      siteFilter: '',
-      filter: 'state = "DYING"',
     });
 
     expect(await screen.findByText('android-dut-1')).toBeInTheDocument();
@@ -136,7 +131,7 @@ describe('<AndroidRepairQueueTable />', () => {
         expect.objectContaining({
           workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
           siteId: '',
-          filter: 'state = "DYING"',
+          filter: '',
         }),
       ),
     );

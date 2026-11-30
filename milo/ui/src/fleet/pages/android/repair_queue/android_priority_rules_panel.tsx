@@ -22,11 +22,13 @@ import { useAndroidPriorityRules } from './use_android_priority_rules';
 export interface AndroidPriorityRulesPanelProps {
   workspace: AndroidPageWorkspace;
   siteId?: string;
+  isSitePending?: boolean;
 }
 
 export const AndroidPriorityRulesPanel = ({
   workspace,
   siteId = '',
+  isSitePending = false,
 }: AndroidPriorityRulesPanelProps) => {
   const {
     rules,
@@ -39,7 +41,7 @@ export const AndroidPriorityRulesPanel = ({
     isUpdating,
     deleteRule,
     isDeleting,
-  } = useAndroidPriorityRules(workspace, siteId);
+  } = useAndroidPriorityRules(workspace, siteId, !isSitePending);
 
   const { filterBuilders, isLoading: isBuildersLoading } =
     useAndroidPriorityRuleFilterBuilders(workspace);
@@ -50,7 +52,7 @@ export const AndroidPriorityRulesPanel = ({
     <PriorityRulesPanel
       key={`${workspace}:${siteId}`}
       rules={rules}
-      isLoading={isLoading}
+      isLoading={isLoading || isSitePending}
       isError={isError}
       error={error}
       createRule={createRule}

@@ -30,7 +30,6 @@ import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current
 import { useMrtColumnSizing } from '@/fleet/hooks/use_mrt_column_sizing';
 import { usePager } from '@/fleet/hooks/use_pager';
 import { getErrorMessage } from '@/fleet/utils/errors';
-import { combineAipFiltersWithParentheses } from '@/fleet/utils/search_param';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 import { ListAndroidRepairQueueRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
@@ -49,17 +48,15 @@ const EMPTY_ANDROID_QUEUE_ITEMS: readonly AndroidRepairQueueRow[] = [];
 interface AndroidRepairQueueTableProps {
   workspace: AndroidPageWorkspace;
   columns?: AndroidRepairQueueColumnDef[];
-  filter?: string;
   siteId?: string;
-  siteFilter?: string | null;
+  isSitePending?: boolean;
 }
 
 export const AndroidRepairQueueTable = ({
   workspace,
   columns: propColumns,
-  filter = '',
   siteId = '',
-  siteFilter = '',
+  isSitePending = false,
 }: AndroidRepairQueueTableProps) => {
   const pagerCtx = usePagerContext({
     pageSizeOptions: [10, 25, 50, 100],
@@ -71,26 +68,20 @@ export const AndroidRepairQueueTable = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const currentUser = useCurrentUserEmail();
 
-  const effectiveFilter = useMemo(
-    () => combineAipFiltersWithParentheses(siteFilter ?? '', filter),
-    [siteFilter, filter],
-  );
-
   const request = useMemo(
     () =>
       ListAndroidRepairQueueRequest.fromPartial({
         pageSize,
         pageToken,
-        filter: effectiveFilter,
         workspace: toAndroidWorkspaceEnum(workspace),
         siteId,
       }),
-    [pageSize, pageToken, effectiveFilter, workspace, siteId],
+    [pageSize, pageToken, workspace, siteId],
   );
 
   const queueQuery = useAndroidRepairQueue(
     request,
-    ...(siteFilter === null ? [{ enabled: false }] : []),
+    ...(isSitePending ? [{ enabled: false }] : []),
   );
 
   const {
@@ -110,6 +101,7 @@ export const AndroidRepairQueueTable = ({
     pageSize,
     pinnedRowIndices,
     siteId,
+    isSitePending,
     onError: setErrorMessage,
   });
   const columns = propColumns || defaultColumns;

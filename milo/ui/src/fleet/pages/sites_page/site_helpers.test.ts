@@ -196,12 +196,14 @@ describe('site_helpers', () => {
     ).toEqual([
       {
         id: 'SITE-BETA',
+        displayName: 'Beta Lab (SITE-BETA)',
         label: 'Beta Lab (SITE-BETA) · 15 broken',
         filter: 'lab_name = "beta"',
         brokenCount: 15,
       },
       {
         id: 'SITE-ALPHA',
+        displayName: 'Alpha Lab (SITE-ALPHA)',
         label: 'Alpha Lab (SITE-ALPHA) · 4 broken',
         filter: 'lab_name = "alpha"',
         brokenCount: 4,
@@ -212,12 +214,14 @@ describe('site_helpers', () => {
     expect(resolvePlatformRepairSites(repairSites, Platform.ANDROID)).toEqual([
       {
         id: 'SITE-ALPHA',
+        displayName: 'Alpha Lab (SITE-ALPHA)',
         label: 'Alpha Lab (SITE-ALPHA)',
         filter: 'lab_name = "alpha"',
         brokenCount: null,
       },
       {
         id: 'SITE-BETA',
+        displayName: 'Beta Lab (SITE-BETA)',
         label: 'Beta Lab (SITE-BETA)',
         filter: 'lab_name = "beta"',
         brokenCount: null,
@@ -229,10 +233,15 @@ describe('site_helpers', () => {
       resolvePlatformRepairSites(repairSites, Platform.ANDROID, {
         'SITE-ALPHA': null,
         'SITE-BETA': 0,
-      }).map((o) => [o.id, o.label, o.brokenCount]),
+      }).map((o) => [o.id, o.displayName, o.label, o.brokenCount]),
     ).toEqual([
-      ['SITE-BETA', 'Beta Lab (SITE-BETA) · 0 broken', 0],
-      ['SITE-ALPHA', 'Alpha Lab (SITE-ALPHA)', null],
+      [
+        'SITE-BETA',
+        'Beta Lab (SITE-BETA)',
+        'Beta Lab (SITE-BETA) · 0 broken',
+        0,
+      ],
+      ['SITE-ALPHA', 'Alpha Lab (SITE-ALPHA)', 'Alpha Lab (SITE-ALPHA)', null],
     ]);
 
     // Tied broken counts preserve alphabetical order by site name and ID.

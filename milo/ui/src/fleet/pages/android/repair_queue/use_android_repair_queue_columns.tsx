@@ -58,6 +58,7 @@ export interface UseAndroidRepairQueueColumnsOptions {
   pageIndex?: number;
   pageSize?: number;
   siteId?: string;
+  isSitePending?: boolean;
   pinnedRowIndices?: ReadonlySet<number>;
   onError?: (message: string) => void;
 }
@@ -71,6 +72,7 @@ export const useAndroidRepairQueueColumns = (
     pageIndex = 0,
     pageSize = 100,
     siteId = '',
+    isSitePending = false,
     pinnedRowIndices,
     onError,
   }: UseAndroidRepairQueueColumnsOptions = {},
@@ -93,7 +95,7 @@ export const useAndroidRepairQueueColumns = (
 
   const { filterBuilders } = useAndroidPriorityRuleFilterBuilders(workspace);
 
-  const { rules } = useAndroidPriorityRules(workspace, siteId);
+  const { rules } = useAndroidPriorityRules(workspace, siteId, !isSitePending);
   const rulesById = useMemo(
     () => parsePriorityRules(rules, filterBuilders),
     [rules, filterBuilders],

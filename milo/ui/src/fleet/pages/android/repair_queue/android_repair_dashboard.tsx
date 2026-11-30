@@ -17,6 +17,7 @@ import { type ReactNode, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
+import { RepairSiteSelector } from '@/fleet/components/repair_queue/repair_site_selector';
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
 import { generateRepairsWorkforceURL } from '@/fleet/constants/paths';
 import { enableAndroidWorkforceActivity } from '@/fleet/features';
@@ -29,6 +30,7 @@ import { AndroidPriorityRulesPanel } from './android_priority_rules_panel';
 import { AndroidRepairQueueTable } from './android_repair_queue_table';
 import { toAndroidWorkspaceEnum } from './android_workspace';
 import { useAndroidRepairQueue } from './use_android_repair_queue';
+import { useAndroidRepairSite } from './use_android_repair_site';
 
 export interface AndroidRepairDashboardProps {
   workspace: AndroidPageWorkspace;
@@ -41,16 +43,18 @@ export const AndroidRepairDashboard = ({
 }: AndroidRepairDashboardProps) => {
   const navigate = useNavigate();
   const isWorkforceEnabled = useFeatureFlag(enableAndroidWorkforceActivity);
+  const st = useAndroidRepairSite(workspace);
   const queueRequest = useMemo(
     () =>
       ListAndroidRepairQueueRequest.fromPartial({
         pageSize: 100,
         workspace: toAndroidWorkspaceEnum(workspace),
+        siteId: st.siteId,
       }),
-    [workspace],
+    [workspace, st.siteId],
   );
   const { inProgressCount } = useAndroidRepairQueue(queueRequest, {
-    enabled: isWorkforceEnabled,
+    enabled: isWorkforceEnabled && !st.isSitePending,
   });
 
   return (
@@ -79,8 +83,18 @@ export const AndroidRepairDashboard = ({
             repair queue.
           </Typography>
         </div>
-        {(headerAction || isWorkforceEnabled) && (
+        {(st.isPhysicalSitesMode || headerAction || isWorkforceEnabled) && (
           <Box sx={{ ...actionRowSx, gap: 1.5 }}>
+            {st.isPhysicalSitesMode && (
+              <RepairSiteSelector
+                value={st.siteId}
+                options={st.siteOptions}
+                onChange={st.setSiteId}
+                triggerTestId="android-repair-site-select"
+                optionTestIdPrefix="android-repair-site-option"
+                manageSitesTestId="android-repair-manage-sites-link"
+              />
+            )}
             {headerAction}
             {isWorkforceEnabled && (
               <WorkforceActivityButton
@@ -114,7 +128,11 @@ export const AndroidRepairDashboard = ({
             py: 2,
           }}
         >
-          <AndroidPriorityRulesPanel workspace={workspace} />
+          <AndroidPriorityRulesPanel
+            workspace={workspace}
+            siteId={st.siteId}
+            isSitePending={st.isSitePending}
+          />
         </Box>
       </Box>
 
@@ -140,7 +158,11 @@ export const AndroidRepairDashboard = ({
       </Box>
 
       <div css={{ marginTop: 16 }}>
-        <AndroidRepairQueueTable workspace={workspace} />
+        <AndroidRepairQueueTable
+          workspace={workspace}
+          siteId={st.siteId}
+          isSitePending={st.isSitePending}
+        />
       </div>
     </div>
   );
