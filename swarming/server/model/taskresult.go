@@ -1116,7 +1116,9 @@ func TaskRunResultQuery() *datastore.Query {
 // For complex filters this may split the query into multiple queries that need
 // to run in parallel with their results merged. See SplitForQuery() in Filter
 // for more details.
-func FilterTasksByTags(q *datastore.Query, mode SplitMode, tags Filter) []*datastore.Query {
+//
+// Returns an error if the filter is too complex per its ValidateComplexity.
+func FilterTasksByTags(q *datastore.Query, mode SplitMode, tags Filter) ([]*datastore.Query, error) {
 	return tags.Apply(q, "tags", mode)
 }
 

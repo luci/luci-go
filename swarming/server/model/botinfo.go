@@ -477,7 +477,9 @@ func BotInfoQuery() *datastore.Query {
 // For complex filters this may split the query into multiple queries that need
 // to run in parallel with their results merged. See SplitForQuery() in Filter
 // for more details.
-func FilterBotsByDimensions(q *datastore.Query, mode SplitMode, dims Filter) []*datastore.Query {
+//
+// Returns an error if the filter is too complex per its ValidateComplexity.
+func FilterBotsByDimensions(q *datastore.Query, mode SplitMode, dims Filter) ([]*datastore.Query, error) {
 	return dims.Apply(q, "dimensions_flat", mode)
 }
 

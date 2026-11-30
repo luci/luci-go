@@ -103,7 +103,10 @@ func findExistingTerminationTask(ctx context.Context, botID string) (string, err
 	if len(qs) != 1 {
 		panic(fmt.Sprintf("expecting one query for pending tasks, got %d.", len(qs)))
 	}
-	qs = model.FilterTasksByTags(qs[0], model.SplitOptimally, filters)
+	qs, err = model.FilterTasksByTags(qs[0], model.SplitOptimally, filters)
+	if err != nil {
+		panic(fmt.Sprintf("a trivial tags filter is unexpectedly considered too complex: %s", err))
+	}
 	if len(qs) != 1 {
 		panic(fmt.Sprintf("expecting one query for pending tasks with tags, got %d.", len(qs)))
 	}

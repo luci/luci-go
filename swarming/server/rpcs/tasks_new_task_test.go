@@ -809,7 +809,7 @@ func TestValidateNewTask(t *testing.T) {
 								})
 						}
 						err := validateNewTask(ctx, req, "pool")
-						assert.That(t, err, should.ErrLike("too many dimension constraints 514 (max is 512)"))
+						assert.That(t, err, should.ErrLike("invalid properties of slice 0: dimensions: too many elementary entries 514 (max is 512)"))
 					})
 					t.Run("invalid_key", func(t *ftt.Test) {
 						req := simpliestValidRequest("pool")
@@ -899,7 +899,7 @@ func TestValidateNewTask(t *testing.T) {
 							},
 						}
 						err := validateNewTask(ctx, req, "pool")
-						assert.That(t, err, should.ErrLike("too many combinations of dimensions 9 (max is 8)"))
+						assert.That(t, err, should.ErrLike("too many combinations 9 (max is 8)"))
 					})
 					t.Run("informational_dimensions", func(t *ftt.Test) {
 						poolCfg.InformationalDimensionRe = []string{

@@ -44,7 +44,8 @@ func TestBotInfoQuery(t *testing.T) {
 		}, ValidateAsTags, false)
 		assert.NoErr(t, err)
 
-		qs := FilterBotsByDimensions(q, SplitOptimally, dims)
+		qs, err := FilterBotsByDimensions(q, SplitOptimally, dims)
+		assert.NoErr(t, err)
 		assert.Loosely(t, qs, should.HaveLength(2))
 
 		q1, err := qs[0].Finalize()

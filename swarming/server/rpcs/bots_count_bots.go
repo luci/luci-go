@@ -59,7 +59,10 @@ func (srv *BotsServer) CountBots(ctx context.Context, req *apipb.BotsCountReques
 		{model.StateFilter{IsBusy: apipb.NullableBool_TRUE}, &out.Busy},
 	}
 
-	queries := model.FilterBotsByDimensions(model.BotInfoQuery(), srv.BotQuerySplitMode, dims)
+	queries, err := model.FilterBotsByDimensions(model.BotInfoQuery(), srv.BotQuerySplitMode, dims)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "bad dimensions filter: %s", err)
+	}
 
 	// If there's only one query, we can upgrade it into an aggregation query and
 	// do counting completely on the datastore side. We can't do that though if we

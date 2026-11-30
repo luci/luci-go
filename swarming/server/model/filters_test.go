@@ -153,10 +153,13 @@ func TestFilter(t *testing.T) {
 
 	ftt.Run("SplitForQuery", t, func(t *ftt.Test) {
 		split := func(q string, mode SplitMode) []string {
+			t.Helper()
+
 			in, err := NewFilterFromTags(strings.Split(q, " "))
 			assert.NoErr(t, err)
 
-			parts := in.SplitForQuery(mode)
+			parts, err := in.SplitForQuery(mode)
+			assert.NoErr(t, err)
 
 			var out []string
 			for _, part := range parts {
@@ -173,12 +176,14 @@ func TestFilter(t *testing.T) {
 			f, err := NewFilter(nil, ValidateAsTags, false)
 			assert.NoErr(t, err)
 			for _, mode := range []SplitMode{SplitCompletely, SplitOptimally} {
-				out := f.SplitForQuery(mode)
+				out, err := f.SplitForQuery(mode)
+				assert.NoErr(t, err)
 				assert.That(t, len(out), should.Equal(1))
 				assert.That(t, out[0].IsEmpty(), should.BeTrue)
 
 				q := datastore.NewQuery("Something")
-				split := f.Apply(q, "doesntmatter", mode)
+				split, err := f.Apply(q, "doesntmatter", mode)
+				assert.NoErr(t, err)
 				assert.That(t, len(split), should.Equal(1))
 				assert.That(t, split[0] == q, should.BeTrue) // the exact same original query
 			}
@@ -218,13 +223,9 @@ func TestFilter(t *testing.T) {
 				"k1:v1|v2|v3 k2:v2 k3:v3",
 			}))
 			// Leaves at most one disjunction (the largest one).
-			assert.That(t, split("k1:v1|v2|v3 k2:v1|v2|v3|v4 k3:v1|v2 k4:v1", SplitOptimally), should.Match([]string{
-				"k1:v1 k2:v1|v2|v3|v4 k3:v1 k4:v1",
-				"k1:v2 k2:v1|v2|v3|v4 k3:v1 k4:v1",
-				"k1:v3 k2:v1|v2|v3|v4 k3:v1 k4:v1",
-				"k1:v1 k2:v1|v2|v3|v4 k3:v2 k4:v1",
-				"k1:v2 k2:v1|v2|v3|v4 k3:v2 k4:v1",
-				"k1:v3 k2:v1|v2|v3|v4 k3:v2 k4:v1",
+			assert.That(t, split("k1:v1|v2|v3 k2:v1|v2 k3:v1", SplitOptimally), should.Match([]string{
+				"k1:v1|v2|v3 k2:v1 k3:v1",
+				"k1:v1|v2|v3 k2:v2 k3:v1",
 			}))
 		})
 	})
@@ -232,25 +233,17 @@ func TestFilter(t *testing.T) {
 	ftt.Run("ValidateComplexity", t, func(t *ftt.Test) {
 		t.Run("MaxDimensionChecks", func(t *ftt.Test) {
 			var pairs []*apipb.StringPair
-			for i := range MaxDimensionChecks / 16 {
-				var vals []string
-				for j := range 16 {
-					vals = append(vals, fmt.Sprintf("v%d", j))
-				}
+			for i := range MaxDimensionChecks + 5 {
 				pairs = append(pairs, &apipb.StringPair{
 					Key:   fmt.Sprintf("k%d", i),
-					Value: strings.Join(vals, "|"),
+					Value: "val",
 				})
 			}
-			pairs = append(pairs, &apipb.StringPair{
-				Key:   "two-more",
-				Value: "v1|v2",
-			})
 
 			f, err := NewFilter(pairs, ValidateAsDimensions, false)
 			assert.NoErr(t, err)
 
-			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many dimension constraints 514 (max is 512)"))
+			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many elementary entries 517 (max is 512)"))
 		})
 
 		t.Run("MaxCombinatorialAlternatives", func(t *ftt.Test) {
@@ -260,7 +253,21 @@ func TestFilter(t *testing.T) {
 			}, ValidateAsDimensions, false)
 			assert.NoErr(t, err)
 
-			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many combinations of dimensions 9 (max is 8), reduce usage of \"|\""))
+			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many combinations 9 (max is 8), reduce usage of \"|\""))
+		})
+
+		t.Run("MaxCombinatorialAlternatives overflow", func(t *ftt.Test) {
+			var pairs []*apipb.StringPair
+			for i := range 65 {
+				pairs = append(pairs, &apipb.StringPair{
+					Key:   fmt.Sprintf("k%d", i),
+					Value: "v1|v2",
+				})
+			}
+			f, err := NewFilter(pairs, ValidateAsDimensions, false)
+			assert.NoErr(t, err)
+
+			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many combinations"))
 		})
 	})
 

@@ -104,6 +104,7 @@ func TestCountBots(t *testing.T) {
 
 	ftt.Run("Filtering", t, func(t *ftt.Test) {
 		count := func(dims ...string) *apipb.BotsCount {
+			t.Helper()
 			req := &apipb.BotsCountRequest{}
 			for _, kv := range dims {
 				k, v, _ := strings.Cut(kv, ":")
@@ -151,13 +152,13 @@ func TestCountBots(t *testing.T) {
 			Busy:        2,
 		}))
 
-		// OR filter with intersecting results. This covers all bots, twice.
-		assert.Loosely(t, count("idx:0|1|2", "dup:0|1|2"), should.Match(&apipb.BotsCount{
-			Count:       24,
-			Quarantined: 3,
-			Maintenance: 3,
-			Dead:        3,
-			Busy:        3,
+		// OR filter with intersecting results.
+		assert.Loosely(t, count("idx:0|1", "dup:0|1"), should.Match(&apipb.BotsCount{
+			Count:       16,
+			Quarantined: 2,
+			Maintenance: 2,
+			Dead:        2,
+			Busy:        2,
 		}))
 
 		// OR filter with no results.

@@ -126,7 +126,7 @@ type perKeyFilter struct {
 
 // NewFilter parses a list of `("key", "val1|val2|val2")` pairs.
 //
-// Empty filter is possible (if `tags` are empty). If `allowDups` is true, will
+// Empty filter is possible (if `pairs` are empty). If `allowDups` is true, will
 // silently deduplicate redundant values. Otherwise their presence will result
 // in an error.
 func NewFilter(pairs []*apipb.StringPair, validation FilterValidation, allowDups bool) (Filter, error) {
@@ -325,7 +325,17 @@ func (f Filter) PairCount() int {
 // They are relatively rare.
 //
 // If the original filter is empty, returns one empty filter as the output.
-func (f Filter) SplitForQuery(mode SplitMode) []Filter {
+//
+// Returns an error if the filter is too complex per ValidateComplexity.
+func (f Filter) SplitForQuery(mode SplitMode) ([]Filter, error) {
+	if err := f.ValidateComplexity(); err != nil {
+		return nil, err
+	}
+	return f.splitForQuery(mode), nil
+}
+
+// splitForQuery actually implements SplitForQuery.
+func (f Filter) splitForQuery(mode SplitMode) []Filter {
 	// Count how many OR-ed property filters we have, find the smallest one. We'll
 	// use it as a "pivot" for splitting the original filter into smaller filters.
 	// That way we'll have the smallest number of splits.
@@ -373,7 +383,7 @@ func (f Filter) SplitForQuery(mode SplitMode) []Filter {
 				subfilter.filters = append(subfilter.filters, filter)
 			}
 		}
-		simplified = append(simplified, subfilter.SplitForQuery(mode)...)
+		simplified = append(simplified, subfilter.splitForQuery(mode)...)
 	}
 
 	return simplified
@@ -389,8 +399,13 @@ func (f Filter) SplitForQuery(mode SplitMode) []Filter {
 // a multi-valued field with values of form "key:value".
 //
 // If the filter is empty, returns a list with the original query as is.
-func (f Filter) Apply(q *datastore.Query, field string, mode SplitMode) []*datastore.Query {
-	split := f.SplitForQuery(mode)
+//
+// Returns an error if the filter is too complex per ValidateComplexity.
+func (f Filter) Apply(q *datastore.Query, field string, mode SplitMode) ([]*datastore.Query, error) {
+	split, err := f.SplitForQuery(mode)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*datastore.Query, 0, len(split))
 	for _, simpleFilter := range split {
 		simpleQ := q
@@ -407,26 +422,39 @@ func (f Filter) Apply(q *datastore.Query, field string, mode SplitMode) []*datas
 		}
 		out = append(out, simpleQ)
 	}
-	return out
+	return out, nil
 }
 
 // ValidateComplexity returns an error if this filter is too complex to be used
-// as task dimensions.
+// as task dimensions or in datastore queries.
 //
 // This is a precaution against submitting tasks that end up creating a lot of
 // datastore indexes or put a strain on the RBE scheduler.
 func (f Filter) ValidateComplexity() error {
 	total := 0
+	totalExceeded := false
 	combinatorialAlternatives := 1
+	combinatorialAlternativesExceeded := false
 	for _, kf := range f.filters {
+		// This code will correctly validate the complexity, even in presence of
+		// integer overflows, but may report some nonsensical value in error
+		// messages (if the overflow actually happens). But this is fine, overflows
+		// are very unlikely and for normal cases we want to report resulting values
+		// that exceeded thresholds, which requires running this loop to completion.
+		if total > MaxDimensionChecks-len(kf.values) {
+			totalExceeded = true
+		}
 		total += len(kf.values)
+		if combinatorialAlternatives > MaxCombinatorialAlternatives/len(kf.values) {
+			combinatorialAlternativesExceeded = true
+		}
 		combinatorialAlternatives *= len(kf.values)
 	}
-	if total > MaxDimensionChecks {
-		return errors.Fmt("too many dimension constraints %d (max is %d)", total, MaxDimensionChecks)
+	if totalExceeded {
+		return errors.Fmt("too many elementary entries %d (max is %d)", total, MaxDimensionChecks)
 	}
-	if combinatorialAlternatives > MaxCombinatorialAlternatives {
-		return errors.Fmt("too many combinations of dimensions %d (max is %d), reduce usage of \"|\"", combinatorialAlternatives, MaxCombinatorialAlternatives)
+	if combinatorialAlternativesExceeded {
+		return errors.Fmt("too many combinations %d (max is %d), reduce usage of \"|\"", combinatorialAlternatives, MaxCombinatorialAlternatives)
 	}
 	return nil
 }

@@ -1107,7 +1107,8 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		filter, err := NewFilter(tags, ValidateAsTags, false)
 		assert.NoErr(t, err)
 
-		queries := FilterTasksByTags(TaskResultSummaryQuery(), SplitOptimally, filter)
+		queries, err := FilterTasksByTags(TaskResultSummaryQuery(), SplitOptimally, filter)
+		assert.NoErr(t, err)
 		assert.Loosely(t, len(queries), should.Equal(2))
 
 		q1, err := queries[0].Finalize()

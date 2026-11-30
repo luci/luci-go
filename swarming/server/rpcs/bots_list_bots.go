@@ -71,7 +71,10 @@ func (srv *BotsServer) ListBots(ctx context.Context, req *apipb.BotsRequest) (*a
 	}
 	// Split the dimensions filter into simpler filters supported natively by
 	// the datastore with existing indices. In most cases there will be only one.
-	multi := model.FilterBotsByDimensions(q, srv.BotQuerySplitMode, dims)
+	multi, err := model.FilterBotsByDimensions(q, srv.BotQuerySplitMode, dims)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "bad dimensions filter: %s", err)
+	}
 
 	dscursor = nil
 	out := &apipb.BotInfoListResponse{

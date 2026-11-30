@@ -343,7 +343,11 @@ func StartTaskListingRequest(ctx context.Context, req *TaskListingRequest) ([]*d
 	// all resulting subqueries.
 	var queries []*datastore.Query
 	for _, query := range stateQueries {
-		queries = append(queries, model.FilterTasksByTags(query, splitMode, filter)...)
+		more, err := model.FilterTasksByTags(query, splitMode, filter)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "bad tags filter: %s", err)
+		}
+		queries = append(queries, more...)
 	}
 	return queries, nil
 }
