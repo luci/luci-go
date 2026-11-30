@@ -429,6 +429,33 @@ func TestConsumerServer(t *testing.T) {
 					},
 				}))
 			})
+
+			t.Run("Duplicate file paths", func(t *ftt.Test) {
+				req := &config.ValidateConfigsRequest{
+					ConfigSet: configSet,
+					Files: &config.ValidateConfigsRequest_Files{
+						Files: []*config.ValidateConfigsRequest_File{
+							{
+								Path: "foo.cfg",
+								Content: &config.ValidateConfigsRequest_File_RawContent{
+									RawContent: []byte("good"),
+								},
+							},
+							{
+								Path: "foo.cfg",
+								Content: &config.ValidateConfigsRequest_File_RawContent{
+									RawContent: []byte("error"),
+								},
+							},
+						},
+					},
+				}
+
+				res, err := srv.ValidateConfigs(ctx, req)
+				assert.Loosely(t, res, should.BeNil)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+				assert.Loosely(t, err, should.ErrLike("duplicate path"))
+			})
 		})
 	})
 }

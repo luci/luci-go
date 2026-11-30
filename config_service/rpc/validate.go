@@ -30,6 +30,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"go.chromium.org/luci/auth/identity"
+	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/gcloud/gs"
 	"go.chromium.org/luci/common/logging"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
@@ -132,7 +133,11 @@ func checkValidateRequest(req *configpb.ValidateConfigsRequest) error {
 	if len(req.GetFileHashes()) == 0 {
 		return errors.New("must provide non-empty file_hashes")
 	}
+	seenPaths := stringset.New(len(req.GetFileHashes()))
 	for i, fh := range req.GetFileHashes() {
+		if !seenPaths.Add(fh.GetPath()) {
+			return fmt.Errorf("file_hash[%d]: duplicate path %q", i, fh.GetPath())
+		}
 		if err := checkFileHash(fh); err != nil {
 			return fmt.Errorf("file_hash[%d]: %w", i, err)
 		}

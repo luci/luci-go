@@ -184,6 +184,25 @@ func TestValidate(t *testing.T) {
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 				assert.Loosely(t, err, should.ErrLike("invalid sha256 hash"))
 			})
+			t.Run("Duplicate path", func(t *ftt.Test) {
+				req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
+					Path:   filePath,
+					Sha256: fileSHA256,
+				})
+				res, err := c.ValidateConfigs(ctx, req)
+				assert.Loosely(t, res, should.BeNil)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+				assert.Loosely(t, err, should.ErrLike("duplicate path"))
+			})
+			t.Run("Duplicate path checked before checkFileHash", func(t *ftt.Test) {
+				req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
+					Path: filePath,
+				})
+				res, err := c.ValidateConfigs(ctx, req)
+				assert.Loosely(t, res, should.BeNil)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+				assert.Loosely(t, err, should.ErrLike("duplicate path"))
+			})
 		})
 
 		t.Run("ACL Check", func(t *ftt.Test) {

@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"go.chromium.org/luci/auth/identity"
+	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/data/text/pattern"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
@@ -189,9 +190,13 @@ func checkValidateInput(req *cfgpb.ValidateConfigsRequest) error {
 	case len(req.GetFiles().GetFiles()) == 0:
 		return status.Errorf(codes.InvalidArgument, "req.files: at least 1 file required")
 	}
+	seenPaths := stringset.New(len(req.GetFiles().GetFiles()))
 	for i, file := range req.GetFiles().GetFiles() {
 		if file.GetPath() == "" {
 			return status.Errorf(codes.InvalidArgument, "req.file[%d].path: required", i)
+		}
+		if !seenPaths.Add(file.GetPath()) {
+			return status.Errorf(codes.InvalidArgument, "req.file[%d].path: duplicate path %q", i, file.GetPath())
 		}
 		if file.GetRawContent() == nil && file.GetSignedUrl() == "" {
 			return status.Errorf(codes.InvalidArgument, "req.file[%d (path=%q)].content: must provide raw_content or signed_url", i, file.GetPath())
