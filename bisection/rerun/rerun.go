@@ -21,10 +21,12 @@ import (
 	"fmt"
 	"strconv"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/common/data/strpair"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -123,12 +125,25 @@ func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilde
 	if err != nil {
 		return nil, nil, errors.Fmt("failed to get properties for build %d: %w", bbid, err)
 	}
-	sampleProject := build.GetBuilder().GetProject()
+	sampleBuilder := build.GetBuilder()
+	sampleProject := sampleBuilder.GetProject()
 	targetProject := targetBuilder.GetProject()
 	if !config.IsRerunBuilderProjectAllowed(sampleProject, targetProject) {
 		return nil, nil, errors.Fmt("sample build %d in project %q is not allowed to trigger rerun on builder in project %q", bbid, sampleProject, targetProject)
 	}
-	properties, err := getRerunProperties(c, build, targetBuilder, props)
+
+	// Derive static builder properties ($bootstrap/properties, $build/chromium_tests_builder_config,
+	// and builder_group) from Buildbucket's trusted BuilderConfig rather than copied from the sample build's input properties.
+	builderItem, err := buildbucket.GetBuilder(c, sampleBuilder)
+	if err != nil {
+		return nil, nil, errors.Fmt("failed to get builder config for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
+	}
+	builderProps, err := getBuilderConfigProperties(builderItem.GetConfig())
+	if err != nil {
+		return nil, nil, errors.Fmt("failed to parse builder config properties for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
+	}
+
+	properties, err := getRerunProperties(c, sampleBuilder, builderProps, targetBuilder, props)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,22 +167,52 @@ func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilde
 	return properties, dimens, nil
 }
 
-func getRerunProperties(c context.Context, build *buildbucketpb.Build, targetBuilder *buildbucketpb.BuilderID, props map[string]any) (*structpb.Struct, error) {
+// getBuilderConfigProperties parses the static properties from a Buildbucket
+// BuilderConfig proto (matching Buildbucket's ScheduleBuild config handling).
+func getBuilderConfigProperties(cfg *buildbucketpb.BuilderConfig) (*structpb.Struct, error) {
+	props := &structpb.Struct{}
+	if cfg == nil {
+		return props, nil
+	}
+	if cfg.GetRecipe() != nil {
+		props.Fields = make(map[string]*structpb.Value, len(cfg.Recipe.Properties)+len(cfg.Recipe.PropertiesJ))
+		for _, prop := range cfg.Recipe.Properties {
+			k, v := strpair.Parse(prop)
+			props.Fields[k] = structpb.NewStringValue(v)
+		}
+		for _, prop := range cfg.Recipe.PropertiesJ {
+			k, v := strpair.Parse(prop)
+			s := &structpb.Struct{}
+			if err := protojson.Unmarshal([]byte(fmt.Sprintf("{%q: %s}", k, v)), s); err != nil {
+				return nil, errors.Fmt("unmarshal recipe property_j %q: %w", k, err)
+			}
+			props.Fields[k] = s.Fields[k]
+		}
+		return props, nil
+	}
+	if cfg.GetProperties() != "" {
+		if err := protojson.Unmarshal([]byte(cfg.GetProperties()), props); err != nil {
+			return nil, errors.Fmt("unmarshal builder properties: %w", err)
+		}
+	}
+	return props, nil
+}
+
+func getRerunProperties(c context.Context, sampleBuilder *buildbucketpb.BuilderID, builderProps *structpb.Struct, targetBuilder *buildbucketpb.BuilderID, props map[string]any) (*structpb.Struct, error) {
 	fields := map[string]any{}
-	properties := build.GetInput().GetProperties()
-	if properties != nil {
-		m := properties.GetFields()
+	if builderProps != nil {
+		m := builderProps.GetFields()
 		if builderGroup, ok := m["builder_group"]; ok {
 			fields["builder_group"] = builderGroup
 			fields["target_builder"] = map[string]string{
-				"builder": build.Builder.Builder,
+				"builder": sampleBuilder.GetBuilder(),
 				"group":   builderGroup.GetStringValue(),
 			}
 		}
 		// Never propagate $bootstrap/properties across LUCI project boundaries.
 		// dawn -> chromium is the only allowed cross-project rerun exception,
 		// and dawn builders do not use $bootstrap/properties.
-		sampleProject := build.GetBuilder().GetProject()
+		sampleProject := sampleBuilder.GetProject()
 		if bootstrapProperties, ok := m["$bootstrap/properties"]; ok && sampleProject != "" && sampleProject == targetBuilder.GetProject() {
 			fields["$bootstrap/properties"] = bootstrapProperties
 		}

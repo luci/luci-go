@@ -40,6 +40,10 @@ const (
 // mockedBBClientKey is the context key indicates using mocked buildbucket client in tests.
 var mockedBBClientKey = "used in tests only for setting the mock buildbucket client"
 
+// mockedBBBuildersClientKey is the context key indicating a mocked Buildbucket
+// BuildersClient in tests.
+var mockedBBBuildersClientKey = "used in tests only for setting the mock buildbucket builders client"
+
 func newBuildsClient(ctx context.Context, host string) (bbgrpcpb.BuildsClient, error) {
 	if mockClient, ok := ctx.Value(&mockedBBClientKey).(*bbgrpcpb.MockBuildsClient); ok {
 		return mockClient, nil
@@ -55,6 +59,45 @@ func newBuildsClient(ctx context.Context, host string) (bbgrpcpb.BuildsClient, e
 			Host:    host,
 			Options: prpc.DefaultOptions(),
 		}), nil
+}
+
+func newBuildersClient(ctx context.Context, host string) (bbgrpcpb.BuildersClient, error) {
+	if mockClient, ok := ctx.Value(&mockedBBBuildersClientKey).(*bbgrpcpb.MockBuildersClient); ok {
+		return mockClient, nil
+	}
+
+	t, err := auth.GetRPCTransport(ctx, auth.AsSelf, auth.WithScopes(scopes.BuildbucketScopeSet()...))
+	if err != nil {
+		return nil, err
+	}
+	return bbgrpcpb.NewBuildersClient(
+		&prpc.Client{
+			C:       &http.Client{Transport: t},
+			Host:    host,
+			Options: prpc.DefaultOptions(),
+		}), nil
+}
+
+// BuildersClient is the client to communicate with Buildbucket Builders RPCs.
+type BuildersClient struct {
+	Client bbgrpcpb.BuildersClient
+}
+
+// NewBuildersClient creates a client to communicate with Buildbucket Builders
+// RPCs using LUCI Bisection's own service credentials.
+func NewBuildersClient(ctx context.Context, host string) (*BuildersClient, error) {
+	client, err := newBuildersClient(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return &BuildersClient{
+		Client: client,
+	}, nil
+}
+
+// GetBuilder returns bbpb.BuilderItem for the requested builder.
+func (c *BuildersClient) GetBuilder(ctx context.Context, req *bbpb.GetBuilderRequest) (*bbpb.BuilderItem, error) {
+	return c.Client.GetBuilder(ctx, req)
 }
 
 // Client is the client to communicate with Buildbucket.
@@ -104,6 +147,21 @@ func GetBuild(c context.Context, bbid int64, mask *bbpb.BuildMask) (*bbpb.Build,
 		return nil, err
 	}
 	return cl.GetBuild(c, q)
+}
+
+// GetBuilder returns the trusted BuilderItem config for the given BuilderID.
+func GetBuilder(c context.Context, builderID *bbpb.BuilderID) (*bbpb.BuilderItem, error) {
+	cl, err := NewBuildersClient(c, bbHost)
+	if err != nil {
+		logging.Errorf(c, "Cannot create Buildbucket builders client")
+		return nil, err
+	}
+	return cl.GetBuilder(c, &bbpb.GetBuilderRequest{
+		Id: builderID,
+		Mask: &bbpb.BuilderMask{
+			Type: bbpb.BuilderMask_CONFIG_ONLY,
+		},
+	})
 }
 
 // SearchOlderBuilds searches for builds in the same builder and are older than a reference Build.

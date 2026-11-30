@@ -122,6 +122,9 @@ func TestVerifySuspect(t *testing.T) {
 					Builder: "linux-rel",
 				},
 			}, nil).AnyTimes()
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+				Config: &bbpb.BuilderConfig{},
+			}, nil).AnyTimes()
 			gitilesResponse := model.ChangeLogResponse{
 				Log: []*model.ChangeLog{
 					{

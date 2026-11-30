@@ -25,18 +25,24 @@ import (
 )
 
 // MockedClient is a mocked Buildbucket client for testing.
-// It wraps a bbpb.MockBuildsClient and a context with the mocked client.
+// It wraps a bbpb.MockBuildsClient, a bbpb.MockBuildersClient, and a context
+// with the mocked clients.
 type MockedClient struct {
-	Client *bbgrpcpb.MockBuildsClient
-	Ctx    context.Context
+	Client         *bbgrpcpb.MockBuildsClient
+	BuildersClient *bbgrpcpb.MockBuildersClient
+	Ctx            context.Context
 }
 
 // NewMockedClient creates a MockedClient for testing.
 func NewMockedClient(ctx context.Context, ctl *gomock.Controller) *MockedClient {
 	mockClient := bbgrpcpb.NewMockBuildsClient(ctl)
+	mockBuildersClient := bbgrpcpb.NewMockBuildersClient(ctl)
+	ctx = context.WithValue(ctx, &mockedBBClientKey, mockClient)
+	ctx = context.WithValue(ctx, &mockedBBBuildersClientKey, mockBuildersClient)
 	return &MockedClient{
-		Client: mockClient,
-		Ctx:    context.WithValue(ctx, &mockedBBClientKey, mockClient),
+		Client:         mockClient,
+		BuildersClient: mockBuildersClient,
+		Ctx:            ctx,
 	}
 }
 
@@ -71,5 +77,8 @@ func MockGetBuild(mc *MockedClient) {
 			Bucket:  "ci",
 			Builder: "test-builder",
 		},
+	}, nil).AnyTimes()
+	mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+		Config: &bbpb.BuilderConfig{},
 	}, nil).AnyTimes()
 }

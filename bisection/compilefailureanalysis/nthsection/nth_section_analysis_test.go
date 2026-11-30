@@ -347,6 +347,9 @@ func TestAnalyze(t *testing.T) {
 				Builder: "linux-rel",
 			},
 		}, nil).AnyTimes()
+		mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Config: &bbpb.BuilderConfig{},
+		}, nil).AnyTimes()
 
 		t.Run("CheckBlameList", func(t *ftt.Test) {
 			rr := &pb.RegressionRange{
@@ -640,6 +643,10 @@ func TestRerunCommitUsesAnalysisProject(t *testing.T) {
 		}
 
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(sampleBuild, nil).AnyTimes()
+		mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Id:     sampleBuild.Builder,
+			Config: &bbpb.BuilderConfig{},
+		}, nil).Times(1)
 		mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, req *bbpb.ScheduleBuildRequest, _ ...grpc.CallOption) (*bbpb.Build, error) {
 				assert.Loosely(t, req.GetBuilder(), should.Match(&bbpb.BuilderID{

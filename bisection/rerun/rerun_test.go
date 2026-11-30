@@ -16,6 +16,7 @@ package rerun
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -112,8 +113,24 @@ func TestRerun(t *testing.T) {
 			Builder: "gofindit-culprit-verification",
 		}
 
+		builderItemRes := &bbpb.BuilderItem{
+			Id: res.Builder,
+			Config: &bbpb.BuilderConfig{
+				Properties: `{
+					"builder_group": "buildergroup1",
+					"$bootstrap/properties": {"bs_key_1": "bs_val_1"},
+					"$build/chromium_tests_builder_config": {"some_config": "some_value"},
+					"another_prop": "another_val"
+				}`,
+			},
+		}
+
 		t.Run("has extra prop and dim", func(t *ftt.Test) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Eq(&bbpb.GetBuilderRequest{
+				Id:   res.Builder,
+				Mask: &bbpb.BuilderMask{Type: bbpb.BuilderMask_CONFIG_ONLY},
+			}), gomock.Any()).Return(builderItemRes, nil).Times(1)
 			extraProps := map[string]any{
 				"analysis_id":     4646418413256704,
 				"compile_targets": []string{"target"},
@@ -156,8 +173,78 @@ func TestRerun(t *testing.T) {
 			}))
 		})
 
+		t.Run("ignores spoofed sample build input properties and uses GetBuilder config", func(t *ftt.Test) {
+			spoofedBuild := &bbpb.Build{
+				Builder: res.Builder,
+				Input: &bbpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"builder_group": structpb.NewStringValue("spoofed-group"),
+							"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
+								Fields: map[string]*structpb.Value{
+									"properties_file": structpb.NewStringValue("evil/props.json"),
+								},
+							}),
+							"$build/chromium_tests_builder_config": structpb.NewStructValue(&structpb.Struct{
+								Fields: map[string]*structpb.Value{
+									"evil": structpb.NewStringValue("true"),
+								},
+							}),
+						},
+					},
+				},
+			}
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(spoofedBuild, nil).Times(1)
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil).Times(1)
+
+			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, props, should.Match(&structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"builder_group":  structpb.NewStringValue("buildergroup1"),
+					"target_builder": structpb.NewStructValue(targetBuilder),
+					"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"bs_key_1": structpb.NewStringValue("bs_val_1"),
+						},
+					}),
+					"$build/chromium_tests_builder_config": structpb.NewStructValue(builderConfig),
+				},
+			}))
+		})
+
+		t.Run("fails closed when GetBuilder fails", func(t *ftt.Test) {
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).Times(1)
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("builder not found")).Times(1)
+
+			_, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
+			assert.Loosely(t, err, should.ErrLike("failed to get builder config"))
+		})
+
+		t.Run("parses legacy recipe properties from BuilderConfig", func(t *ftt.Test) {
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).Times(1)
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+				Id: res.Builder,
+				Config: &bbpb.BuilderConfig{
+					Recipe: &bbpb.BuilderConfig_Recipe{
+						Name:       "chromium",
+						Properties: []string{"builder_group:legacy-group"},
+						PropertiesJ: []string{
+							`$bootstrap/properties:{"bs_key_1":"legacy_val"}`,
+						},
+					},
+				},
+			}, nil).Times(1)
+
+			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, props.GetFields()["builder_group"].GetStringValue(), should.Equal("legacy-group"))
+			assert.Loosely(t, props.GetFields()["$bootstrap/properties"].GetStructValue().GetFields()["bs_key_1"].GetStringValue(), should.Equal("legacy_val"))
+		})
+
 		t.Run("no extra dim", func(t *ftt.Test) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil).Times(1)
 
 			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
 			assert.Loosely(t, err, should.BeNil)
@@ -181,6 +268,7 @@ func TestRerun(t *testing.T) {
 				}}
 			gomock.InOrder(
 				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil),
+				mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil),
 				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(parentBuild, nil),
 			)
 
@@ -201,17 +289,18 @@ func TestRerun(t *testing.T) {
 					Bucket:  "ci",
 					Builder: "dawn-linux-x64-builder-rel",
 				},
-				Input: &bbpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"builder_group":                        structpb.NewStringValue("ci"),
-							"$bootstrap/properties":                structpb.NewStructValue(bootstrapProperties),
-							"$build/chromium_tests_builder_config": structpb.NewStructValue(builderConfig),
-						},
-					},
-				},
 			}
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(dawnBuild, nil).Times(1)
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+				Id: dawnBuild.Builder,
+				Config: &bbpb.BuilderConfig{
+					Properties: `{
+						"builder_group": "ci",
+						"$bootstrap/properties": {"bs_key_1": "bs_val_1"},
+						"$build/chromium_tests_builder_config": {"some_config": "some_value"}
+					}`,
+				},
+			}, nil).Times(1)
 
 			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
 			assert.Loosely(t, err, should.BeNil)
@@ -235,7 +324,8 @@ func TestRerun(t *testing.T) {
 				},
 			}
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(attackerBuild, nil).Times(1)
-			// ScheduleBuild must not be called.
+			// Neither GetBuilder nor ScheduleBuild may be called.
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			_, err := TriggerRerun(c, &TriggerOptions{

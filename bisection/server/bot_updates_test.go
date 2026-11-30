@@ -236,6 +236,9 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 				Builder: "linux-rel",
 			},
 		}, nil).AnyTimes()
+		mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Config: &bbpb.BuilderConfig{},
+		}, nil).AnyTimes()
 
 		// Define hosts bots should talk to.
 		c = hosts.UseHosts(c, hosts.ModuleOptions{

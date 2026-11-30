@@ -215,6 +215,12 @@ func TestRunBisector(t *testing.T) {
 	}
 
 	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(getBuildRes, nil).AnyTimes()
+	mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+		Id: getBuildRes.Builder,
+		Config: &bbpb.BuilderConfig{
+			Properties: `{"builder_group":"buildergroup1","$bootstrap/properties":{"bs_key_1":"bs_val_1"},"another_prop":"another_val"}`,
+		},
+	}, nil).AnyTimes()
 	mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes, nil).Times(1)
 	mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes1, nil).Times(1)
 
