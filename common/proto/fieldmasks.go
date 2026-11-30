@@ -26,6 +26,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"go.chromium.org/luci/common/data/stringset"
 )
 
 var (
@@ -73,55 +75,154 @@ func UnmarshalJSONWithNonStandardFieldMasks(buf []byte, msg proto.Message) error
 //
 // messageType must be a struct, not a struct pointer.
 func fixFieldMasksBeforeUnmarshal(jsonMessage []byte, messageType reflect.Type) ([]byte, error) {
-	var msg map[string]any
-	if err := json.Unmarshal(jsonMessage, &msg); err != nil {
-		return nil, err
-	}
-
-	if err := fixFieldMasks(msg, messageType); err != nil {
-		return nil, err
-	}
-
-	return json.Marshal(msg)
+	out, _, err := fixMessageRaw(jsonMessage, messageType)
+	return out, err
 }
 
-func fixFieldMasks(msg map[string]any, messageType reflect.Type) error {
-	fieldTypes := getFieldTypes(messageType)
+// mayContainFieldMask is a cheap pre-filter that reports whether raw might
+// contain a key naming one of maskFieldNames.
+//
+// It is safe to skip a subtree when this returns false: jsonpb v1 matches
+// object keys exactly against the proto name and the JSON name of each field,
+// and both are in maskFieldNames. Field names only use [a-zA-Z0-9_], so the
+// only way a key's raw bytes can differ from its decoded name is a \uXXXX
+// escape (escapes like \/ or \" would decode to characters that can't appear
+// in a field name).
+//
+// The \u check deliberately over-matches. Python json.dumps (with the default
+// ensure_ascii=True) escapes all non-ASCII characters, and Go encoding/json
+// escapes <, > and & as \u003c, \u003e and \u0026, so requests from those
+// clients often take the slower path. That path is still much cheaper than a
+// full generic decode, since subtrees that can't contain a FieldMask stay raw.
+func mayContainFieldMask(raw []byte, maskFieldNames [][]byte) bool {
+	if bytes.Contains(raw, []byte(`\u`)) {
+		return true
+	}
+	for _, name := range maskFieldNames {
+		if bytes.Contains(raw, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// fixMessageRaw rewrites FieldMask values inside the JSON object raw, which
+// encodes a message of type messageType (a struct, not a struct pointer).
+//
+// It returns (out, modified, err). modified is true if any FieldMask was
+// rewritten. If modified is false, out is raw unchanged. Values it doesn't
+// rewrite (including numbers) are kept as raw JSON bytes.
+//
+// Each nesting level re-scans its subtree in mayContainFieldMask, and on the
+// slow path json.Unmarshal into json.RawMessage copies the subtree, so the
+// cost is O(depth x size). That is fine for the shallow request messages this
+// is used with.
+func fixMessageRaw(raw json.RawMessage, messageType reflect.Type) (json.RawMessage, bool, error) {
+	info := getFieldTypeInfo(messageType)
+	if !info.hasFieldMask {
+		return raw, false, nil
+	}
+
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) <= 2 || trimmed[0] != '{' {
+		return raw, false, nil
+	}
+	if !mayContainFieldMask(trimmed, info.maskFieldNames) {
+		return raw, false, nil
+	}
+
+	// Decode only top-level keys; nested values remain raw JSON bytes unless
+	// their protobuf schema can contain a FieldMask.
+	var msg map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &msg); err != nil {
+		return nil, false, err
+	}
+
+	modified := false
 	for name, val := range msg {
-		typ := fieldTypes[name]
+		typ := info.fields[name]
 		if typ == nil {
-			continue // no such field, this is fine, since we decode with `AllowUnknownFields: true`
+			continue // no such field, leave untouched for AllowUnknownFields: true
+		}
+		valTrimmed := bytes.TrimSpace(val)
+		if bytes.Equal(valTrimmed, []byte("null")) {
+			continue
 		}
 
-		switch val := val.(type) {
-		case string:
-			if typ == fieldMaskType {
-				msg[name] = convertFieldMask(val)
-			}
-
-		case map[string]any:
-			if typ == fieldMaskType {
-				convertObjectFieldMask(val)
-			} else if typ != structType && typ.Implements(protoMessageType) {
-				if err := fixFieldMasks(val, typ.Elem()); err != nil {
-					return err
+		switch {
+		case typ == fieldMaskType:
+			if valTrimmed[0] == '"' {
+				var s string
+				if err := json.Unmarshal(valTrimmed, &s); err != nil {
+					return nil, false, err
+				}
+				fixed, err := json.Marshal(convertFieldMask(s))
+				if err != nil {
+					return nil, false, err
+				}
+				msg[name] = fixed
+				modified = true
+			} else if valTrimmed[0] == '{' {
+				fixed, ok, err := convertObjectFieldMaskRaw(valTrimmed)
+				if err != nil {
+					return nil, false, err
+				}
+				if ok {
+					msg[name] = fixed
+					modified = true
 				}
 			}
 
-		case []any:
-			if typ.Kind() == reflect.Slice && typ.Elem().Implements(protoMessageType) {
-				subMsgType := typ.Elem().Elem()
-				for _, el := range val {
-					if subMsg, ok := el.(map[string]any); ok {
-						if err := fixFieldMasks(subMsg, subMsgType); err != nil {
-							return err
-						}
-					}
+		case typ != structType && typ.Kind() == reflect.Ptr && typ.Implements(protoMessageType):
+			updated, ok, err := fixMessageRaw(val, typ.Elem())
+			if err != nil {
+				return nil, false, err
+			}
+			if ok {
+				msg[name] = updated
+				modified = true
+			}
+
+		case typ.Kind() == reflect.Slice && typ.Elem().Kind() == reflect.Ptr && typ.Elem().Implements(protoMessageType):
+			elemType := typ.Elem().Elem()
+			elemInfo := getFieldTypeInfo(elemType)
+			if !elemInfo.hasFieldMask || valTrimmed[0] != '[' || !mayContainFieldMask(valTrimmed, elemInfo.maskFieldNames) {
+				continue
+			}
+			var arr []json.RawMessage
+			if err := json.Unmarshal(valTrimmed, &arr); err != nil {
+				return nil, false, err
+			}
+			sliceModified := false
+			for i, el := range arr {
+				updated, ok, err := fixMessageRaw(el, elemType)
+				if err != nil {
+					return nil, false, err
 				}
+				if ok {
+					arr[i] = updated
+					sliceModified = true
+				}
+			}
+			if sliceModified {
+				marshaledArr, err := json.Marshal(arr)
+				if err != nil {
+					return nil, false, err
+				}
+				msg[name] = marshaledArr
+				modified = true
 			}
 		}
 	}
-	return nil
+
+	if !modified {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(msg)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
 }
 
 // convertFieldMask converts a FieldMask from a string according to
@@ -137,26 +238,44 @@ func convertFieldMask(s string) map[string]any {
 	}
 }
 
-// convertObjectFieldMask takes a JSON map with a field mask proto (i.e.
-// `{"paths": [...]}`), and converts (in place) paths inside to snake case.
+// convertObjectFieldMaskRaw takes a JSON map with a field mask proto (i.e.
+// `{"paths": [...]}`) and returns new JSON bytes with the paths converted to
+// snake case, plus modified=true. If there is nothing to convert, it returns
+// raw unchanged and modified=false.
 //
 // It ignores any extra keys or any type mismatches: all these errors will be
 // dealt with when trying to deserialize the resulting JSON for real.
-func convertObjectFieldMask(m map[string]any) {
-	paths := m["paths"]
-	slice, _ := paths.([]any)
-	if len(slice) == 0 {
-		return
+func convertObjectFieldMaskRaw(raw []byte) (json.RawMessage, bool, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, false, err
+	}
+	rawPaths, ok := m["paths"]
+	if !ok {
+		return raw, false, nil
+	}
+	var slice []json.RawMessage
+	if err := json.Unmarshal(rawPaths, &slice); err != nil || len(slice) == 0 {
+		return raw, false, nil
 	}
 	fixed := make([]string, len(slice))
-	for i, p := range slice {
-		path, ok := p.(string)
-		if !ok {
-			return
+	for i, el := range slice {
+		var p string
+		if err := json.Unmarshal(el, &p); err != nil {
+			return raw, false, nil
 		}
-		fixed[i] = toSnakeCase(path)
+		fixed[i] = toSnakeCase(p)
 	}
-	m["paths"] = fixed
+	marshaledPaths, err := json.Marshal(fixed)
+	if err != nil {
+		return nil, false, err
+	}
+	m["paths"] = marshaledPaths
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
 }
 
 func toSnakeCase(s string) string {
@@ -208,26 +327,56 @@ func parseFieldMaskString(s string) (paths []string) {
 	return paths
 }
 
+// fieldTypeInfo is cached per message struct type.
+type fieldTypeInfo struct {
+	// fields maps the proto name and the JSON name of each direct field
+	// (including oneof fields) to its Go type.
+	fields map[string]reflect.Type
+	// hasFieldMask is true if a google.protobuf.FieldMask is reachable from
+	// this message through singular or repeated message fields. Map fields and
+	// google.protobuf.Struct are not traversed.
+	hasFieldMask bool
+	// maskFieldNames is the union of the proto and JSON names of every
+	// reachable FieldMask field, pre-converted to []byte to avoid per-request
+	// allocations in bytes.Contains. Its order follows map iteration, so it is
+	// not deterministic; callers only use it for membership checks.
+	maskFieldNames [][]byte
+}
+
+// fieldTypeCache caches reflection and FieldMask reachability metadata per
+// protobuf message struct type so per-request preprocessing avoids reflection.
 var fieldTypeCache struct {
 	sync.RWMutex
-	types map[reflect.Type]map[string]reflect.Type
+	// rawFields maps a message struct type to its direct fields (proto and JSON
+	// names -> Go reflect.Type). Shared across getFieldTypeInfo BFS runs so
+	// common sub-messages are only reflected once.
+	rawFields map[reflect.Type]map[string]reflect.Type
+	// info maps a message struct type to its full direct-field and transitive
+	// FieldMask reachability metadata.
+	info map[reflect.Type]*fieldTypeInfo
 }
 
 func init() {
-	fieldTypeCache.types = map[reflect.Type]map[string]reflect.Type{}
+	fieldTypeCache.rawFields = map[reflect.Type]map[string]reflect.Type{}
+	fieldTypeCache.info = map[reflect.Type]*fieldTypeInfo{}
 }
 
-// getFieldTypes returns a map from JSON field name to a Go type.
-func getFieldTypes(t reflect.Type) map[string]reflect.Type {
-	fieldTypeCache.RLock()
-	ret, ok := fieldTypeCache.types[t]
-	fieldTypeCache.RUnlock()
-
-	if ok {
+// getRawFieldsLocked returns a map from each accepted JSON key name (both the
+// proto snake_case name and camelCase JSON name) of message struct t to its Go
+// reflect.Type, including oneof variants.
+//
+// Caller must hold fieldTypeCache.Lock().
+func getRawFieldsLocked(t reflect.Type) map[string]reflect.Type {
+	if ret, ok := fieldTypeCache.rawFields[t]; ok {
 		return ret
 	}
 
-	ret = map[string]reflect.Type{}
+	ret := map[string]reflect.Type{}
+	if t.Kind() != reflect.Struct {
+		// Defensive guard: t.NumField() panics on non-struct types.
+		fieldTypeCache.rawFields[t] = ret
+		return ret
+	}
 
 	addFieldType := func(p *protov1.Properties, fieldType reflect.Type) {
 		ret[p.OrigName] = fieldType
@@ -248,12 +397,80 @@ func getFieldTypes(t reflect.Type) map[string]reflect.Type {
 		addFieldType(p, fields[p.Name].Type)
 	}
 
+	// Each oneof variant is a pointer to a generated 1-field wrapper struct,
+	// so Elem().Field(0).Type extracts the underlying field's Go type.
 	for _, of := range props.OneofTypes {
 		addFieldType(of.Prop, of.Type.Elem().Field(0).Type)
 	}
 
+	fieldTypeCache.rawFields[t] = ret
+	return ret
+}
+
+// getFieldTypeInfo returns cached direct-field and transitive FieldMask
+// reachability metadata for message struct type t.
+//
+// On a cache miss, it runs a BFS over singular and repeated sub-message fields
+// (skipping google.protobuf.Struct and map fields) to determine whether any
+// google.protobuf.FieldMask is reachable and to collect all reachable FieldMask
+// field names.
+func getFieldTypeInfo(t reflect.Type) *fieldTypeInfo {
+	fieldTypeCache.RLock()
+	ret, ok := fieldTypeCache.info[t]
+	fieldTypeCache.RUnlock()
+	if ok {
+		return ret
+	}
+
 	fieldTypeCache.Lock()
-	fieldTypeCache.types[t] = ret
-	fieldTypeCache.Unlock()
+	defer fieldTypeCache.Unlock()
+
+	if ret, ok = fieldTypeCache.info[t]; ok {
+		return ret
+	}
+
+	directFields := getRawFieldsLocked(t)
+	visited := map[reflect.Type]bool{t: true}
+	queue := []reflect.Type{t}
+	seenNames := stringset.New(0)
+	var maskFieldNames [][]byte
+	hasFieldMask := false
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+
+		for name, ft := range getRawFieldsLocked(curr) {
+			if ft == nil {
+				continue
+			}
+			switch {
+			case ft == fieldMaskType:
+				hasFieldMask = true
+				if seenNames.Add(name) {
+					maskFieldNames = append(maskFieldNames, []byte(name))
+				}
+			case ft != structType && ft.Kind() == reflect.Ptr && ft.Implements(protoMessageType):
+				elem := ft.Elem()
+				if !visited[elem] {
+					visited[elem] = true
+					queue = append(queue, elem)
+				}
+			case ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Ptr && ft.Elem().Implements(protoMessageType):
+				elem := ft.Elem().Elem()
+				if !visited[elem] {
+					visited[elem] = true
+					queue = append(queue, elem)
+				}
+			}
+		}
+	}
+
+	ret = &fieldTypeInfo{
+		fields:         directFields,
+		hasFieldMask:   hasFieldMask,
+		maskFieldNames: maskFieldNames,
+	}
+	fieldTypeCache.info[t] = ret
 	return ret
 }

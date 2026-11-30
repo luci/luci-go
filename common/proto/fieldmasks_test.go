@@ -15,6 +15,10 @@
 package proto
 
 import (
+	"bytes"
+	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -115,6 +119,79 @@ func TestFixFieldMasks(t *testing.T) {
 					},
 				},
 			},
+			{
+				"unicode escaped key",
+				`{"\u0066ields": "id,someField"}`,
+				&testingpb.Simple{Fields: &fieldmaskpb.FieldMask{Paths: []string{
+					"id", "some_field",
+				}}},
+			},
+			{
+				"null field mask",
+				`{"fields": null, "id": "1"}`,
+				&testingpb.Simple{Id: 1},
+			},
+			{
+				"structpb with field mask string value",
+				`{"properties": {"fields": "a,b"}}`,
+				&testingpb.Props{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"fields": {Kind: &structpb.Value_StringValue{StringValue: "a,b"}},
+						},
+					},
+				},
+			},
+			{
+				"large int64 number survives a rewrite",
+				`{"fields": "id,someField", "id": 9007199254740993}`,
+				&testingpb.Simple{
+					Id: 9007199254740993,
+					Fields: &fieldmaskpb.FieldMask{Paths: []string{
+						"id", "some_field",
+					}},
+				},
+			},
+			{
+				"repeated message with mask in some elements",
+				`{"msgs": [{"simple": {"id": "1"}}, {"simple": {"fields": "id,someField"}}, {"simple": {}}]}`,
+				&testingpb.WithInner{
+					Msgs: []*testingpb.WithInner_Inner{
+						{
+							Msg: &testingpb.WithInner_Inner_Simple{
+								Simple: &testingpb.Simple{Id: 1},
+							},
+						},
+						{
+							Msg: &testingpb.WithInner_Inner_Simple{
+								Simple: &testingpb.Simple{Fields: &fieldmaskpb.FieldMask{Paths: []string{
+									"id", "some_field",
+								}}},
+							},
+						},
+						{
+							Msg: &testingpb.WithInner_Inner_Simple{
+								Simple: &testingpb.Simple{},
+							},
+						},
+					},
+				},
+			},
+			{
+				"unicode escaped key in nested message",
+				`{"msgs": [{"simple": {"\u0066ields": "id,someField"}}]}`,
+				&testingpb.WithInner{
+					Msgs: []*testingpb.WithInner_Inner{
+						{
+							Msg: &testingpb.WithInner_Inner_Simple{
+								Simple: &testingpb.Simple{Fields: &fieldmaskpb.FieldMask{Paths: []string{
+									"id", "some_field",
+								}}},
+							},
+						},
+					},
+				},
+			},
 		}
 
 		for _, c := range cases {
@@ -127,6 +204,13 @@ func TestFixFieldMasks(t *testing.T) {
 		}
 	})
 
+	ftt.Run("skip path returns the input bytes", t, func(t *ftt.Test) {
+		body := []byte(`{"id": "1", "x": [1, 2, 3]}`)
+		out, err := fixFieldMasksBeforeUnmarshal(body, reflect.TypeOf(testingpb.Simple{}))
+		assert.NoErr(t, err)
+		assert.Loosely(t, bytes.Equal(out, body), should.BeTrue)
+	})
+
 	ftt.Run("Fails", t, func(t *ftt.Test) {
 		t.Run("quotes", func(t *ftt.Test) {
 			assert.That(t, parseFieldMaskString("`a,b`,c"), should.Match([]string{"`a,b`", "c"}))
@@ -136,4 +220,73 @@ func TestFixFieldMasks(t *testing.T) {
 			assert.That(t, parseFieldMaskString("a,b,c"), should.Match([]string{"a", "b", "c"}))
 		})
 	})
+}
+
+func TestFixFieldMasksNoMemoryAmplification(t *testing.T) {
+	// Do not mark t.Parallel() because runtime.ReadMemStats measures process-wide TotalAlloc.
+	simpleType := reflect.TypeOf(testingpb.Simple{})
+	// Warm the one-time reflection metadata cache before measuring per-request allocations.
+	_ = getFieldTypeInfo(simpleType)
+
+	measurePreprocess := func(body []byte) uint64 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+
+		_, err := fixFieldMasksBeforeUnmarshal(body, simpleType)
+		assert.NoErr(t, err)
+
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	ftt.Run("no amplification on large unknown arrays", t, func(t *ftt.Test) {
+		t.Run("without field mask", func(t *ftt.Test) {
+			body := largeFieldMaskBody(false)
+			preprocessAlloc := measurePreprocess(body)
+			assert.Loosely(t, preprocessAlloc, should.BeLessThan(uint64(1024)))
+		})
+
+		t.Run("with field mask", func(t *ftt.Test) {
+			body := largeFieldMaskBody(true)
+			preprocessAlloc := measurePreprocess(body)
+			assert.Loosely(t, preprocessAlloc, should.BeLessThan(uint64(10*len(body))))
+		})
+	})
+}
+
+// largeFieldMaskBody returns a testingpb.Simple JSON request with a large
+// unknown array field, optionally with a "fields" FieldMask.
+func largeFieldMaskBody(withMask bool) []byte {
+	var buf bytes.Buffer
+	buf.WriteString(`{`)
+	if withMask {
+		buf.WriteString(`"fields":"id,someField",`)
+	}
+	buf.WriteString(`"x":[`)
+	buf.WriteString(strings.Repeat("0,", 999999))
+	buf.WriteString(`0]}`)
+	return buf.Bytes()
+}
+
+func BenchmarkFixFieldMasks(b *testing.B) {
+	simpleType := reflect.TypeOf(testingpb.Simple{})
+	for _, bc := range []struct {
+		name     string
+		withMask bool
+	}{
+		{"without field mask", false},
+		{"with field mask", true},
+	} {
+		body := largeFieldMaskBody(bc.withMask)
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(body)))
+			for b.Loop() {
+				if _, err := fixFieldMasksBeforeUnmarshal(body, simpleType); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
