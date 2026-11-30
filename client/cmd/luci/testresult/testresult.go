@@ -98,6 +98,8 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 			r.Flags.StringVar(&r.resultID, "resultid", "", "Result ID (e.g. 0, r1, or uuid)")
 			r.Flags.StringVar(&r.resultID, "result-id", "", "Alias for -resultid")
 			r.Flags.BoolVar(&r.showMetadata, "show-metadata", false, "Show additional result metadata and tags")
+			// Deprecated no-op kept for backwards compatibility with callers still passing -show-artifacts; can be removed later.
+			r.Flags.BoolVar(&r.showArtifacts, "show-artifacts", false, "Deprecated no-op; artifacts are surfaced by default")
 			// -legacy is now unused and will be removed in the future.
 			r.Flags.BoolVar(&r.legacy, "legacy", false, "Query as legacy invocation instead of root invocation")
 			return r
@@ -107,15 +109,16 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 
 type testResultGetRun struct {
 	subcommands.CommandRunBase
-	af           *base.AuthFlags
-	client       pb.ResultDBClient
-	out          io.Writer
-	host         string
-	invocationID string
-	testID       string
-	resultID     string
-	showMetadata bool
-	legacy       bool // Unused; will be removed in the future.
+	af            *base.AuthFlags
+	client        pb.ResultDBClient
+	out           io.Writer
+	host          string
+	invocationID  string
+	testID        string
+	resultID      string
+	showMetadata  bool
+	showArtifacts bool // Deprecated no-op kept for backwards compatibility; can be removed later.
+	legacy        bool // Unused; will be removed in the future.
 }
 
 // FetchTestResult fetches a test result by its decomposed IDs.

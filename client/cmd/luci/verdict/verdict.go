@@ -119,6 +119,8 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 			r.Flags.IntVar(&r.maxResults, "n", defaultMaxVerdictResults, "Alias for -max-results")
 			r.Flags.BoolVar(&r.allResults, "all", false, "Show all results without truncation")
 			r.Flags.BoolVar(&r.showMetadata, "show-metadata", false, "Additionally print test metadata, tags, and properties")
+			// Deprecated no-op kept for backwards compatibility with callers still passing -show-artifacts; can be removed later.
+			r.Flags.BoolVar(&r.showArtifacts, "show-artifacts", false, "Deprecated no-op; artifacts are surfaced by default")
 			// -legacy is now unused and will be removed in the future.
 			r.Flags.BoolVar(&r.legacy, "legacy", false, "Query as legacy invocation instead of root invocation")
 			return r
@@ -128,18 +130,19 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 
 type verdictGetRun struct {
 	subcommands.CommandRunBase
-	af           *base.AuthFlags
-	client       pb.ResultDBClient
-	out          io.Writer
-	errOut       io.Writer
-	host         string
-	invocationID string
-	testID       string
-	variantHash  string
-	maxResults   int
-	allResults   bool
-	showMetadata bool
-	legacy       bool // Unused; will be removed in the future.
+	af            *base.AuthFlags
+	client        pb.ResultDBClient
+	out           io.Writer
+	errOut        io.Writer
+	host          string
+	invocationID  string
+	testID        string
+	variantHash   string
+	maxResults    int
+	allResults    bool
+	showMetadata  bool
+	showArtifacts bool // Deprecated no-op kept for backwards compatibility; can be removed later.
+	legacy        bool // Unused; will be removed in the future.
 }
 
 func ParseVerdictName(name string) (invName, variantHash, testIDRegexp string, matchFunc func(*pb.TestResult) bool, err error) {

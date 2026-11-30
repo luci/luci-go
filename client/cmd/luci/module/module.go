@@ -87,6 +87,8 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 			r.Flags.StringVar(&r.moduleName, "module-name", "", "Alias for -modulename")
 			r.Flags.StringVar(&r.moduleName, "module", "", "Alias for -modulename")
 			r.Flags.BoolVar(&r.showMetadata, "show-metadata", false, "Show additional module metadata")
+			// Deprecated no-op kept for backwards compatibility with callers still passing -show-artifacts; can be removed later.
+			r.Flags.BoolVar(&r.showArtifacts, "show-artifacts", false, "Deprecated no-op; artifacts are surfaced by default")
 			r.Flags.BoolVar(&r.jsonOut, "json", false, "Output module details in JSON format")
 			return r
 		},
@@ -95,13 +97,14 @@ func GetCmd(af *base.AuthFlags) *subcommands.Command {
 
 type moduleGetRun struct {
 	subcommands.CommandRunBase
-	af           *base.AuthFlags
-	client       pb.ResultDBClient
-	host         string
-	invocationID string
-	moduleName   string
-	showMetadata bool
-	jsonOut      bool
+	af            *base.AuthFlags
+	client        pb.ResultDBClient
+	host          string
+	invocationID  string
+	moduleName    string
+	showMetadata  bool
+	showArtifacts bool // Deprecated no-op kept for backwards compatibility; can be removed later.
+	jsonOut       bool
 }
 
 func (r *moduleGetRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
