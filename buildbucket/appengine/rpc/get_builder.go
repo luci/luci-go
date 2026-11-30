@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"sort"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -169,14 +170,28 @@ func trySynthesizeFromShadowedBuilder(ctx context.Context, req *pb.GetBuilderReq
 	if err := model.GetIgnoreMissing(ctx, builders); err != nil {
 		return nil, errors.Fmt("failed to fetch entities: %w", err)
 	}
+
 	for _, bldr := range builders {
-		if bldr.Config != nil {
-			cfgCopy := applyShadowAdjustment(bldr.Config)
-			return &pb.BuilderItem{
-				Id:     req.Id,
-				Config: cfgCopy,
-			}, nil
+		if bldr.Config == nil {
+			continue
 		}
+		if err := perm.HasInBucket(ctx, bbperms.BuildersGet, req.Id.Project, bldr.Parent.StringID()); err != nil {
+			// perm.HasInBucket returns NotFound if the caller doesn't have
+			// bbperms.BuildersGet permission.
+			if appstatus.Code(err) == codes.NotFound {
+				continue
+			}
+			return nil, err
+		}
+		// Use the first shadowed builder the user has access to.
+		// In reality this is fine because there's no case where one shadow bucket
+		// shadows multiple actual buckets.
+		// TODO(b/589851239): handles builder name collision properly.
+		cfgCopy := applyShadowAdjustment(bldr.Config)
+		return &pb.BuilderItem{
+			Id:     req.Id,
+			Config: cfgCopy,
+		}, nil
 	}
 	return nil, perm.NotFoundErr(ctx)
 }
