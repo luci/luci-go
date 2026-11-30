@@ -37,6 +37,7 @@ import {
   RecoverableErrorBoundary,
   RouteErrorDisplay,
 } from '@/common/components/error_handling';
+import { GooglerAuthStateSyncer } from '@/common/components/googler_auth_state_syncer';
 import { LitEnvProvider } from '@/common/components/lit_env_provider';
 import { PageConfigStateProvider } from '@/common/components/page_config_state_provider';
 import { PageMetaProvider } from '@/common/components/page_meta';
@@ -124,6 +125,7 @@ export function App() {
       element: (
         <SyncedSearchParamsProvider>
           <AuthStateInitializer>
+            <GooglerAuthStateSyncer />
             <FeatureFlagsProvider>
               <RecoverableErrorBoundary>
                 <ReactLitBridge>

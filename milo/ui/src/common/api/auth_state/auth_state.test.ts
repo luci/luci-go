@@ -14,8 +14,10 @@
 
 import {
   ANONYMOUS_IDENTITY,
+  canBeGooglerLinkedEmail,
   getAuthStateCache,
   getAuthStateCacheSync,
+  isGooglerEmail,
   msToExpire,
   setAuthStateCache,
 } from './auth_state';
@@ -116,5 +118,30 @@ describe('auth_state', () => {
       });
       expect(expireMs).toStrictEqual(1234000);
     });
+  });
+
+  test('isGooglerEmail identifies @google.com emails', () => {
+    expect(isGooglerEmail('user@google.com')).toBe(true);
+    expect(isGooglerEmail('User@GOOGLE.COM')).toBe(true);
+    expect(isGooglerEmail('@google.com')).toBe(false);
+    expect(isGooglerEmail('a@b@google.com')).toBe(false);
+    expect(isGooglerEmail('user name@google.com')).toBe(false);
+    expect(isGooglerEmail('user@chromium.org')).toBe(false);
+    expect(isGooglerEmail('user@example.com')).toBe(false);
+    expect(isGooglerEmail('')).toBe(false);
+    expect(isGooglerEmail(undefined)).toBe(false);
+    expect(isGooglerEmail(null)).toBe(false);
+  });
+
+  test('canBeGooglerLinkedEmail identifies @chromium.org and @webrtc.org emails', () => {
+    expect(canBeGooglerLinkedEmail('user@chromium.org')).toBe(true);
+    expect(canBeGooglerLinkedEmail('User@CHROMIUM.ORG')).toBe(true);
+    expect(canBeGooglerLinkedEmail('user@webrtc.org')).toBe(true);
+    expect(canBeGooglerLinkedEmail('User@WebRTC.org')).toBe(true);
+    expect(canBeGooglerLinkedEmail('@chromium.org')).toBe(false);
+    expect(canBeGooglerLinkedEmail('a@b@chromium.org')).toBe(false);
+    expect(canBeGooglerLinkedEmail('user@google.com')).toBe(false);
+    expect(canBeGooglerLinkedEmail('user@example.com')).toBe(false);
+    expect(canBeGooglerLinkedEmail(undefined)).toBe(false);
   });
 });

@@ -22,7 +22,9 @@ import {
   InvocationProvider,
   TestVariantProvider,
 } from '@/test_investigation/context';
+import { FakeAuthStateProvider } from '@/testing_tools/fakes/fake_auth_state_provider';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
+import { createMockAuthState } from '@/testing_tools/mocks/authstate_mock';
 
 import { OverviewActionsSection } from './overview_actions_section'; // Assuming the component is in this path
 
@@ -62,24 +64,33 @@ describe('<OverviewActionsSection />', () => {
   const renderComponent = (
     customInvocation?: Invocation,
     customTestVariant?: TestVariant,
+    email = 'user@example.com',
   ) => {
     const inv = customInvocation || mockInvocation;
     const tv = customTestVariant || mockTestVariant;
     return render(
       <FakeContextProvider>
-        <InvocationProvider
-          project="test-project"
-          invocation={inv}
-          rawInvocationId={MOCK_RAW_INVOCATION_ID}
-          isLegacyInvocation
+        <FakeAuthStateProvider
+          value={{
+            ...createMockAuthState(),
+            identity: `user:${email}`,
+            email,
+          }}
         >
-          <TestVariantProvider
-            testVariant={tv as OutputTestVerdict}
-            displayStatusString="failed"
+          <InvocationProvider
+            project="test-project"
+            invocation={inv}
+            rawInvocationId={MOCK_RAW_INVOCATION_ID}
+            isLegacyInvocation
           >
-            <OverviewActionsSection />
-          </TestVariantProvider>
-        </InvocationProvider>
+            <TestVariantProvider
+              testVariant={tv as OutputTestVerdict}
+              displayStatusString="failed"
+            >
+              <OverviewActionsSection />
+            </TestVariantProvider>
+          </InvocationProvider>
+        </FakeAuthStateProvider>
       </FakeContextProvider>,
     );
   };
@@ -140,5 +151,24 @@ describe('<OverviewActionsSection />', () => {
     fireEvent.click(rerunDropdown);
 
     expect(screen.getByText('Rerun test case locally')).toBeInTheDocument();
+  });
+
+  it('should not render "Investigate in Jetski" button for non-Googlers', () => {
+    renderComponent(undefined, undefined, 'external@example.com');
+
+    expect(
+      screen.queryByTestId('investigate-in-jetski-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('should render "Investigate in Jetski" button for Googlers', () => {
+    renderComponent(undefined, undefined, 'googler@google.com');
+
+    const jetskiBtn = screen.getByTestId('investigate-in-jetski-button');
+    expect(jetskiBtn).toBeInTheDocument();
+    expect(jetskiBtn).toHaveAttribute(
+      'href',
+      expect.stringContaining('https://jetski.corp.google.com/?q='),
+    );
   });
 });

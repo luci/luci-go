@@ -14,7 +14,12 @@
 
 import { Instance, SnapshotIn, SnapshotOut, types } from 'mobx-state-tree';
 
-import { AuthState } from '@/common/api/auth_state';
+import { AuthState, isGooglerEmail } from '@/common/api/auth_state';
+
+export interface GooglerOverride {
+  readonly identity: string;
+  readonly isGoogler: boolean;
+}
 
 export const AuthStateStore = types
   .model('AuthStateStore', {
@@ -25,6 +30,7 @@ export const AuthStateStore = types
      * Once the auth state is initialized, it will remain that way.
      */
     value: types.maybe(types.frozen<AuthState>()),
+    isGooglerOverride: types.maybe(types.frozen<GooglerOverride>()),
   })
   // The following properties should be used in favor of `value` (e.g.
   // `value.identity`) to avoid triggering unnecessary updates when auth state
@@ -39,10 +45,31 @@ export const AuthStateStore = types
     get picture() {
       return self.value?.picture;
     },
+    get isGoogler() {
+      if (
+        self.isGooglerOverride &&
+        self.value?.identity &&
+        self.isGooglerOverride.identity === self.value.identity
+      ) {
+        return self.isGooglerOverride.isGoogler;
+      }
+      return isGooglerEmail(self.value?.email);
+    },
   }))
   .actions((self) => ({
     setValue(value: AuthState) {
+      if (
+        self.isGooglerOverride &&
+        (self.isGooglerOverride.identity !== value.identity ||
+          (self.value?.identity === value.identity &&
+            self.value?.email !== value.email))
+      ) {
+        self.isGooglerOverride = undefined;
+      }
       self.value = value;
+    },
+    setIsGoogler(identity: string, isGoogler: boolean) {
+      self.isGooglerOverride = { identity, isGoogler };
     },
   }));
 

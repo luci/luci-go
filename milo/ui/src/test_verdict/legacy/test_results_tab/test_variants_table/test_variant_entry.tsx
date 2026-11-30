@@ -30,6 +30,7 @@ import { fromPromise } from 'mobx-utils';
 import { useEffect, useRef } from 'react';
 
 import { MAY_REQUIRE_SIGNIN, OPTIONAL_RESOURCE } from '@/common/common_tags';
+import { constructJetskiInvestigateUrl } from '@/common/components/investigate_in_jetski_button';
 import {
   VERDICT_STATUS_CLASS_MAP,
   VERDICT_STATUS_ICON_MAP,
@@ -230,6 +231,23 @@ export class TestVariantEntryElement
   }
 
   @computed
+  private get jetskiUrl() {
+    if (!this.store?.authState?.isGoogler) {
+      return null;
+    }
+    const encodedInvId = this.invId ? encodeURIComponent(this.invId) : '';
+    const encodedTestId = encodeURIComponent(this.variant.testId);
+    const encodedVHash = encodeURIComponent(this.variant.variantHash);
+    const fallbackUrl = this.selfLink
+      ? new URL(this.selfLink, window.location.origin).toString()
+      : window.location.href;
+    const testUrl = encodedInvId
+      ? `${window.location.origin}/ui/test-investigate/invocations/${encodedInvId}/tests/${encodedTestId}/variants/${encodedVHash}`
+      : fallbackUrl;
+    return constructJetskiInvestigateUrl(testUrl, 'Investigate this LUCI test');
+  }
+
+  @computed
   private get hasSingleChild() {
     return (
       (this.variant.results?.length ?? 0) +
@@ -324,7 +342,18 @@ export class TestVariantEntryElement
           ? html`<a href=${this.historyUrl} target="_blank">history</a> |`
           : ''}
         ${this.sourceUrl
-          ? html`<a href=${this.sourceUrl} target="_blank">source</a>`
+          ? html`<a href=${this.sourceUrl} target="_blank">source</a>${this
+                .jetskiUrl
+                ? ' |'
+                : ''}`
+          : ''}
+        ${this.jetskiUrl
+          ? html`<a
+              href=${this.jetskiUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              >investigate in Jetski</a
+            >`
           : ''}
       </div>
       ${this.variant.results?.length === RESULT_LIMIT

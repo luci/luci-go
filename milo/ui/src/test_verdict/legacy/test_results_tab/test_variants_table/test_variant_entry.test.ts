@@ -331,4 +331,155 @@ describe('<TestVariantEntry />', () => {
       'https://test.com/test-results?q=ExactID%3Atest-id+VHash%3Avhash',
     );
   });
+
+  const createFailedVariant = (
+    testId = 'test/id',
+    variantHash = 'vhash:1',
+  ): TestVariant => ({
+    testId,
+    sourcesId: '1',
+    variantHash,
+    statusV2: TestVerdict_Status.FAILED,
+    statusOverride: TestVerdict_StatusOverride.NOT_OVERRIDDEN,
+    results: [
+      {
+        result: {
+          name: `invocations/inv/tests/${testId}/results/result-id`,
+          testId,
+          resultId: 'result-id',
+          statusV2: TestResult_Status.FAILED,
+          summaryHtml: '',
+          startTime: '2022-01-01',
+        },
+      },
+    ],
+  });
+
+  test('should not render investigate in Jetski link for anonymous users', async () => {
+    const ele = await fixture<TestVariantEntryTestContextElement>(html`
+      <milo-test-variant-entry-test-context .store=${store}>
+        <milo-test-variant-entry
+          .variant=${createFailedVariant()}
+          .expanded=${true}
+        ></milo-test-variant-entry>
+      </milo-test-variant-entry-test-context>
+    `);
+    const tvEntry = ele.querySelector<TestVariantEntryElement>(
+      'milo-test-variant-entry',
+    )!;
+    await tvEntry.updateComplete;
+
+    expect(tvEntry.shadowRoot!.textContent).not.toContain(
+      'investigate in Jetski',
+    );
+  });
+
+  test('should not render investigate in Jetski link for external @chromium.org users', async () => {
+    store.authState.setValue({
+      identity: 'user:user@chromium.org',
+      email: 'user@chromium.org',
+    });
+
+    const ele = await fixture<TestVariantEntryTestContextElement>(html`
+      <milo-test-variant-entry-test-context .store=${store}>
+        <milo-test-variant-entry
+          .variant=${createFailedVariant()}
+          .expanded=${true}
+        ></milo-test-variant-entry>
+      </milo-test-variant-entry-test-context>
+    `);
+    const tvEntry = ele.querySelector<TestVariantEntryElement>(
+      'milo-test-variant-entry',
+    )!;
+    await tvEntry.updateComplete;
+
+    expect(tvEntry.shadowRoot!.textContent).not.toContain(
+      'investigate in Jetski',
+    );
+  });
+
+  test('should render investigate in Jetski link with encoded test URL for @google.com Googlers', async () => {
+    store.authState.setValue({
+      identity: 'user:googler@google.com',
+      email: 'googler@google.com',
+    });
+
+    const ele = await fixture<TestVariantEntryTestContextElement>(html`
+      <milo-test-variant-entry-test-context .store=${store} .inv=${'inv/1'}>
+        <milo-test-variant-entry
+          .variant=${createFailedVariant('test/id', 'vhash:1')}
+          .expanded=${true}
+        ></milo-test-variant-entry>
+      </milo-test-variant-entry-test-context>
+    `);
+    const tvEntry = ele.querySelector<TestVariantEntryElement>(
+      'milo-test-variant-entry',
+    )!;
+    await tvEntry.updateComplete;
+
+    const jetskiLink = Array.from(
+      tvEntry.shadowRoot!.querySelectorAll('a'),
+    ).find((a) => a.textContent?.includes('investigate in Jetski'));
+    expect(jetskiLink).toBeDefined();
+    const expectedTestUrl = `${window.location.origin}/ui/test-investigate/invocations/inv%2F1/tests/test%2Fid/variants/vhash%3A1`;
+    expect(jetskiLink?.getAttribute('href')).toBe(
+      `https://jetski.corp.google.com/?q=${encodeURIComponent(`Investigate this LUCI test: ${expectedTestUrl}`)}`,
+    );
+  });
+
+  test('should render investigate in Jetski link for @chromium.org Googlers', async () => {
+    store.authState.setValue({
+      identity: 'user:googler@chromium.org',
+      email: 'googler@chromium.org',
+    });
+    store.authState.setIsGoogler('user:googler@chromium.org', true);
+
+    const ele = await fixture<TestVariantEntryTestContextElement>(html`
+      <milo-test-variant-entry-test-context .store=${store}>
+        <milo-test-variant-entry
+          .variant=${createFailedVariant()}
+          .expanded=${true}
+        ></milo-test-variant-entry>
+      </milo-test-variant-entry-test-context>
+    `);
+    const tvEntry = ele.querySelector<TestVariantEntryElement>(
+      'milo-test-variant-entry',
+    )!;
+    await tvEntry.updateComplete;
+
+    expect(tvEntry.shadowRoot!.textContent).toContain('investigate in Jetski');
+  });
+
+  test('should resolve relative selfLink against origin when invId is absent', async () => {
+    store.authState.setValue({
+      identity: 'user:googler@google.com',
+      email: 'googler@google.com',
+    });
+
+    const ele = await fixture<TestVariantEntryTestContextElement>(html`
+      <milo-test-variant-entry-test-context
+        .store=${store}
+        .inv=${''}
+        .testTabUrl=${'/ui/p/proj/test-results'}
+      >
+        <milo-test-variant-entry
+          .variant=${createFailedVariant('test-id', 'vhash')}
+          .expanded=${true}
+        ></milo-test-variant-entry>
+      </milo-test-variant-entry-test-context>
+    `);
+    const tvEntry = ele.querySelector<TestVariantEntryElement>(
+      'milo-test-variant-entry',
+    )!;
+    await tvEntry.updateComplete;
+
+    const jetskiLink = Array.from(
+      tvEntry.shadowRoot!.querySelectorAll('a'),
+    ).find((a) => a.textContent?.includes('investigate in Jetski'));
+    expect(jetskiLink).toBeDefined();
+    const expectedTestUrl = `${window.location.origin}/ui/p/proj/test-results?q=ExactID%3Atest-id+VHash%3Avhash`;
+    expect(jetskiLink?.getAttribute('href')).toBe(
+      `https://jetski.corp.google.com/?q=${encodeURIComponent(`Investigate this LUCI test: ${expectedTestUrl}`)}`,
+    );
+  });
 });

@@ -16,6 +16,7 @@ import { Box, Button } from '@mui/material';
 import { useMemo } from 'react';
 
 import { HtmlTooltip } from '@/common/components/html_tooltip';
+import { InvestigateInJetskiButton } from '@/common/components/investigate_in_jetski_button';
 import { useInvocation, useTestVariant } from '@/test_investigation/context';
 import {
   constructFileBugUrl,
@@ -63,6 +64,10 @@ export function OverviewActionsSection() {
         justifyContent: 'flex-start',
       }}
     >
+      <InvestigateInJetskiButton
+        promptPrefix="Investigate this LUCI test"
+        allowedQueryParams={[]}
+      />
       <RerunButton />
       <AthButton />
       <Button

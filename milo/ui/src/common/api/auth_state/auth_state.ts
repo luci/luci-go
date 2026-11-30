@@ -115,3 +115,23 @@ export function msToExpire(authState: AuthState) {
   );
   return expiry * 1000 - Date.now();
 }
+
+function getEmailDomain(email?: string | null): string | null {
+  if (!email) {
+    return null;
+  }
+  const parts = email.toLowerCase().split('@');
+  if (parts.length !== 2 || !parts[0] || /\s/.test(parts[0])) {
+    return null;
+  }
+  return parts[1];
+}
+
+export function isGooglerEmail(email?: string | null): boolean {
+  return getEmailDomain(email) === 'google.com';
+}
+
+export function canBeGooglerLinkedEmail(email?: string | null): boolean {
+  const domain = getEmailDomain(email);
+  return domain === 'chromium.org' || domain === 'webrtc.org';
+}

@@ -17,6 +17,7 @@ import { Box, Chip, Link } from '@mui/material';
 import { DateTime } from 'luxon';
 import { useMemo } from 'react';
 
+import { InvestigateInJetskiButton } from '@/common/components/investigate_in_jetski_button';
 import {
   PageSummaryLine,
   SummaryLineItem,
@@ -63,7 +64,21 @@ export function InvocationHeader({ invocation }: InvocationHeaderProps) {
 
   return (
     <>
-      <PageTitle viewName="Invocation" resourceName={displayInvocationId} />
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 1,
+        }}
+      >
+        <PageTitle viewName="Invocation" resourceName={displayInvocationId} />
+        <InvestigateInJetskiButton
+          promptPrefix="Investigate this LUCI test invocation"
+          allowedQueryParams={['testId', 'v']}
+        />
+      </Box>
       <PageSummaryLine>
         {buildbucketId && (
           <SummaryLineItem label="Buildbucket Build">

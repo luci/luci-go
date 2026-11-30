@@ -19,6 +19,7 @@ import { BuildActionButton } from '@/build/components/build_action_button';
 import { BuildBugButton } from '@/build/components/build_bug_button';
 import { BuildStatusIcon } from '@/build/components/build_status_icon';
 import { DurationBadge } from '@/common/components/duration_badge';
+import { InvestigateInJetskiButton } from '@/common/components/investigate_in_jetski_button';
 import { Timestamp } from '@/common/components/timestamp';
 import { CommitLink } from '@/gitiles/components/commit_link';
 import { CompactClList } from '@/gitiles/components/compact_cl_list';
@@ -153,6 +154,16 @@ export function BuildIdBar({ builderId, buildNumOrId }: BuildIdBarProps) {
       <Box sx={{ flexGrow: 1 }}></Box>
       <RightGroupContainer>
         <Box sx={{ gridRow: '2' }}>
+          <InvestigateInJetskiButton
+            promptPrefix="Investigate this LUCI build"
+            allowedQueryParams={[]}
+            title="Investigate this build in Jetski"
+            variant="contained"
+            size="small"
+            sx={{ margin: '5px' }}
+          >
+            Investigate build in Jetski
+          </InvestigateInJetskiButton>
           {build && (
             <BuildActionButton
               build={build}

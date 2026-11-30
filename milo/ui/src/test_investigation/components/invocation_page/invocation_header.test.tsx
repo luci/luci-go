@@ -17,6 +17,8 @@ import { DateTime } from 'luxon';
 
 import { Invocation } from '@/proto/go.chromium.org/luci/resultdb/proto/v1/invocation.pb';
 import { useInvocationAggregationQuery } from '@/test_investigation/components/test_aggregation_viewer/hooks';
+import { FakeAuthStateProvider } from '@/testing_tools/fakes/fake_auth_state_provider';
+import { createMockAuthState } from '@/testing_tools/mocks/authstate_mock';
 
 import { InvocationHeader } from './invocation_header';
 
@@ -24,6 +26,7 @@ jest.mock('@/test_investigation/components/test_aggregation_viewer/hooks');
 
 // Mock `react-router` Link component
 jest.mock('react-router', () => ({
+  ...jest.requireActual('react-router'),
   Link: ({ children, to }: { children: React.ReactNode; to: string }) => (
     <a href={to}>{children}</a>
   ),
@@ -68,11 +71,61 @@ describe('InvocationHeader', () => {
       isLoading: true,
     });
 
-    render(<InvocationHeader invocation={sampleInvocation} />);
+    render(
+      <FakeAuthStateProvider>
+        <InvocationHeader invocation={sampleInvocation} />
+      </FakeAuthStateProvider>,
+    );
 
     expect(screen.getByText(/Invocation/)).toBeInTheDocument();
     // Should not show any counts
     expect(screen.queryByText(/Failed/)).not.toBeInTheDocument();
+  });
+
+  it('does not render Investigate in Jetski button for non-Googlers', () => {
+    mockUseInvocationAggregationQuery.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+    });
+
+    render(
+      <FakeAuthStateProvider
+        value={{
+          ...createMockAuthState(),
+          identity: 'user:external@example.com',
+          email: 'external@example.com',
+        }}
+      >
+        <InvocationHeader invocation={sampleInvocation} />
+      </FakeAuthStateProvider>,
+    );
+
+    expect(
+      screen.queryByTestId('investigate-in-jetski-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders Investigate in Jetski button for Googlers', () => {
+    mockUseInvocationAggregationQuery.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+    });
+
+    render(
+      <FakeAuthStateProvider
+        value={{
+          ...createMockAuthState(),
+          identity: 'user:googler@google.com',
+          email: 'googler@google.com',
+        }}
+      >
+        <InvocationHeader invocation={sampleInvocation} />
+      </FakeAuthStateProvider>,
+    );
+
+    expect(
+      screen.getByTestId('investigate-in-jetski-button'),
+    ).toBeInTheDocument();
   });
 
   it('renders verdict counts correctly', () => {
@@ -93,7 +146,11 @@ describe('InvocationHeader', () => {
       isLoading: false,
     });
 
-    render(<InvocationHeader invocation={sampleInvocation} />);
+    render(
+      <FakeAuthStateProvider>
+        <InvocationHeader invocation={sampleInvocation} />
+      </FakeAuthStateProvider>,
+    );
 
     // Check specific text content
     expect(screen.getByText(/5\s+Failed/)).toBeInTheDocument();
@@ -118,7 +175,11 @@ describe('InvocationHeader', () => {
       isLoading: false,
     });
 
-    render(<InvocationHeader invocation={sampleInvocation} />);
+    render(
+      <FakeAuthStateProvider>
+        <InvocationHeader invocation={sampleInvocation} />
+      </FakeAuthStateProvider>,
+    );
 
     expect(screen.getByText(/1\s+Failed/)).toBeInTheDocument();
     expect(screen.getByText(/50\s+Passed/)).toBeInTheDocument();

@@ -98,6 +98,8 @@ describe('TestResultsTab', () => {
   afterEach(() => {
     fixtureCleanup();
     destroy(store);
+    const url = `${window.location.protocol}//${window.location.host}${window.location.pathname}`;
+    window.history.replaceState(null, '', url);
   });
 
   test('should load the first page of test variants when connected', async () => {
@@ -141,6 +143,137 @@ describe('TestResultsTab', () => {
       false,
     );
     expect(queryTestVariantsStub.mock.calls.length).toStrictEqual(1);
+  });
+
+  async function renderTabWithAuth(auth: { identity: string; email?: string }) {
+    store = Store.create({
+      authState: { value: auth },
+      invocationPage: { invocationId: 'invocation-id' },
+    });
+    jest
+      .spyOn(store.services.resultDb!, 'queryTestVariants')
+      .mockResolvedValue({ testVariants: [] });
+    jest
+      .spyOn(store.services.resultDb!, 'getInvocation')
+      .mockReturnValue(Promise.race([]));
+
+    const provider = await fixture<ContextProvider>(html`
+      <milo-test-context-provider .store=${store}>
+        <milo-test-results-tab></milo-test-results-tab>
+      </milo-test-context-provider>
+    `);
+    return provider.querySelector<TestResultsTabElement>(
+      'milo-test-results-tab',
+    )!;
+  }
+
+  test('should not render Investigate in Jetski button for anonymous users', async () => {
+    const tab = await renderTabWithAuth({ identity: ANONYMOUS_IDENTITY });
+
+    expect(
+      tab.shadowRoot?.querySelector('#investigate-in-jetski-link'),
+    ).toBeNull();
+  });
+
+  test('should not render Investigate in Jetski button for external @chromium.org users', async () => {
+    const tab = await renderTabWithAuth({
+      identity: 'user:user@chromium.org',
+      email: 'user@chromium.org',
+    });
+
+    expect(
+      tab.shadowRoot?.querySelector('#investigate-in-jetski-link'),
+    ).toBeNull();
+  });
+
+  test('should render Investigate in Jetski link without nested interactive button for @google.com Googlers', async () => {
+    const tab = await renderTabWithAuth({
+      identity: 'user:googler@google.com',
+      email: 'googler@google.com',
+    });
+
+    const jetskiLink = tab.shadowRoot?.querySelector<HTMLAnchorElement>(
+      '#investigate-in-jetski-link',
+    );
+    expect(jetskiLink).not.toBeNull();
+    expect(jetskiLink?.textContent?.trim()).toBe(
+      'Investigate test results in Jetski',
+    );
+    expect(jetskiLink?.getAttribute('title')).toBe(
+      'Investigate the displayed test results in Jetski',
+    );
+    expect(jetskiLink?.querySelector('mwc-button')).toBeNull();
+    expect(jetskiLink?.href).toContain('https://jetski.corp.google.com/?q=');
+  });
+
+  test('should render Investigate in Jetski button for @chromium.org Googlers', async () => {
+    const tab = await renderTabWithAuth({
+      identity: 'user:googler@chromium.org',
+      email: 'googler@chromium.org',
+    });
+    store.authState.setIsGoogler('user:googler@chromium.org', true);
+    await tab.updateComplete;
+
+    expect(
+      tab.shadowRoot?.querySelector('#investigate-in-jetski-link'),
+    ).not.toBeNull();
+  });
+
+  test('should update Investigate in Jetski link href when filters change', async () => {
+    const tab = await renderTabWithAuth({
+      identity: 'user:googler@google.com',
+      email: 'googler@google.com',
+    });
+
+    store.invocationPage.invocation.setSearchText('status:unexpected');
+    await tab.updateComplete;
+
+    const jetskiLink = tab.shadowRoot?.querySelector<HTMLAnchorElement>(
+      '#investigate-in-jetski-link',
+    );
+    expect(jetskiLink?.href).toContain(
+      encodeURIComponent('q=status%3Aunexpected'),
+    );
+  });
+
+  test('should update Investigate in Jetski link href when pathname or invocation changes', async () => {
+    const tab = await renderTabWithAuth({
+      identity: 'user:googler@google.com',
+      email: 'googler@google.com',
+    });
+
+    tab.pathname = '/ui/p/proj/builders/ci/builder/100/test-results';
+    await tab.updateComplete;
+    let jetskiLink = tab.shadowRoot?.querySelector<HTMLAnchorElement>(
+      '#investigate-in-jetski-link',
+    );
+    expect(jetskiLink?.href).toContain(
+      encodeURIComponent('/ui/p/proj/builders/ci/builder/100/test-results'),
+    );
+
+    // Navigating to another build while staying on the test-results tab updates
+    // the link even when filters do not change.
+    tab.pathname = '/ui/p/proj/builders/ci/builder/101/test-results';
+    await tab.updateComplete;
+    jetskiLink = tab.shadowRoot?.querySelector<HTMLAnchorElement>(
+      '#investigate-in-jetski-link',
+    );
+    expect(jetskiLink?.href).toContain(
+      encodeURIComponent('/ui/p/proj/builders/ci/builder/101/test-results'),
+    );
+
+    // Also verify Lit-only fallback when pathname prop is empty and
+    // window.location.pathname + invocationId change.
+    tab.pathname = '';
+    window.history.replaceState(null, '', '/ui/inv/inv-2/test-results');
+    store.invocationPage.setInvocationId('inv-2');
+    await tab.updateComplete;
+    jetskiLink = tab.shadowRoot?.querySelector<HTMLAnchorElement>(
+      '#investigate-in-jetski-link',
+    );
+    expect(jetskiLink?.href).toContain(
+      encodeURIComponent('/ui/inv/inv-2/test-results'),
+    );
   });
 });
 

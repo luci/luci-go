@@ -17,7 +17,9 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { OutputBuild } from '@/build/types';
 import { Build } from '@/proto/go.chromium.org/luci/buildbucket/proto/build.pb';
 import { Status } from '@/proto/go.chromium.org/luci/buildbucket/proto/common.pb';
+import { FakeAuthStateProvider } from '@/testing_tools/fakes/fake_auth_state_provider';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
+import { createMockAuthState } from '@/testing_tools/mocks/authstate_mock';
 
 import { BuildContextProvider } from '../context';
 
@@ -86,5 +88,67 @@ describe('<BuildIdBar />', () => {
     expect(screen.getByText('real-bucket')).toBeInTheDocument();
     expect(screen.getByText('real-builder')).toBeInTheDocument();
     expect(screen.getByText('1234')).toBeInTheDocument();
+  });
+
+  it('does not render Investigate in Jetski button for non-Googlers', () => {
+    render(
+      <FakeContextProvider>
+        <FakeAuthStateProvider
+          value={{
+            ...createMockAuthState(),
+            identity: 'user:external@example.com',
+            email: 'external@example.com',
+          }}
+        >
+          <BuildContextProvider build={mockBuild}>
+            <BuildIdBar
+              builderId={{
+                project: 'project',
+                bucket: 'real-bucket',
+                builder: 'real-builder',
+              }}
+              buildNumOrId="1234"
+            />
+          </BuildContextProvider>
+        </FakeAuthStateProvider>
+      </FakeContextProvider>,
+    );
+
+    expect(
+      screen.queryByTestId('investigate-in-jetski-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders Investigate in Jetski button for Googlers', () => {
+    render(
+      <FakeContextProvider>
+        <FakeAuthStateProvider
+          value={{
+            ...createMockAuthState(),
+            identity: 'user:googler@google.com',
+            email: 'googler@google.com',
+          }}
+        >
+          <BuildContextProvider build={mockBuild}>
+            <BuildIdBar
+              builderId={{
+                project: 'project',
+                bucket: 'real-bucket',
+                builder: 'real-builder',
+              }}
+              buildNumOrId="1234"
+            />
+          </BuildContextProvider>
+        </FakeAuthStateProvider>
+      </FakeContextProvider>,
+    );
+
+    const jetskiBtn = screen.getByTestId('investigate-in-jetski-button');
+    expect(jetskiBtn).toBeInTheDocument();
+    expect(jetskiBtn).toHaveTextContent('Investigate build in Jetski');
+    expect(jetskiBtn).toHaveAttribute(
+      'title',
+      'Investigate this build in Jetski',
+    );
   });
 });

@@ -22,8 +22,10 @@ import './search_box';
 import { css, html } from 'lit';
 import { customElement } from 'lit/decorators.js';
 import { makeObservable, observable, reaction } from 'mobx';
+import { useLocation } from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
+import { constructJetskiInvestigateUrl } from '@/common/components/investigate_in_jetski_button';
 import { consumeStore, StoreInstance } from '@/common/store';
 import {
   consumeInvocationState,
@@ -51,6 +53,25 @@ import { TestVariantsTableElement } from './test_variants_table/test_variants_ta
 @errorHandler(forwardWithoutMsg)
 @consumer
 export class TestResultsTabElement extends MobxExtLitElement {
+  static get properties() {
+    return {
+      pathname: { type: String },
+    };
+  }
+
+  private _pathname = '';
+  get pathname() {
+    return this._pathname;
+  }
+  set pathname(newVal: string) {
+    if (newVal === this._pathname) {
+      return;
+    }
+    const oldVal = this._pathname;
+    this._pathname = newVal;
+    this.requestUpdate('pathname', oldVal);
+  }
+
   @observable.ref
   @consumeStore()
   store!: StoreInstance;
@@ -154,7 +175,37 @@ export class TestResultsTabElement extends MobxExtLitElement {
     `;
   }
 
+  private getJetskiUrl() {
+    if (!this.store?.authState?.isGoogler) {
+      return '';
+    }
+    // Read invocationId so MobX tracks invocation changes even when `pathname`
+    // is not supplied via the React wrapper.
+    void this.invState?.invocationId;
+    const baseUrl = `${window.location.origin}${this.pathname || window.location.pathname}`;
+    const filteredUrl = this.invState
+      ? new URLExt(baseUrl)
+          .setSearchParam('q', this.invState.searchText)
+          .setSearchParam('cols', this.invState.columnKeys.join(','))
+          .setSearchParam('sortby', this.invState.sortingKeys.join(','))
+          .setSearchParam('groupby', this.invState.groupingKeys.join(','))
+          .removeMatchedParams({
+            q: '',
+            cols: this.invState.defaultColumnKeys.join(','),
+            sortby: this.invState.defaultSortingKeys.join(','),
+            groupby: this.invState.defaultGroupingKeys.join(','),
+          })
+          .toString()
+      : baseUrl;
+    return constructJetskiInvestigateUrl(
+      filteredUrl,
+      'Investigate the test failures in these LUCI test results',
+    );
+  }
+
   protected render = reportRenderError(this, () => {
+    const jetskiUrl = this.getJetskiUrl();
+
     return html`
       <div id="header">
         <milo-tvt-config-widget
@@ -162,24 +213,36 @@ export class TestResultsTabElement extends MobxExtLitElement {
         ></milo-tvt-config-widget>
         <div class="filters-container-delimiter"></div>
         <milo-trt-search-box></milo-trt-search-box>
-        <milo-hotkey
-          .key=${'x'}
-          .handler=${this.toggleAllVariantsByHotkey}
-          title="press x to expand/collapse all entries"
-        >
-          <mwc-button
-            dense
-            unelevated
-            @click=${() => this.toggleAllVariants(true)}
-            >Expand All</mwc-button
+        <div id="header-actions">
+          ${jetskiUrl
+            ? html`<a
+                id="investigate-in-jetski-link"
+                href=${jetskiUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Investigate the displayed test results in Jetski"
+                >Investigate test results in Jetski</a
+              >`
+            : ''}
+          <milo-hotkey
+            .key=${'x'}
+            .handler=${this.toggleAllVariantsByHotkey}
+            title="press x to expand/collapse all entries"
           >
-          <mwc-button
-            dense
-            unelevated
-            @click=${() => this.toggleAllVariants(false)}
-            >Collapse All</mwc-button
-          >
-        </milo-hotkey>
+            <mwc-button
+              dense
+              unelevated
+              @click=${() => this.toggleAllVariants(true)}
+              >Expand All</mwc-button
+            >
+            <mwc-button
+              dense
+              unelevated
+              @click=${() => this.toggleAllVariants(false)}
+              >Collapse All</mwc-button
+            >
+          </milo-hotkey>
+        </div>
       </div>
       ${this.renderBody()}
     `;
@@ -203,6 +266,43 @@ export class TestResultsTabElement extends MobxExtLitElement {
         top: 0px;
         background: white;
         z-index: 3;
+      }
+      #header-actions {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      #investigate-in-jetski-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        height: 28px;
+        margin-top: 1px;
+        padding: 0 16px;
+        border-radius: var(--mdc-shape-small, 4px);
+        background-color: var(--mdc-theme-primary, #007bff);
+        color: var(--mdc-theme-on-primary, #fff);
+        font-family: var(
+          --mdc-typography-button-font-family,
+          var(--mdc-typography-font-family, Roboto, sans-serif)
+        );
+        font-size: var(--mdc-typography-button-font-size, 0.875rem);
+        font-weight: var(--mdc-typography-button-font-weight, 500);
+        letter-spacing: var(
+          --mdc-typography-button-letter-spacing,
+          0.0892857143em
+        );
+        text-transform: var(--mdc-typography-button-text-transform, uppercase);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      #investigate-in-jetski-link:hover {
+        filter: brightness(1.08);
+      }
+      #investigate-in-jetski-link:focus-visible {
+        outline: 2px solid var(--mdc-theme-primary, #007bff);
+        outline-offset: 2px;
       }
       milo-trt-search-box {
         max-width: 1000px;
@@ -241,15 +341,18 @@ declare module 'react' {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace JSX {
     interface IntrinsicElements {
-      'milo-test-results-tab': Record<string, never>;
+      'milo-test-results-tab': {
+        pathname?: string;
+      };
     }
   }
 }
 
 export function TestResultsTab() {
+  const location = useLocation();
   return (
     <ReactLitBridge>
-      <milo-test-results-tab />
+      <milo-test-results-tab pathname={location.pathname} />
     </ReactLitBridge>
   );
 }
