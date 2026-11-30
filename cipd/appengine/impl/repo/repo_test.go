@@ -17,10 +17,12 @@ package repo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/julienschmidt/httprouter"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
@@ -39,6 +42,7 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/common/testing/ftt"
+	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -52,6 +56,7 @@ import (
 	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
 	"go.chromium.org/luci/cipd/appengine/impl/gs"
+	"go.chromium.org/luci/cipd/appengine/impl/metadata"
 	"go.chromium.org/luci/cipd/appengine/impl/model"
 	"go.chromium.org/luci/cipd/appengine/impl/perm"
 	"go.chromium.org/luci/cipd/appengine/impl/prefix"
@@ -68,8 +73,16 @@ import (
 	_ "go.chromium.org/luci/server/tq/txn/datastore"
 )
 
+func init() {
+	registry.RegisterCmpOption(cmp.AllowUnexported(visibleRegion{}))
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Prefix metadata RPC methods + related helpers including ACL checks.
+
+func makeCfgTree(root *prefixcfg.Entry, entries map[string]*prefixcfg.Entry) *prefix.Tree[*prefixcfg.Entry] {
+	return prefix.New(root, len(entries), maps.All(entries), nil)
+}
 
 func mockWalkPrefixCfg(cfgTree *prefix.Tree[*prefixcfg.Entry]) func(ctx context.Context, pfx string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *prefixcfg.Entry], error) {
 	return func(ctx context.Context, pfx string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *prefixcfg.Entry], error) {
@@ -135,7 +148,7 @@ func TestMetadataFetching(t *testing.T) {
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		_, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@google.com", PrefixesViewers),
+			authtest.MockMembership("user:prefixes-viewer@google.com", perm.PrefixesViewers),
 			authtest.MockPermission("user:realm-viewer@example.com", "project:realm", perm.ReadLegacyRoles.Perm()),
 		)
 
@@ -517,7 +530,7 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 		call := func(prefix string, user identity.Identity, callerIsPrefixViewer bool, mocks ...authtest.MockedDatum) (*repopb.RolesInPrefixResponse, error) {
 			caller := identity.Identity("user:roles-caller@google.com")
 			if callerIsPrefixViewer {
-				mocks = append(mocks, authtest.MockMembership(caller, PrefixesViewers))
+				mocks = append(mocks, authtest.MockMembership(caller, perm.PrefixesViewers))
 			}
 			return impl.GetRolesInPrefixOnBehalfOf(auth.WithState(rootCtx, &authtest.FakeState{
 				Identity: caller,
@@ -665,11 +678,28 @@ func TestGetRolesInPrefix(t *testing.T) {
 ////////////////////////////////////////////////////////////////////////////////
 // Prefix listing.
 
+type countingMetadataStore struct {
+	*testutil.MetadataStore
+	visitCalls int
+	visitErr   error
+}
+
+func (c *countingMetadataStore) VisitMetadata(ctx context.Context, prefix string, cb metadata.Visitor) error {
+	c.visitCalls++
+	if c.visitErr != nil {
+		return c.visitErr
+	}
+	return c.MetadataStore.VisitMetadata(ctx, prefix, cb)
+}
+
 func TestListPrefix(t *testing.T) {
 	t.Parallel()
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ctx, _, as := testutil.TestingContext()
+		ctx, _, as := testutil.TestingContext(
+			authtest.MockMembership("user:prefixes-viewer@example.com", perm.PrefixesViewers),
+			authtest.MockPermission("user:realm-reader@example.com", "proj:public", perm.ListInstances.Perm()),
+		)
 
 		meta := testutil.MetadataStore{}
 
@@ -874,6 +904,229 @@ func TestListPrefix(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp.Packages, should.HaveLength(0))
 			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+		})
+
+		t.Run("Realm permissions (legacy fallback disabled)", func(t *ftt.Test) {
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
+				"1/a": {Service: noLegacy, Realm: "proj:public"},
+				"6":   {Service: noLegacy, Realm: "proj:public"},
+			})
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+			countedMeta := &countingMetadataStore{MetadataStore: &meta}
+			impl.meta = countedMeta
+
+			// Legacy reader gets nothing when legacy fallback is disabled, without
+			// touching legacy metadata.
+			resp, err := call("", true, false, "user:reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.HaveLength(0))
+			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+
+			// PrefixesViewers does not grant ListPrefix access.
+			resp, err = call("", true, false, "user:prefixes-viewer@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.HaveLength(0))
+			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+
+			// Realm reader sees "1/a" and "6" subtrees without touching metadata.
+			resp, err = call("", true, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c", "6/a/b",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "6", "6/a",
+			}))
+			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		})
+
+		t.Run("Realm permissions skip metadata walk even with legacy fallback enabled", func(t *ftt.Test) {
+			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy, Realm: "proj:public"}, nil)
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+			countedMeta := &countingMetadataStore{MetadataStore: &meta}
+			impl.meta = countedMeta
+
+			resp, err := call("", true, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+			}))
+			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		})
+
+		t.Run("PrefixesViewers does not grant ListPrefix access with legacy fallback enabled", func(t *ftt.Test) {
+			resp, err := call("", true, true, "user:prefixes-viewer@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.HaveLength(0))
+			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+		})
+
+		t.Run("Non-monotonic visibility (visible -> hole -> visible)", func(t *ftt.Test) {
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, map[string]*prefixcfg.Entry{
+				"1":       {Service: noLegacy, Realm: "proj:private"},
+				"1/a":     {Service: noLegacy, Realm: "proj:private"},
+				"1/a/b":   {Service: noLegacy, Realm: "proj:public"},
+				"1/a/b/c": {Service: noLegacy, Realm: "proj:public"},
+				"2":       {Service: noLegacy, Realm: "proj:private"},
+			})
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+			// Root recursive.
+			resp, err := call("", true, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a/b", "1/a/b/c", "3", "6/a/b",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "6", "6/a",
+			}))
+
+			regions, err := impl.visibleRegions(as("realm-reader@example.com"), "")
+			assert.NoErr(t, err)
+			assert.That(t, regions, should.Match([]visibleRegion{
+				{path: "1/a/b"},
+				{path: "", excludedPaths: []string{"1", "2"}},
+			}))
+
+			// Root non-recursive: package "1" is hidden by hole, prefix "1" surfaces
+			// due to visible island "1/a/b", hole "2" is omitted.
+			resp, err = call("", false, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"3"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6"}))
+
+			// Non-root inside a hole (recursive and non-recursive).
+			resp, err = call("1", true, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b", "1/a/b/c"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+
+			resp, err = call("1", false, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.HaveLength(0))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a"}))
+
+			// Non-root direct parent of visible island (non-recursive).
+			resp, err = call("1/a", false, false, "user:realm-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
+		})
+
+		t.Run("Legacy fallback disabled in subprefix carves a hole", func(t *ftt.Test) {
+			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy}, map[string]*prefixcfg.Entry{
+				"1/a":     {Service: noLegacy, Realm: "proj:private"},
+				"1/a/b/c": {Service: withLegacy},
+			})
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+			// admin@google.com has legacy OWNER at "", which is blocked at "1/a"
+			// (excluding "1/a" and "1/a/b") and re-enabled at "1/a/b/c".
+			resp, err := call("", true, false, "user:admin@google.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "2", "2/a", "2/a/b", "6", "6/a",
+			}))
+
+			// Non-root listing inheriting legacy OWNER from "" across a hole.
+			resp, err = call("1", true, false, "user:admin@google.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c", "1/b"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+
+			// Non-root listing starting directly at the hole.
+			resp, err = call("1/a", true, false, "user:admin@google.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
+		})
+
+		t.Run("Backtracking re-attaches lazily computed legacy reader tree on sibling branch", func(t *ftt.Test) {
+			meta.Populate("2/a/b", &repopb.PrefixMetadata{
+				Acls: []*repopb.PrefixMetadata_ACL{
+					{
+						Role:       repopb.Role_READER,
+						Principals: []string{"user:reader@example.com"},
+					},
+				},
+			})
+
+			// Root has legacy fallback disabled so legacyReaderTree is NOT computed
+			// or attached at root. Branch "1" triggers computeLegacyReaderTree and
+			// discovers deeper "1/a". After backtracking to root (where the tracker
+			// is still unbound), sibling branch "2" must re-attach the already
+			// computed legacyReaderTree to discover deeper "2/a/b".
+			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
+				"1": {Service: withLegacy},
+				"2": {Service: withLegacy},
+			})
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+			countedMeta := &countingMetadataStore{MetadataStore: &meta}
+			impl.meta = countedMeta
+
+			regions, err := impl.visibleRegions(as("reader@example.com"), "")
+			assert.NoErr(t, err)
+			assert.That(t, regions, should.Match([]visibleRegion{
+				{path: "1/a"},
+				{path: "2/a/b"},
+			}))
+			assert.That(t, countedMeta.visitCalls, should.Equal(1))
+
+			countedMeta.visitCalls = 0
+			resp, err := call("", true, false, "user:reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c", "2/a/b/c",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "2", "2/a", "2/a/b",
+			}))
+			assert.That(t, countedMeta.visitCalls, should.Equal(1))
+		})
+
+		t.Run("Errors propagate from config walk, metadata walk, and canceled context", func(t *ftt.Test) {
+			t.Run("walkPrefixCfg error", func(t *ftt.Test) {
+				impl.walkPrefixCfg = func(ctx context.Context, pfx string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *prefixcfg.Entry], error) {
+					return nil, errors.New("cfg walk boom")
+				}
+				_, err := call("", true, false, "user:admin@google.com")
+				assert.ErrIsLike(t, err, "cfg walk boom")
+			})
+
+			t.Run("VisitMetadata error", func(t *ftt.Test) {
+				impl.meta = &countingMetadataStore{
+					MetadataStore: &meta,
+					visitErr:      errors.New("meta visit boom"),
+				}
+				_, err := call("", true, false, "user:reader@example.com")
+				assert.ErrIsLike(t, err, "meta visit boom")
+			})
+
+			t.Run("Canceled context does not return partial results", func(t *ftt.Test) {
+				noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+				cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, nil)
+				impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+				canceledCtx, cancel := context.WithCancel(as("realm-reader@example.com"))
+				cancel()
+				_, err := impl.ListPrefix(canceledCtx, &repopb.ListPrefixRequest{
+					Prefix:    "",
+					Recursive: true,
+				})
+				assert.ErrIsLike(t, err, context.Canceled.Error())
+			})
 		})
 	})
 }

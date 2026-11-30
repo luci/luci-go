@@ -190,13 +190,15 @@ type RepositoryClient interface {
 	//   - {packages: ["a/b", "a/c/d", "a/c/e/f"], prefixes: ["a/c", "a/c/e"]} if
 	//     listing recursively.
 	//
-	// Returns only packages and prefixes visible to the caller. This applies even
-	// when listing a prefix the caller has no direct read access to. For example,
+	// Returns only packages and prefixes visible to the caller (i.e. where the
+	// caller has `cipd.packages.listInstances` permission, or legacy READER role
+	// or above when legacy ACL fallback is enabled). This applies even when
+	// listing a prefix the caller has no direct read access to. For example,
 	// recursively listing the root prefix will return all packages the caller has
-	// read access to (no matter when in the hierarchy they are located), even if
-	// the caller has no READER permission in the root. It works as if the caller
-	// can freely browse the repository that contains only the packages they can
-	// see and nothing else.
+	// read access to (no matter where in the hierarchy they are located), even if
+	// the caller has no read permission in the root. It works as if the caller
+	// can freely browse a repository that contains only the packages they can see
+	// and nothing else.
 	ListPrefix(ctx context.Context, in *ListPrefixRequest, opts ...grpc.CallOption) (*ListPrefixResponse, error)
 	// HidePackage marks the package as hidden.
 	//
@@ -911,13 +913,15 @@ type RepositoryServer interface {
 	//   - {packages: ["a/b", "a/c/d", "a/c/e/f"], prefixes: ["a/c", "a/c/e"]} if
 	//     listing recursively.
 	//
-	// Returns only packages and prefixes visible to the caller. This applies even
-	// when listing a prefix the caller has no direct read access to. For example,
+	// Returns only packages and prefixes visible to the caller (i.e. where the
+	// caller has `cipd.packages.listInstances` permission, or legacy READER role
+	// or above when legacy ACL fallback is enabled). This applies even when
+	// listing a prefix the caller has no direct read access to. For example,
 	// recursively listing the root prefix will return all packages the caller has
-	// read access to (no matter when in the hierarchy they are located), even if
-	// the caller has no READER permission in the root. It works as if the caller
-	// can freely browse the repository that contains only the packages they can
-	// see and nothing else.
+	// read access to (no matter where in the hierarchy they are located), even if
+	// the caller has no read permission in the root. It works as if the caller
+	// can freely browse a repository that contains only the packages they can see
+	// and nothing else.
 	ListPrefix(context.Context, *ListPrefixRequest) (*ListPrefixResponse, error)
 	// HidePackage marks the package as hidden.
 	//

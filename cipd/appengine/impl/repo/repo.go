@@ -20,10 +20,11 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -63,10 +64,6 @@ import (
 	"go.chromium.org/luci/cipd/client/cipd/pkg"
 	"go.chromium.org/luci/cipd/common"
 )
-
-// PrefixesViewers is a group membership in which grants read access to all
-// prefix metadata regardless of individual prefix ACLs.
-const PrefixesViewers = perm.PrefixesViewers
 
 // Public returns publicly exposed implementation of cipd.Repository service.
 //
@@ -455,7 +452,7 @@ func noMetadataErr(prefix string) error {
 ////////////////////////////////////////////////////////////////////////////////
 // Prefix listing.
 
-// ListPrefix implement the corresponding RPC method, see the proto doc.
+// ListPrefix implements the corresponding RPC method, see the proto doc.
 func (impl *repoImpl) ListPrefix(ctx context.Context, r *repopb.ListPrefixRequest) (resp *repopb.ListPrefixResponse, err error) {
 	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()
 
@@ -464,146 +461,130 @@ func (impl *repoImpl) ListPrefix(ctx context.Context, r *repopb.ListPrefixReques
 		return nil, status.Errorf(codes.InvalidArgument, "bad 'prefix': %s", err)
 	}
 
-	// Discover prefixes the caller is allowed to see. Note that checking only
-	// r.Prefix ACL is not sufficient, since the caller may not see it, but still
-	// see some deeper prefix, thus we need to enumerate the metadata subtree.
-	var visibleRoots []string // sorted list of prefixes visible to the caller
-	err = impl.meta.VisitMetadata(ctx, r.Prefix, func(pfx string, md []*repopb.PrefixMetadata) (cont bool, err error) {
-		cfg, err := impl.lookupPrefixCfg(ctx, pfx)
-		if err != nil {
-			return false, err
-		}
-		switch visible, _, err := perm.HasRole(ctx, cfg, md, repopb.Role_READER); {
-		case err != nil:
-			return false, err
-		case visible:
-			// Found a visible root. Everything under 'pfx' is visible to the caller,
-			// no sense in recursing deeper into this subtree.
-			visibleRoots = append(visibleRoots, pfx)
-			return false, nil
-		default:
-			// Continue exploring this subtree until we find something visible there,
-			// if anything.
-			return true, nil
-		}
-	})
-	if err != nil {
-		return nil, errors.Fmt("failed to enumerate the metadata: %w", err)
-	}
-
-	// One of 'visibleRoots' => its full sorted recursive listing.
-	perVisibleRoot := make(map[string][]string, len(visibleRoots))
-
-	// ListPackages used below lists only packages that are under the prefix. It
-	// is possible there are packages that match some of visibleRoots directly
-	// (have exact same name as some visible root). We check it here. Note that
-	// this applies only to subprefixes of r.Prefix: we don't want to return a
-	// package named r.Prefix in the result (if any). So if visibleRoots is
-	// [r.Prefix] itself, we skip this check. Note that if r.Prefix is in
-	// visibleRoots, then it is the only item there, by construction.
-	if len(visibleRoots) != 1 || visibleRoots[0] != r.Prefix {
-		rootPkgs, err := model.CheckPackages(ctx, visibleRoots, r.IncludeHidden)
-		if err != nil {
-			return nil, errors.Fmt("failed to check presence of packages: %w", err)
-		}
-		for _, name := range rootPkgs {
-			perVisibleRoot[name] = []string{name}
-		}
-	}
-
-	// Fetch the listing of each visible root in parallel. Note that there's no
-	// intersection between them due to the order of VisitMetadata enumeration.
-	err = parallel.WorkPool(8, func(tasks chan<- func() error) {
-		mu := sync.Mutex{}
-		for _, pfx := range visibleRoots {
-			tasks <- func() error {
-				// TODO(vadimsh): This is inefficient for non-recursive listings.
-				// Unfortunately we have to do the recursive listing to discover
-				// subprefixes. E.g. when listing 'a', we need to return 'a/b' as a
-				// subprefix if there's a package 'a/b/c', so to discover 'a/b/c' we
-				// need full recursive listing of 'a'.
-				//
-				// One possible improvement is:
-				//  1. Introduce a new parallel entity group just for browsing:
-				//     Entry {
-				//       Name: <full path to the package or the prefix>,
-				//       Children: [<names of all child prefixes and packages>],
-				//       HiddenChildren: [<names of hidden prefixes and packages>],
-				//       Hidden: <true|false>,  // also true if all children are hidden
-				//     }
-				//  2. 'Entry' basically represents a browsable item (either a package
-				//     or a "directory" aka prefix).
-				//  3. Update this entity group when registering, deleting, hiding or
-				//     showing packages. Will require O(<number of path components>)
-				//     entity writes in a single transaction, which is acceptable.
-				//  4. In non-recursive listing just look at Children of corresponding
-				//     entity.
-				var listing []string
-				for prefix, err := range model.ListPackages(ctx, pfx, r.IncludeHidden, nil) {
-					if err != nil {
-						return err
-					}
-					listing = append(listing, prefix)
-				}
-				mu.Lock()
-				perVisibleRoot[pfx] = append(perVisibleRoot[pfx], listing...)
-				mu.Unlock()
-				return nil
-			}
-		}
-	})
-	if err != nil {
-		return nil, errors.Fmt("failed to list a prefix: %w", err)
-	}
-
 	// searchRoot is lexicographical prefix of packages we are concerned about.
 	searchRoot := r.Prefix
 	if searchRoot != "" {
 		searchRoot += "/"
 	}
 
-	// Visit all discovered packages (in sorted order).
+	// mu covers both `resp` and `dirs`.
+	var mu sync.Mutex
 	resp = &repopb.ListPrefixResponse{}
 	dirs := stringset.New(0)
-	for _, pfx := range visibleRoots {
-		for _, pkg := range perVisibleRoot[pfx] {
-			// By construction, ALL packages here must be within the search root.
-			if !strings.HasPrefix(pkg, searchRoot) {
-				panic(fmt.Sprintf(
-					"unexpected package %q in results when listing %q, visible roots are %q",
-					pkg, searchRoot, visibleRoots))
+
+	addPkg := func(pkg string) {
+		// By construction, ALL packages here must be within the search root.
+		if !strings.HasPrefix(pkg, searchRoot) {
+			panic(fmt.Sprintf(
+				"unexpected package %q in results when listing %q",
+				pkg, searchRoot))
+		}
+
+		// E.g. "a/b/c", relative to searchRoot.
+		rel := strings.TrimPrefix(pkg, searchRoot)
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		if r.Recursive {
+			// If listing recursively, add everything to the result.
+			resp.Packages = append(resp.Packages, pkg)
+			// For rel "a/b/c", add [".../a", ".../a/b"] to the directories set.
+			if chunks := strings.Split(rel, "/"); len(chunks) > 1 {
+				for i := 1; i < len(chunks); i++ {
+					dirs.Add(searchRoot + strings.Join(chunks[:i], "/"))
+				}
 			}
-
-			// E.g. "a/b/c", relative to searchRoot.
-			rel := strings.TrimPrefix(pkg, searchRoot)
-
-			if r.Recursive {
-				// If listing recursively, add everything to the result.
-				resp.Packages = append(resp.Packages, pkg)
-				// For rel "a/b/c", add [".../a", ".../a/b"] to the directories set.
-				if chunks := strings.Split(rel, "/"); len(chunks) > 1 {
-					for i := 1; i < len(chunks); i++ {
-						dirs.Add(searchRoot + strings.Join(chunks[:i], "/"))
-					}
-				}
+		} else {
+			// Otherwise add only packages that directly reside under searchRoot,
+			// and pick only first path component of directories, since we don't
+			// care about what's deeper.
+			if idx := strings.IndexRune(rel, '/'); idx != -1 {
+				// 'rel' has / => it is a directory, add its first path component.
+				dirs.Add(searchRoot + rel[:idx])
 			} else {
-				// Otherwise add only packages that directly reside under searchRoot,
-				// and pick only first path component of directories, since we don't
-				// care about what's deeper.
-				if idx := strings.IndexRune(rel, '/'); idx != -1 {
-					// 'rel' has / => it is a directory, add its first path component.
-					dirs.Add(searchRoot + rel[:idx])
-				} else {
-					// 'rel' has no / inside => it's a package directly under searchRoot.
-					resp.Packages = append(resp.Packages, pkg)
-				}
+				// 'rel' has no / inside => it's a package directly under searchRoot.
+				resp.Packages = append(resp.Packages, pkg)
 			}
 		}
 	}
 
-	// Note: resp.Packages are already sorted by construction.
-	resp.Prefixes = dirs.ToSlice()
-	sort.Strings(resp.Prefixes)
+	visibleRegions, err := impl.visibleRegions(ctx, r.Prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	eg, egCtx := errgroup.WithContext(ctx)
+	eg.SetLimit(8)
+
+	var subRoots []string
+	for _, region := range visibleRegions {
+		if err := egCtx.Err(); err != nil {
+			break
+		}
+
+		if region.path != r.Prefix {
+			subRoots = append(subRoots, region.path)
+		}
+		eg.Go(func() error {
+			// TODO(vadimsh): This is inefficient for non-recursive listings.
+			// Unfortunately we have to do the recursive listing to discover
+			// subprefixes. E.g. when listing 'a', we need to return 'a/b' as a
+			// subprefix if there's a package 'a/b/c', so to discover 'a/b/c' we
+			// need full recursive listing of 'a'.
+			//
+			// One possible improvement is:
+			//  1. Introduce a new parallel entity group just for browsing:
+			//     Entry {
+			//       Name: <full path to the package or the prefix>,
+			//       Children: [<names of all child prefixes and packages>],
+			//       HiddenChildren: [<names of hidden prefixes and packages>],
+			//       Hidden: <true|false>,  // also true if all children are hidden
+			//     }
+			//  2. 'Entry' basically represents a browsable item (either a package
+			//     or a "directory" aka prefix).
+			//  3. Update this entity group when registering, deleting, hiding or
+			//     showing packages. Will require O(<number of path components>)
+			//     entity writes in a single transaction, which is acceptable.
+			//  4. In non-recursive listing just look at Children of corresponding
+			//     entity.
+			for pkg, err := range model.ListPackages(egCtx, region.path, r.IncludeHidden, region.excludedPaths) {
+				if err != nil {
+					return errors.Fmt("failed to list a prefix: %w", err)
+				}
+				addPkg(pkg)
+			}
+			return nil
+		})
+	}
+
+	// ListPackages used above lists only packages that are under the prefix. It
+	// is possible there are packages that match some of the visible sub-roots
+	// directly (have exact same name as some visible root). We check it here.
+	// Note that this applies only to subprefixes of r.Prefix: we don't want to
+	// return a package named r.Prefix in the result (if any).
+	if egCtx.Err() == nil && len(subRoots) > 0 {
+		eg.Go(func() error {
+			rootPkgs, err := model.CheckPackages(egCtx, subRoots, r.IncludeHidden)
+			if err != nil {
+				return errors.Fmt("failed to check presence of packages: %w", err)
+			}
+			for _, name := range rootPkgs {
+				addPkg(name)
+			}
+			return nil
+		})
+	}
+
+	if err := eg.Wait(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	slices.Sort(resp.Packages)
+	resp.Prefixes = dirs.ToSortedSlice()
 
 	return resp, nil
 }

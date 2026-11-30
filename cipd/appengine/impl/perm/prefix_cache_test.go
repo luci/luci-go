@@ -1060,5 +1060,58 @@ func TestCheckLegacyFallback(t *testing.T) {
 		assert.NoErr(t, err)
 		_, err = pcache.ForPrefix("other", cfgWithFallback).Check(scopedCtx, ListInstances, nil)
 		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+
+		// SetHasRoleFunc overrides legacy role checks without fetching metadata.
+		calls := 0
+		pchkOverride := pcache.ForPrefix("other", cfgWithFallback).SetHasRoleFunc(func(repopb.Role) (bool, error) {
+			calls++
+			return true, nil
+		})
+		_, err = pchkOverride.Check(scopedCtx, SetOf(ListInstances, ResolveVersion), nil)
+		assert.NoErr(t, err)
+		assert.That(t, calls, should.Equal(1))
+		assert.That(t, pchkOverride.gotMeta, should.BeFalse)
+
+		// SetHasRoleFunc resets previously cached role results.
+		pchkOverride.SetHasRoleFunc(func(repopb.Role) (bool, error) {
+			return false, nil
+		})
+		hasReader, err := pchkOverride.HasRole(scopedCtx, repopb.Role_READER)
+		assert.NoErr(t, err)
+		assert.That(t, hasReader, should.BeFalse)
+
+		// writeAllowed is evaluated lazily and enforced for non-READER roles even
+		// when SetHasRoleFunc is installed.
+		cfgRestrictedWriters := &prefixcfg.Entry{
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+				AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^allowed@example\.com$`)},
+			},
+		}
+		writerCalls := 0
+		pchkWritePolicy := pcache.ForPrefix("other", cfgRestrictedWriters).SetHasRoleFunc(func(repopb.Role) (bool, error) {
+			writerCalls++
+			return true, nil
+		})
+		_, err = pchkWritePolicy.Check(scopedCtx, ListInstances, nil)
+		assert.NoErr(t, err)
+		assert.That(t, pchkWritePolicy.writeAllowedComputed, should.BeFalse)
+		assert.That(t, writerCalls, should.Equal(1))
+
+		hasWriter, err := pchkWritePolicy.HasRole(scopedCtx, repopb.Role_WRITER)
+		assert.NoErr(t, err)
+		assert.That(t, hasWriter, should.BeFalse)
+		assert.That(t, pchkWritePolicy.writeAllowedComputed, should.BeTrue)
+		assert.That(t, writerCalls, should.Equal(1))
+		assert.That(t, pchkWritePolicy.gotMeta, should.BeFalse)
+
+		// Without SetHasRoleFunc, writeAllowed policy rejection in HasRole also
+		// avoids fetching metadata.
+		pchkDefaultWritePolicy := pcache.ForPrefix("other", cfgRestrictedWriters)
+		hasWriter, err = pchkDefaultWritePolicy.HasRole(scopedCtx, repopb.Role_WRITER)
+		assert.NoErr(t, err)
+		assert.That(t, hasWriter, should.BeFalse)
+		assert.That(t, pchkDefaultWritePolicy.writeAllowedComputed, should.BeTrue)
+		assert.That(t, pchkDefaultWritePolicy.gotMeta, should.BeFalse)
 	})
 }

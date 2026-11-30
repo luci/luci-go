@@ -28,14 +28,40 @@ import (
 // configuration, lazily caching legacy PrefixMetadata and role evaluations for
 // `prefix`.
 type PrefixCache struct {
-	pcache       *Cache
-	prefix       string
-	cfg          *prefixcfg.Entry
-	writeAllowed bool
+	pcache  *Cache
+	prefix  string
+	cfg     *prefixcfg.Entry
+	hasRole func(repopb.Role) (bool, error)
 
-	gotMeta      bool
-	metas        []*repopb.PrefixMetadata
-	checkedRoles boolCache[repopb.Role]
+	writeAllowedComputed bool
+	writeAllowedValue    bool
+	gotMeta              bool
+	metas                []*repopb.PrefixMetadata
+	checkedRoles         boolCache[repopb.Role]
+}
+
+// SetHasRoleFunc overrides legacy role evaluation on `p` with `hasRole`
+// (avoiding per-prefix GetMetadata calls during multi-tree prefix walks).
+//
+// If (and only if) a permission lookup requires falling back to legacy ACLs,
+// this function will be invoked to determine if the current identity has
+// this role. This laziness is important, because if the ACL checks have
+// legacy fallback disabled, we never have to read metadata from the datastore
+// at all.
+//
+// Resets any previously cached checked roles.
+func (p *PrefixCache) SetHasRoleFunc(hasRole func(repopb.Role) (bool, error)) *PrefixCache {
+	p.hasRole = hasRole
+	p.checkedRoles = nil
+	return p
+}
+
+func (p *PrefixCache) writeAllowed() bool {
+	if !p.writeAllowedComputed {
+		p.writeAllowedValue = IsWriteAllowed(p.pcache.ident, p.cfg)
+		p.writeAllowedComputed = true
+	}
+	return p.writeAllowedValue
 }
 
 // Prefix returns the CIPD package prefix this PrefixCache is bound to.
@@ -76,6 +102,15 @@ func (p *PrefixCache) HasRole(ctx context.Context, role repopb.Role) (bool, erro
 	}
 
 	return p.checkedRoles.getOrCompute(role, func() (bool, error) {
+		// NOTE: HasRole redundantly checks [IsWriteAllowed], but we need to
+		// double check in the case where hasRole is set anyway, so we may
+		// as well look at our pre-computed `writeAllowed` in all cases.
+		if role != repopb.Role_READER && !p.writeAllowed() {
+			return false, nil
+		}
+		if p.hasRole != nil {
+			return p.hasRole(role)
+		}
 		metas, err := p.GetMetadata(ctx)
 		if err != nil {
 			return false, err
@@ -98,7 +133,7 @@ func (p *PrefixCache) CanDiagnose(ctx context.Context) (bool, error) {
 // The realm (if any) is implied by the `prefix` that this PrefixCache is
 // bound to.
 func (p *PrefixCache) CheckOne(ctx context.Context, perm Permission) (has, policyReject bool, err error) {
-	if perm.core.isWrite && !p.writeAllowed {
+	if perm.core.isWrite && !p.writeAllowed() {
 		return false, true, nil
 	}
 
