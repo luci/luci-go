@@ -430,7 +430,7 @@ func FormatSummaryHTMLWithExpanded(ctx context.Context, rdbClient rdbpb.ResultDB
 }
 
 // TruncateUTF8Prefix truncates s to at most maxBytes bytes without splitting a
-// multi-byte UTF-8 rune.
+// multi-byte UTF-8 rune, preserving non-UTF-8 byte runs as-is.
 func TruncateUTF8Prefix(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -438,8 +438,18 @@ func TruncateUTF8Prefix(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
 	}
-	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
-		maxBytes--
+	cut := maxBytes
+	for cut > 0 && maxBytes-cut < utf8.UTFMax-1 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut == maxBytes || !utf8.RuneStart(s[cut]) {
+		return s[:maxBytes]
+	}
+	if _, width := utf8.DecodeRuneInString(s[cut:]); cut+width > maxBytes {
+		return s[:cut]
+	}
+	if s[cut] >= 0xC2 && s[cut] <= 0xF4 && !utf8.FullRuneInString(s[cut:]) {
+		return s[:cut]
 	}
 	return s[:maxBytes]
 }

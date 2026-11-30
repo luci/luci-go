@@ -33,18 +33,30 @@ func LogGetCmd(af *base.AuthFlags) *subcommands.Command {
 
 // FetchLogDogFull streams a LogDog stream from index 0 to completion (or up to maxBytes if > 0).
 func FetchLogDogFull(ctx context.Context, client logdog.LogsClient, project string, path types.StreamPath, maxBytes int64, out io.Writer) error {
+	const maxGetByteCount = 16 * 1024 * 1024
 	var index int64
 	first := true
 	var written int64
+	terminalIndex := int64(-1)
 
 	for {
-		resp, err := client.Get(ctx, &logdog.GetRequest{
+		req := &logdog.GetRequest{
 			Project:       project,
 			Path:          string(path),
 			Index:         index,
 			State:         first,
 			NonContiguous: true,
-		})
+		}
+		if maxBytes > 0 {
+			remaining := maxBytes - written
+			if remaining >= maxGetByteCount/2 {
+				req.ByteCount = maxGetByteCount
+			} else if remaining > 0 {
+				req.ByteCount = int32(max(remaining*2, 4096))
+			}
+		}
+
+		resp, err := client.Get(ctx, req)
 		if err != nil {
 			return err
 		}
@@ -53,6 +65,9 @@ func FetchLogDogFull(ctx context.Context, client logdog.LogsClient, project stri
 			if err := validateStreamDescriptor(resp.Desc); err != nil {
 				return err
 			}
+		}
+		if resp.State != nil && resp.State.TerminalIndex >= 0 {
+			terminalIndex = resp.State.TerminalIndex
 		}
 
 		if len(resp.Logs) == 0 {
@@ -82,7 +97,7 @@ func FetchLogDogFull(ctx context.Context, client logdog.LogsClient, project stri
 			written += int64(len(chunk))
 		}
 
-		if resp.State != nil && resp.State.TerminalIndex >= 0 && index > resp.State.TerminalIndex {
+		if terminalIndex >= 0 && index > terminalIndex {
 			break
 		}
 	}

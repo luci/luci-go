@@ -15,6 +15,8 @@
 package build
 
 import (
+	"bytes"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +27,7 @@ import (
 	pb "go.chromium.org/luci/buildbucket/proto"
 	grpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/client/cmd/luci/base"
+	"go.chromium.org/luci/client/cmd/luci/format"
 	"go.chromium.org/luci/client/cmd/luci/ids"
 	"go.chromium.org/luci/common/cli"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
@@ -40,7 +43,7 @@ func LogCmd(af *base.AuthFlags) *subcommands.Command {
 		LongDesc: "Manage Buildbucket step and build logs stored in LogDog.\n\n" +
 			"Available subcommands:\n" +
 			"  list      List logs for a build or build step\n" +
-			"  get       Download or print full content of a step log\n" +
+			"  get       Download or print content of a step log (default stdout capped at 9.5 KB)\n" +
 			"  head      Print first N lines/bytes of a step log\n" +
 			"  tail      Print last N lines/bytes of a step log",
 		CommandRun: func() subcommands.CommandRun {
@@ -71,28 +74,29 @@ func newBuildLogFetchCmd(af *base.AuthFlags, mode string) *subcommands.Command {
 		usage = "head [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-n <lines>] [-c <bytes>] [-o <file>] [<target>]"
 		shortDesc = "Print the first N lines of a build step log"
 		longDesc = "Print the first N lines (default 10) of a Buildbucket step log via LogDog.\n" +
-			"If -log is omitted, defaults to 'stdout' (or 'failure_summary' / the single log if only one exists).\n\n" +
+			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
 			"  $ luci build log head https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout -n 50\n" +
 			"  $ luci build log head -buildid 8738491827364512345 -step compile -n 50\n" +
-			"  $ luci build log head -buildid 8738491827364512345 -step compile -log failure_summary"
+			"  $ luci build log head -buildid 8738491827364512345 -step compile -log \"raw_io.output_text[failure_summary]\""
 	case "tail":
 		usage = "tail [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-n <lines>] [-c <bytes>] [-o <file>] [<target>]"
 		shortDesc = "Print the last N lines of a build step log"
 		longDesc = "Print the last N lines (default 10) of a Buildbucket step log via LogDog.\n" +
-			"If -log is omitted, defaults to 'stdout' (or 'failure_summary' / the single log if only one exists).\n\n" +
+			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
 			"  $ luci build log tail https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout -n 50\n" +
 			"  $ luci build log tail -buildid 8738491827364512345 -step compile -n 50\n" +
-			"  $ luci build log tail -buildid 8738491827364512345 -step compile -log failure_summary"
+			"  $ luci build log tail -buildid 8738491827364512345 -step compile -log \"raw_io.output_text[failure_summary]\""
 	default:
 		usage = "get [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-c <bytes>] [-o <file>] [<target>]"
-		shortDesc = "Download or print full content of a build step log"
-		longDesc = "Fetch or save the full content of a Buildbucket step log via LogDog.\n" +
-			"If -log is omitted, defaults to 'stdout' (or 'failure_summary' / the single log if only one exists).\n\n" +
+		shortDesc = "Download or print content of a build step log"
+		longDesc = "Fetch or save the content of a Buildbucket step log via LogDog.\n" +
+			"By default, stdout output is capped at 9.5 KB (pass -o <file> to save the full log, -c <bytes> to adjust limit, or -c 0 for unlimited stdout).\n" +
+			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
-			"  $ luci build log get https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/failure_summary\n" +
-			"  $ luci build log get -buildid 8738491827364512345 -step compile -log failure_summary\n" +
+			"  $ luci build log get https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/raw_io.output_text_failure_summary_\n" +
+			"  $ luci build log get -buildid 8738491827364512345 -step compile -log \"raw_io.output_text[failure_summary]\"\n" +
 			"  $ luci build log get -buildid 8738491827364512345 -step \"test|browser_tests\" -log stdout -o /tmp/step.log"
 	}
 
@@ -110,12 +114,16 @@ func newBuildLogFetchCmd(af *base.AuthFlags, mode string) *subcommands.Command {
 			r.Flags.Int64Var(&r.id, "build-id", 0, "Alias for -buildid")
 			r.Flags.Int64Var(&r.id, "id", 0, "Alias for -buildid")
 			r.Flags.StringVar(&r.step, "step", "", "Build step name (e.g. 'compile' or 'test|browser_tests')")
-			r.Flags.StringVar(&r.logName, "log", "", "Step log name (defaults to 'stdout')")
+			r.Flags.StringVar(&r.logName, "log", "", "Step log name (defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', or 'stdout')")
 			if mode == "head" || mode == "tail" {
 				r.Flags.IntVar(&r.lines, "n", 10, "Number of lines to fetch (default 10)")
 				r.Flags.IntVar(&r.lines, "lines", 10, "Alias for -n")
 			}
-			r.Flags.Int64Var(&r.maxBytes, "c", 0, "Maximum number of bytes to fetch")
+			maxBytesDesc := "Maximum number of bytes to fetch"
+			if mode == "get" {
+				maxBytesDesc = "Maximum number of bytes to fetch (defaults to 9.5 KB on stdout when -o is omitted; 0 for unlimited)"
+			}
+			r.Flags.Int64Var(&r.maxBytes, "c", 0, maxBytesDesc)
 			r.Flags.Int64Var(&r.maxBytes, "bytes", 0, "Alias for -c")
 			r.Flags.StringVar(&r.outputFile, "o", "", "Optional file path to save the log content to")
 			r.Flags.StringVar(&r.outputFile, "out", "", "Alias for -o")
@@ -140,6 +148,19 @@ type buildLogRun struct {
 	lines      int
 	maxBytes   int64
 	outputFile string
+}
+
+func (r *buildLogRun) hasExplicitBytesFlag() bool {
+	if r.maxBytes > 0 {
+		return true
+	}
+	explicit := false
+	r.Flags.Visit(func(f *flag.Flag) {
+		if f.Name == "c" || f.Name == "bytes" {
+			explicit = true
+		}
+	})
+	return explicit
 }
 
 func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -248,6 +269,45 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 	if stdoutOut == nil {
 		stdoutOut = os.Stdout
 	}
+
+	if extracted != nil && extracted.LogName == "" {
+		extracted.LogName = targetLog.Name
+	}
+
+	if r.mode == "get" && !r.hasExplicitBytesFlag() && r.outputFile == "" {
+		var derivedBuf bytes.Buffer
+		ids.PrintDerivedIDs(&derivedBuf, extracted)
+		remaining := max(format.DefaultMaxOutputBytes-derivedBuf.Len(), 0)
+
+		var logBuf bytes.Buffer
+		if err := FetchLogDogFull(ctx, logsClient, addr.Project, addr.Path, int64(remaining)+1, &logBuf); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to fetch log %q: %s\n", targetLog.Name, err)
+			return 1
+		}
+
+		_, _ = stdoutOut.Write(derivedBuf.Bytes())
+		if logBuf.Len() <= remaining {
+			_, _ = stdoutOut.Write(logBuf.Bytes())
+			return 0
+		}
+
+		tailCmd := fmt.Sprintf("luci build log tail -buildid %d", r.id)
+		if r.step != "" {
+			tailCmd += " -step " + base.ShellQuoteIfNeeded(r.step)
+		}
+		if targetLog.Name != "" {
+			tailCmd += " -log " + base.ShellQuoteIfNeeded(targetLog.Name)
+		}
+		tailCmd += " -n 100"
+		footer := fmt.Sprintf("\n... (output capped at 9.5 KB; pass -o <file> to save the full log, -c <bytes> to adjust limit, or run: %s) ...\n", tailCmd)
+		if len(footer) >= remaining {
+			_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(footer, remaining))
+			return 0
+		}
+		_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(logBuf.String(), remaining-len(footer))+footer)
+		return 0
+	}
+
 	out := stdoutOut
 	if r.outputFile != "" {
 		f, err := os.Create(r.outputFile)
@@ -259,9 +319,6 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 		out = f
 	}
 
-	if extracted != nil && extracted.LogName == "" {
-		extracted.LogName = targetLog.Name
-	}
 	ids.PrintDerivedIDs(stdoutOut, extracted)
 
 	var fetchErr error

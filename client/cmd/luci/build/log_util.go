@@ -152,47 +152,173 @@ func logDogStreamParts(rawURL string) (stepStreamPath, logStreamName string) {
 	return "", segs[len(segs)-1]
 }
 
+// defaultPreferredLogNames defines the default log selection priority when -log is omitted.
+var defaultPreferredLogNames = []string{
+	"failure_summary",
+	"raw_io.output_text[failure_summary]",
+	"raw_io.output[failure_summary]",
+	"stdout",
+}
+
+func isDatagramStepLog(l *pb.Log) bool {
+	if l == nil {
+		return false
+	}
+	if l.Name == "step.sub_build" || l.Name == "build.proto" || strings.HasSuffix(l.Name, "/build.proto") {
+		return true
+	}
+	_, streamLogName := logDogStreamParts(l.Url)
+	return streamLogName == "build.proto"
+}
+
+func isInternalStepLog(l *pb.Log) bool {
+	if l == nil {
+		return false
+	}
+	return strings.HasPrefix(l.Name, "$") || isDatagramStepLog(l)
+}
+
+func hasNonInternalStepLog(logs []*pb.Log) bool {
+	for _, l := range logs {
+		if l != nil && l.Name != "" && !isInternalStepLog(l) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasReadableStepLog(logs []*pb.Log) bool {
+	for _, l := range logs {
+		if l != nil && l.Name != "" && !isDatagramStepLog(l) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstLeafStep(candidates []*pb.Step) *pb.Step {
+	for _, s := range candidates {
+		prefix := s.Name + "|"
+		hasChild := false
+		for _, other := range candidates {
+			if other != s && strings.HasPrefix(other.Name, prefix) {
+				hasChild = true
+				break
+			}
+		}
+		if !hasChild {
+			return s
+		}
+	}
+	return nil
+}
+
+func selectFailedLeafStep(steps []*pb.Step) *pb.Step {
+	var nonInternalFailed, allFailedWithLogs []*pb.Step
+	for _, s := range steps {
+		if s == nil || (s.Status != pb.Status_FAILURE && s.Status != pb.Status_INFRA_FAILURE) {
+			continue
+		}
+		if hasNonInternalStepLog(s.Logs) {
+			nonInternalFailed = append(nonInternalFailed, s)
+		}
+		if hasReadableStepLog(s.Logs) {
+			allFailedWithLogs = append(allFailedWithLogs, s)
+		}
+	}
+
+	if len(nonInternalFailed) > 0 {
+		return firstLeafStep(nonInternalFailed)
+	}
+	return firstLeafStep(allFailedWithLogs)
+}
+
+func preferredTipLogName(logs []*pb.Log) string {
+	for _, preferred := range defaultPreferredLogNames {
+		for _, l := range logs {
+			if l != nil && !isDatagramStepLog(l) && l.Name == preferred {
+				return l.Name
+			}
+		}
+	}
+	for _, l := range logs {
+		if l != nil && !isDatagramStepLog(l) && l.Name == "stderr" {
+			return l.Name
+		}
+	}
+	for _, l := range logs {
+		if l != nil && l.Name != "" && !isInternalStepLog(l) {
+			return l.Name
+		}
+	}
+	for _, l := range logs {
+		if l != nil && l.Name != "" && !isDatagramStepLog(l) {
+			return l.Name
+		}
+	}
+	return ""
+}
+
 func selectLog(logs []*pb.Log, logName, scopeDesc string) (*pb.Log, error) {
 	if logName != "" {
 		for _, l := range logs {
-			if l.Name == logName {
+			if l != nil && l.Name == logName {
 				return l, nil
 			}
 		}
 		for _, l := range logs {
+			if l == nil {
+				continue
+			}
 			for _, u := range []string{l.Url, l.ViewUrl} {
 				if _, streamLogName := logDogStreamParts(u); streamLogName != "" && streamLogName == logName {
 					return l, nil
 				}
 			}
 		}
+		textName := "raw_io.output_text[" + logName + "]"
+		rawName := "raw_io.output[" + logName + "]"
+		var rawIOMatches []*pb.Log
+		for _, l := range logs {
+			if l != nil && (l.Name == textName || l.Name == rawName) {
+				rawIOMatches = append(rawIOMatches, l)
+			}
+		}
+		if len(rawIOMatches) == 1 {
+			return rawIOMatches[0], nil
+		}
 		var names []string
 		for _, l := range logs {
-			names = append(names, "  "+l.Name)
+			if l != nil && l.Name != "" {
+				names = append(names, "  "+l.Name)
+			}
 		}
 		return nil, errors.Fmt("log %q not found in %s. Available logs:\n%s", logName, scopeDesc, strings.Join(names, "\n"))
 	}
 
 	// Default log selection priority when -log is omitted:
-	// 1. "stdout"
-	// 2. "failure_summary"
-	// 3. Single available log
-	for _, preferred := range []string{"stdout", "failure_summary"} {
+	// 1. "failure_summary"
+	// 2. "raw_io.output_text[failure_summary]" / "raw_io.output[failure_summary]"
+	// 3. "stdout"
+	// 4. Single available log
+	for _, preferred := range defaultPreferredLogNames {
 		for _, l := range logs {
-			if l.Name == preferred {
+			if l != nil && l.Name == preferred {
 				return l, nil
 			}
 		}
 	}
-	if len(logs) == 1 {
+	if len(logs) == 1 && logs[0] != nil {
 		return logs[0], nil
 	}
 
 	var names []string
 	for _, l := range logs {
-		names = append(names, "  "+l.Name)
+		if l != nil && l.Name != "" {
+			names = append(names, "  "+l.Name)
+		}
 	}
-	return nil, errors.Fmt("default log \"stdout\" not found in %s; specify -log with one of the available logs:\n%s", scopeDesc, strings.Join(names, "\n"))
+	return nil, errors.Fmt("no default log (\"failure_summary\" or \"stdout\") found in %s; specify -log with one of the available logs:\n%s", scopeDesc, strings.Join(names, "\n"))
 }
 
 func renderLogEntries(entries []*logpb.LogEntry, buf *bytes.Buffer) {

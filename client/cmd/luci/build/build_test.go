@@ -154,7 +154,7 @@ func TestFormatBuild(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Summary: ninja returned exit code 1"))
 			assert.Loosely(t, out, should.ContainSubstring("Logs: stdout (https://logs.chromium.org/logs/1), ninja_log (https://logs.chromium.org/logs/2)"))
 			assert.Loosely(t, out, should.ContainSubstring("luci verdict list -invocationid build-8738491827364512346"))
-			assert.Loosely(t, out, should.ContainSubstring(`luci build log tail -buildid 8738491827364512346 -step "compile" -log stdout -n 50`))
+			assert.Loosely(t, out, should.ContainSubstring(`luci build log tail -buildid 8738491827364512346 -step compile -log stdout -n 50`))
 			assert.Loosely(t, out, should.ContainSubstring("luci build get -buildid 8738491827364512346 -steps"))
 		})
 
@@ -247,6 +247,116 @@ func TestFormatBuild(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Invocation:    invocations/build-8664642485229324129\n"))
 			assert.Loosely(t, out, should.NotContainSubstring("rootInvocations/build-8664642485229324129"))
 			assert.Loosely(t, out, should.ContainSubstring("luci verdict list -invocationid build-8664642485229324129"))
+		})
+
+		t.Run(`Compilator parent and leaf step tip selects actionable leaf compile step and raw_io failure_summary`, func(t *ftt.Test) {
+			b := &pb.Build{
+				Id:     8664645033317631745,
+				Status: pb.Status_FAILURE,
+				Steps: []*pb.Step{
+					{
+						Name:   "compilator steps (with patch)",
+						Status: pb.Status_FAILURE,
+						Logs: []*pb.Log{
+							{Name: "$debug"},
+							{Name: "stdout"},
+							{Name: "step.sub_build"},
+						},
+					},
+					{
+						Name:   "compilator steps (with patch)|TRYJOB FAILURE",
+						Status: pb.Status_FAILURE,
+						Logs: []*pb.Log{
+							{Name: "$debug"},
+						},
+					},
+					{
+						Name:   "compilator steps (with patch)|compile (with patch)",
+						Status: pb.Status_FAILURE,
+						Logs: []*pb.Log{
+							{Name: "$debug"},
+							{Name: "$execution details"},
+							{Name: "stdout"},
+							{Name: "raw_io.output_text[failure_summary]"},
+						},
+					},
+				},
+			}
+
+			var buf bytes.Buffer
+			err := FormatBuild(&buf, b, FormatOptions{})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, buf.String(), should.ContainSubstring(`luci build log tail -buildid 8664645033317631745 -step 'compilator steps (with patch)|compile (with patch)' -log 'raw_io.output_text[failure_summary]' -n 50`))
+		})
+
+		t.Run(`Selects earliest failed branch, retains parent when child has only $debug, and handles INFRA_FAILURE with nil or empty logs`, func(t *ftt.Test) {
+			cases := []struct {
+				build      *pb.Build
+				want       string
+				wantNoTail bool
+			}{
+				{
+					build: &pb.Build{
+						Id:     8738491827364512350,
+						Status: pb.Status_FAILURE,
+						Steps: []*pb.Step{
+							{Name: "compile", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "stdout"}, {Name: "raw_io.output_text[failure_summary]"}}},
+							{Name: "teardown|upload_logs", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "stdout"}}},
+						},
+					},
+					want: `luci build log tail -buildid 8738491827364512350 -step compile -log 'raw_io.output_text[failure_summary]' -n 50`,
+				},
+				{
+					build: &pb.Build{
+						Id:     8738491827364512351,
+						Status: pb.Status_FAILURE,
+						Steps: []*pb.Step{
+							{Name: "bot_update", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "stdout"}, {Name: "failure_summary"}}},
+							{Name: "bot_update|TRYJOB FAILURE", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "$debug"}}},
+						},
+					},
+					want: `luci build log tail -buildid 8738491827364512351 -step bot_update -log failure_summary -n 50`,
+				},
+				{
+					build: &pb.Build{
+						Id:     8738491827364512352,
+						Status: pb.Status_INFRA_FAILURE,
+						Steps: []*pb.Step{
+							{Name: "$recipe_engine/cq", Status: pb.Status_INFRA_FAILURE, Logs: []*pb.Log{nil, {Name: ""}, {Name: "$debug"}}},
+						},
+					},
+					want: `luci build log tail -buildid 8738491827364512352 -step '$recipe_engine/cq' -log '$debug' -n 50`,
+				},
+				{
+					build: &pb.Build{
+						Id:     8738491827364512353,
+						Status: pb.Status_FAILURE,
+						Steps: []*pb.Step{
+							{Name: "subbuild", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "step.sub_build"}, {Name: "subbuild_url", Url: "logdog://logs.chromium.org/chromium/x/+/u/s/build.proto"}, {Name: "$debug"}}},
+						},
+					},
+					want: `luci build log tail -buildid 8738491827364512353 -step subbuild -log '$debug' -n 50`,
+				},
+				{
+					build: &pb.Build{
+						Id:     8738491827364512354,
+						Status: pb.Status_FAILURE,
+						Steps: []*pb.Step{
+							{Name: "subbuild_only", Status: pb.Status_FAILURE, Logs: []*pb.Log{{Name: "step.sub_build"}}},
+						},
+					},
+					wantNoTail: true,
+				},
+			}
+			for _, tc := range cases {
+				var buf bytes.Buffer
+				assert.Loosely(t, FormatBuild(&buf, tc.build, FormatOptions{}), should.BeNil)
+				if tc.wantNoTail {
+					assert.Loosely(t, buf.String(), should.NotContainSubstring("luci build log tail"))
+				} else {
+					assert.Loosely(t, buf.String(), should.ContainSubstring(tc.want))
+				}
+			}
 		})
 	})
 }

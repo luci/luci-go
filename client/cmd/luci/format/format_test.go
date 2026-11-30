@@ -361,6 +361,27 @@ func TestTruncateOutputBytes(t *testing.T) {
 			assert.Loosely(t, utf8.ValidString(capped), should.BeTrue)
 		}
 	})
+
+	ftt.Run(`TruncateUTF8Prefix`, t, func(t *ftt.Test) {
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 0), should.Equal(""))
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 100), should.Equal("hello ‘world’"))
+		// 3-byte curly quote ‘ starts at index 6; cutting mid-rune backs off cleanly.
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 7), should.Equal("hello "))
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 8), should.Equal("hello "))
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 9), should.Equal("hello ‘"))
+		// Pre-sliced input truncated at maxBytes+1 still detects incomplete rune prefix.
+		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’"[:8], 7), should.Equal("hello "))
+		// 4-byte UTF-8 rune (U+1D400): full and pre-sliced to maxBytes+1.
+		assert.Loosely(t, TruncateUTF8Prefix("ab\xf0\x9d\x90\x80cd", 4), should.Equal("ab"))
+		assert.Loosely(t, TruncateUTF8Prefix("ab\xf0\x9d\x90\x80cd"[:5], 4), should.Equal("ab"))
+		// Encoded U+FFFD (\xef\xbf\xbd) is a valid 3-byte rune and must not be split.
+		assert.Loosely(t, TruncateUTF8Prefix("ab\ufffdcd", 3), should.Equal("ab"))
+		assert.Loosely(t, TruncateUTF8Prefix("ab\ufffdcd", 4), should.Equal("ab"))
+		assert.Loosely(t, TruncateUTF8Prefix("ab\ufffdcd", 5), should.Equal("ab\ufffd"))
+		// Non-UTF-8 byte runs are preserved as-is instead of wiping to "".
+		raw := strings.Repeat("\x80", 100)
+		assert.Loosely(t, TruncateUTF8Prefix(raw, 50), should.Equal(raw[:50]))
+	})
 }
 
 func TestFetchArtifactContent(t *testing.T) {

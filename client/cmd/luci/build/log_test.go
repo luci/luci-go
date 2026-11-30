@@ -19,7 +19,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -27,6 +29,7 @@ import (
 
 	pb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/client/cmd/luci/base"
+	"go.chromium.org/luci/client/cmd/luci/format"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -114,6 +117,47 @@ func TestResolveTargetLog(t *testing.T) {
 					Name:   "no_logs_step",
 					Status: pb.Status_SUCCESS,
 				},
+				{
+					Name:   "compile_with_raw_summary",
+					Status: pb.Status_FAILURE,
+					Logs: []*pb.Log{
+						{Name: "$debug", Url: "logdog://logs.chromium.org/chromium/c/+/u/compile/l_debug"},
+						{Name: "stdout", Url: "logdog://logs.chromium.org/chromium/c/+/u/compile/stdout"},
+						{Name: "raw_io.output_text[failure_summary]", Url: "logdog://logs.chromium.org/chromium/c/+/u/compile/raw_io.output_text_failure_summary_"},
+					},
+				},
+				{
+					Name:   "compile_both_summaries",
+					Status: pb.Status_FAILURE,
+					Logs: []*pb.Log{
+						{Name: "stdout", Url: "logdog://logs.chromium.org/chromium/d/+/u/compile/stdout"},
+						{Name: "raw_io.output_text[failure_summary]", Url: "logdog://logs.chromium.org/chromium/d/+/u/compile/raw_io.output_text_failure_summary_"},
+						{Name: "failure_summary", Url: "logdog://logs.chromium.org/chromium/d/+/u/compile/failure_summary"},
+					},
+				},
+				{
+					Name:   "merge_step",
+					Status: pb.Status_FAILURE,
+					Logs: []*pb.Log{
+						{Name: "raw_io.output[Merge script log]", Url: "logdog://logs.chromium.org/chromium/e/+/u/merge/raw_io.output_Merge_script_log_"},
+					},
+				},
+				{
+					Name:   "ambiguous_raw_io",
+					Status: pb.Status_FAILURE,
+					Logs: []*pb.Log{
+						{Name: "raw_io.output_text[summary]", Url: "logdog://logs.chromium.org/chromium/f/+/u/a/t"},
+						{Name: "raw_io.output[summary]", Url: "logdog://logs.chromium.org/chromium/f/+/u/a/o"},
+					},
+				},
+				{
+					Name:   "compile_with_raw_output",
+					Status: pb.Status_FAILURE,
+					Logs: []*pb.Log{
+						{Name: "stdout", Url: "logdog://logs.chromium.org/chromium/g/+/u/compile/stdout"},
+						{Name: "raw_io.output[failure_summary]", Url: "logdog://logs.chromium.org/chromium/g/+/u/compile/raw_io.output_failure_summary_"},
+					},
+				},
 			},
 		}
 
@@ -121,6 +165,38 @@ func TestResolveTargetLog(t *testing.T) {
 			l, err := resolveTargetLog(b, "compile", "")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, l.Name, should.Equal("stdout"))
+		})
+
+		t.Run(`Default log selection prefers failure_summary and raw_io failure_summary wrappers over stdout`, func(t *ftt.Test) {
+			l, err := resolveTargetLog(b, "compile_with_raw_summary", "")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, l.Name, should.Equal("raw_io.output_text[failure_summary]"))
+
+			l2, err := resolveTargetLog(b, "compile_both_summaries", "")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, l2.Name, should.Equal("failure_summary"))
+
+			l3, err := resolveTargetLog(b, "compile_with_raw_output", "")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, l3.Name, should.Equal("raw_io.output[failure_summary]"))
+		})
+
+		t.Run(`Explicit -log resolves raw_io wrapper unambiguously`, func(t *ftt.Test) {
+			l, err := resolveTargetLog(b, "compile_with_raw_summary", "failure_summary")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, l.Name, should.Equal("raw_io.output_text[failure_summary]"))
+
+			l2, err := resolveTargetLog(b, "merge_step", "Merge script log")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, l2.Name, should.Equal("raw_io.output[Merge script log]"))
+
+			_, err = resolveTargetLog(b, "ambiguous_raw_io", "summary")
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, err.Error(), should.ContainSubstring(`log "summary" not found`))
+
+			_, err = resolveTargetLog(b, "ambiguous_raw_io", "")
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, err.Error(), should.ContainSubstring(`no default log ("failure_summary" or "stdout") found`))
 		})
 
 		t.Run(`Exact step match and explicit log`, func(t *ftt.Test) {
@@ -596,6 +672,181 @@ func TestBuildLogRun(t *testing.T) {
 			assert.Loosely(t, tailRun.Run(nil, tailRun.Flags.Args(), nil), should.Equal(0))
 			assert.Loosely(t, tailOut.String(), should.ContainSubstring("Build ID:          8738491827364512345"))
 			assert.Loosely(t, tailOut.String(), should.ContainSubstring("line 2\n"))
+		})
+
+		t.Run(`build log get enforces default 9.5 KB cap with bounded ByteCount, UTF-8 safety, and overrides`, func(t *ftt.Test) {
+			multiStepBuild := &pb.Build{
+				Id: 8738491827364512345,
+				Output: &pb.Build_Output{
+					Logs: []*pb.Log{
+						{
+							Name: "stdout",
+							Url:  "logdog://logs.chromium.org/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/build_stdout",
+						},
+					},
+				},
+				Steps: []*pb.Step{
+					{
+						Name:   "compile",
+						Status: pb.Status_FAILURE,
+						Logs: []*pb.Log{
+							{
+								Name: "raw_io.output_text[failure_summary]",
+								Url:  "logdog://logs.chromium.org/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/raw_io.output_text_failure_summary_",
+							},
+						},
+					},
+				},
+			}
+			multiStepBB := &mockBuildsClient{
+				getBuild: func(ctx context.Context, in *pb.GetBuildRequest, opts ...grpc.CallOption) (*pb.Build, error) {
+					return multiStepBuild, nil
+				},
+			}
+
+			// 50 pages (~59 KB total) of realistic compiler output containing 3-byte UTF-8 curly quotes (‘ and ’).
+			makeLargeLogsClient := func(chunkStr string, totalPages int64, seenByteCounts *[]int32) *mockLogsClient {
+				return &mockLogsClient{
+					get: func(ctx context.Context, in *logdog.GetRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+						if seenByteCounts != nil {
+							*seenByteCounts = append(*seenByteCounts, in.ByteCount)
+						}
+						if in.Index >= totalPages {
+							return &logdog.GetResponse{}, nil
+						}
+						resp := &logdog.GetResponse{
+							Logs: []*logpb.LogEntry{
+								{
+									StreamIndex: uint64(in.Index),
+									Content: &logpb.LogEntry_Text{
+										Text: &logpb.Text{
+											Lines: []*logpb.Text_Line{
+												{Value: []byte(chunkStr), Delimiter: ""},
+											},
+										},
+									},
+								},
+							},
+						}
+						if in.Index == 0 {
+							resp.State = &logdog.LogStreamState{TerminalIndex: totalPages - 1}
+							resp.Desc = &logpb.LogStreamDescriptor{StreamType: logpb.StreamType_TEXT}
+						}
+						return resp, nil
+					},
+				}
+			}
+
+			runGet := func(logsClient logdog.LogsClient, args ...string) []byte {
+				var out bytes.Buffer
+				cmd := LogGetCmd(af)
+				run := cmd.CommandRun().(*buildLogRun)
+				run.buildsClient = multiStepBB
+				run.logsClient = logsClient
+				run.out = &out
+				assert.Loosely(t, run.Flags.Parse(args), should.BeNil)
+				assert.Loosely(t, run.Run(nil, run.Flags.Args(), nil), should.Equal(0))
+				return out.Bytes()
+			}
+
+			compileChunk := strings.Repeat("document_loader.cc:123:5: error: ‘DEFINE_WEAK_IDENTIFIER’ was not declared\n", 15)
+
+			t.Run(`Default stdout caps at 9,500 B, stops early with bounded ByteCount, preserves UTF-8, and prints tail hint`, func(t *ftt.Test) {
+				var byteCounts []int32
+				got := string(runGet(makeLargeLogsClient(compileChunk, 50, &byteCounts), "-buildid", "8738491827364512345", "-step", "compile"))
+				assert.Loosely(t, len(got) <= format.DefaultMaxOutputBytes, should.BeTrue)
+				assert.Loosely(t, utf8.ValidString(got), should.BeTrue)
+				assert.Loosely(t, got, should.ContainSubstring("output capped at 9.5 KB; pass -o <file> to save the full log, -c <bytes> to adjust limit, or run: luci build log tail -buildid 8738491827364512345 -step compile -log 'raw_io.output_text[failure_summary]' -n 100"))
+				// Early termination: <= 10 pages (~10 KB) instead of 50 pages.
+				assert.Loosely(t, len(byteCounts) <= 10, should.BeTrue)
+				for _, bc := range byteCounts {
+					assert.Loosely(t, bc > 0 && bc <= int32((format.DefaultMaxOutputBytes+1)*2), should.BeTrue)
+				}
+
+				// Build-level log omits -step from tail hint.
+				gotBuild := string(runGet(makeLargeLogsClient(compileChunk, 50, nil), "-buildid", "8738491827364512345", "-log", "stdout"))
+				assert.Loosely(t, len(gotBuild) <= format.DefaultMaxOutputBytes, should.BeTrue)
+				assert.Loosely(t, gotBuild, should.ContainSubstring("luci build log tail -buildid 8738491827364512345 -log stdout -n 100"))
+				assert.Loosely(t, gotBuild, should.NotContainSubstring(" -step "))
+			})
+
+			t.Run(`Positional LogDog URL counts derived IDs in 9,500 B budget and only appends footer past exact limit`, func(t *ftt.Test) {
+				logDogURL := "https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/raw_io.output_text_failure_summary_"
+
+				probe := runGet(makeLargeLogsClient("x", 1, nil), logDogURL)
+				remaining := format.DefaultMaxOutputBytes - (len(probe) - 1)
+
+				exactOut := string(runGet(makeLargeLogsClient(strings.Repeat("b", remaining), 1, nil), logDogURL))
+				assert.Loosely(t, len(exactOut), should.Equal(format.DefaultMaxOutputBytes))
+				assert.Loosely(t, exactOut, should.NotContainSubstring("output capped at 9.5 KB"))
+
+				overOut := string(runGet(makeLargeLogsClient(strings.Repeat("b", remaining+1), 1, nil), logDogURL))
+				assert.Loosely(t, len(overOut) <= format.DefaultMaxOutputBytes, should.BeTrue)
+				assert.Loosely(t, utf8.ValidString(overOut), should.BeTrue)
+				assert.Loosely(t, overOut, should.ContainSubstring("Build ID:          8738491827364512345"))
+				assert.Loosely(t, overOut, should.ContainSubstring("Step Name:         compile"))
+				assert.Loosely(t, overOut, should.ContainSubstring("Log Name:          raw_io.output_text[failure_summary]"))
+				assert.Loosely(t, overOut, should.ContainSubstring("output capped at 9.5 KB"))
+			})
+
+			t.Run(`StreamType_BINARY and non-UTF-8 text logs preserve raw bytes under -c and default 9.5 KB cap`, func(t *ftt.Test) {
+				raw1k := bytes.Repeat([]byte{0x80}, 1000)
+				raw12k := bytes.Repeat([]byte{0x80}, 12000)
+				makeRawClient := func(streamType logpb.StreamType, payload []byte) *mockLogsClient {
+					entry := &logpb.LogEntry{StreamIndex: 0}
+					if streamType == logpb.StreamType_BINARY {
+						entry.Content = &logpb.LogEntry_Binary{Binary: &logpb.Binary{Data: payload}}
+					} else {
+						entry.Content = &logpb.LogEntry_Text{Text: &logpb.Text{Lines: []*logpb.Text_Line{{Value: payload, Delimiter: ""}}}}
+					}
+					return &mockLogsClient{
+						get: func(ctx context.Context, in *logdog.GetRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+							if in.Index == 0 {
+								return &logdog.GetResponse{
+									State: &logdog.LogStreamState{TerminalIndex: 0},
+									Desc:  &logpb.LogStreamDescriptor{StreamType: streamType},
+									Logs:  []*logpb.LogEntry{entry},
+								}, nil
+							}
+							return &logdog.GetResponse{}, nil
+						},
+					}
+				}
+
+				gotExplicit := runGet(makeRawClient(logpb.StreamType_BINARY, raw1k), "-buildid", "8738491827364512345", "-step", "compile", "-c", "500")
+				assert.Loosely(t, gotExplicit, should.Match(bytes.Repeat([]byte{0x80}, 500)))
+
+				for _, st := range []logpb.StreamType{logpb.StreamType_BINARY, logpb.StreamType_TEXT} {
+					gotDefault := runGet(makeRawClient(st, raw12k), "-buildid", "8738491827364512345", "-step", "compile")
+					assert.Loosely(t, len(gotDefault), should.Equal(format.DefaultMaxOutputBytes))
+					assert.Loosely(t, bytes.HasPrefix(gotDefault, bytes.Repeat([]byte{0x80}, 9000)), should.BeTrue)
+					assert.Loosely(t, string(gotDefault), should.ContainSubstring("output capped at 9.5 KB"))
+				}
+			})
+
+			t.Run(`Overrides -o, -c <bytes>, and -c 0 bypass the default 9.5 KB cap`, func(t *ftt.Test) {
+				chunk1000 := strings.Repeat("x", 1000)
+
+				// 1. -o saves full 50,000 bytes without truncation notice
+				tmpFile := filepath.Join(t.TempDir(), "full.log")
+				runGet(makeLargeLogsClient(chunk1000, 50, nil), "-buildid", "8738491827364512345", "-step", "compile", "-o", tmpFile)
+				content, err := os.ReadFile(tmpFile)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, len(content), should.Equal(50000))
+
+				// 2. -c 20000 outputs exact 20,000 bytes with bounded ByteCount and no truncation notice
+				var byteCounts20k []int32
+				got20k := runGet(makeLargeLogsClient(chunk1000, 50, &byteCounts20k), "-buildid", "8738491827364512345", "-step", "compile", "-c", "20000")
+				assert.Loosely(t, len(got20k), should.Equal(20000))
+				assert.Loosely(t, len(byteCounts20k), should.Equal(20))
+				for _, bc := range byteCounts20k {
+					assert.Loosely(t, bc > 0 && bc <= 40000, should.BeTrue)
+				}
+
+				// 3. -c 0 explicitly streams full 50,000 bytes to stdout
+				gotZero := runGet(makeLargeLogsClient(chunk1000, 50, nil), "-buildid", "8738491827364512345", "-step", "compile", "-c", "0")
+				assert.Loosely(t, len(gotZero), should.Equal(50000))
+			})
 		})
 	})
 }

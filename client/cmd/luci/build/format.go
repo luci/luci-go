@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	pb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/client/cmd/luci/base"
 	"go.chromium.org/luci/client/cmd/luci/format"
 )
 
@@ -153,17 +154,10 @@ func FormatBuild(w io.Writer, b *pb.Build, opts FormatOptions) error {
 		fmt.Fprintf(w, "\n(Tip: To list failed test verdicts, run: luci verdict list -invocationid %s)\n", cleanInv)
 	}
 	if b.Id != 0 && hasFailures {
-		for _, s := range b.Steps {
-			if (s.Status == pb.Status_FAILURE || s.Status == pb.Status_INFRA_FAILURE) && len(s.Logs) > 0 {
-				logName := s.Logs[0].Name
-				for _, l := range s.Logs {
-					if l.Name == "stdout" || l.Name == "failure_summary" {
-						logName = l.Name
-						break
-					}
-				}
-				fmt.Fprintf(w, "(Tip: To view step logs, run: luci build log tail -buildid %d -step %q -log %s -n 50)\n", b.Id, s.Name, logName)
-				break
+		if s := selectFailedLeafStep(b.Steps); s != nil {
+			if logName := preferredTipLogName(s.Logs); logName != "" {
+				fmt.Fprintf(w, "(Tip: To view step logs, run: luci build log tail -buildid %d -step %s -log %s -n 50)\n",
+					b.Id, base.ShellQuoteIfNeeded(s.Name), base.ShellQuoteIfNeeded(logName))
 			}
 		}
 	}
@@ -287,9 +281,14 @@ func formatSteps(w io.Writer, steps []*pb.Step, opts FormatOptions) bool {
 			if len(s.Logs) > 0 {
 				var logNames []string
 				for _, l := range s.Logs {
+					if l == nil || l.Name == "" {
+						continue
+					}
 					logNames = append(logNames, l.Name)
 				}
-				fmt.Fprintf(w, "%s    Logs: %s\n", indent, strings.Join(logNames, ", "))
+				if len(logNames) > 0 {
+					fmt.Fprintf(w, "%s    Logs: %s\n", indent, strings.Join(logNames, ", "))
+				}
 			}
 		}
 		return totalFailures > 0
@@ -312,13 +311,18 @@ func formatSteps(w io.Writer, steps []*pb.Step, opts FormatOptions) bool {
 			if len(s.Logs) > 0 {
 				var logNames []string
 				for _, l := range s.Logs {
+					if l == nil || l.Name == "" {
+						continue
+					}
 					if l.ViewUrl != "" {
 						logNames = append(logNames, fmt.Sprintf("%s (%s)", l.Name, l.ViewUrl))
 					} else {
 						logNames = append(logNames, l.Name)
 					}
 				}
-				fmt.Fprintf(w, "    Logs: %s\n", strings.Join(logNames, ", "))
+				if len(logNames) > 0 {
+					fmt.Fprintf(w, "    Logs: %s\n", strings.Join(logNames, ", "))
+				}
 			}
 		}
 		return true
