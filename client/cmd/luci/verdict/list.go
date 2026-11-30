@@ -32,6 +32,7 @@ import (
 	"go.chromium.org/luci/common/cli"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
+	"go.chromium.org/luci/resultdb/pbutil"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
 )
 
@@ -47,11 +48,13 @@ func ListCmd(af *base.AuthFlags) *subcommands.Command {
 		LongDesc: "List test verdicts in an invocation in UI priority order.\n\n" +
 			"By default, only failed or execution errored verdicts are printed (up to 100 verdicts, capped within 9.5 KB).\n" +
 			"Flags can be used to include other verdict statuses (e.g. -flaky, -exonerated, -passed, -all-statuses),\n" +
-			"filter by module or test substring (-modulename, -filter), and bypass the default output cap (-max-verdicts 200, -all).\n\n" +
+			"filter by module, package/class/method, or test substring (-modulename/-module, -package/-coarse, -class/-fine, -method/-case, -filter),\n" +
+			"and bypass the default output cap (-max-verdicts 200, -all).\n\n" +
 			"Works with both root invocations and legacy invocations.\n\n" +
 			"Examples:\n" +
 			"  $ luci verdict list https://ci.chromium.org/ui/b/8765432109876543210\n" +
-			"  $ luci verdict list -invocationid build-123",
+			"  $ luci verdict list -invocationid build-123\n" +
+			"  $ luci verdict list -invocationid ants-i123 -module CtsMediaTestCases -class AudioFocusTest -method testGain",
 		CommandRun: func() subcommands.CommandRun {
 			r := &verdictListRun{af: af, maxVerdicts: defaultMaxVerdicts}
 			if r.af != nil {
@@ -63,6 +66,12 @@ func ListCmd(af *base.AuthFlags) *subcommands.Command {
 			r.Flags.StringVar(&r.moduleName, "modulename", "", "Filter verdicts to a specific module name")
 			r.Flags.StringVar(&r.moduleName, "module-name", "", "Alias for -modulename")
 			r.Flags.StringVar(&r.moduleName, "module", "", "Alias for -modulename")
+			r.Flags.StringVar(&r.coarseName, "coarse", "", "Filter verdicts by structured test ID coarse name (e.g. package name)")
+			r.Flags.StringVar(&r.coarseName, "package", "", "Alias for -coarse")
+			r.Flags.StringVar(&r.fineName, "fine", "", "Filter verdicts by structured test ID fine name (e.g. class or suite name; dotted pkg.Class also matches coarse+fine when -coarse/-package is unset)")
+			r.Flags.StringVar(&r.fineName, "class", "", "Alias for -fine")
+			r.Flags.StringVar(&r.caseName, "case", "", "Filter verdicts by structured test ID case/method name")
+			r.Flags.StringVar(&r.caseName, "method", "", "Alias for -case")
 			r.Flags.StringVar(&r.filter, "filter", "", "Filter verdicts by test result filter expression or substring (AIP-160)")
 			r.Flags.StringVar(&r.filter, "testfilter", "", "Alias for -filter")
 			r.Flags.StringVar(&r.filter, "test-filter", "", "Alias for -filter")
@@ -97,6 +106,9 @@ type verdictListRun struct {
 	host              string
 	invocationID      string
 	moduleName        string
+	coarseName        string
+	fineName          string
+	caseName          string
 	filter            string
 	maxVerdicts       int
 	allVerdicts       bool
@@ -119,6 +131,9 @@ type statusFilter struct {
 	skipped          bool
 	passed           bool
 	moduleName       string
+	coarseName       string
+	fineName         string
+	caseName         string
 	containsFilter   string
 }
 
@@ -131,7 +146,7 @@ func (f statusFilter) hasDefaultStatuses() bool {
 }
 
 func (f statusFilter) hasScopeFilter() bool {
-	return f.moduleName != "" || f.containsFilter != ""
+	return f.moduleName != "" || f.coarseName != "" || f.fineName != "" || f.caseName != "" || f.containsFilter != ""
 }
 
 func (f statusFilter) IsDefault() bool {
@@ -190,6 +205,15 @@ func (f statusFilter) formatCLIFlags() string {
 	if f.moduleName != "" {
 		parts = append(parts, "-modulename="+base.ShellQuoteIfNeeded(f.moduleName))
 	}
+	if f.coarseName != "" {
+		parts = append(parts, "-coarse="+base.ShellQuoteIfNeeded(f.coarseName))
+	}
+	if f.fineName != "" {
+		parts = append(parts, "-fine="+base.ShellQuoteIfNeeded(f.fineName))
+	}
+	if f.caseName != "" {
+		parts = append(parts, "-case="+base.ShellQuoteIfNeeded(f.caseName))
+	}
 	if f.containsFilter != "" {
 		parts = append(parts, "-filter="+base.ShellQuoteIfNeeded(f.containsFilter))
 	}
@@ -199,10 +223,34 @@ func (f statusFilter) formatCLIFlags() string {
 	return " " + strings.Join(parts, " ")
 }
 
+// splitDottedFineName splits a dotted fine/class name (such as an AnTS/Java
+// fully-qualified class name "com.android.pkg.FooTest") at the last '.' into
+// (coarse, fine). Returns ("", "", false) when s has no interior '.'.
+func splitDottedFineName(s string) (coarse, fine string, ok bool) {
+	idx := strings.LastIndex(s, ".")
+	if idx <= 0 || idx >= len(s)-1 {
+		return "", "", false
+	}
+	return s[:idx], s[idx+1:], true
+}
+
 func (f statusFilter) buildContainsTestResultFilter() string {
 	var parts []string
 	if f.moduleName != "" {
 		parts = append(parts, fmt.Sprintf("test_id_structured.module_name = %q", f.moduleName))
+	}
+	if f.coarseName != "" {
+		parts = append(parts, fmt.Sprintf("test_id_structured.coarse_name = %q", f.coarseName))
+	}
+	if f.fineName != "" {
+		if pkg, cls, ok := splitDottedFineName(f.fineName); f.coarseName == "" && ok {
+			parts = append(parts, fmt.Sprintf("(test_id_structured.fine_name = %q OR (test_id_structured.coarse_name = %q AND test_id_structured.fine_name = %q))", f.fineName, pkg, cls))
+		} else {
+			parts = append(parts, fmt.Sprintf("test_id_structured.fine_name = %q", f.fineName))
+		}
+	}
+	if f.caseName != "" {
+		parts = append(parts, fmt.Sprintf("test_id_structured.case_name = %q", f.caseName))
 	}
 	if f.containsFilter != "" {
 		if len(parts) > 0 {
@@ -623,12 +671,66 @@ func (h hiddenVerdictCounts) formatNotice() string {
 	return fmt.Sprintf("Note: %s %s not shown (%s).\n", strings.Join(counts, ", "), noun, hintClause)
 }
 
+func legacyStructuredTestID(tv *pb.TestVariant) (coarse, fine, caseName string, ok bool) {
+	if st := tv.TestIdStructured; st != nil {
+		if st.ModuleScheme == pbutil.LegacySchemeID || st.ModuleName == pbutil.LegacyModuleName {
+			return "", "", "", false
+		}
+		if st.ModuleName != "" && st.ModuleScheme != "" && st.CaseName != "" {
+			return st.CoarseName, st.FineName, st.CaseName, true
+		}
+	}
+	if pbutil.IsStructuredTestID(tv.TestId) {
+		parsed, err := pbutil.ParseAndValidateTestID(tv.TestId, pbutil.QuerySideTestIDLimitCallback)
+		if err == nil {
+			return parsed.CoarseName, parsed.FineName, parsed.CaseName, true
+		}
+	}
+	return "", "", "", false
+}
+
 func matchesLegacyScope(tv *pb.TestVariant, filter statusFilter) bool {
 	if filter.moduleName != "" {
 		modMatch := (tv.TestIdStructured != nil && tv.TestIdStructured.ModuleName == filter.moduleName) ||
 			strings.Contains(tv.TestId, filter.moduleName)
 		if !modMatch {
 			return false
+		}
+	}
+	if filter.coarseName != "" || filter.fineName != "" || filter.caseName != "" {
+		coarse, fine, caseName, hasStructured := legacyStructuredTestID(tv)
+		if filter.coarseName != "" {
+			if hasStructured {
+				if coarse != filter.coarseName {
+					return false
+				}
+			} else if !strings.Contains(tv.TestId, filter.coarseName) {
+				return false
+			}
+		}
+		if filter.fineName != "" {
+			if hasStructured {
+				fineMatch := fine == filter.fineName
+				if !fineMatch && filter.coarseName == "" {
+					if pkg, cls, ok := splitDottedFineName(filter.fineName); ok {
+						fineMatch = coarse == pkg && fine == cls
+					}
+				}
+				if !fineMatch {
+					return false
+				}
+			} else if !strings.Contains(tv.TestId, filter.fineName) {
+				return false
+			}
+		}
+		if filter.caseName != "" {
+			if hasStructured {
+				if caseName != filter.caseName {
+					return false
+				}
+			} else if !strings.Contains(tv.TestId, filter.caseName) {
+				return false
+			}
 		}
 	}
 	if filter.containsFilter != "" {
@@ -1010,6 +1112,9 @@ func (r *verdictListRun) Run(a subcommands.Application, args []string, env subco
 		return 1
 	}
 	filter.moduleName = strings.TrimSpace(r.moduleName)
+	filter.coarseName = strings.TrimSpace(r.coarseName)
+	filter.fineName = strings.TrimSpace(r.fineName)
+	filter.caseName = strings.TrimSpace(r.caseName)
 	filter.containsFilter = strings.TrimSpace(r.filter)
 
 	resolved, err := base.ResolveInvocation(ctx, client, r.invocationID)

@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/client/cmd/luci/format"
+	"go.chromium.org/luci/common/data/aip160"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -97,9 +98,18 @@ func TestListCmd(t *testing.T) {
 		assert.Loosely(t, run.maxVerdicts, should.Equal(25))
 
 		run2 := cmd.CommandRun().(*verdictListRun)
-		assert.Loosely(t, run2.Flags.Parse([]string{"-test-filter", "Playback", "-limit", "40"}), should.BeNil)
+		assert.Loosely(t, run2.Flags.Parse([]string{"-test-filter", "Playback", "-limit", "40", "-coarse", "com.android.media", "-fine", "AudioFocusTest", "-case", "testGain"}), should.BeNil)
 		assert.Loosely(t, run2.filter, should.Equal("Playback"))
 		assert.Loosely(t, run2.maxVerdicts, should.Equal(40))
+		assert.Loosely(t, run2.coarseName, should.Equal("com.android.media"))
+		assert.Loosely(t, run2.fineName, should.Equal("AudioFocusTest"))
+		assert.Loosely(t, run2.caseName, should.Equal("testGain"))
+
+		run3 := cmd.CommandRun().(*verdictListRun)
+		assert.Loosely(t, run3.Flags.Parse([]string{"-package", "com.android.apex", "-class", "ExtServicesHostTest", "-method", "testApex"}), should.BeNil)
+		assert.Loosely(t, run3.coarseName, should.Equal("com.android.apex"))
+		assert.Loosely(t, run3.fineName, should.Equal("ExtServicesHostTest"))
+		assert.Loosely(t, run3.caseName, should.Equal("testApex"))
 	})
 }
 
@@ -234,6 +244,96 @@ func TestQueryRootInvocationListedVerdicts(t *testing.T) {
 			assert.Loosely(t, filter.IsDefault(), should.BeFalse)
 			_, _, err := QueryRootInvocationListedVerdicts(ctx, client, "ants-i123", filter, 100)
 			assert.Loosely(t, err, should.BeNil)
+		})
+
+		t.Run(`coarse, fine, and case populate valid AIP-160 ContainsTestResultFilter`, func(t *ftt.Test) {
+			cases := []struct {
+				name     string
+				mod      string
+				coarse   string
+				fine     string
+				caseName string
+				raw      string
+				expected string
+			}{
+				{
+					name:     "coarse, fine, and case combined with module and filter",
+					mod:      "CtsMediaTestCases",
+					coarse:   "android.media.audio.cts",
+					fine:     "AudioFocusTest",
+					caseName: "testGain",
+					raw:      `duration > 1s`,
+					expected: `test_id_structured.module_name = "CtsMediaTestCases" AND test_id_structured.coarse_name = "android.media.audio.cts" AND test_id_structured.fine_name = "AudioFocusTest" AND test_id_structured.case_name = "testGain" AND (duration > 1s)`,
+				},
+				{
+					name:     "dotted fine name without coarse matches fine_name or coarse+fine",
+					fine:     "com.android.tests.apex.ExtServicesHostTest",
+					caseName: "testApex",
+					expected: `(test_id_structured.fine_name = "com.android.tests.apex.ExtServicesHostTest" OR (test_id_structured.coarse_name = "com.android.tests.apex" AND test_id_structured.fine_name = "ExtServicesHostTest")) AND test_id_structured.case_name = "testApex"`,
+				},
+				{
+					name:     "dotted fine name with explicit coarse does not split",
+					coarse:   "com.android.tests",
+					fine:     "foo_test.py",
+					expected: `test_id_structured.coarse_name = "com.android.tests" AND test_id_structured.fine_name = "foo_test.py"`,
+				},
+				{
+					name:     "leading dot in fine name does not split",
+					fine:     ".LeadingDot",
+					expected: `test_id_structured.fine_name = ".LeadingDot"`,
+				},
+				{
+					name:     "trailing dot in fine name does not split",
+					fine:     "TrailingDot.",
+					expected: `test_id_structured.fine_name = "TrailingDot."`,
+				},
+				{
+					name:     "dotted prefix with trailing dot does not split",
+					fine:     "com.foo.",
+					expected: `test_id_structured.fine_name = "com.foo."`,
+				},
+				{
+					name:     "single dot in fine name does not split",
+					fine:     ".",
+					expected: `test_id_structured.fine_name = "."`,
+				},
+				{
+					name:     "AIP-160 quoting and OR-precedence with raw filter",
+					coarse:   `pkg\sub`,
+					fine:     `Outer$Inner"Quoted"`,
+					caseName: `testFoo[0]`,
+					raw:      `status = FAILED OR status = FLAKY`,
+					expected: `test_id_structured.coarse_name = "pkg\\sub" AND test_id_structured.fine_name = "Outer$Inner\"Quoted\"" AND test_id_structured.case_name = "testFoo[0]" AND (status = FAILED OR status = FLAKY)`,
+				},
+			}
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *ftt.Test) {
+					var gotFilter string
+					client := &mockListResultDBClient{
+						queryTestVerdicts: func(ctx context.Context, in *pb.QueryTestVerdictsRequest) (*pb.QueryTestVerdictsResponse, error) {
+							assert.Loosely(t, in.Predicate, should.NotBeNil)
+							gotFilter = in.Predicate.ContainsTestResultFilter
+							return &pb.QueryTestVerdictsResponse{}, nil
+						},
+					}
+
+					filter, _ := parseStatusFilter("", false, false, false, false, false, false)
+					filter.moduleName = tc.mod
+					filter.coarseName = tc.coarse
+					filter.fineName = tc.fine
+					filter.caseName = tc.caseName
+					filter.containsFilter = tc.raw
+					assert.Loosely(t, filter.hasScopeFilter(), should.BeTrue)
+					assert.Loosely(t, filter.IsDefault(), should.BeFalse)
+
+					_, _, err := QueryRootInvocationListedVerdicts(ctx, client, "ants-i123", filter, 100)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, gotFilter, should.Equal(tc.expected))
+					_, parseErr := aip160.ParseFilter(gotFilter)
+					assert.Loosely(t, parseErr, should.BeNil)
+				})
+			}
 		})
 
 		t.Run(`exoneration status override`, func(t *ftt.Test) {
@@ -408,6 +508,160 @@ func TestQueryLegacyInvocationListedVerdicts(t *testing.T) {
 			assert.Loosely(t, hidden.formatNotice(), should.ContainSubstring("10+ execution-errored verdicts not shown"))
 			assert.Loosely(t, hidden.formatNotice(), should.ContainSubstring("-status=execution_errored"))
 			assert.Loosely(t, hidden.formatNotice(), should.ContainSubstring("stopped after scanning 10 variants, pass -all to scan all"))
+		})
+
+		t.Run(`structured coarse, fine, dotted class, and case filters work on structured and legacy flat variants`, func(t *ftt.Test) {
+			variants := []*pb.TestVariant{
+				{
+					// Structured proto fields populated.
+					TestId:   ":CtsApex!junit:com.android.tests.apex:ExtServicesHostTest#testApex",
+					Status:   pb.TestVariantStatus_UNEXPECTED,
+					StatusV2: pb.TestVerdict_FAILED,
+					TestIdStructured: &pb.TestIdentifier{
+						ModuleName:   "CtsApex",
+						ModuleScheme: "junit",
+						CoarseName:   "com.android.tests.apex",
+						FineName:     "ExtServicesHostTest",
+						CaseName:     "testApex",
+					},
+				},
+				{
+					// Different class/method in another package (should not false-match).
+					TestId:   ":CtsApex!junit:com.android.tests.apex.extra:ExtServicesHostTestExtra#testApexExtra",
+					Status:   pb.TestVariantStatus_UNEXPECTED,
+					StatusV2: pb.TestVerdict_FAILED,
+					TestIdStructured: &pb.TestIdentifier{
+						ModuleName:   "CtsApex",
+						ModuleScheme: "junit",
+						CoarseName:   "com.android.tests.apex.extra",
+						FineName:     "ExtServicesHostTestExtra",
+						CaseName:     "testApexExtra",
+					},
+				},
+				{
+					// Structured TestId string with nil TestIdStructured (parsed via pbutil).
+					TestId:   ":PySuite!pyunit:pkg.sub:foo_test.py#testDotFine",
+					Status:   pb.TestVariantStatus_UNEXPECTED,
+					StatusV2: pb.TestVerdict_FAILED,
+				},
+				{
+					// Flat legacy TestId with legacy TestIdStructured sentinel.
+					TestId:   "ninja://chrome/test:browser_tests/LegacySuite.LegacyMethod",
+					Status:   pb.TestVariantStatus_UNEXPECTED,
+					StatusV2: pb.TestVerdict_FAILED,
+					TestIdStructured: &pb.TestIdentifier{
+						ModuleName:   "legacy",
+						ModuleScheme: "legacy",
+						CaseName:     "ninja://chrome/test:browser_tests/LegacySuite.LegacyMethod",
+					},
+				},
+				{
+					// Partial TestIdStructured (missing CaseName) falls back to parsing structured TestId.
+					TestId:   ":PartialMod!junit:com.partial.pkg:PartialClass#testPartial",
+					Status:   pb.TestVariantStatus_UNEXPECTED,
+					StatusV2: pb.TestVerdict_FAILED,
+					TestIdStructured: &pb.TestIdentifier{
+						ModuleName:   "PartialMod",
+						ModuleScheme: "junit",
+					},
+				},
+				{
+					// Empty TestIdStructured on flat TestId falls back to substring matching.
+					TestId:           "ninja://chrome/test:unit_tests/EmptyStructSuite.EmptyStructMethod",
+					Status:           pb.TestVariantStatus_UNEXPECTED,
+					StatusV2:         pb.TestVerdict_FAILED,
+					TestIdStructured: &pb.TestIdentifier{},
+				},
+			}
+			client := &mockListResultDBClient{
+				queryTestVariants: func(ctx context.Context, in *pb.QueryTestVariantsRequest) (*pb.QueryTestVariantsResponse, error) {
+					return &pb.QueryTestVariantsResponse{TestVariants: variants}, nil
+				},
+			}
+
+			// Exact coarse + fine + case match on TestIdStructured (excludes *Extra variants).
+			f1, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f1.coarseName = "com.android.tests.apex"
+			f1.fineName = "ExtServicesHostTest"
+			f1.caseName = "testApex"
+			got1, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f1, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got1), should.Equal(1))
+			assert.Loosely(t, got1[0].TestID, should.Equal(":CtsApex!junit:com.android.tests.apex:ExtServicesHostTest#testApex"))
+
+			// Dotted Java/AnTS FQN in -class/-fine without -package/-coarse matches coarse+fine.
+			f2, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f2.fineName = "com.android.tests.apex.ExtServicesHostTest"
+			got2, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f2, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got2), should.Equal(1))
+			assert.Loosely(t, got2[0].TestID, should.Equal(":CtsApex!junit:com.android.tests.apex:ExtServicesHostTest#testApex"))
+
+			// Dotted fine with explicit coarse does not split on legacy structured variants.
+			f2Explicit, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f2Explicit.coarseName = "pkg.sub"
+			f2Explicit.fineName = "foo_test.py"
+			got2Explicit, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f2Explicit, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got2Explicit), should.Equal(1))
+			assert.Loosely(t, got2Explicit[0].TestID, should.Equal(":PySuite!pyunit:pkg.sub:foo_test.py#testDotFine"))
+
+			// Structured TestId with nil TestIdStructured and literal dot in fine_name.
+			f3, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f3.fineName = "foo_test.py"
+			f3.caseName = "testDotFine"
+			got3, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f3, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got3), should.Equal(1))
+			assert.Loosely(t, got3[0].TestID, should.Equal(":PySuite!pyunit:pkg.sub:foo_test.py#testDotFine"))
+
+			// Flat legacy TestId falls back to substring matching for coarse, fine, and case despite legacy sentinel.
+			f4, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f4.coarseName = "browser_tests"
+			f4.fineName = "LegacySuite"
+			f4.caseName = "LegacyMethod"
+			got4, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f4, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got4), should.Equal(1))
+			assert.Loosely(t, got4[0].TestID, should.Equal("ninja://chrome/test:browser_tests/LegacySuite.LegacyMethod"))
+
+			// Partial TestIdStructured (missing CaseName) falls through to parsing structured TestId.
+			f5, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f5.coarseName = "com.partial.pkg"
+			f5.fineName = "PartialClass"
+			f5.caseName = "testPartial"
+			got5, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f5, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got5), should.Equal(1))
+			assert.Loosely(t, got5[0].TestID, should.Equal(":PartialMod!junit:com.partial.pkg:PartialClass#testPartial"))
+
+			// Empty TestIdStructured on flat TestId falls back to substring matching.
+			f6, _ := parseStatusFilter("", false, false, false, false, false, false)
+			f6.fineName = "EmptyStructSuite"
+			f6.caseName = "EmptyStructMethod"
+			got6, _, err := QueryLegacyInvocationListedVerdicts(ctx, client, "build-123", f6, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(got6), should.Equal(1))
+			assert.Loosely(t, got6[0].TestID, should.Equal("ninja://chrome/test:unit_tests/EmptyStructSuite.EmptyStructMethod"))
+
+			// Structured scope filters with -all-statuses still engage clientSideFiltering (1000-row pages & scan cap).
+			var sawPageSize int32
+			pageCalls := 0
+			cappedClient := &mockListResultDBClient{
+				queryTestVariants: func(ctx context.Context, in *pb.QueryTestVariantsRequest) (*pb.QueryTestVariantsResponse, error) {
+					pageCalls++
+					sawPageSize = in.PageSize
+					return &pb.QueryTestVariantsResponse{
+						NextPageToken: fmt.Sprintf("page-%d", pageCalls+1),
+					}, nil
+				},
+			}
+			fAllScoped, _ := parseStatusFilter("", false, false, false, false, false, true)
+			fAllScoped.fineName = "MissingClass"
+			_, _, err = QueryLegacyInvocationListedVerdicts(ctx, cappedClient, "build-123", fAllScoped, 100)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sawPageSize, should.Equal(int32(1000)))
+			assert.Loosely(t, pageCalls, should.Equal(maxLegacyScanPages))
 		})
 
 		t.Run(`does not cap scanned pages when clientSideFiltering is false`, func(t *ftt.Test) {
@@ -946,6 +1200,67 @@ func TestVerdictListRunAutoDetect(t *testing.T) {
 			assert.Loosely(t, runZeroMod.Run(nil, nil, nil), should.Equal(0))
 			assert.Loosely(t, buf.String(), should.ContainSubstring("Inspect module state and setup errors: luci module get -invocationid=ants-i789 -modulename=BrokenSetupModule"))
 		})
+
+		t.Run(`scopes 0-match messaging and skips QueryTestAggregations on non-empty -fine/-case results`, func(t *ftt.Test) {
+			aggCalls := 0
+			client := &mockListResultDBClient{
+				getRootInvocation: func(ctx context.Context, in *pb.GetRootInvocationRequest) (*pb.RootInvocation, error) {
+					return &pb.RootInvocation{
+						Name:              in.Name,
+						State:             pb.RootInvocation_FAILED,
+						FinalizationState: pb.RootInvocation_FINALIZED,
+						SummaryMarkdown:   "OtherClass failed",
+					}, nil
+				},
+				queryTestVerdicts: func(ctx context.Context, in *pb.QueryTestVerdictsRequest) (*pb.QueryTestVerdictsResponse, error) {
+					return &pb.QueryTestVerdictsResponse{}, nil
+				},
+				queryTestAggregations: func(ctx context.Context, in *pb.QueryTestAggregationsRequest) (*pb.QueryTestAggregationsResponse, error) {
+					aggCalls++
+					return &pb.QueryTestAggregationsResponse{
+						Aggregations: []*pb.TestAggregation{
+							{
+								TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{Failed: 2, Passed: 40},
+							},
+						},
+					}, nil
+				},
+			}
+
+			// 0 matches with -fine/-case (no -modulename): omits invocation-wide counts and module get hint.
+			var buf bytes.Buffer
+			runZero := &verdictListRun{
+				client:       client,
+				out:          &buf,
+				invocationID: "ants-i789",
+				fineName:     "PassingClass",
+				caseName:     "testPass",
+				maxVerdicts:  100,
+			}
+			assert.Loosely(t, runZero.Run(nil, nil, nil), should.Equal(0))
+			outZero := buf.String()
+			assert.Loosely(t, outZero, should.NotContainSubstring("Test Verdicts:"))
+			assert.Loosely(t, outZero, should.NotContainSubstring("OtherClass failed"))
+			assert.Loosely(t, outZero, should.NotContainSubstring("luci module get"))
+			assert.Loosely(t, outZero, should.ContainSubstring(`No matching verdicts found in invocation "ants-i789" (use -all-statuses or status flags to see other verdicts)`))
+
+			// Non-empty scoped results skip QueryTestAggregations entirely.
+			aggCalls = 0
+			client.queryTestVerdicts = func(ctx context.Context, in *pb.QueryTestVerdictsRequest) (*pb.QueryTestVerdictsResponse, error) {
+				return &pb.QueryTestVerdictsResponse{
+					TestVerdicts: []*pb.TestVerdict{
+						{
+							TestId: ":Mod!junit:pkg:PassingClass#testPass",
+							Status: pb.TestVerdict_FAILED,
+						},
+					},
+				}, nil
+			}
+			buf.Reset()
+			assert.Loosely(t, runZero.Run(nil, nil, nil), should.Equal(0))
+			assert.Loosely(t, aggCalls, should.Equal(0))
+			assert.Loosely(t, buf.String(), should.ContainSubstring(":Mod!junit:pkg:PassingClass#testPass"))
+		})
 	})
 }
 
@@ -1219,8 +1534,8 @@ func TestVerdictListDefaultByteCap(t *testing.T) {
 			outStatusOnly := runArgs("-invocationid", "ants-i999", "-status", "FAILED,FLAKY")
 			assert.Loosely(t, outStatusOnly, should.ContainSubstring("run 'luci verdict list -invocationid=ants-i999 -status=failed,flaky -all'"))
 
-			outScoped := runArgs("-invocationid", "ants-i999", "-modulename", "//:CtsMediaAudioTestCases", "-filter", `test_id:"AudioFocus case"`)
-			assert.Loosely(t, outScoped, should.ContainSubstring(`run 'luci verdict list -invocationid=ants-i999 -modulename=//:CtsMediaAudioTestCases -filter='test_id:"AudioFocus case"' -all'`))
+			outScoped := runArgs("-invocationid", "ants-i999", "-modulename", "//:CtsMediaAudioTestCases", "-package", "android.media.audio.cts", "-class", "AudioFocusTest$Inner", "-method", "testGain[0]", "-filter", `test_id:"AudioFocus case"`)
+			assert.Loosely(t, outScoped, should.ContainSubstring(`run 'luci verdict list -invocationid=ants-i999 -modulename=//:CtsMediaAudioTestCases -coarse=android.media.audio.cts -fine='AudioFocusTest$Inner' -case='testGain[0]' -filter='test_id:"AudioFocus case"' -all'`))
 		})
 
 		t.Run(`does not truncate ~8 KB RootInvocation header when 1 short verdict fits within 9.5 KB`, func(t *ftt.Test) {
