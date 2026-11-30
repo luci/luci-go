@@ -47,14 +47,9 @@ import {
 } from '../../device_list_page/chromeos/chromeos_fields';
 
 const PRIORITY_TRIAGE_LABEL_KEYS = [
-  'servo_hostname',
-  'label-servo_hostname',
-  'servo_port',
-  'label-servo_port',
-  'servo_serial',
-  'label-servo_serial',
-  'servo_type',
-  'label-servo_type',
+  'label-servo',
+  'label-servo_component',
+  'label-servo_deployed',
   'label-servo_state',
   'label-servo_usb_state',
   'label-pool',
@@ -108,19 +103,19 @@ export const ChromeOSDeviceDimensions = ({
 
     const labelRows: DimensionRow[] = Object.keys(device.deviceSpec.labels)
       .filter((key) => !(CUSTOM_DIMENSION_IDS as string[]).includes(key))
-      .sort((a, b) => {
-        const pa = PRIORITY_INDEX.get(a);
-        const pb = PRIORITY_INDEX.get(b);
-        if (pa !== undefined && pb !== undefined) return pa - pb;
-        if (pa !== undefined) return -1;
-        if (pb !== undefined) return 1;
-        return a.localeCompare(b);
-      })
       .map((label) => ({
         id: label,
         label: getFieldDefinition(label).header,
         value: device.deviceSpec!.labels[label].values,
-      }));
+      }))
+      .sort((a, b) => {
+        const pa = PRIORITY_INDEX.get(a.id);
+        const pb = PRIORITY_INDEX.get(b.id);
+        if (pa !== undefined && pb !== undefined) return pa - pb;
+        if (pa !== undefined) return -1;
+        if (pb !== undefined) return 1;
+        return a.label.localeCompare(b.label) || a.id.localeCompare(b.id);
+      });
 
     return [...custom, ...labelRows];
   }, [device]);

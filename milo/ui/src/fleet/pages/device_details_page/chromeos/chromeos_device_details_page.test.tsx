@@ -101,8 +101,8 @@ describe('<ChromeOSDeviceDetailsPage />', () => {
           'zebra-label': { values: ['z-val'] },
           'alpha-label': { values: ['a-val'] },
           'label-board': { values: ['brya'] },
-          'label-servo_hostname': {
-            values: ['chromeos6-row1-rack2-labstation1'],
+          'label-servo_state': {
+            values: ['WORKING'],
           },
         },
       },
@@ -118,7 +118,7 @@ describe('<ChromeOSDeviceDetailsPage />', () => {
 
     const rows = screen.getAllByRole('row');
     const rowTexts = rows.map((r) => r.textContent ?? '');
-    const servoIdx = rowTexts.findIndex((t) => t.includes('Servo Hostname'));
+    const servoIdx = rowTexts.findIndex((t) => t.includes('Servo State'));
     const boardIdx = rowTexts.findIndex((t) => t.includes('Board'));
     const alphaIdx = rowTexts.findIndex((t) => t.includes('Alpha Label'));
     const zebraIdx = rowTexts.findIndex((t) => t.includes('Zebra Label'));
@@ -131,9 +131,9 @@ describe('<ChromeOSDeviceDetailsPage />', () => {
     const filterInput = screen.getByPlaceholderText(
       'Filter dimensions by key or value...',
     );
-    fireEvent.change(filterInput, { target: { value: 'servohost' } });
+    fireEvent.change(filterInput, { target: { value: 'servostate' } });
 
-    expect(screen.getByText('Servo Hostname')).toBeVisible();
+    expect(screen.getByText('Servo State')).toBeVisible();
     expect(screen.queryByText('Zebra Label')).not.toBeInTheDocument();
   });
 
