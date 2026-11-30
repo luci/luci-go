@@ -18,6 +18,28 @@ import (
 	"context"
 )
 
+// supportedCompileProjectBuckets maps LUCI projects to their supported
+// Buildbucket buckets for compile failure analysis.
+// TODO (nqmtuan): Move this into LUCI config.
+var supportedCompileProjectBuckets = map[string]map[string]bool{
+	"chromium": {
+		"ci": true,
+	},
+	"chrome": {
+		"ci":       true,
+		"official": true,
+	},
+	"dawn": {
+		"ci": true,
+	},
+}
+
+// IsSupportedCompileProjectBucket reports whether the given LUCI project and
+// Buildbucket bucket are supported for compile failure analysis.
+func IsSupportedCompileProjectBucket(project, bucket string) bool {
+	return supportedCompileProjectBuckets[project][bucket]
+}
+
 func GetExcludedBuilderGroupsForCompile(ctx context.Context, project string) ([]string, error) {
 	cfg, err := Project(ctx, project)
 	if err != nil {

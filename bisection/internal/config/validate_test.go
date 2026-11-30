@@ -68,26 +68,26 @@ func TestValidateProjectConfig(t *testing.T) {
 func TestValidateBuildConfig(t *testing.T) {
 	t.Parallel()
 
-	validate := func(cfg *configpb.BuildConfig) error {
+	validate := func(project string, cfg *configpb.BuildConfig) error {
 		ctx := validation.Context{Context: context.Background()}
-		validateBuildConfig(&ctx, cfg)
+		validateBuildConfig(&ctx, project, cfg)
 		return ctx.Finalize()
 	}
 
 	ftt.Run("build config is nil", t, func(t *ftt.Test) {
-		assert.Loosely(t, validate(nil), should.ErrLike("missing build config"))
+		assert.Loosely(t, validate("chromium", nil), should.ErrLike("missing build config"))
 	})
 
 	ftt.Run("missing builder config", t, func(t *ftt.Test) {
 		cfg := &configpb.BuildConfig{}
-		assert.Loosely(t, validate(cfg), should.ErrLike("missing builder config"))
+		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing builder config"))
 	})
 
 	ftt.Run("missing project", t, func(t *ftt.Test) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{},
 		}
-		assert.Loosely(t, validate(cfg), should.ErrLike("missing project"))
+		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing project"))
 	})
 
 	ftt.Run("missing bucket", t, func(t *ftt.Test) {
@@ -96,7 +96,7 @@ func TestValidateBuildConfig(t *testing.T) {
 				Project: "chromium",
 			},
 		}
-		assert.Loosely(t, validate(cfg), should.ErrLike("missing bucket"))
+		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing bucket"))
 	})
 
 	ftt.Run("missing builder", t, func(t *ftt.Test) {
@@ -106,7 +106,58 @@ func TestValidateBuildConfig(t *testing.T) {
 				Bucket:  "findit",
 			},
 		}
-		assert.Loosely(t, validate(cfg), should.ErrLike("missing builder"))
+		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing builder"))
+	})
+
+	ftt.Run("same project builder is valid", t, func(t *ftt.Test) {
+		cfg := &configpb.BuildConfig{
+			Builder: &configpb.Builder{
+				Project: "chrome",
+				Bucket:  "findit",
+				Builder: "gofindit-culprit-verification",
+			},
+		}
+		assert.Loosely(t, validate("chrome", cfg), should.BeNil)
+	})
+
+	ftt.Run("dawn targeting chromium rerun builder is valid", t, func(t *ftt.Test) {
+		cfg := &configpb.BuildConfig{
+			Builder: &configpb.Builder{
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "gofindit-culprit-verification",
+			},
+		}
+		assert.Loosely(t, validate("dawn", cfg), should.BeNil)
+	})
+
+	ftt.Run("unauthorized cross-project builder is invalid", t, func(t *ftt.Test) {
+		cfg := &configpb.BuildConfig{
+			Builder: &configpb.Builder{
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "gofindit-culprit-verification",
+			},
+		}
+		assert.Loosely(t, validate("attacker-project", cfg), should.ErrLike(`project "attacker-project" is not allowed to use rerun builder in project "chromium"`))
+		assert.Loosely(t, validate("chrome", cfg), should.ErrLike(`project "chrome" is not allowed to use rerun builder in project "chromium"`))
+	})
+}
+
+func TestIsRerunBuilderProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("IsRerunBuilderProjectAllowed", t, func(t *ftt.Test) {
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chromium"), should.BeTrue)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("chrome", "chrome"), should.BeTrue)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("turquoise", "turquoise"), should.BeTrue)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chromium"), should.BeTrue)
+
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("", "chromium"), should.BeFalse)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", ""), should.BeFalse)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("attacker", "chromium"), should.BeFalse)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chrome"), should.BeFalse)
+		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chrome"), should.BeFalse)
 	})
 }
 

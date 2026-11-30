@@ -229,7 +229,13 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 		mc := buildbucket.NewMockedClient(c, ctl)
 		c = mc.Ctx
 
-		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).AnyTimes()
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "linux-rel",
+			},
+		}, nil).AnyTimes()
 
 		// Define hosts bots should talk to.
 		c = hosts.UseHosts(c, hosts.ModuleOptions{

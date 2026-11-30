@@ -30,6 +30,7 @@ import (
 	"go.chromium.org/luci/gae/service/datastore"
 
 	"go.chromium.org/luci/bisection/internal/buildbucket"
+	"go.chromium.org/luci/bisection/internal/config"
 	"go.chromium.org/luci/bisection/model"
 	pb "go.chromium.org/luci/bisection/proto/v1"
 	"go.chromium.org/luci/bisection/testfailureanalysis"
@@ -61,7 +62,7 @@ func TriggerRerun(c context.Context, options *TriggerOptions) (*buildbucketpb.Bu
 		return nil, errors.Fmt("validate rerun options: %w", err)
 	}
 	logging.Infof(c, "triggerRerun with commit %s", options.GitilesCommit.Id)
-	properties, dimensions, err := getRerunPropertiesAndDimensions(c, options.SampleBuildID, options.ExtraProperties, options.ExtraDimensions)
+	properties, dimensions, err := getRerunPropertiesAndDimensions(c, options.SampleBuildID, options.Builder, options.ExtraProperties, options.ExtraDimensions)
 	if err != nil {
 		logging.Errorf(c, "Failed getRerunPropertiesAndDimension for build %d", options.SampleBuildID)
 		return nil, err
@@ -112,7 +113,7 @@ func getRerunTags(c context.Context, bbid int64) []*buildbucketpb.StringPair {
 
 // getRerunPropertiesAndDimensions returns the properties and dimensions for a rerun of a buildID.
 // If the builder is a tester, the dimension will be derived from its parent build.
-func getRerunPropertiesAndDimensions(c context.Context, bbid int64, props map[string]any, dims map[string]string) (*structpb.Struct, []*buildbucketpb.RequestedDimension, error) {
+func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilder *buildbucketpb.BuilderID, props map[string]any, dims map[string]string) (*structpb.Struct, []*buildbucketpb.RequestedDimension, error) {
 	mask := &buildbucketpb.BuildMask{
 		Fields: &fieldmaskpb.FieldMask{
 			Paths: []string{"input.properties", "builder", "infra.swarming.task_dimensions", "infra.backend.task_dimensions"},
@@ -122,7 +123,12 @@ func getRerunPropertiesAndDimensions(c context.Context, bbid int64, props map[st
 	if err != nil {
 		return nil, nil, errors.Fmt("failed to get properties for build %d: %w", bbid, err)
 	}
-	properties, err := getRerunProperties(c, build, props)
+	sampleProject := build.GetBuilder().GetProject()
+	targetProject := targetBuilder.GetProject()
+	if !config.IsRerunBuilderProjectAllowed(sampleProject, targetProject) {
+		return nil, nil, errors.Fmt("sample build %d in project %q is not allowed to trigger rerun on builder in project %q", bbid, sampleProject, targetProject)
+	}
+	properties, err := getRerunProperties(c, build, targetBuilder, props)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -146,7 +152,7 @@ func getRerunPropertiesAndDimensions(c context.Context, bbid int64, props map[st
 	return properties, dimens, nil
 }
 
-func getRerunProperties(c context.Context, build *buildbucketpb.Build, props map[string]any) (*structpb.Struct, error) {
+func getRerunProperties(c context.Context, build *buildbucketpb.Build, targetBuilder *buildbucketpb.BuilderID, props map[string]any) (*structpb.Struct, error) {
 	fields := map[string]any{}
 	properties := build.GetInput().GetProperties()
 	if properties != nil {
@@ -158,7 +164,11 @@ func getRerunProperties(c context.Context, build *buildbucketpb.Build, props map
 				"group":   builderGroup.GetStringValue(),
 			}
 		}
-		if bootstrapProperties, ok := m["$bootstrap/properties"]; ok {
+		// Never propagate $bootstrap/properties across LUCI project boundaries.
+		// dawn -> chromium is the only allowed cross-project rerun exception,
+		// and dawn builders do not use $bootstrap/properties.
+		sampleProject := build.GetBuilder().GetProject()
+		if bootstrapProperties, ok := m["$bootstrap/properties"]; ok && sampleProject != "" && sampleProject == targetBuilder.GetProject() {
 			fields["$bootstrap/properties"] = bootstrapProperties
 		}
 		if builderConfig, ok := m["$build/chromium_tests_builder_config"]; ok {

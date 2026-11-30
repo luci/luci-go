@@ -161,3 +161,21 @@ func TestFilter(t *testing.T) {
 		})
 	})
 }
+
+func TestIsSupportedCompileProjectBucket(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("IsSupportedCompileProjectBucket", t, func(t *ftt.Test) {
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci"), should.BeTrue)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "ci"), should.BeTrue)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "official"), should.BeTrue)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "ci"), should.BeTrue)
+
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try"), should.BeFalse)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci.shadow"), should.BeFalse)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try.shadow"), should.BeFalse)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "official"), should.BeFalse)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "try"), should.BeFalse)
+		assert.Loosely(t, IsSupportedCompileProjectBucket("attacker", "ci"), should.BeFalse)
+	})
+}

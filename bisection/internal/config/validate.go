@@ -22,6 +22,26 @@ import (
 	configpb "go.chromium.org/luci/bisection/proto/config"
 )
 
+// allowedCrossProjectRerunBuilders maps a LUCI project to the set of other
+// LUCI projects whose rerun builders it is allowed to target.
+var allowedCrossProjectRerunBuilders = map[string]map[string]bool{
+	"dawn": {
+		"chromium": true,
+	},
+}
+
+// IsRerunBuilderProjectAllowed reports whether a project is allowed to schedule
+// rerun builds on a builder belonging to builderProject.
+func IsRerunBuilderProjectAllowed(project, builderProject string) bool {
+	if project == "" || builderProject == "" {
+		return false
+	}
+	if project == builderProject {
+		return true
+	}
+	return allowedCrossProjectRerunBuilders[project][builderProject]
+}
+
 // IsProjectAuthorizedForGerritActions returns true if the project is authorized
 // to configure and perform Gerrit actions (e.g. creating/submitting reverts).
 // Currently only "chromium", "chrome", and "dawn" are authorized.
@@ -40,7 +60,7 @@ func validateTestAnalysisConfig(ctx *validation.Context, project string, testAna
 		return
 	}
 	validateGerritConfig(ctx, project, testAnalysisConfig.GerritConfig)
-	validateBuildConfig(ctx, testAnalysisConfig.BuildConfig)
+	validateBuildConfig(ctx, project, testAnalysisConfig.BuildConfig)
 }
 
 func validateCompileAnalysisConfig(ctx *validation.Context, project string, compileAnalysisConfig *configpb.CompileAnalysisConfig) {
@@ -50,11 +70,11 @@ func validateCompileAnalysisConfig(ctx *validation.Context, project string, comp
 		ctx.Errorf("missing compile analysis config")
 		return
 	}
-	validateBuildConfig(ctx, compileAnalysisConfig.BuildConfig)
+	validateBuildConfig(ctx, project, compileAnalysisConfig.BuildConfig)
 	validateGerritConfig(ctx, project, compileAnalysisConfig.GerritConfig)
 }
 
-func validateBuildConfig(ctx *validation.Context, cfg *configpb.BuildConfig) {
+func validateBuildConfig(ctx *validation.Context, project string, cfg *configpb.BuildConfig) {
 	ctx.Enter("build_config")
 	defer ctx.Exit()
 
@@ -62,10 +82,10 @@ func validateBuildConfig(ctx *validation.Context, cfg *configpb.BuildConfig) {
 		ctx.Errorf("missing build config")
 		return
 	}
-	validateBuilder(ctx, cfg.Builder)
+	validateBuilder(ctx, project, cfg.Builder)
 }
 
-func validateBuilder(ctx *validation.Context, cfg *configpb.Builder) {
+func validateBuilder(ctx *validation.Context, project string, cfg *configpb.Builder) {
 	ctx.Enter("builder")
 	defer ctx.Exit()
 	if cfg == nil {
@@ -74,6 +94,8 @@ func validateBuilder(ctx *validation.Context, cfg *configpb.Builder) {
 	}
 	if cfg.Project == "" {
 		ctx.Errorf("missing project")
+	} else if !IsRerunBuilderProjectAllowed(project, cfg.Project) {
+		ctx.Errorf("project %q is not allowed to use rerun builder in project %q", project, cfg.Project)
 	}
 	if cfg.Bucket == "" {
 		ctx.Errorf("missing bucket")

@@ -106,6 +106,12 @@ func TestRerun(t *testing.T) {
 				},
 			},
 		}
+		targetBuilderID := &bbpb.BuilderID{
+			Project: "chromium",
+			Bucket:  "findit",
+			Builder: "gofindit-culprit-verification",
+		}
+
 		t.Run("has extra prop and dim", func(t *ftt.Test) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 			extraProps := map[string]any{
@@ -117,7 +123,7 @@ func TestRerun(t *testing.T) {
 				"id": "bot-12345",
 			}
 
-			props, dimens, err := getRerunPropertiesAndDimensions(c, 1234, extraProps, extraDimens)
+			props, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, extraProps, extraDimens)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, props, should.Match(&structpb.Struct{
 				Fields: map[string]*structpb.Value{
@@ -153,7 +159,7 @@ func TestRerun(t *testing.T) {
 		t.Run("no extra dim", func(t *ftt.Test) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 
-			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, nil, nil)
+			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
 				{
@@ -178,7 +184,7 @@ func TestRerun(t *testing.T) {
 				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(parentBuild, nil),
 			)
 
-			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, nil, nil)
+			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
 				{
@@ -186,6 +192,63 @@ func TestRerun(t *testing.T) {
 					Value: "parent os",
 				},
 			}))
+		})
+
+		t.Run("cross-project rerun strips $bootstrap/properties", func(t *ftt.Test) {
+			dawnBuild := &bbpb.Build{
+				Builder: &bbpb.BuilderID{
+					Project: "dawn",
+					Bucket:  "ci",
+					Builder: "dawn-linux-x64-builder-rel",
+				},
+				Input: &bbpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"builder_group":                        structpb.NewStringValue("ci"),
+							"$bootstrap/properties":                structpb.NewStructValue(bootstrapProperties),
+							"$build/chromium_tests_builder_config": structpb.NewStructValue(builderConfig),
+						},
+					},
+				},
+			}
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(dawnBuild, nil).Times(1)
+
+			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, props.GetFields(), should.NotContainKey("$bootstrap/properties"))
+			assert.Loosely(t, props.GetFields()["$build/chromium_tests_builder_config"], should.Match(structpb.NewStructValue(builderConfig)))
+		})
+
+		t.Run("disallowed cross-project rerun is rejected before scheduling", func(t *ftt.Test) {
+			attackerBuild := &bbpb.Build{
+				Builder: &bbpb.BuilderID{
+					Project: "attacker-project",
+					Bucket:  "ci",
+					Builder: "repro",
+				},
+				Input: &bbpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"$bootstrap/properties": structpb.NewStructValue(bootstrapProperties),
+						},
+					},
+				},
+			}
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(attackerBuild, nil).Times(1)
+			// ScheduleBuild must not be called.
+			mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+			_, err := TriggerRerun(c, &TriggerOptions{
+				Builder: targetBuilderID,
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Id:      "rev1",
+					Ref:     "refs/heads/main",
+				},
+				SampleBuildID: 1234,
+			})
+			assert.Loosely(t, err, should.ErrLike(`sample build 1234 in project "attacker-project" is not allowed to trigger rerun on builder in project "chromium"`))
 		})
 	})
 }

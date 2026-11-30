@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
@@ -339,7 +340,13 @@ func TestAnalyze(t *testing.T) {
 			StartTime:  &timestamppb.Timestamp{Seconds: 101},
 		}
 		mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
-		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).AnyTimes()
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "linux-rel",
+			},
+		}, nil).AnyTimes()
 
 		t.Run("CheckBlameList", func(t *ftt.Test) {
 			rr := &pb.RegressionRange{
@@ -542,5 +549,114 @@ func TestGetPriority(t *testing.T) {
 		pri, err = getRerunPriority(c, nsa, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, pri, should.Equal(40))
+	})
+}
+
+func TestRerunCommitUsesAnalysisProject(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("RerunCommit targets analyzed build project builder", t, func(t *ftt.Test) {
+		c := memory.Use(context.Background())
+		cl := testclock.New(testclock.TestTimeUTC)
+		c = clock.Set(c, cl)
+		c = hosts.UseHosts(c, hosts.ModuleOptions{
+			APIHost: "test-bisection-host",
+		})
+
+		chromeCfg := config.CreatePlaceholderProjectConfig()
+		chromeCfg.CompileAnalysisConfig.BuildConfig.Builder = &configpb.Builder{
+			Project: "chrome",
+			Bucket:  "findit",
+			Builder: "gofindit-culprit-verification",
+		}
+		chromeCfg.TestAnalysisConfig.BuildConfig.Builder.Project = "chrome"
+		assert.Loosely(t, config.SetTestProjectConfig(c, map[string]*configpb.ProjectConfig{
+			"chrome": chromeCfg,
+		}), should.BeNil)
+
+		ctl := gomock.NewController(t)
+		defer ctl.Finish()
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
+
+		fb := &model.LuciFailedBuild{
+			Id: 2000,
+			LuciBuild: model.LuciBuild{
+				Project: "chrome",
+				Bucket:  "ci",
+				Builder: "chrome-builder",
+			},
+		}
+		assert.Loosely(t, datastore.Put(c, fb), should.BeNil)
+
+		cf := &model.CompileFailure{
+			Id:            2000,
+			Build:         datastore.KeyForObj(c, fb),
+			OutputTargets: []string{"chrome"},
+		}
+		assert.Loosely(t, datastore.Put(c, cf), should.BeNil)
+
+		cfa := &model.CompileFailureAnalysis{
+			Id:                 200,
+			Project:            "chrome",
+			CompileFailure:     datastore.KeyForObj(c, cf),
+			FirstFailedBuildId: 2000,
+		}
+		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+
+		nsa := &model.CompileNthSectionAnalysis{
+			Id:             201,
+			ParentAnalysis: datastore.KeyForObj(c, cfa),
+		}
+		assert.Loosely(t, datastore.Put(c, nsa), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+
+		sampleBuild := &bbpb.Build{
+			Id: 2000,
+			Builder: &bbpb.BuilderID{
+				Project: "chrome",
+				Bucket:  "ci",
+				Builder: "chrome-builder",
+			},
+		}
+		rerunRes := &bbpb.Build{
+			Id: 2001,
+			Builder: &bbpb.BuilderID{
+				Project: "chrome",
+				Bucket:  "findit",
+				Builder: "gofindit-culprit-verification",
+			},
+			Input: &bbpb.Build_Input{
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Id:      "rev1",
+					Ref:     "refs/heads/main",
+				},
+			},
+			Status:     bbpb.Status_STARTED,
+			CreateTime: &timestamppb.Timestamp{Seconds: 100},
+			StartTime:  &timestamppb.Timestamp{Seconds: 101},
+		}
+
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(sampleBuild, nil).AnyTimes()
+		mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *bbpb.ScheduleBuildRequest, _ ...grpc.CallOption) (*bbpb.Build, error) {
+				assert.Loosely(t, req.GetBuilder(), should.Match(&bbpb.BuilderID{
+					Project: "chrome",
+					Bucket:  "findit",
+					Builder: "gofindit-culprit-verification",
+				}))
+				return rerunRes, nil
+			},
+		).Times(1)
+
+		commit := &bbpb.GitilesCommit{
+			Host:    "chromium.googlesource.com",
+			Project: "chromium/src",
+			Id:      "rev1",
+			Ref:     "refs/heads/main",
+		}
+		assert.Loosely(t, RerunCommit(c, nsa, commit, 2000, nil), should.BeNil)
 	})
 }

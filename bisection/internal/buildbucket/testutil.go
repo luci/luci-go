@@ -65,5 +65,11 @@ func MockScheduleBuild(mc *MockedClient, buildID int64, commitID string) *bbpb.B
 }
 
 func MockGetBuild(mc *MockedClient) {
-	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).AnyTimes()
+	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
+		Builder: &bbpb.BuilderID{
+			Project: "chromium",
+			Bucket:  "ci",
+			Builder: "test-builder",
+		},
+	}, nil).AnyTimes()
 }

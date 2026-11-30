@@ -115,7 +115,13 @@ func TestVerifySuspect(t *testing.T) {
 				StartTime:  &timestamppb.Timestamp{Seconds: 201},
 			}
 			mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res2, nil).Times(1)
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).AnyTimes()
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
+				Builder: &bbpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "linux-rel",
+				},
+			}, nil).AnyTimes()
 			gitilesResponse := model.ChangeLogResponse{
 				Log: []*model.ChangeLog{
 					{

@@ -225,9 +225,11 @@ func RerunCommit(c context.Context, nsa *model.CompileNthSectionAnalysis, commit
 		return errors.Fmt("couldn't getRerunPriority: %w", err)
 	}
 
-	// TODO(nqmtuan): Pass in the project.
-	// For now, hardcode to "chromium", since we only support chromium for compile failure.
-	builder, err := config.GetCompileBuilder(c, "chromium")
+	project, err := datastoreutil.GetProjectForCompileFailureAnalysisID(c, nsa.ParentAnalysis.IntID())
+	if err != nil {
+		return errors.Fmt("get project for compile failure analysis: %w", err)
+	}
+	builder, err := config.GetCompileBuilder(c, project)
 	if err != nil {
 		return errors.Fmt("get compile builder: %w", err)
 	}

@@ -51,11 +51,18 @@ func disableGerritActions(cfg *configpb.ProjectConfig) *configpb.ProjectConfig {
 	return cfg
 }
 
+func createProjectConfigForProject(project string) *configpb.ProjectConfig {
+	cfg := disableGerritActions(CreatePlaceholderProjectConfig())
+	cfg.CompileAnalysisConfig.BuildConfig.Builder.Project = project
+	cfg.TestAnalysisConfig.BuildConfig.Builder.Project = project
+	return cfg
+}
+
 func TestProjectConfig(t *testing.T) {
 	t.Parallel()
 
 	ftt.Run("SetTestProjectConfig updates context config", t, func(t *ftt.Test) {
-		projectA := CreatePlaceholderProjectConfig()
+		projectA := createProjectConfigForProject("a")
 		configs := make(map[string]*configpb.ProjectConfig)
 		configs["a"] = projectA
 
@@ -70,8 +77,8 @@ func TestProjectConfig(t *testing.T) {
 	})
 
 	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		projectA := disableGerritActions(CreatePlaceholderProjectConfig())
-		projectB := disableGerritActions(CreatePlaceholderProjectConfig())
+		projectA := createProjectConfigForProject("a")
+		projectB := createProjectConfigForProject("b")
 		projectB.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
 			ExcludedBuckets: []string{"try"},
 		}
@@ -105,8 +112,8 @@ func TestProjectConfig(t *testing.T) {
 			datastore.GetTestable(ctx).CatchupIndexes()
 
 			// Real update.
-			projectC := disableGerritActions(CreatePlaceholderProjectConfig())
-			newProjectB := disableGerritActions(CreatePlaceholderProjectConfig())
+			projectC := createProjectConfigForProject("c")
+			newProjectB := createProjectConfigForProject("b")
 			newProjectB.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
 				ExcludedBuckets: []string{"try2"},
 			}
@@ -154,7 +161,7 @@ func TestProjectConfig(t *testing.T) {
 			assert.Loosely(t, projects["c"], should.Match(projectC))
 
 			// Update with milestone project should be ignored.
-			milestoneProject := disableGerritActions(CreatePlaceholderProjectConfig())
+			milestoneProject := createProjectConfigForProject("chromium-m110")
 			configs["projects/chromium-m110"] = cfgmem.Files{
 				"${appid}.cfg": textPBMultiline.Format(milestoneProject),
 			}
@@ -204,10 +211,10 @@ func TestProjectConfig(t *testing.T) {
 			assert.Loosely(t, projects["b"], should.Match(projectB))
 
 			// Attempt to update with an invalid config for project B.
-			newProjectA := disableGerritActions(CreatePlaceholderProjectConfig())
+			newProjectA := createProjectConfigForProject("a")
 			assert.Loosely(t, newProjectA.GetTestAnalysisConfig().DailyLimit, should.Equal(10))
 			newProjectA.GetTestAnalysisConfig().DailyLimit = 20
-			newProjectB := disableGerritActions(CreatePlaceholderProjectConfig())
+			newProjectB := createProjectConfigForProject("b")
 			assert.Loosely(t, newProjectB.GetTestAnalysisConfig().GerritConfig.MaxRevertibleCulpritAge, should.Equal(1))
 			newProjectB.GetTestAnalysisConfig().GerritConfig.MaxRevertibleCulpritAge = 0
 			configs["projects/a"]["${appid}.cfg"] = textPBMultiline.Format(newProjectA)

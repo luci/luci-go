@@ -1974,8 +1974,9 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(chromiumCIBuild, nil).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			builder, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, builder, should.Match(chromiumCIBuild.Builder))
 		})
 
 		t.Run("Caller only has builds.getLimited permission", func(t *ftt.Test) {
@@ -1991,7 +1992,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(chromiumCIBuild, nil).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
@@ -2016,7 +2017,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 					},
 				}, nil).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
 		})
@@ -2028,7 +2029,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(&buildbucketpb.Build{Id: 123}, nil).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("failed to verify access to build"))
 		})
@@ -2037,7 +2038,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
 		})
@@ -2046,7 +2047,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(nil, status.Errorf(codes.Canceled, "raw upstream detail")).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.Canceled))
 			assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
 		})
@@ -2056,7 +2057,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 					Return(nil, status.Errorf(code, "raw upstream detail")).Times(1)
 
-				err := verifyBuildGetPermission(c, 123)
+				_, err := verifyBuildGetPermission(c, 123)
 				assert.Loosely(t, status.Code(err), should.Equal(code))
 				assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
 			}
@@ -2066,7 +2067,7 @@ func TestVerifyBuildGetPermission(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
 				Return(nil, status.Errorf(codes.PermissionDenied, "raw upstream detail")).Times(1)
 
-			err := verifyBuildGetPermission(c, 123)
+			_, err := verifyBuildGetPermission(c, 123)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
 			assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
 		})
@@ -2206,7 +2207,7 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 			})
 
 			// Rejects before validating request or calling Buildbucket.
-			_, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
+			_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
 			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
 		})
@@ -2217,15 +2218,15 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 				IdentityGroups: []string{"luci-bisection-access"},
 			})
 
-			_, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
+			_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
 
-			_, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
+			_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
 				BuildFailure: &pb.BuildFailure{Bbid: 0},
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
 
-			_, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
+			_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
 				BuildFailure: &pb.BuildFailure{Bbid: -10},
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
@@ -2251,7 +2252,7 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 				},
 			}, nil).Times(1)
 
-			_, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+			_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
 			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
@@ -2266,7 +2267,7 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
 
-			_, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+			_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
 			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
 		})
@@ -2291,9 +2292,13 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 				},
 			}, nil).Times(1)
 
-			gotCtx, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+			gotCtx, builder, err := server.verifyTriggerAnalysisPermissions(c, validReq)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, gotCtx, should.NotBeNil)
+			assert.Loosely(t, builder, should.Match(&buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+			}))
 		})
 	})
 }
@@ -2434,6 +2439,81 @@ func TestTriggerAnalysis(t *testing.T) {
 
 			// Verify nothing was persisted to Datastore.
 			assert.Loosely(t, datastore.Get(c, &model.LuciFailedBuild{Id: 800000002}), should.Equal(datastore.ErrNoSuchEntity))
+		})
+	})
+
+	ftt.Run("Project and Bucket Allowlist Checks", t, func(t *ftt.Test) {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		ctl := gomock.NewController(t)
+		defer ctl.Finish()
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
+
+		t.Run("Unsupported foreign project rejected before AnalyzeBuild", func(t *ftt.Test) {
+			c := auth.WithState(c, &authtest.FakeState{
+				Identity: "user:attacker@example.com",
+				IdentityPermissions: []authtest.RealmPermission{
+					{
+						Realm:      "attacker-project:ci",
+						Permission: bbperms.BuildsGet,
+					},
+				},
+			})
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+				Id: 800000010,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "attacker-project",
+					Bucket:  "ci",
+					Builder: "repro",
+				},
+			}, nil).Times(1)
+
+			req := &pb.TriggerAnalysisRequest{
+				BuildFailure: &pb.BuildFailure{
+					FailedStepName: "compile",
+					Bbid:           800000010,
+				},
+			}
+			_, err := server.TriggerAnalysis(c, req)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("unsupported project/bucket"))
+			assert.Loosely(t, datastore.Get(c, &model.LuciFailedBuild{Id: 800000010}), should.Equal(datastore.ErrNoSuchEntity))
+		})
+
+		t.Run("Unsupported bucket in supported project rejected", func(t *ftt.Test) {
+			for _, bucket := range []string{"try", "ci.shadow"} {
+				t.Run(bucket, func(t *ftt.Test) {
+					c := auth.WithState(c, &authtest.FakeState{
+						Identity: "user:caller@example.com",
+						IdentityPermissions: []authtest.RealmPermission{
+							{
+								Realm:      "chromium:" + bucket,
+								Permission: bbperms.BuildsGet,
+							},
+						},
+					})
+					mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+						Id: 800000011,
+						Builder: &buildbucketpb.BuilderID{
+							Project: "chromium",
+							Bucket:  bucket,
+							Builder: "linux-rel",
+						},
+					}, nil).Times(1)
+
+					req := &pb.TriggerAnalysisRequest{
+						BuildFailure: &pb.BuildFailure{
+							FailedStepName: "compile",
+							Bbid:           800000011,
+						},
+					}
+					_, err := server.TriggerAnalysis(c, req)
+					assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+					assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("unsupported project/bucket"))
+					assert.Loosely(t, datastore.Get(c, &model.LuciFailedBuild{Id: 800000011}), should.Equal(datastore.ErrNoSuchEntity))
+				})
+			}
 		})
 	})
 

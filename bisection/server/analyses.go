@@ -49,6 +49,7 @@ import (
 	"go.chromium.org/luci/bisection/compilefailureanalysis/nthsection"
 	"go.chromium.org/luci/bisection/compilefailuredetection"
 	"go.chromium.org/luci/bisection/internal/buildbucket"
+	"go.chromium.org/luci/bisection/internal/config"
 	"go.chromium.org/luci/bisection/internal/tracing"
 	"go.chromium.org/luci/bisection/llm"
 	"go.chromium.org/luci/bisection/model"
@@ -156,7 +157,7 @@ func (server *AnalysesServer) QueryAnalysis(c context.Context, req *pb.QueryAnal
 
 // TriggerAnalysis triggers an analysis for a failure
 func (server *AnalysesServer) TriggerAnalysis(c context.Context, req *pb.TriggerAnalysisRequest) (*pb.TriggerAnalysisResponse, error) {
-	c, err := server.verifyTriggerAnalysisPermissions(c, req)
+	c, builder, err := server.verifyTriggerAnalysisPermissions(c, req)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +165,12 @@ func (server *AnalysesServer) TriggerAnalysis(c context.Context, req *pb.Trigger
 	// Validate the request
 	if err := validateTriggerAnalysisRequest(req); err != nil {
 		return nil, err
+	}
+
+	project := builder.GetProject()
+	bucket := builder.GetBucket()
+	if !config.IsSupportedCompileProjectBucket(project, bucket) {
+		return nil, status.Errorf(codes.InvalidArgument, "unsupported project/bucket (%q, %q) for compile failure analysis", project, bucket)
 	}
 
 	bbid := req.BuildFailure.GetBbid()
@@ -974,7 +981,7 @@ func validateBuildFailureBBID(bf *pb.BuildFailure) error {
 // permission on the requested build's <project>:<bucket> realm.
 // It returns codes.NotFound when the caller lacks permission (matching the
 // build-not-found case) to avoid leaking whether a build exists.
-func verifyBuildGetPermission(c context.Context, bbid int64) error {
+func verifyBuildGetPermission(c context.Context, bbid int64) (*buildbucketpb.BuilderID, error) {
 	build, err := buildbucket.GetBuild(c, bbid, &buildbucketpb.BuildMask{
 		Fields: &fieldmaskpb.FieldMask{
 			Paths: []string{"id", "builder"},
@@ -984,15 +991,15 @@ func verifyBuildGetPermission(c context.Context, bbid int64) error {
 		code := status.Code(err)
 		switch code {
 		case codes.NotFound:
-			return status.Error(codes.NotFound, "build not found")
+			return nil, status.Error(codes.NotFound, "build not found")
 		case codes.Canceled:
-			return status.Error(codes.Canceled, "request canceled")
+			return nil, status.Error(codes.Canceled, "request canceled")
 		case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
 			logging.Errorf(c, "Transient error fetching build %d from Buildbucket: %s", bbid, err)
-			return status.Error(code, "failed to verify access to build")
+			return nil, status.Error(code, "failed to verify access to build")
 		default:
 			logging.Errorf(c, "Failed to fetch build %d from Buildbucket: %s", bbid, err)
-			return status.Error(codes.Internal, "failed to verify access to build")
+			return nil, status.Error(codes.Internal, "failed to verify access to build")
 		}
 	}
 
@@ -1000,19 +1007,19 @@ func verifyBuildGetPermission(c context.Context, bbid int64) error {
 	bucket := build.GetBuilder().GetBucket()
 	if project == "" || bucket == "" {
 		logging.Errorf(c, "Build %d has empty project or bucket", bbid)
-		return status.Error(codes.Internal, "failed to verify access to build")
+		return nil, status.Error(codes.Internal, "failed to verify access to build")
 	}
 	realm := realms.Join(project, bucket)
 	switch allowed, err := auth.HasPermission(c, bbperms.BuildsGet, realm, nil); {
 	case err != nil:
 		logging.Errorf(c, "Failed to check permission %s in realm %q for build %d: %s", bbperms.BuildsGet, realm, bbid, err)
-		return status.Error(codes.Internal, "failed to check permission")
+		return nil, status.Error(codes.Internal, "failed to check permission")
 	case !allowed:
 		// Return NotFound instead of PermissionDenied to avoid leaking whether
 		// the build exists.
-		return status.Error(codes.NotFound, "build not found")
+		return nil, status.Error(codes.NotFound, "build not found")
 	}
-	return nil
+	return build.GetBuilder(), nil
 }
 
 // verifyQueryAnalysisPermissions verifies that the caller has permission to
@@ -1032,7 +1039,7 @@ func (server *AnalysesServer) verifyQueryAnalysisPermissions(c context.Context, 
 	// TODO(b/537393319): This is a temporary solution to resolve the
 	// vulnerability flagged in b/537393319. The long-term solution should
 	// set up an access model for LUCI Bisection resources.
-	if err := verifyBuildGetPermission(c, req.BuildFailure.GetBbid()); err != nil {
+	if _, err := verifyBuildGetPermission(c, req.BuildFailure.GetBbid()); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1052,25 +1059,26 @@ func validateQueryAnalysisRequest(req *pb.QueryAnalysisRequest) error {
 
 // verifyTriggerAnalysisPermissions verifies that the caller has permission to
 // trigger an analysis for the requested build.
-func (server *AnalysesServer) verifyTriggerAnalysisPermissions(c context.Context, req *pb.TriggerAnalysisRequest) (context.Context, error) {
+func (server *AnalysesServer) verifyTriggerAnalysisPermissions(c context.Context, req *pb.TriggerAnalysisRequest) (context.Context, *buildbucketpb.BuilderID, error) {
 	c, err := server.ACL(c, "TriggerAnalysis", req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Only perform validation that is necessary for performing authorization
 	// checks; full request validation occurs after these checks pass.
 	if err := validateBuildFailureBBID(req.GetBuildFailure()); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// TODO(b/537393319): This is a temporary solution to resolve the
 	// vulnerability flagged in b/537393319. The long-term solution should
 	// set up an access model for LUCI Bisection resources.
-	if err := verifyBuildGetPermission(c, req.BuildFailure.GetBbid()); err != nil {
-		return nil, err
+	builder, err := verifyBuildGetPermission(c, req.BuildFailure.GetBbid())
+	if err != nil {
+		return nil, nil, err
 	}
-	return c, nil
+	return c, builder, nil
 }
 
 // validateTriggerAnalysisRequest checks if the request is valid.
