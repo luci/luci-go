@@ -46,6 +46,18 @@ func IsPermissionDenied(err error) bool {
 	return code == codes.PermissionDenied
 }
 
+// IsNotFound reports whether err has a NotFound gRPC or appstatus code.
+func IsNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	code := status.Code(err)
+	if code == codes.Unknown {
+		code = appstatus.Code(err)
+	}
+	return code == codes.NotFound
+}
+
 // LooksLikeAndroidTarget heuristically reports whether target (an invocation ID,
 // work unit ID, test result ID, URL, or ResultDB resource name) appears to
 // refer to Android (AnTS) data based on naming conventions.
@@ -160,7 +172,9 @@ type ResolvedInvocation struct {
 // invocation proto along with the resolved legacy status.
 //
 // If either probe returns codes.PermissionDenied, the PermissionDenied error is
-// returned immediately.
+// returned immediately. If both probes fail, an error is returned (surfacing
+// any non-NotFound RPC error, or a NotFound error with AnTS guidance for
+// ants-i... invocations).
 func ResolveInvocation(ctx context.Context, client rdbpb.ResultDBClient, rawInvID string) (*ResolvedInvocation, error) {
 	normalized := NormalizeInvocation(rawInvID)
 	if client == nil || normalized == "" {
@@ -211,11 +225,16 @@ func ResolveInvocation(ctx context.Context, client rdbpb.ResultDBClient, rawInvI
 	if IsPermissionDenied(legacyErr) {
 		return nil, errors.Fmt("permission denied for invocations/%s (%s): %w", normalized, ResultDBPermissionReason(normalized, legacyErr), legacyErr)
 	}
-
-	return &ResolvedInvocation{
-		ID:     normalized,
-		Legacy: false,
-	}, nil
+	if IsNotFound(rootErr) && IsNotFound(legacyErr) {
+		if IsAntsInvocationID(normalized) {
+			return nil, errors.Fmt("invocation %q not found in ResultDB (checked rootInvocations/%s and invocations/%s; it may be a non-ResultDB AnTS run): %w", normalized, normalized, normalized, rootErr)
+		}
+		return nil, errors.Fmt("invocation %q not found in ResultDB (checked rootInvocations/%s and invocations/%s): %w", normalized, normalized, normalized, rootErr)
+	}
+	if IsNotFound(rootErr) {
+		return nil, errors.Fmt("invocations/%s: %w", normalized, legacyErr)
+	}
+	return nil, errors.Fmt("rootInvocations/%s: %w", normalized, rootErr)
 }
 
 // NormalizeInvocation strips "rootInvocations/" or "invocations/" prefix from an invocation ID.

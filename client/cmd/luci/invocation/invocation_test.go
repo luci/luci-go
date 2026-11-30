@@ -513,11 +513,88 @@ func TestInvocationGet(t *testing.T) {
 					return nil, status.Error(codes.PermissionDenied, "caller does not have permission")
 				},
 			}
+			var errBuf bytes.Buffer
 			r := &invocationGetRun{
 				client:       client,
+				errOut:       &errBuf,
 				invocationID: "ants-i123",
 			}
 			assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
+			assert.Loosely(t, errBuf.String(), should.ContainSubstring("missing ResultDB realm permission"))
+		})
+
+		t.Run(`fails with non-zero exit and NotFound error when both root and legacy lookups return NotFound`, func(t *ftt.Test) {
+			client := &mockInvocationResultDBClient{
+				getRootInvocation: func(ctx context.Context, in *pb.GetRootInvocationRequest) (*pb.RootInvocation, error) {
+					return nil, status.Errorf(codes.NotFound, "%q not found", in.Name)
+				},
+				getInvocation: func(ctx context.Context, in *pb.GetInvocationRequest) (*pb.Invocation, error) {
+					return nil, status.Errorf(codes.NotFound, "%q not found", in.Name)
+				},
+			}
+
+			t.Run(`AnTS invocation includes non-ResultDB AnTS guidance`, func(t *ftt.Test) {
+				var outBuf, errBuf bytes.Buffer
+				r := &invocationGetRun{
+					client:       client,
+					out:          &outBuf,
+					errOut:       &errBuf,
+					invocationID: "I13200010666658788",
+				}
+				assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
+				assert.Loosely(t, outBuf.String(), should.BeEmpty)
+				assert.Loosely(t, errBuf.String(), should.ContainSubstring("not found in ResultDB"))
+				assert.Loosely(t, errBuf.String(), should.ContainSubstring("non-ResultDB AnTS run"))
+			})
+
+			t.Run(`json mode also fails with non-zero exit and no empty JSON output`, func(t *ftt.Test) {
+				var outBuf, errBuf bytes.Buffer
+				r := &invocationGetRun{
+					client:       client,
+					out:          &outBuf,
+					errOut:       &errBuf,
+					invocationID: "I13200010666658788",
+					jsonOut:      true,
+				}
+				assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
+				assert.Loosely(t, outBuf.String(), should.BeEmpty)
+				assert.Loosely(t, errBuf.String(), should.ContainSubstring("not found in ResultDB"))
+			})
+
+			t.Run(`non-AnTS invocation omits AnTS guidance`, func(t *ftt.Test) {
+				var outBuf, errBuf bytes.Buffer
+				r := &invocationGetRun{
+					client:       client,
+					out:          &outBuf,
+					errOut:       &errBuf,
+					invocationID: "build-8765432109876543210",
+				}
+				assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
+				assert.Loosely(t, outBuf.String(), should.BeEmpty)
+				assert.Loosely(t, errBuf.String(), should.ContainSubstring(`invocation "build-8765432109876543210" not found in ResultDB`))
+				assert.Loosely(t, errBuf.String(), should.NotContainSubstring("non-ResultDB AnTS run"))
+			})
+		})
+
+		t.Run(`fails with non-zero exit on non-NotFound RPC errors`, func(t *ftt.Test) {
+			client := &mockInvocationResultDBClient{
+				getRootInvocation: func(ctx context.Context, in *pb.GetRootInvocationRequest) (*pb.RootInvocation, error) {
+					return nil, status.Error(codes.Unavailable, "service unavailable")
+				},
+				getInvocation: func(ctx context.Context, in *pb.GetInvocationRequest) (*pb.Invocation, error) {
+					return nil, status.Error(codes.NotFound, "not found")
+				},
+			}
+			var outBuf, errBuf bytes.Buffer
+			r := &invocationGetRun{
+				client:       client,
+				out:          &outBuf,
+				errOut:       &errBuf,
+				invocationID: "ants-i13200010666658788",
+			}
+			assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
+			assert.Loosely(t, outBuf.String(), should.BeEmpty)
+			assert.Loosely(t, errBuf.String(), should.ContainSubstring("service unavailable"))
 		})
 	})
 }

@@ -96,6 +96,7 @@ type invocationGetRun struct {
 	client       pb.ResultDBClient
 	httpClient   *http.Client
 	out          io.Writer
+	errOut       io.Writer
 	host         string
 	invocationID string
 	showMetadata bool
@@ -103,17 +104,21 @@ type invocationGetRun struct {
 }
 
 func (r *invocationGetRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
+	errOut := r.errOut
+	if errOut == nil {
+		errOut = os.Stderr
+	}
 	if base.HasHelpFlag(args) {
 		r.Flags.Usage()
 		return 0
 	}
 	target, err := base.ParsePositionalTarget(&r.Flags, args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", err)
+		fmt.Fprintf(errOut, "%s\n", err)
 		return 1
 	}
 	if target == "" && r.invocationID == "" {
-		fmt.Fprintf(os.Stderr, "flag -invocationid (or a positional URL/ID) is required\n")
+		fmt.Fprintf(errOut, "flag -invocationid (or a positional URL/ID) is required\n")
 		return 1
 	}
 
@@ -123,13 +128,13 @@ func (r *invocationGetRun) Run(a subcommands.Application, args []string, env sub
 	httpClient := r.httpClient
 	if client == nil && r.af != nil {
 		if err := r.af.Parse(); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to parse auth flags: %s\n", err)
+			fmt.Fprintf(errOut, "failed to parse auth flags: %s\n", err)
 			return 1
 		}
 		var err error
 		client, _, httpClient, err = r.af.NewResultDBClient(ctx, r.host)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to create resultdb client: %s\n", err)
+			fmt.Fprintf(errOut, "failed to create resultdb client: %s\n", err)
 			return 1
 		}
 	}
@@ -138,17 +143,21 @@ func (r *invocationGetRun) Run(a subcommands.Application, args []string, env sub
 		InvocationID: &r.invocationID,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to extract IDs from %q: %s\n", target, err)
+		fmt.Fprintf(errOut, "failed to extract IDs from %q: %s\n", target, err)
 		return 1
 	}
 	if r.invocationID == "" {
-		ids.PrintMissingFlagsError(os.Stderr, extracted, "flag -invocationid (or a positional URL/ID containing an invocation ID) is required")
+		ids.PrintMissingFlagsError(errOut, extracted, "flag -invocationid (or a positional URL/ID containing an invocation ID) is required")
 		return 1
 	}
 
 	resolved, err := base.ResolveInvocation(ctx, client, r.invocationID)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to get invocation: %s\n", err)
+		fmt.Fprintf(errOut, "failed to get invocation: %s\n", err)
+		return 1
+	}
+	if resolved == nil || (!resolved.Legacy && resolved.RootInvocation == nil) || (resolved.Legacy && resolved.Invocation == nil) {
+		fmt.Fprintf(errOut, "failed to get invocation %q: invocation not found in ResultDB\n", r.invocationID)
 		return 1
 	}
 	format.CacheResolvedInvocation(ctx, resolved)
@@ -162,7 +171,7 @@ func (r *invocationGetRun) Run(a subcommands.Application, args []string, env sub
 	}
 
 	if r.jsonOut {
-		ids.PrintDerivedIDs(os.Stderr, extracted)
+		ids.PrintDerivedIDs(errOut, extracted)
 		var msg proto.Message
 		if resolved.Legacy {
 			msg = resolved.Invocation
@@ -171,7 +180,7 @@ func (r *invocationGetRun) Run(a subcommands.Application, args []string, env sub
 		}
 		b, err := protojson.MarshalOptions{Multiline: true, Indent: "  "}.Marshal(msg)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to marshal JSON: %s\n", err)
+			fmt.Fprintf(errOut, "failed to marshal JSON: %s\n", err)
 			return 1
 		}
 		fmt.Fprintln(out, string(b))

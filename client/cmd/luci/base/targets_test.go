@@ -274,6 +274,50 @@ func TestTargets(t *testing.T) {
 				assert.Loosely(t, errAndroid, should.ErrLike("missing ResultDB realm permission"))
 				assert.Loosely(t, errAndroid, should.ErrLike(AndroidAccessHint))
 			})
+
+			t.Run("Returns NotFound error when both root and legacy probes return NotFound", func(t *ftt.Test) {
+				client := &mockTargetsResultDBClient{
+					getRootInvocation: func(ctx context.Context, in *rdbpb.GetRootInvocationRequest, opts ...grpc.CallOption) (*rdbpb.RootInvocation, error) {
+						return nil, status.Error(codes.NotFound, "root not found")
+					},
+					getInvocation: func(ctx context.Context, in *rdbpb.GetInvocationRequest, opts ...grpc.CallOption) (*rdbpb.Invocation, error) {
+						return nil, status.Error(codes.NotFound, "legacy not found")
+					},
+				}
+
+				_, err := ResolveInvocation(ctx, client, "build-123")
+				assert.Loosely(t, err, should.ErrLike(`invocation "build-123" not found in ResultDB`))
+				assert.Loosely(t, err, should.ErrLike("root not found"))
+				assert.Loosely(t, err.Error(), should.NotContainSubstring("non-ResultDB AnTS run"))
+
+				_, errAnts := ResolveInvocation(ctx, client, "I13200010666658788")
+				assert.Loosely(t, errAnts, should.ErrLike(`invocation "ants-i13200010666658788" not found in ResultDB`))
+				assert.Loosely(t, errAnts, should.ErrLike("non-ResultDB AnTS run"))
+			})
+
+			t.Run("Surfaces non-NotFound RPC error when both probes fail", func(t *ftt.Test) {
+				clientRootErr := &mockTargetsResultDBClient{
+					getRootInvocation: func(ctx context.Context, in *rdbpb.GetRootInvocationRequest, opts ...grpc.CallOption) (*rdbpb.RootInvocation, error) {
+						return nil, status.Error(codes.Unavailable, "root backend unavailable")
+					},
+					getInvocation: func(ctx context.Context, in *rdbpb.GetInvocationRequest, opts ...grpc.CallOption) (*rdbpb.Invocation, error) {
+						return nil, status.Error(codes.NotFound, "legacy not found")
+					},
+				}
+				_, err := ResolveInvocation(ctx, clientRootErr, "build-123")
+				assert.Loosely(t, err, should.ErrLike("root backend unavailable"))
+
+				clientLegacyErr := &mockTargetsResultDBClient{
+					getRootInvocation: func(ctx context.Context, in *rdbpb.GetRootInvocationRequest, opts ...grpc.CallOption) (*rdbpb.RootInvocation, error) {
+						return nil, status.Error(codes.NotFound, "root not found")
+					},
+					getInvocation: func(ctx context.Context, in *rdbpb.GetInvocationRequest, opts ...grpc.CallOption) (*rdbpb.Invocation, error) {
+						return nil, status.Error(codes.Unavailable, "legacy backend unavailable")
+					},
+				}
+				_, err = ResolveInvocation(ctx, clientLegacyErr, "build-123")
+				assert.Loosely(t, err, should.ErrLike("legacy backend unavailable"))
+			})
 		})
 
 		t.Run("ExtractArtifactMetadata and FormatFlags", func(t *ftt.Test) {
