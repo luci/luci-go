@@ -2921,10 +2921,13 @@ Similarly some roles can be assigned to individual users, other only to groups.
 | acl.LOGDOG_READER |project only |groups |Reading logs under project's logdog prefix. |
 | acl.LOGDOG_WRITER |project only |groups |Writing logs under project's logdog prefix. |
 | acl.BUILDBUCKET_READER |project, bucket |groups, users |Fetching info about a build, searching for builds in a bucket. |
-| acl.BUILDBUCKET_TRIGGERER |project, bucket |groups, users |Same as `BUILDBUCKET_READER` + scheduling and canceling builds. |
+| acl.BUILDBUCKET_LIMITED_TRIGGERER |project, bucket |groups, users |Same as `BUILDBUCKET_READER` + scheduling builds without custom parameters (e.g. retrying builds) and canceling builds. |
+| acl.BUILDBUCKET_TRIGGERER |project, bucket |groups, users |Same as `BUILDBUCKET_LIMITED_TRIGGERER` + scheduling builds with custom parameters. |
 | acl.BUILDBUCKET_OWNER |project, bucket |groups, users |Full access to the bucket (should be used rarely). |
 | acl.SCHEDULER_READER |project, bucket |groups, users |Viewing Scheduler jobs, invocations and their debug logs. |
-| acl.SCHEDULER_TRIGGERER |project, bucket |groups, users |Same as `SCHEDULER_READER` + ability to trigger jobs. |
+| acl.SCHEDULER_LIMITED_TRIGGERER |project, bucket |groups, users |Same as `SCHEDULER_READER` + ability to trigger jobs without custom trigger payloads. |
+| acl.SCHEDULER_TRIGGERER |project, bucket |groups, users |Same as `SCHEDULER_LIMITED_TRIGGERER` + ability to trigger jobs with custom trigger payloads. |
+| acl.SCHEDULER_OPERATOR |project, bucket |groups, users |Same as `SCHEDULER_OWNER`, without ability to supply custom trigger payloads. |
 | acl.SCHEDULER_OWNER |project, bucket |groups, users |Full access to Scheduler jobs, including ability to abort them. |
 | acl.CQ_COMMITTER |project, cq_group |groups |Committing approved CLs via CQ. |
 | acl.CQ_DRY_RUNNER |project, cq_group |groups |Executing presubmit tests for CLs via CQ. |

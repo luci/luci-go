@@ -317,7 +317,12 @@ acl = struct(
         "BUILDBUCKET_READER",
         realms_role = "role/buildbucket.reader",
     ),
-    # Same as `BUILDBUCKET_READER` + scheduling and canceling builds.
+    # Same as `BUILDBUCKET_READER` + scheduling builds without custom parameters (e.g. retrying builds) and canceling builds.
+    BUILDBUCKET_LIMITED_TRIGGERER = _role(
+        "BUILDBUCKET_LIMITED_TRIGGERER",
+        realms_role = "role/buildbucket.limitedTriggerer",
+    ),
+    # Same as `BUILDBUCKET_LIMITED_TRIGGERER` + scheduling builds with custom parameters.
     BUILDBUCKET_TRIGGERER = _role(
         "BUILDBUCKET_TRIGGERER",
         realms_role = "role/buildbucket.triggerer",
@@ -333,10 +338,20 @@ acl = struct(
         "SCHEDULER_READER",
         realms_role = "role/scheduler.reader",
     ),
-    # Same as `SCHEDULER_READER` + ability to trigger jobs.
+    # Same as `SCHEDULER_READER` + ability to trigger jobs without custom trigger payloads.
+    SCHEDULER_LIMITED_TRIGGERER = _role(
+        "SCHEDULER_LIMITED_TRIGGERER",
+        realms_role = "role/scheduler.limitedTriggerer",
+    ),
+    # Same as `SCHEDULER_LIMITED_TRIGGERER` + ability to trigger jobs with custom trigger payloads.
     SCHEDULER_TRIGGERER = _role(
         "SCHEDULER_TRIGGERER",
         realms_role = "role/scheduler.triggerer",
+    ),
+    # Same as `SCHEDULER_OWNER`, without ability to supply custom trigger payloads.
+    SCHEDULER_OPERATOR = _role(
+        "SCHEDULER_OPERATOR",
+        realms_role = "role/scheduler.operator",
     ),
     # Full access to Scheduler jobs, including ability to abort them.
     SCHEDULER_OWNER = _role(
