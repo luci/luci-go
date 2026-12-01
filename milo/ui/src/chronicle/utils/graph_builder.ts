@@ -20,10 +20,16 @@ import { ValueData } from '@/proto/turboci/graph/orchestrator/v1/value_data.pb';
 
 import { Check } from '../../proto/turboci/graph/orchestrator/v1/check.pb';
 import { CheckKind } from '../../proto/turboci/graph/orchestrator/v1/check_kind.pb';
-import { Dependencies } from '../../proto/turboci/graph/orchestrator/v1/dependencies.pb';
+import { Edge as TurboCIEdge } from '../../proto/turboci/graph/orchestrator/v1/edge.pb';
 import { Stage } from '../../proto/turboci/graph/orchestrator/v1/stage.pb';
 import { WorkPlan as TurboCIGraphView } from '../../proto/turboci/graph/orchestrator/v1/workplan.pb';
 
+import {
+  AssignmentType,
+  getStageAssignments,
+  isStageAssignmentEdge,
+  StageAssignment,
+} from './assignment_utils';
 import {
   CheckResultStatus,
   getCheckLabel,
@@ -46,6 +52,15 @@ export type ChronicleNodeData = {
   resultStatus?: CheckResultStatus | StageResultStatus;
   isCollapsed?: boolean;
   isGrouped?: boolean;
+};
+
+/**
+ * Label prefix glyphs for Stage assignment types; plain strings are required
+ * for Web Worker structured cloning.
+ */
+export const ASSIGNMENT_GLYPHS: Record<AssignmentType, string> = {
+  [AssignmentType.EDITING]: '\u270E', // ✎
+  [AssignmentType.EXECUTION]: '\u25B6', // ▶
 };
 
 export type ChronicleNode = Node<ChronicleNodeData>;
@@ -84,33 +99,78 @@ const COMMON_NODE_PROPERTIES: Partial<ChronicleNode> &
   zIndex: 2,
 };
 
+/** Visual encoding of an edge type, at rest and while highlighted. */
+export interface EdgeAppearance {
+  color: string;
+  strokeDasharray?: string;
+  highlight: { color: string; strokeDasharray?: string };
+}
+
+/**
+ * Visual encoding of dependency edges (shared with the legend). The highlight
+ * color matches the node highlight.
+ */
+export const DEPENDENCY_EDGE_APPEARANCE: EdgeAppearance = {
+  color: '#B0BEC5',
+  highlight: { color: '#007bff' },
+};
+
+/**
+ * Visual encoding of assignment edges (shared with the legend). Highlighted
+ * dash patterns are widened for the 3px highlighted stroke width because round
+ * line caps extend each dash by the stroke width.
+ */
+export const ASSIGNMENT_EDGE_APPEARANCE: Record<
+  AssignmentType,
+  EdgeAppearance
+> = {
+  [AssignmentType.EXECUTION]: {
+    color: '#7FB3D5',
+    strokeDasharray: '6 4',
+    highlight: { color: '#2E86C1', strokeDasharray: '7 7' },
+  },
+  [AssignmentType.EDITING]: {
+    color: '#B39DDB',
+    strokeDasharray: '1.5 4',
+    // A zero-length dash with round caps renders as a dot.
+    highlight: { color: '#7E57C2', strokeDasharray: '0 7' },
+  },
+};
+
 const DEPENDENCY_EDGE_STYLE: Partial<Edge> = {
   markerEnd: {
     type: MarkerType.ArrowClosed,
-    color: '#B0BEC5',
-  },
-  style: { strokeWidth: 1.5, stroke: '#B0BEC5', pointerEvents: 'none' },
-  interactionWidth: 0,
-  focusable: false,
-};
-
-const ASSIGNMENT_EDGE_STYLE: Partial<Edge> = {
-  markerEnd: {
-    type: MarkerType.ArrowClosed,
-    color: '#B0BEC5',
+    color: DEPENDENCY_EDGE_APPEARANCE.color,
   },
   style: {
-    strokeWidth: 1,
-    stroke: '#abd3e7ff',
-    strokeDasharray: '5 3',
+    strokeWidth: 1.5,
+    stroke: DEPENDENCY_EDGE_APPEARANCE.color,
     pointerEvents: 'none',
   },
   interactionWidth: 0,
   focusable: false,
-  zIndex: 0,
 };
 
-const ASSIGNMENT_EDGE_STYLE_INVISIBLE: Partial<Edge> = {
+function createAssignmentEdgeStyle(type: AssignmentType): Partial<Edge> {
+  const { color, strokeDasharray } = ASSIGNMENT_EDGE_APPEARANCE[type];
+  return {
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color,
+    },
+    style: {
+      strokeWidth: 1.5,
+      stroke: color,
+      strokeDasharray,
+      strokeLinecap: 'round',
+      pointerEvents: 'none',
+    },
+    interactionWidth: 0,
+    focusable: false,
+  };
+}
+
+const ASSIGNMENT_EDGE_STYLE_HIDDEN: Partial<Edge> = {
   style: { strokeWidth: 0, pointerEvents: 'none' },
   interactionWidth: 0,
   focusable: false,
@@ -121,7 +181,8 @@ const BASE_NODE_STYLE: CSSProperties = {
   fontSize: '12px',
   display: 'flex',
   alignItems: 'center',
-  paddingLeft: '8px',
+  justifyContent: 'center',
+  padding: '0 8px',
   boxSizing: 'border-box',
   width: GRAPH_CONFIG.nodeWidth,
   height: GRAPH_CONFIG.nodeHeight,
@@ -154,7 +215,7 @@ const NODE_STYLES = {
     borderLeft: createCssBorder(colors.border),
     borderRadius: '0 0 4px 4px', // Rounded bottom only
     // Ensure top border overlays stage bottom border area
-    zIndex: 1,
+    zIndex: 3,
     // Pull up by border width to overlap exactly
     marginTop: `-${GRAPH_CONFIG.borderWidth}px`,
   }),
@@ -189,11 +250,10 @@ const NODE_STYLES = {
     color: colors.text,
     borderTop: createCssBorder(colors.border),
     borderRight: createCssBorder(colors.border),
-    borderBottom: 'none', // Overlapped by next node
+    borderBottom: 'none', // Overlapped by next node's top border
     borderLeft: createCssBorder(colors.border),
     borderRadius: '4px 4px 0 0',
     fontWeight: 'bold',
-    zIndex: 2, // On top of node below
   }),
   // Middle stage in a multi-stage stack
   stageGroupedMiddle: (colors: NodeColors) => ({
@@ -202,11 +262,10 @@ const NODE_STYLES = {
     color: colors.text,
     borderLeft: createCssBorder(colors.border),
     borderRight: createCssBorder(colors.border),
-    borderTop: 'none', // Overlapped by node above
+    borderTop: createCssBorder(colors.border), // 1px divider from stage above
     borderBottom: 'none', // Overlapped by node below
     borderRadius: '0',
     fontWeight: 'bold',
-    zIndex: 1,
   }),
   // Bottom stage in a multi-stage stack (immediately above check)
   stageGroupedBottom: (colors: NodeColors) => ({
@@ -215,7 +274,7 @@ const NODE_STYLES = {
     color: colors.text,
     borderLeft: createCssBorder(colors.border),
     borderRight: createCssBorder(colors.border),
-    borderTop: 'none', // Overlapped by node above
+    borderTop: createCssBorder(colors.border), // 1px divider from stage above
     borderBottom: 'none', // Overlapped by check border
     borderRadius: '0',
     fontWeight: 'bold',
@@ -231,7 +290,6 @@ const NODE_STYLES = {
     borderLeft: createCssBorder(colors.border),
     borderRadius: '4px',
     fontWeight: 'bold',
-    justifyContent: 'center',
   }),
 };
 
@@ -258,7 +316,11 @@ interface DagreAssignmentGroupData {
 }
 
 export interface GraphBuilderOptions {
-  /** Whether to draw assignment edges for stages assigned to multiple checks. */
+  /**
+   * Whether to draw assignment edges for stages that resolve to multiple
+   * visible check or group nodes. Stages with a single resolved target
+   * always have their assignment edge drawn.
+   */
   showAssignmentEdges?: boolean;
   /**
    * Mapping of group IDs (nodes with same children/parent) to their grouping mode (collapsed/expanded)
@@ -637,14 +699,26 @@ function createCheckNode(
 function createStageNode(
   stage: Stage,
   valueDataMap: Map<string, ValueData>,
+  assignments: readonly StageAssignment[],
 ): ChronicleNode {
   const fullLabel = getStageLabel(stage, valueDataMap);
   const resultStatus = getStageResultStatus(stage, valueDataMap);
   const colors = getStageColors(resultStatus);
+  const assignmentTypes = new Set(assignments.map((a) => a.type));
+  const glyphPrefix = [AssignmentType.EDITING, AssignmentType.EXECUTION]
+    .filter((t) => assignmentTypes.has(t))
+    .map((t) => ASSIGNMENT_GLYPHS[t])
+    .join('');
+  // Prefix the displayed label with glyph(s) describing how the stage works on
+  // its check(s). `fullLabel` is intentionally left untouched as it is used
+  // for searching.
+  const label = glyphPrefix
+    ? `${glyphPrefix} ${truncateLabel(fullLabel)}`
+    : truncateLabel(fullLabel);
   return {
     id: stage.identifier!.id!,
     data: {
-      label: truncateLabel(fullLabel),
+      label,
       fullLabel,
       view: stage,
       resultStatus,
@@ -774,6 +848,10 @@ export class TurboCIGraphBuilder {
   // Maps a Check ID to the ID of the visual node representing it.
   private checkIdToVisualNodeIdMap: Map<string, string> = new Map();
   private allNodeIds: Set<string> = new Set();
+  // Memoized Stage -> Check assignments (explicit + derived), keyed by stage ID.
+  private assignmentsByStageId = new Map<string, StageAssignment[]>();
+  // IDs of stages that some other node (check or stage) depends on.
+  private stagesWithDependents: Set<string> = new Set();
 
   constructor(
     private readonly graphView: TurboCIGraphView,
@@ -791,13 +869,45 @@ export class TurboCIGraphBuilder {
     this.nodeToGroupIdMap.clear();
     this.checkIdToVisualNodeIdMap.clear();
     this.allNodeIds.clear();
+    this.assignmentsByStageId.clear();
+    this.stagesWithDependents.clear();
 
+    this.indexStageDependents();
     this.createBaseNodes(options.groupModes || new Map());
     this.identifyAssignmentGroups(options);
     this.createEdges();
     this.applyDagreLayout();
 
     return { nodes: this.nodes, edges: this.edges };
+  }
+
+  /**
+   * Returns the checks the stage works on (explicit assignments merged with
+   * assignments derived from non-final Check dependency edges).
+   */
+  private getAssignments(stage: Stage): StageAssignment[] {
+    const stageId = stage.identifier?.id;
+    if (!stageId) {
+      return getStageAssignments(stage);
+    }
+    let assignments = this.assignmentsByStageId.get(stageId);
+    if (!assignments) {
+      assignments = getStageAssignments(stage);
+      this.assignmentsByStageId.set(stageId, assignments);
+    }
+    return assignments;
+  }
+
+  /** Records which stages are depended upon by other nodes in the graph. */
+  private indexStageDependents() {
+    const collect = (edges: readonly TurboCIEdge[] | undefined) => {
+      edges?.forEach((edge) => {
+        const stageId = edge.stage?.identifier?.id;
+        if (stageId) this.stagesWithDependents.add(stageId);
+      });
+    };
+    this.graphView.checks.forEach((c) => collect(c.dependencies?.edges));
+    this.graphView.stages.forEach((s) => collect(s.dependencies?.edges));
   }
 
   private createBaseNodes(groupModes: Map<number, GroupMode>) {
@@ -821,29 +931,42 @@ export class TurboCIGraphBuilder {
 
     // 3. Create Stage Nodes
     this.graphView.stages.forEach((stage) => {
-      const stageId = stage.identifier!.id!;
+      const stageId = stage.identifier?.id;
       // Stages hidden if executing a collapsed check.
-      if (this.shouldHideStage(stage)) {
+      if (!stageId || this.shouldHideStage(stage)) {
         return;
       }
-      this.nodes.push(createStageNode(stage, this.valueDataMap));
+      this.nodes.push(
+        createStageNode(stage, this.valueDataMap, this.getAssignments(stage)),
+      );
       this.allNodeIds.add(stageId);
     });
   }
 
+  /**
+   * Returns true when `stage` has no dependents and only `EXECUTION`
+   * assignments on collapsed checks. Collapsing a group of checks folds away
+   * the stages that execute them. `EDITING` stages stay visible because they
+   * are separate upstream nodes whose edge re-targets to the collapsed group.
+   */
   private shouldHideStage(stage: Stage): boolean {
-    const assignedCheckIds =
-      stage.assignments
-        ?.map((a) => a.target?.id)
-        .filter((id): id is string => !!id) || [];
+    const stageId = stage.identifier?.id;
+    if (!stageId || this.stagesWithDependents.has(stageId)) {
+      return false;
+    }
 
-    if (assignedCheckIds.length === 0) return false;
+    const assignments = this.getAssignments(stage);
+    if (assignments.length === 0) {
+      return false;
+    }
 
-    // Hide if all assigned checks are collapsed into a group.
-    return assignedCheckIds.every((checkId) => {
-      const visualId = this.checkIdToVisualNodeIdMap.get(checkId);
-      return visualId && visualId.startsWith('collapsed-group-');
-    });
+    return assignments.every(
+      (a) =>
+        a.type === AssignmentType.EXECUTION &&
+        !!this.checkIdToVisualNodeIdMap
+          .get(a.checkId)
+          ?.startsWith('collapsed-group-'),
+    );
   }
 
   private createCollapsedAllNode(groupId: number, checks: Check[]) {
@@ -948,44 +1071,52 @@ export class TurboCIGraphBuilder {
   }
 
   private identifyAssignmentGroups(options: GraphBuilderOptions) {
-    const checkAssignments = new Map<string, Set<string>>();
+    const stageIdsByCheckId = new Map<string, Set<string>>();
 
     this.graphView.stages.forEach((stage) => {
-      const stageId = stage.identifier!.id!;
-      if (this.shouldHideStage(stage)) {
+      const stageId = stage.identifier?.id;
+      if (!stageId || !this.allNodeIds.has(stageId)) {
         return;
       }
 
-      // Don't group stages that are assigned multiple different checks.
-      // Instead, just create edges for them.
-      const stageAssignedChecks = stage.assignments
-        .map((a) => a.target?.id)
-        .filter((a): a is string => a !== undefined);
-      if (stageAssignedChecks.length !== 1) {
-        this.addAssignmentEdges(
-          stageId,
-          stageAssignedChecks,
-          !!options.showAssignmentEdges,
-        );
+      const assignments = this.getAssignments(stage);
+      if (assignments.length === 0) {
         return;
       }
-      // At this point we know there is only a singular check assigned to this stage.
-      const checkId = stageAssignedChecks[0];
-      // If the check is collapsed, we skip creating assignment groups for it,
-      // because the Stage node wasn't created anyway.
-      const visualTargetId = this.checkIdToVisualNodeIdMap.get(checkId);
-      if (!visualTargetId || !this.allNodeIds.has(visualTargetId)) return;
 
-      if (!checkAssignments.has(visualTargetId)) {
-        checkAssignments.set(visualTargetId, new Set());
+      // Stack a stage onto its check only when its sole assignment is an
+      // EXECUTION assignment to an individually rendered check. Planning
+      // (EDITING) stages stay standalone in their upstream rank.
+      if (
+        assignments.length === 1 &&
+        assignments[0].type === AssignmentType.EXECUTION
+      ) {
+        const { checkId } = assignments[0];
+        const visualTargetId = this.checkIdToVisualNodeIdMap.get(checkId);
+        if (visualTargetId === checkId && this.allNodeIds.has(visualTargetId)) {
+          let stageIds = stageIdsByCheckId.get(visualTargetId);
+          if (!stageIds) {
+            stageIds = new Set();
+            stageIdsByCheckId.set(visualTargetId, stageIds);
+          }
+          stageIds.add(stageId);
+          return;
+        }
       }
-      checkAssignments.get(visualTargetId)!.add(stageId);
+
+      // Unstacked stages with assignments (1-to-1 EDITING stages, 1-to-N
+      // stages, and kept-visible EXECUTION stages on collapsed checks) are
+      // connected to their resolved targets via assignment edges.
+      this.addAssignmentEdges(
+        stageId,
+        assignments,
+        Boolean(options.showAssignmentEdges),
+      );
     });
 
     // Create assignment groups
-    checkAssignments.forEach((stageIdSet, visualCheckId) => {
+    stageIdsByCheckId.forEach((stageIdSet, visualCheckId) => {
       if (stageIdSet.size > 0) {
-        // Sort stages for deterministic layout order within stack
         const sortedStageIds = Array.from(stageIdSet).sort();
         this.assignmentGroups.push({
           checkId: visualCheckId,
@@ -1001,50 +1132,57 @@ export class TurboCIGraphBuilder {
   }
 
   /**
-   * Normally assignments between a stage and a singular check are displayed
-   * as a stacked group. But for stages with multiple assigned checks, we create
-   * an edge.
+   * Adds assignment edges from `sourceNodeId` to resolved target nodes,
+   * deduplicating per collapsed target (`EXECUTION` over `EDITING`) and showing
+   * edges when `showAssignmentEdges` is on or only one target is visible.
    */
   private addAssignmentEdges(
     sourceNodeId: string,
-    assignments: string[],
-    isVisible: boolean,
+    assignments: readonly StageAssignment[],
+    showAssignmentEdges: boolean,
   ) {
-    assignments.forEach((assignment) => {
-      let targetId = assignment;
-      // Remap target to collapsed group if applicable
-      if (this.checkIdToVisualNodeIdMap.has(assignment)) {
-        targetId = this.checkIdToVisualNodeIdMap.get(assignment)!;
+    const assignmentTypeByTargetId = new Map<string, AssignmentType>();
+    for (const assignment of assignments) {
+      const targetId = this.checkIdToVisualNodeIdMap.get(assignment.checkId);
+      if (!targetId || !this.allNodeIds.has(targetId)) {
+        continue;
       }
+      if (assignmentTypeByTargetId.get(targetId) !== AssignmentType.EXECUTION) {
+        assignmentTypeByTargetId.set(targetId, assignment.type);
+      }
+    }
 
-      if (!this.allNodeIds.has(targetId)) return;
+    const isVisible =
+      showAssignmentEdges || assignmentTypeByTargetId.size === 1;
 
+    for (const [targetId, type] of assignmentTypeByTargetId) {
       const edgeId = `assignment-${sourceNodeId}-${targetId}`;
-      if (this.edgeIds.has(edgeId)) return;
-
+      if (this.edgeIds.has(edgeId)) {
+        continue;
+      }
       this.edgeIds.add(edgeId);
 
-      // Make the edge invisible but still present for layout.
-      const style = isVisible
-        ? ASSIGNMENT_EDGE_STYLE
-        : ASSIGNMENT_EDGE_STYLE_INVISIBLE;
-
+      // Keep hidden assignment edges in the graph with strokeWidth 0 so Dagre
+      // clusters assigned checks and `edge.data.assignmentType` drives
+      // highlight styling when a connected node is selected.
       this.edges.push({
         id: edgeId,
         source: sourceNodeId,
         target: targetId,
-        zIndex: 1,
-        data: { isAssignment: true },
-        ...style,
+        zIndex: 0,
+        data: { isAssignment: true, assignmentType: type },
+        ...(isVisible
+          ? createAssignmentEdgeStyle(type)
+          : ASSIGNMENT_EDGE_STYLE_HIDDEN),
       });
-    });
+    }
   }
 
   private addDependencyEdges(
     sourceNodeId: string,
-    deps: Dependencies | undefined,
+    depEdges: readonly TurboCIEdge[] | undefined,
   ) {
-    if (!deps) return;
+    if (!depEdges) return;
 
     // Remap source to collapsed group if applicable
     let actualSourceId = sourceNodeId;
@@ -1052,7 +1190,7 @@ export class TurboCIGraphBuilder {
       actualSourceId = this.checkIdToVisualNodeIdMap.get(sourceNodeId)!;
     }
 
-    deps.edges.forEach((edge) => {
+    depEdges.forEach((edge) => {
       let targetId = edge?.check?.identifier?.id || edge?.stage?.identifier?.id;
 
       if (!targetId) return;
@@ -1096,11 +1234,17 @@ export class TurboCIGraphBuilder {
 
   private createEdges() {
     this.graphView.stages.forEach((stage) => {
-      const stageId = stage.identifier!.id!;
-      // Don't process edges for stages that were hidden because they
-      // were assigned to a collapsed check.
-      if (this.shouldHideStage(stage)) return;
-      this.addDependencyEdges(stageId, stage.dependencies);
+      const stageId = stage.identifier?.id;
+      if (!stageId || !this.allNodeIds.has(stageId)) return;
+      // Dependency edges that encode an assignment for this stage are
+      // already represented by a stacked group or an assignment edge, so
+      // don't draw them a second time as regular dependencies.
+      this.addDependencyEdges(
+        stageId,
+        stage.dependencies?.edges.filter(
+          (edge) => !isStageAssignmentEdge(stage, edge),
+        ),
+      );
     });
 
     this.graphView.checks.forEach((check) => {
@@ -1108,7 +1252,7 @@ export class TurboCIGraphBuilder {
       const visualSourceId = this.checkIdToVisualNodeIdMap.get(rawCheckId);
       if (!visualSourceId) return;
 
-      this.addDependencyEdges(visualSourceId, check.dependencies);
+      this.addDependencyEdges(visualSourceId, check.dependencies?.edges);
     });
   }
 

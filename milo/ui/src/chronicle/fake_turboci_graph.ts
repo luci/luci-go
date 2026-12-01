@@ -786,12 +786,29 @@ export class FakeGraphGenerator {
       );
     }
 
+    // Assignments are also written as check dependency edges, which is how
+    // graph viewers derive them.
+    const baseDependencies = buildDependencies(dependencies, finalRev);
+    const onState =
+      assignmentGoalState === CheckState.CHECK_STATE_FINAL
+        ? CheckState.CHECK_STATE_WAITING
+        : CheckState.CHECK_STATE_PLANNING;
+    const stageDependencies = {
+      ...baseDependencies,
+      edges: [
+        ...baseDependencies.edges,
+        ...assignments.map((identifier) => ({
+          check: { identifier, condition: { onState } },
+        })),
+      ],
+    };
+
     // Construct Final Stage Object
     const stage: Stage = {
       identifier: stageId,
       realm: realm,
       version: finalRev,
-      dependencies: buildDependencies(dependencies, finalRev),
+      dependencies: stageDependencies,
       executionPolicy: this.createExecutionPolicyState(),
       state: StageState.STAGE_STATE_FINAL,
       attempts: attempts,

@@ -19,11 +19,9 @@ import {
 } from '@/proto/turboci/graph/ids/v1/identifier.pb';
 import { Check } from '@/proto/turboci/graph/orchestrator/v1/check.pb';
 import { CheckKind } from '@/proto/turboci/graph/orchestrator/v1/check_kind.pb';
+import { CheckState } from '@/proto/turboci/graph/orchestrator/v1/check_state.pb';
 import { Dependencies } from '@/proto/turboci/graph/orchestrator/v1/dependencies.pb';
-import {
-  Stage,
-  Stage_Assignment,
-} from '@/proto/turboci/graph/orchestrator/v1/stage.pb';
+import { Stage } from '@/proto/turboci/graph/orchestrator/v1/stage.pb';
 import { StageConcludedReason } from '@/proto/turboci/graph/orchestrator/v1/stage_concluded_reason.pb';
 import { StageState } from '@/proto/turboci/graph/orchestrator/v1/stage_state.pb';
 import { ValueData } from '@/proto/turboci/graph/orchestrator/v1/value_data.pb';
@@ -32,6 +30,7 @@ import { WorkPlan as TurboCIGraphWorkPlan } from '@/proto/turboci/graph/orchestr
 
 import { FakeGraphGenerator, WorkflowType } from '../fake_turboci_graph';
 
+import { AssignmentType, getStageAssignments } from './assignment_utils';
 import {
   CheckResultStatus,
   StageResultStatus,
@@ -41,11 +40,14 @@ import {
   isStage,
 } from './check_utils';
 import {
+  ASSIGNMENT_EDGE_APPEARANCE,
+  ASSIGNMENT_GLYPHS,
   ChronicleNode,
   GroupMode,
   TurboCIGraphBuilder,
   getTopologyGroups,
 } from './graph_builder';
+import { TYPE_URL_WORKNODE_BRIDGE } from './legacy_worknode';
 
 const WORKPLAN: WorkPlan = { id: 'test-plan' };
 
@@ -111,34 +113,46 @@ function createCheck(
   } as Check;
 }
 
+/** A dependency on a check that is satisfied once the check reaches `onState`. */
+interface ConditionalCheckDependency {
+  check: CheckId;
+  onState: CheckState;
+}
+
 /** Creates a partial StageView for testing. */
 function createStage(
   id: string,
-  // IDs of checks this stage is assigned to.
+  // IDs of checks this stage executes (written as WAITING check edges).
   assignedToCheckIds: string[] = [],
   checkDependencies: CheckId[] = [],
   stageDependencies: StageId[] = [],
+  // Check dependencies with an explicit `on_state`. PLANNING/WAITING edges are
+  // interpreted as (editing/execution) assignments by the builder.
+  conditionalCheckDependencies: ConditionalCheckDependency[] = [],
 ): Stage {
   const deps: Dependencies = {
     edges: [
       ...checkDependencies.map((c) => ({ check: { identifier: c } })),
       ...stageDependencies.map((s) => ({ stage: { identifier: s } })),
+      ...conditionalCheckDependencies.map((d) => ({
+        check: { identifier: d.check, condition: { onState: d.onState } },
+      })),
+      ...assignedToCheckIds.map((checkIdStr) => ({
+        check: {
+          identifier: { workPlan: WORKPLAN, id: checkIdStr },
+          condition: { onState: CheckState.CHECK_STATE_WAITING },
+        },
+      })),
     ],
     resolutionEvents: {},
   };
-
-  const assignments: Stage_Assignment[] = assignedToCheckIds.map(
-    (checkIdStr) => ({
-      target: { workPlan: WORKPLAN, id: checkIdStr },
-    }),
-  );
 
   const stageId: StageId = { workPlan: WORKPLAN, id };
 
   return {
     identifier: stageId,
     dependencies: deps,
-    assignments: assignments,
+    assignments: [],
     attempts: [],
     stateHistory: [],
     edits: [],
@@ -214,6 +228,10 @@ describe('TurboCIGraphBuilder', () => {
 
       expect(cNode?.data.isGrouped).toBe(false);
       expect(sNode?.data.isGrouped).toBe(false);
+      expect(cNode?.style?.justifyContent).toBe('center');
+      expect(cNode?.style?.padding).toBe('0 8px');
+      expect(sNode?.style?.justifyContent).toBe('center');
+      expect(sNode?.style?.padding).toBe('0 8px');
     });
 
     it('should set default zIndex on nodes to 2', () => {
@@ -426,8 +444,22 @@ describe('TurboCIGraphBuilder', () => {
       // Verify positioning logic holds
       const top = nodes.find((n) => n.id === 'S_A')!;
       const bottom = nodes.find((n) => n.id === 'S_C')!;
+      const c1 = nodes.find((n) => n.id === 'C1')!;
       expect(top.position.y).toBeLessThan(middleNode.position.y);
       expect(middleNode.position.y).toBeLessThan(bottom.position.y);
+
+      // Middle and bottom stages draw a 1px top border to visually separate stacked stages
+      expect(top.style?.borderBottom).toBe('none');
+      expect(middleNode.style?.borderTop).toContain('1px solid');
+      expect(middleNode.style?.borderBottom).toBe('none');
+      expect(bottom.style?.borderTop).toContain('1px solid');
+      expect(bottom.style?.borderBottom).toBe('none');
+
+      // Stacked stages inherit COMMON_NODE_PROPERTIES.zIndex = 2; grouped check sits at zIndex 3.
+      expect(top.style?.zIndex).toBeUndefined();
+      expect(middleNode.style?.zIndex).toBeUndefined();
+      expect(bottom.style?.zIndex).toBeUndefined();
+      expect(c1.style?.zIndex).toBe(3);
     });
 
     it('should treat stages assigned to multiple checks as standalone but create edges for them', () => {
@@ -453,18 +485,29 @@ describe('TurboCIGraphBuilder', () => {
       const c1 = nodes.find((n) => n.id === 'C1')!;
 
       expect(sMulti.data.isGrouped).toBeFalsy();
+      expect(sMulti.data.label).toBe(
+        `${ASSIGNMENT_GLYPHS[AssignmentType.EXECUTION]} Stage: S_Multi`,
+      );
       expect(c1.data.isGrouped).toBeFalsy();
 
       expect(edges).toHaveLength(2);
       expect(edges[0].id).toBe('assignment-S_Multi-C1');
+      expect(edges[0].zIndex).toBe(0);
       expect(edges[0].data?.isAssignment).toBeTruthy();
-      expect(edges[0].style?.strokeWidth).toBe(1);
+      // Explicit assignments default to goal state FINAL => execution.
+      expect(edges[0].data?.assignmentType).toBe(AssignmentType.EXECUTION);
+      expect(edges[0].style?.strokeWidth).toBe(1.5);
+      expect(edges[0].style?.strokeDasharray).toBe(
+        ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EXECUTION].strokeDasharray,
+      );
       expect(edges[0].style?.pointerEvents).toBe('none');
       expect(edges[0].interactionWidth).toBe(0);
       expect(edges[0].focusable).toBe(false);
       expect(edges[1].id).toBe('assignment-S_Multi-C2');
+      expect(edges[1].zIndex).toBe(0);
       expect(edges[1].data?.isAssignment).toBeTruthy();
-      expect(edges[1].style?.strokeWidth).toBe(1);
+      expect(edges[1].data?.assignmentType).toBe(AssignmentType.EXECUTION);
+      expect(edges[1].style?.strokeWidth).toBe(1.5);
       expect(edges[1].style?.pointerEvents).toBe('none');
       expect(edges[1].interactionWidth).toBe(0);
       expect(edges[1].focusable).toBe(false);
@@ -497,12 +540,14 @@ describe('TurboCIGraphBuilder', () => {
 
       expect(edges).toHaveLength(2);
       expect(edges[0].id).toBe('assignment-S_Multi-C1');
+      expect(edges[0].zIndex).toBe(0);
       expect(edges[0].data?.isAssignment).toBeTruthy();
       expect(edges[0].style?.strokeWidth).toBe(0);
       expect(edges[0].style?.pointerEvents).toBe('none');
       expect(edges[0].interactionWidth).toBe(0);
       expect(edges[0].focusable).toBe(false);
       expect(edges[1].id).toBe('assignment-S_Multi-C2');
+      expect(edges[1].zIndex).toBe(0);
       expect(edges[1].data?.isAssignment).toBeTruthy();
       expect(edges[1].style?.strokeWidth).toBe(0);
       expect(edges[1].style?.pointerEvents).toBe('none');
@@ -522,6 +567,518 @@ describe('TurboCIGraphBuilder', () => {
       const { nodes } = new TurboCIGraphBuilder(graph, valueDataMap).build();
       const sNone = nodes.find((n) => n.id === 'S_None')!;
       expect(sNone.data.isGrouped).toBeFalsy();
+      expect(sNone.data.label).toBe('Stage: S_None');
+    });
+  });
+
+  describe('Derived assignments and lifecycle layout', () => {
+    const EXEC_GLYPH = ASSIGNMENT_GLYPHS[AssignmentType.EXECUTION];
+    const EDIT_GLYPH = ASSIGNMENT_GLYPHS[AssignmentType.EDITING];
+
+    const stageWithEdges = (
+      id: string,
+      conditionalEdges: ConditionalCheckDependency[],
+      stageDeps: StageId[] = [],
+    ): Stage => createStage(id, [], [], stageDeps, conditionalEdges);
+
+    const passingCheck = (
+      id: string,
+      vdm: Map<string, ValueData>,
+      deps: CheckId[],
+      kind = CheckKind.CHECK_KIND_TEST,
+    ): Check => createCheck(id, vdm, kind, deps, [], true);
+
+    const buildGraph = (
+      makeChecks: (valueDataMap: Map<string, ValueData>) => Check[],
+      stages: Stage[],
+      options?: Parameters<TurboCIGraphBuilder['build']>[0],
+    ) => {
+      const valueDataMap = new Map<string, ValueData>();
+      const graph = {
+        id: '',
+        checks: makeChecks(valueDataMap),
+        stages,
+      } as unknown as TurboCIGraphWorkPlan;
+      return {
+        graph,
+        valueDataMap,
+        ...new TurboCIGraphBuilder(graph, valueDataMap).build(options),
+      };
+    };
+
+    it('stacks stages with WAITING dependencies onto their checks as execution assignments', () => {
+      const kickoffCheckId = createCheckIdentifier('KickoffCheck');
+      const buildCheckId = createCheckIdentifier('BuildCheck');
+      const exonerationCheckId = createCheckIdentifier('exoneration-check-1');
+      const atpTestStageId = createStageIdentifier('atp-test-1');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [
+          createCheck('KickoffCheck', vdm, CheckKind.CHECK_KIND_SOURCE),
+          createCheck('BuildCheck', vdm, CheckKind.CHECK_KIND_BUILD, [
+            kickoffCheckId,
+          ]),
+          createCheck(
+            'exoneration-check-1',
+            vdm,
+            CheckKind.CHECK_KIND_ANALYSIS,
+          ),
+        ],
+        [
+          stageWithEdges('KickoffStage', [
+            { check: kickoffCheckId, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          stageWithEdges('S_Exec', [
+            { check: buildCheckId, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          createStage('atp-test-1', [], [buildCheckId]),
+          stageWithEdges(
+            'debug-ai-stage-1',
+            [
+              {
+                check: exonerationCheckId,
+                onState: CheckState.CHECK_STATE_WAITING,
+              },
+            ],
+            [atpTestStageId],
+          ),
+        ],
+      );
+
+      const kickoffStage = nodes.find((n) => n.id === 'KickoffStage')!;
+      const kickoffCheck = nodes.find((n) => n.id === 'KickoffCheck')!;
+      const execStage = nodes.find((n) => n.id === 'S_Exec')!;
+      const buildCheck = nodes.find((n) => n.id === 'BuildCheck')!;
+      const atpStage = nodes.find((n) => n.id === 'atp-test-1')!;
+      const debugAiStage = nodes.find((n) => n.id === 'debug-ai-stage-1')!;
+      const exonerationCheck = nodes.find(
+        (n) => n.id === 'exoneration-check-1',
+      )!;
+
+      expect(kickoffStage.data.isGrouped).toBe(true);
+      expect(kickoffCheck.data.isGrouped).toBe(true);
+      expect(kickoffStage.data.label).toBe(`${EXEC_GLYPH} Stage: KickoffStage`);
+      expect(kickoffStage.position.x).toBe(kickoffCheck.position.x);
+      expect(kickoffStage.position.y).toBeLessThan(kickoffCheck.position.y);
+
+      expect(execStage.data.isGrouped).toBe(true);
+      expect(buildCheck.data.isGrouped).toBe(true);
+      expect(execStage.data.label).toBe(`${EXEC_GLYPH} Stage: S_Exec`);
+      expect(execStage.data.fullLabel).toBe('Stage: S_Exec');
+      expect(execStage.position.x).toBe(buildCheck.position.x);
+      expect(execStage.position.y).toBeLessThan(buildCheck.position.y);
+
+      expect(debugAiStage.data.isGrouped).toBe(true);
+      expect(exonerationCheck.data.isGrouped).toBe(true);
+      expect(debugAiStage.data.label).toBe(
+        `${EXEC_GLYPH} Stage: debug-ai-stage-1`,
+      );
+      expect(debugAiStage.position.x).toBe(exonerationCheck.position.x);
+      expect(debugAiStage.position.y).toBeLessThan(exonerationCheck.position.y);
+      expect(buildCheck.position.x).toBeLessThan(atpStage.position.x);
+      expect(atpStage.position.x).toBeLessThan(exonerationCheck.position.x);
+
+      expect(edges.map((e) => e.id).sort()).toEqual([
+        'dep-BuildCheck-atp-test-1',
+        'dep-KickoffCheck-BuildCheck',
+        'dep-atp-test-1-debug-ai-stage-1',
+      ]);
+    });
+
+    it('keeps 1-to-1 PLANNING edges unstacked upstream with visible editing edges', () => {
+      const c1Ident = createCheckIdentifier('C1');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [createCheck('C1', vdm)],
+        [
+          stageWithEdges('S_Plan', [
+            { check: c1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+          ]),
+          stageWithEdges('S_Exec', [
+            { check: c1Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+        ],
+        { showAssignmentEdges: false },
+      );
+
+      const plan = nodes.find((n) => n.id === 'S_Plan')!;
+      const exec = nodes.find((n) => n.id === 'S_Exec')!;
+      const c1 = nodes.find((n) => n.id === 'C1')!;
+
+      expect(plan.data.isGrouped).toBe(false);
+      expect(exec.data.isGrouped).toBe(true);
+      expect(c1.data.isGrouped).toBe(true);
+      expect(plan.position.x).toBeLessThan(c1.position.x);
+      expect(exec.position.x).toBe(c1.position.x);
+      expect(exec.position.y).toBeLessThan(c1.position.y);
+      expect(plan.data.label).toBe(`${EDIT_GLYPH} Stage: S_Plan`);
+      expect(exec.data.label).toBe(`${EXEC_GLYPH} Stage: S_Exec`);
+
+      expect(edges.map((e) => e.id)).toEqual(['assignment-S_Plan-C1']);
+      for (const edge of edges) {
+        expect(edge.data?.assignmentType).toBe(AssignmentType.EDITING);
+        expect(edge.style?.strokeWidth).toBe(1.5);
+        expect(edge.style?.stroke).toBe(
+          ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EDITING].color,
+        );
+        expect(edge.style?.strokeDasharray).toBe(
+          ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EDITING].strokeDasharray,
+        );
+        expect(edge.markerEnd).toBeDefined();
+      }
+    });
+
+    it('never auto-hides stages with EDITING assignments while hiding leaf execution-only stages on collapsed checks', () => {
+      const b1Ident = createCheckIdentifier('B1');
+      const t1Ident = createCheckIdentifier('T1');
+      const t2Ident = createCheckIdentifier('T2');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [
+          createCheck('B1', vdm),
+          passingCheck('T1', vdm, [b1Ident]),
+          passingCheck('T2', vdm, [b1Ident]),
+        ],
+        [
+          stageWithEdges('S_Plan_T1', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+          ]),
+          stageWithEdges('S_Mixed_Collapsed', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+            { check: t2Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          stageWithEdges('S_Exec_T1', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+        ],
+        { showAssignmentEdges: false },
+      );
+
+      expect(nodes.find((n) => n.id === 'T1')).toBeUndefined();
+      expect(nodes.find((n) => n.id === 'S_Plan_T1')).toBeDefined();
+      expect(nodes.find((n) => n.id === 'S_Mixed_Collapsed')).toBeDefined();
+      expect(nodes.find((n) => n.id === 'S_Exec_T1')).toBeUndefined();
+      expect(
+        edges.some((e) => e.source === 'S_Exec_T1' || e.target === 'S_Exec_T1'),
+      ).toBe(false);
+
+      const planEdge = edges.find((e) =>
+        e.id.startsWith('assignment-S_Plan_T1-'),
+      )!;
+      expect(planEdge.style?.strokeWidth).toBe(1.5);
+      expect(planEdge.data?.assignmentType).toBe(AssignmentType.EDITING);
+    });
+
+    it('excludes WorkNodeBridge from derived assignments and preserves left-to-right Postsubmit layout both expanded and collapsed', () => {
+      const kickoffCheckId = createCheckIdentifier('KickoffCheck');
+
+      const createBridgeStage = (id: string, check: CheckId): Stage =>
+        Stage.fromPartial({
+          identifier: { workPlan: WORKPLAN, id, isWorknode: true },
+          args: { typeUrl: TYPE_URL_WORKNODE_BRIDGE },
+          dependencies: {
+            edges: [
+              {
+                check: {
+                  identifier: check,
+                  condition: { onState: CheckState.CHECK_STATE_WAITING },
+                },
+              },
+            ],
+          },
+        });
+
+      const collapsed = buildGraph(
+        (vdm) => [
+          createCheck('KickoffCheck', vdm, CheckKind.CHECK_KIND_SOURCE),
+          ...[1, 2].map((i) =>
+            passingCheck(
+              `TargetBuild_${i}`,
+              vdm,
+              [kickoffCheckId],
+              CheckKind.CHECK_KIND_BUILD,
+            ),
+          ),
+        ],
+        [
+          stageWithEdges('KickoffStage', [
+            { check: kickoffCheckId, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          ...[1, 2].flatMap((i) => {
+            const check = createCheckIdentifier(`TargetBuild_${i}`);
+            return [
+              stageWithEdges(`ManageTargetBuild_${i}`, [
+                { check, onState: CheckState.CHECK_STATE_WAITING },
+              ]),
+              createBridgeStage(`WorkNodeBridge_${i}`, check),
+              createStage(
+                `SUBMITTED_BUILD_${i}`,
+                [],
+                [],
+                [
+                  {
+                    workPlan: WORKPLAN,
+                    id: `WorkNodeBridge_${i}`,
+                    isWorknode: true,
+                  },
+                ],
+              ),
+            ];
+          }),
+        ],
+      );
+
+      const { groupIdToChecks } = getTopologyGroups(collapsed.graph);
+      const buildGroupId = Array.from(groupIdToChecks.keys()).find(
+        (k) => groupIdToChecks.get(k)!.length === 2,
+      )!;
+
+      // 1. Expanded: ManageTargetBuild stacks onto TargetBuild, WorkNodeBridge stays plain downstream stage.
+      const expanded = new TurboCIGraphBuilder(
+        collapsed.graph,
+        collapsed.valueDataMap,
+      ).build({
+        groupModes: new Map([[buildGroupId, GroupMode.EXPANDED]]),
+      });
+
+      const expManage1 = expanded.nodes.find(
+        (n) => n.id === 'ManageTargetBuild_1',
+      )!;
+      const expBuild1 = expanded.nodes.find((n) => n.id === 'TargetBuild_1')!;
+      const expBridge1 = expanded.nodes.find(
+        (n) => n.id === 'WorkNodeBridge_1',
+      )!;
+      const expSubmitted1 = expanded.nodes.find(
+        (n) => n.id === 'SUBMITTED_BUILD_1',
+      )!;
+
+      expect(expManage1.data.isGrouped).toBe(true);
+      expect(expManage1.data.label).toContain(EXEC_GLYPH);
+      expect(expBridge1.data.isGrouped).toBe(false);
+      expect(expBridge1.data.label).not.toContain(EXEC_GLYPH);
+      expect(expBuild1.position.x).toBeLessThan(expBridge1.position.x);
+      expect(expBridge1.position.x).toBeLessThan(expSubmitted1.position.x);
+      expect(
+        expanded.edges.find(
+          (e) => e.id === 'dep-TargetBuild_1-WorkNodeBridge_1',
+        ),
+      ).toBeDefined();
+
+      // 2. Collapsed (default COLLAPSE_SUCCESS_ONLY): ManageTargetBuild hides, while
+      // WorkNodeBridge stays right of the collapsed pill without jumping to Rank 0.
+      const collapsedPillId = `collapsed-group-${buildGroupId}-success`;
+      const colKickoff = collapsed.nodes.find((n) => n.id === 'KickoffCheck')!;
+      const colPill = collapsed.nodes.find((n) => n.id === collapsedPillId)!;
+      const colBridge1 = collapsed.nodes.find(
+        (n) => n.id === 'WorkNodeBridge_1',
+      )!;
+      const colSubmitted1 = collapsed.nodes.find(
+        (n) => n.id === 'SUBMITTED_BUILD_1',
+      )!;
+
+      expect(
+        collapsed.nodes.find((n) => n.id === 'ManageTargetBuild_1'),
+      ).toBeUndefined();
+      expect(colBridge1.data.label).not.toContain(EXEC_GLYPH);
+      expect(colKickoff.position.x).toBeLessThan(colPill.position.x);
+      expect(colPill.position.x).toBeLessThan(colBridge1.position.x);
+      expect(colBridge1.position.x).toBeLessThan(colSubmitted1.position.x);
+      expect(
+        collapsed.edges.find(
+          (e) => e.id === `dep-${collapsedPillId}-WorkNodeBridge_1`,
+        ),
+      ).toBeDefined();
+    });
+
+    it('draws the single surviving assignment edge when filtering leaves one target check visible', () => {
+      const c1Ident = createCheckIdentifier('C1');
+      const c2Ident = createCheckIdentifier('C2');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [createCheck('C1', vdm)],
+        [
+          stageWithEdges('S_Multi', [
+            { check: c1Ident, onState: CheckState.CHECK_STATE_WAITING },
+            { check: c2Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+        ],
+        { showAssignmentEdges: false },
+      );
+
+      expect(nodes.find((n) => n.id === 'S_Multi')?.data.isGrouped).toBe(false);
+      expect(edges).toHaveLength(1);
+      expect(edges[0].id).toBe('assignment-S_Multi-C1');
+      expect(edges[0].style?.strokeWidth).toBe(1.5);
+      expect(edges[0].markerEnd).toBeDefined();
+    });
+
+    it('distinguishes editing and execution edges for a stage with mixed assignments', () => {
+      const c1Ident = createCheckIdentifier('C1');
+      const c2Ident = createCheckIdentifier('C2');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [createCheck('C1', vdm), createCheck('C2', vdm)],
+        [
+          stageWithEdges('S_Mixed', [
+            { check: c1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+            { check: c2Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+        ],
+        { showAssignmentEdges: true },
+      );
+
+      const s = nodes.find((n) => n.id === 'S_Mixed')!;
+      expect(s.data.label).toBe(`${EDIT_GLYPH}${EXEC_GLYPH} Stage: S_Mixed`);
+
+      const edit = edges.find((e) => e.id === 'assignment-S_Mixed-C1')!;
+      const exec = edges.find((e) => e.id === 'assignment-S_Mixed-C2')!;
+      expect(edit.data?.assignmentType).toBe(AssignmentType.EDITING);
+      expect(exec.data?.assignmentType).toBe(AssignmentType.EXECUTION);
+      expect(edit.style?.stroke).toBe(
+        ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EDITING].color,
+      );
+      expect(exec.style?.stroke).toBe(
+        ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EXECUTION].color,
+      );
+    });
+
+    it('keeps FINAL and unconditioned check dependencies as plain dependency edges', () => {
+      const c1Ident = createCheckIdentifier('C1');
+      const c2Ident = createCheckIdentifier('C2');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [createCheck('C1', vdm), createCheck('C2', vdm)],
+        [
+          createStage(
+            'S_Dep',
+            [],
+            [c2Ident],
+            [],
+            [{ check: c1Ident, onState: CheckState.CHECK_STATE_FINAL }],
+          ),
+        ],
+        { showAssignmentEdges: true },
+      );
+
+      const s = nodes.find((n) => n.id === 'S_Dep')!;
+      expect(s.data.isGrouped).toBe(false);
+      expect(s.data.label).toBe('Stage: S_Dep');
+
+      expect(edges.map((e) => e.id).sort()).toEqual([
+        'dep-C1-S_Dep',
+        'dep-C2-S_Dep',
+      ]);
+      edges.forEach((e) => expect(e.data?.isAssignment).toBeUndefined());
+    });
+
+    it('de-duplicates repeated WAITING edges to the same check', () => {
+      const c1Ident = createCheckIdentifier('C1');
+
+      const { nodes, edges } = buildGraph(
+        (vdm) => [createCheck('C1', vdm)],
+        [
+          createStage(
+            'S1',
+            ['C1'],
+            [],
+            [],
+            [{ check: c1Ident, onState: CheckState.CHECK_STATE_WAITING }],
+          ),
+        ],
+        { showAssignmentEdges: true },
+      );
+
+      expect(nodes.find((n) => n.id === 'S1')?.data.isGrouped).toBe(true);
+      expect(nodes.find((n) => n.id === 'C1')?.data.isGrouped).toBe(true);
+      expect(edges).toHaveLength(0);
+    });
+
+    it('keeps execution stages with dependents visible on collapsed groups and deduplicates per-pill edges', () => {
+      const b1Ident = createCheckIdentifier('B1');
+      const b2Ident = createCheckIdentifier('B2');
+      const t1Ident = createCheckIdentifier('T1');
+      const t2Ident = createCheckIdentifier('T2');
+      const u1Ident = createCheckIdentifier('U1');
+
+      const { graph, nodes, edges } = buildGraph(
+        (vdm) => [
+          createCheck('B1', vdm),
+          createCheck('B2', vdm),
+          passingCheck('T1', vdm, [b1Ident]),
+          passingCheck('T2', vdm, [b1Ident]),
+          passingCheck('U1', vdm, [b2Ident]),
+          passingCheck('U2', vdm, [b2Ident]),
+        ],
+        [
+          // Kept-visible execution stage whose two checks collapse into ONE pill:
+          // assignmentTypeByTargetId.size === 1 => single edge is drawn by default.
+          stageWithEdges('S_BothSameGroup', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_WAITING },
+            { check: t2Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          createStage(
+            'S_Down1',
+            [],
+            [],
+            [createStageIdentifier('S_BothSameGroup')],
+          ),
+          // Mixed PLANNING + WAITING targeting checks in the SAME collapsed pill:
+          // deduplicates to one EXECUTION edge (EXECUTION wins over EDITING) and draws it.
+          stageWithEdges('S_MixedSameGroup', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+            { check: t2Ident, onState: CheckState.CHECK_STATE_WAITING },
+          ]),
+          // Stage targeting checks across TWO collapsed pills (size === 2):
+          // edges stay hidden when showAssignmentEdges is false.
+          stageWithEdges('S_TwoGroups', [
+            { check: t1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+            { check: u1Ident, onState: CheckState.CHECK_STATE_PLANNING },
+          ]),
+        ],
+      );
+
+      const { groupIdToChecks } = getTopologyGroups(graph);
+      let groupTId = 0;
+      groupIdToChecks.forEach((checks, id) => {
+        if (checks.some((c) => c.identifier?.id === 'T1')) groupTId = id;
+      });
+      const collapsedTId = `collapsed-group-${groupTId}-success`;
+
+      const sBoth = nodes.find((n) => n.id === 'S_BothSameGroup')!;
+      expect(sBoth.data.isGrouped).toBe(false);
+      expect(sBoth.data.label).toBe(`${EXEC_GLYPH} Stage: S_BothSameGroup`);
+      expect(
+        edges.find((e) => e.id === 'dep-S_BothSameGroup-S_Down1'),
+      ).toBeDefined();
+
+      const sameGroupEdges = edges.filter((e) =>
+        e.id.startsWith('assignment-S_BothSameGroup-'),
+      );
+      expect(sameGroupEdges).toHaveLength(1);
+      expect(sameGroupEdges[0].id).toBe(
+        `assignment-S_BothSameGroup-${collapsedTId}`,
+      );
+      expect(sameGroupEdges[0].style?.strokeWidth).toBe(1.5);
+      expect(sameGroupEdges[0].data?.assignmentType).toBe(
+        AssignmentType.EXECUTION,
+      );
+
+      const mixedSameGroupEdges = edges.filter((e) =>
+        e.id.startsWith('assignment-S_MixedSameGroup-'),
+      );
+      expect(mixedSameGroupEdges).toHaveLength(1);
+      expect(mixedSameGroupEdges[0].style?.strokeWidth).toBe(1.5);
+      expect(mixedSameGroupEdges[0].data?.assignmentType).toBe(
+        AssignmentType.EXECUTION,
+      );
+
+      const twoGroupEdges = edges.filter((e) =>
+        e.id.startsWith('assignment-S_TwoGroups-'),
+      );
+      expect(twoGroupEdges).toHaveLength(2);
+      twoGroupEdges.forEach((e) => {
+        expect(e.style?.strokeWidth).toBe(0);
+      });
     });
   });
 
@@ -1293,7 +1850,7 @@ describe('TurboCIGraphBuilder', () => {
     const getAssignmentGroupKey = (node: ChronicleNode): string | undefined => {
       if (!node.data.isGrouped || !node.data.view) return undefined;
       return isStage(node.data.view)
-        ? node.data.view.assignments[0]?.target?.id
+        ? getStageAssignments(node.data.view)[0]?.checkId
         : node.id;
     };
 

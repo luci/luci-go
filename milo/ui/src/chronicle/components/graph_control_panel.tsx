@@ -39,6 +39,10 @@ import {
 import { UseNodeSearchResult } from './hooks/use_node_search';
 import { NodeSearchBox } from './node_search_box';
 
+const SHOW_ASSIGNMENT_EDGES_TOOLTIP =
+  'Draw assignment edges for stages targeting multiple visible checks or groups. ' +
+  'Single-target assignment edges are always shown, and selecting a node reveals its hidden assignment edges.';
+
 export interface GraphControlPanelProps {
   search: UseNodeSearchResult;
   showAssignmentEdges: boolean;
@@ -189,6 +193,7 @@ export function GraphControlPanel({
             />
           }
           label={<Typography variant="body2">Show Assignment Edges</Typography>}
+          title={SHOW_ASSIGNMENT_EDGES_TOOLTIP}
         />
         <FormControlLabel
           control={

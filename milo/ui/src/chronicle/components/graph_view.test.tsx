@@ -525,6 +525,11 @@ describe('GraphView filter match navigation', () => {
     expect(
       screen.queryByLabelText('toggle interactivity'),
     ).not.toBeInTheDocument();
+
+    expect(
+      screen.getByRole('button', { name: 'Show graph legend' }),
+    ).toBeInTheDocument();
+    expect(screen.getByTitle(/Draw assignment edges/)).toBeInTheDocument();
   });
 
   it('disables search input until search index worker completes', async () => {

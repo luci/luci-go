@@ -18,6 +18,7 @@ import {
   Background,
   Controls,
   MiniMap,
+  Panel as ReactFlowPanel,
   useNodesState,
   useEdgesState,
   ReactFlowProvider,
@@ -53,6 +54,7 @@ import { getTrustedWorkerURL } from '../utils/worker_utils';
 import { ChronicleContext } from './context';
 import { ContextMenu, ContextMenuState } from './context_menu';
 import { GraphControlPanel } from './graph_control_panel';
+import { GraphLegend } from './graph_legend';
 import { useCollapsibleGroups } from './hooks/use_collapsible_groups';
 import { useGraphHighlighting } from './hooks/use_graph_highlighting';
 import { useNodeSearch } from './hooks/use_node_search';
@@ -63,10 +65,9 @@ const SELECTION_FIT_MAX_ZOOM = 0.7;
 const SELECTION_FIT_DURATION = 200;
 // The amount of blank canvas that extends horizontally beyond the graph, in
 // screen pixels. Large enough to let the user pull nodes out from behind the
-// overlay panels (search panel, controls, minimap) at any zoom level.
+// overlay panels (search panel, controls, minimap, legend) at any zoom level.
 const LEFT_PADDING_PX = 400;
-// Comfortable margin so nodes don't press directly against the viewport borders.
-const RIGHT_PADDING_PX = 50;
+const RIGHT_PADDING_PX = 300;
 const TOP_PADDING_PX = 50;
 const BOTTOM_PADDING_PX = 50;
 
@@ -506,6 +507,9 @@ function Graph() {
           maskStrokeColor="var(--active-text-color)"
           maskStrokeWidth={1}
         />
+        <ReactFlowPanel position="top-right">
+          <GraphLegend />
+        </ReactFlowPanel>
       </>
     ),
     [],

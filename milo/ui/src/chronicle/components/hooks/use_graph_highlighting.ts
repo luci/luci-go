@@ -12,10 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Edge } from '@xyflow/react';
+import { Edge, MarkerType } from '@xyflow/react';
 import { Dispatch, SetStateAction, useEffect, useMemo, useRef } from 'react';
 
-import { ChronicleNode } from '../../utils/graph_builder';
+import { AssignmentType } from '../../utils/assignment_utils';
+import {
+  ASSIGNMENT_EDGE_APPEARANCE,
+  ChronicleNode,
+  DEPENDENCY_EDGE_APPEARANCE,
+} from '../../utils/graph_builder';
 import { getBaseNodeId } from '../../utils/id';
 
 // We must explicitly set all top/right/bottom/left border properties here instead
@@ -60,11 +65,42 @@ export const CONNECTED_MATCHED_NODE_STYLE = {
   zIndex: 14,
 };
 
-export const SELECTED_EDGE_STYLE = {
-  stroke: '#007bff',
-  strokeWidth: 3,
-  pointerEvents: 'none' as const,
-};
+/** Stroke width of edges incident to the selected node. */
+export const HIGHLIGHTED_EDGE_STROKE_WIDTH = 3;
+
+/**
+ * Returns a copy of `edge` styled as highlighted. Assignment edges keep their
+ * type-specific shade and dash pattern and become visible from strokeWidth 0
+ * when an incident node is selected.
+ */
+export function highlightEdge(edge: Edge): Edge {
+  const rawType = edge.data?.assignmentType;
+  const { highlight } =
+    rawType === AssignmentType.EDITING || rawType === AssignmentType.EXECUTION
+      ? ASSIGNMENT_EDGE_APPEARANCE[rawType]
+      : DEPENDENCY_EDGE_APPEARANCE;
+  return {
+    ...edge,
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color: highlight.color,
+    },
+    style: {
+      ...edge.style,
+      stroke: highlight.color,
+      strokeWidth: HIGHLIGHTED_EDGE_STROKE_WIDTH,
+      ...(highlight.strokeDasharray
+        ? {
+            strokeDasharray: highlight.strokeDasharray,
+            strokeLinecap: 'round',
+          }
+        : {}),
+      pointerEvents: 'none',
+    },
+    // Bring highlighted edges to the front.
+    zIndex: 10,
+  };
+}
 
 export type NodeHighlightState =
   | 'selected'
@@ -291,16 +327,9 @@ export function useGraphHighlighting({
         if (connectedEdgeIds.size === 0) {
           return baseLayout.edges;
         }
-        return baseLayout.edges.map((edge) => {
-          if (connectedEdgeIds.has(edge.id)) {
-            return {
-              ...edge,
-              style: { ...edge.style, ...SELECTED_EDGE_STYLE },
-              zIndex: 10,
-            };
-          }
-          return edge;
-        });
+        return baseLayout.edges.map((edge) =>
+          connectedEdgeIds.has(edge.id) ? highlightEdge(edge) : edge,
+        );
       }
 
       let changed = false;
@@ -313,14 +342,11 @@ export function useGraphHighlighting({
         changed = true;
         const baseEdge = baseEdgesMap.get(edge.id);
         if (isHighlighted) {
-          return {
-            ...edge,
-            style: { ...baseEdge?.style, ...SELECTED_EDGE_STYLE },
-            zIndex: 10,
-          };
+          return highlightEdge(baseEdge ?? edge);
         }
         return {
           ...edge,
+          markerEnd: baseEdge?.markerEnd,
           style: baseEdge?.style,
           zIndex: baseEdge?.zIndex ?? 0,
         };

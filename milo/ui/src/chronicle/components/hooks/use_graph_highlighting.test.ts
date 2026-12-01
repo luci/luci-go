@@ -13,19 +13,25 @@
 // limitations under the License.
 
 import { renderHook } from '@testing-library/react';
-import { Edge } from '@xyflow/react';
+import { Edge, MarkerType } from '@xyflow/react';
 import { useState } from 'react';
 
-import { ChronicleNode } from '../../utils/graph_builder';
+import { AssignmentType } from '../../utils/assignment_utils';
+import {
+  ASSIGNMENT_EDGE_APPEARANCE,
+  ChronicleNode,
+  DEPENDENCY_EDGE_APPEARANCE,
+} from '../../utils/graph_builder';
 
 import {
   CONNECTED_MATCHED_NODE_STYLE,
   CONNECTED_NODE_STYLE,
   GraphLayout,
+  HIGHLIGHTED_EDGE_STROKE_WIDTH,
   MATCHED_NODE_STYLE,
-  SELECTED_EDGE_STYLE,
   SELECTED_MATCHED_NODE_STYLE,
   SELECTED_NODE_STYLE,
+  highlightEdge,
   useGraphHighlighting,
 } from './use_graph_highlighting';
 
@@ -55,6 +61,10 @@ const BASE_EDGES: Edge[] = [
     id: 'e-stage1-check1',
     source: 'stage-1',
     target: 'check-1',
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color: DEPENDENCY_EDGE_APPEARANCE.color,
+    },
     style: { stroke: '#999999', strokeWidth: 1 },
     zIndex: 0,
   },
@@ -62,6 +72,10 @@ const BASE_EDGES: Edge[] = [
     id: 'e-check1-check2',
     source: 'check-1',
     target: 'check-2',
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color: DEPENDENCY_EDGE_APPEARANCE.color,
+    },
     style: { stroke: '#999999', strokeWidth: 1 },
     zIndex: 0,
   },
@@ -130,7 +144,13 @@ describe('useGraphHighlighting', () => {
     const [edgeS1C1, edgeC1C2] = result.current.edges;
     expect(edgeS1C1.style).toEqual({
       ...BASE_EDGES[0].style,
-      ...SELECTED_EDGE_STYLE,
+      stroke: DEPENDENCY_EDGE_APPEARANCE.highlight.color,
+      strokeWidth: HIGHLIGHTED_EDGE_STROKE_WIDTH,
+      pointerEvents: 'none',
+    });
+    expect(edgeS1C1.markerEnd).toEqual({
+      type: MarkerType.ArrowClosed,
+      color: DEPENDENCY_EDGE_APPEARANCE.highlight.color,
     });
     expect(edgeS1C1.zIndex).toBe(10);
     expect(edgeC1C2.style).toEqual(BASE_EDGES[1].style);
@@ -163,7 +183,7 @@ describe('useGraphHighlighting', () => {
     });
   });
 
-  it('incrementally updates only changed elements and restores base styles when deselected', () => {
+  it('incrementally updates only changed elements and restores base styles and markerEnd when deselected', () => {
     const { result, rerender } = renderHook(
       (props: TestHookProps) => useTestGraphHighlighting(props),
       {
@@ -193,10 +213,146 @@ describe('useGraphHighlighting', () => {
     expect(result.current.nodes[1].style).toEqual(BASE_NODES[1].style);
     expect(result.current.nodes[2]).toBe(initialNodeC2);
 
-    // Edge stage1-check1 reverts to base style and zIndex 0; edge check1-check2 reference is preserved.
+    // Edge stage1-check1 reverts to base style, markerEnd, and zIndex 0; edge check1-check2 reference is preserved.
     expect(result.current.edges[0]).not.toBe(initialEdgeS1C1);
     expect(result.current.edges[0].style).toEqual(BASE_EDGES[0].style);
+    expect(result.current.edges[0].markerEnd).toEqual(BASE_EDGES[0].markerEnd);
     expect(result.current.edges[0].zIndex).toBe(0);
     expect(result.current.edges[1]).toBe(initialEdgeC1C2);
+  });
+
+  it('reveals hidden assignment edges with type-specific styling on selection and clears markerEnd on deselection', () => {
+    const types = [AssignmentType.EDITING, AssignmentType.EXECUTION] as const;
+    const layoutWithHiddenAssignments: GraphLayout = {
+      nodes: BASE_NODES,
+      edges: types.map((assignmentType, idx) => ({
+        id: `assignment-stage-1-check-${idx + 1}`,
+        source: 'stage-1',
+        target: `check-${idx + 1}`,
+        data: { isAssignment: true, assignmentType },
+        // Hidden assignment edges omit markerEnd and strokeLinecap, using strokeWidth 0 and zIndex 0.
+        style: { strokeWidth: 0, pointerEvents: 'none' },
+        zIndex: 0,
+      })),
+    };
+
+    const { result, rerender } = renderHook(
+      (props: TestHookProps) => useTestGraphHighlighting(props),
+      {
+        initialProps: {
+          baseLayout: layoutWithHiddenAssignments,
+          effectiveSettledNodeId: undefined,
+        } as TestHookProps,
+      },
+    );
+
+    for (const edge of result.current.edges) {
+      expect(edge.markerEnd).toBeUndefined();
+      expect(edge.style?.strokeWidth).toBe(0);
+    }
+
+    // Select stage-1 incrementally: both hidden assignment edges reveal their type-specific highlight and markerEnd.
+    rerender({
+      baseLayout: layoutWithHiddenAssignments,
+      effectiveSettledNodeId: 'stage-1',
+    });
+
+    types.forEach((assignmentType, idx) => {
+      const appearance = ASSIGNMENT_EDGE_APPEARANCE[assignmentType];
+      const highlighted = result.current.edges[idx];
+      expect(highlighted.style).toEqual({
+        stroke: appearance.highlight.color,
+        strokeWidth: HIGHLIGHTED_EDGE_STROKE_WIDTH,
+        strokeDasharray: appearance.highlight.strokeDasharray,
+        strokeLinecap: 'round',
+        pointerEvents: 'none',
+      });
+      expect(highlighted.markerEnd).toEqual({
+        type: MarkerType.ArrowClosed,
+        color: appearance.highlight.color,
+      });
+    });
+
+    // Deselect stage-1: both edges revert to strokeWidth 0, zIndex 0, AND markerEnd: undefined (no floating arrowheads).
+    rerender({
+      baseLayout: layoutWithHiddenAssignments,
+      effectiveSettledNodeId: undefined,
+    });
+
+    for (const edge of result.current.edges) {
+      expect(edge.style?.strokeWidth).toBe(0);
+      expect(edge.markerEnd).toBeUndefined();
+      expect(edge.zIndex).toBe(0);
+    }
+  });
+});
+
+describe('highlightEdge', () => {
+  it('highlights dependency edges without mutating the input edge', () => {
+    const dep: Edge = {
+      id: 'dep-C1-C2',
+      source: 'C1',
+      target: 'C2',
+      zIndex: 1,
+      style: { stroke: '#B0BEC5', strokeWidth: 1.5, pointerEvents: 'none' },
+    };
+    const snapshot = JSON.parse(JSON.stringify(dep));
+
+    const highlighted = highlightEdge(dep);
+
+    expect(dep).toEqual(snapshot);
+    expect(highlighted.style).toEqual({
+      stroke: DEPENDENCY_EDGE_APPEARANCE.highlight.color,
+      strokeWidth: HIGHLIGHTED_EDGE_STROKE_WIDTH,
+      pointerEvents: 'none',
+    });
+    expect(highlighted.markerEnd).toEqual({
+      type: MarkerType.ArrowClosed,
+      color: DEPENDENCY_EDGE_APPEARANCE.highlight.color,
+    });
+    expect(highlighted.zIndex).toBe(10);
+  });
+
+  it.each<readonly [string, AssignmentType, NonNullable<Edge['style']>]>([
+    [
+      'hidden editing assignment edges with round caps and arrowhead',
+      AssignmentType.EDITING,
+      { strokeWidth: 0, pointerEvents: 'none' },
+    ],
+    [
+      'visible execution assignment edges distinctly from editing and dependency edges',
+      AssignmentType.EXECUTION,
+      {
+        stroke: ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EXECUTION].color,
+        strokeWidth: 1.5,
+        strokeDasharray:
+          ASSIGNMENT_EDGE_APPEARANCE[AssignmentType.EXECUTION].strokeDasharray,
+        strokeLinecap: 'round',
+        pointerEvents: 'none',
+      },
+    ],
+  ])('highlights %s', (_, assignmentType, style) => {
+    const appearance = ASSIGNMENT_EDGE_APPEARANCE[assignmentType];
+    const highlighted = highlightEdge({
+      id: `assignment-S-${assignmentType}`,
+      source: 'S',
+      target: 'C1',
+      zIndex: 0,
+      data: { isAssignment: true, assignmentType },
+      style,
+    });
+
+    expect(highlighted.style).toEqual({
+      stroke: appearance.highlight.color,
+      strokeWidth: HIGHLIGHTED_EDGE_STROKE_WIDTH,
+      strokeDasharray: appearance.highlight.strokeDasharray,
+      strokeLinecap: 'round',
+      pointerEvents: 'none',
+    });
+    expect(highlighted.markerEnd).toEqual({
+      type: MarkerType.ArrowClosed,
+      color: appearance.highlight.color,
+    });
+    expect(highlighted.zIndex).toBe(10);
   });
 });
