@@ -43,44 +43,100 @@
 
     <div class="col-sm-6">
       <h4 class="mb-3">ACLs</h4>
-      {{if not .Metadata.CanView}}
 
-        {{if .IsAnonymous}}
-        <p>Please <a href="{{.LoginURL}}">login</a> to view more.</p>
-        {{else}}
-        <p>Your roles in the prefix are:</p>
-          {{if .Metadata.CallerRoles}}
-          <ul>
-            {{range $role := .Metadata.CallerRoles}}
-            <li>{{.}}</li>
-            {{end}}
-          </ul>
-          {{else}}
-          <p>None</p>
-          {{end}}
-        <p>To view all ACLs you must be an owner.</p>
-        {{end}}
-
-      {{else}}
-
-      <table class="table table-striped table-sm">
-      {{range $acl := .Metadata.ACLs}}
+      {{if .Metadata.CanDiagnose}}
+      <table class="table table-striped table-sm mb-3">
         <tr>
-          <td class="info-table-key">{{.Role}}</td>
+          <td class="info-table-key"><b>Owning project</b></td>
           <td>
-            {{if .WhoHref}}
-              <a href="{{.WhoHref}}" target="_blank">
-                {{.Who}} {{if .Missing}}{{template "missing-group-icon" .}}{{end}}
-              </a>
+            {{if .Metadata.OwningLuciProject}}
+              {{if .Metadata.OwningLuciProjectHref}}
+                <a href="{{.Metadata.OwningLuciProjectHref}}" target="_blank"><code class="text-reset">{{.Metadata.OwningLuciProject}}</code></a>
+              {{else}}
+                <code class="text-reset">{{.Metadata.OwningLuciProject}}</code>
+              {{end}}
             {{else}}
-              {{.Who}} {{if .Missing}}{{template "missing-group-icon" .}}{{end}}
+              <i>none</i>
             {{end}}
-            via <a href="{{.PrefixHref}}">{{.Prefix}}</a>
           </td>
         </tr>
-      {{end}}
+        {{if .Metadata.Realm}}
+        <tr>
+          <td class="info-table-key"><b>Realm</b></td>
+          <td>
+            {{if .Metadata.RealmHref}}
+              <a href="{{.Metadata.RealmHref}}" target="_blank"><code class="text-reset">{{.Metadata.Realm}}</code></a>
+            {{else}}
+              <code class="text-reset">{{.Metadata.Realm}}</code>
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+        {{if .Metadata.LegacyACLsDisabled}}
+        <tr>
+          <td class="info-table-key"><b>Legacy ACLs</b></td>
+          <td>Disabled</td>
+        </tr>
+        {{end}}
       </table>
+      {{end}}
 
+      {{if or .Metadata.CallerPermissions (not .IsAnonymous)}}
+      <h6 class="mb-2"><b>Your permissions</b></h6>
+      {{if .Metadata.CallerPermissions}}
+      <div class="d-flex flex-wrap gap-1 mb-3">
+        {{range $perm := .Metadata.CallerPermissions}}
+        <span class="badge bg-light text-dark border fw-normal"><code class="text-reset">{{$perm}}</code></span>
+        {{end}}
+      </div>
+      {{else}}
+      <p>None</p>
+      {{end}}
+      {{end}}
+
+      {{if and .Metadata.CanDiagnose (not .Metadata.LegacyACLsDisabled)}}
+        {{if .Metadata.CanViewLegacyACLs}}
+        <h6 class="mb-2"><b>Legacy ACLs</b></h6>
+        {{if .Metadata.ACLs}}
+        <table class="table table-striped table-sm">
+        {{range $acl := .Metadata.ACLs}}
+          <tr>
+            <td class="info-table-key">{{.Role}}</td>
+            <td>
+              {{if .WhoHref}}
+                <a href="{{.WhoHref}}" target="_blank">
+                  {{.Who}} {{if .Missing}}{{template "missing-group-icon" .}}{{end}}
+                </a>
+              {{else}}
+                {{.Who}} {{if .Missing}}{{template "missing-group-icon" .}}{{end}}
+              {{end}}
+              via <a href="{{.PrefixHref}}">{{.Prefix}}</a>
+            </td>
+          </tr>
+        {{end}}
+        </table>
+        {{else}}
+        <p>None</p>
+        {{end}}
+        {{else if not .IsAnonymous}}
+        <h6 class="mb-2"><b>Your legacy roles</b></h6>
+        {{if .Metadata.CallerRoles}}
+        <ul>
+          {{range $role := .Metadata.CallerRoles}}
+          <li>{{$role}}</li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p>None</p>
+        {{end}}
+        <p class="text-muted small">
+          Viewing full legacy ACLs requires <code class="text-reset">cipd.packages.readLegacyRoles</code> permission (or legacy <code class="text-reset">OWNER</code> role).
+        </p>
+        {{end}}
+      {{end}}
+
+      {{if .IsAnonymous}}
+      <p>Please <a href="{{.LoginURL}}">login</a> to view more.</p>
       {{end}}
     </div>
 
