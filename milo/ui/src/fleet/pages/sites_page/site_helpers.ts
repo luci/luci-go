@@ -60,6 +60,12 @@ export const HOSTING_TYPE_OPTIONS: readonly {
   { value: H.HOSTING_TYPE_SLAAS, label: 'SLaaS' },
 ];
 
+export interface SitePlatformFilterDraft {
+  readonly filter: string;
+  readonly hostingType: HostingType;
+  readonly supportedBy: string;
+}
+
 export interface HostingBadge {
   readonly label: string;
   readonly tooltip: string;
@@ -99,6 +105,34 @@ export function getSharedHostingBadge(
   })
     ? first
     : null;
+}
+
+function inferSuggestedHosting(
+  platform: Platform,
+  filter: string,
+): Pick<SitePlatformFilterDraft, 'hostingType' | 'supportedBy'> | null {
+  return platform === P.ANDROID && /\bslaas\b/i.test(filter)
+    ? { hostingType: H.HOSTING_TYPE_SLAAS, supportedBy: 'OmniLab' }
+    : null;
+}
+
+export function applyPlatformDraftPatch(
+  prev: Partial<Record<Platform, SitePlatformFilterDraft>>,
+  platform: Platform,
+  patch: Partial<SitePlatformFilterDraft>,
+): Partial<Record<Platform, SitePlatformFilterDraft>> {
+  const cur = prev[platform] ?? {
+    filter: '',
+    hostingType: H.HOSTING_TYPE_UNSPECIFIED,
+    supportedBy: '',
+  };
+  const auto =
+    patch.filter !== undefined &&
+    patch.hostingType === undefined &&
+    cur.hostingType === H.HOSTING_TYPE_UNSPECIFIED
+      ? inferSuggestedHosting(platform, patch.filter)
+      : null;
+  return { ...prev, [platform]: { ...cur, ...auto, ...patch } };
 }
 
 export interface RawPlatformCountInput {
@@ -199,14 +233,38 @@ export function platformFiltersToMap(
   return map;
 }
 
+export function platformFiltersToDraftMap(
+  filters: readonly PlatformDeviceFilter[] | undefined,
+): Partial<Record<Platform, SitePlatformFilterDraft>> {
+  const map: Partial<Record<Platform, SitePlatformFilterDraft>> = {};
+  for (const e of filters ?? []) {
+    if (e.filter?.trim() && map[e.platform] === undefined) {
+      map[e.platform] = {
+        filter: e.filter.trim(),
+        hostingType: e.hostingType ?? H.HOSTING_TYPE_UNSPECIFIED,
+        supportedBy: e.supportedBy?.trim() ?? '',
+      };
+    }
+  }
+  return map;
+}
+
 export function buildPlatformFilters(
-  filterByPlatform: Partial<Record<Platform, string>>,
-) {
+  byPlat: Partial<Record<Platform, string | SitePlatformFilterDraft>>,
+): PlatformDeviceFilter[] {
   return SUPPORTED_SITE_PLATFORMS.flatMap(({ platform }) => {
-    const filter = filterByPlatform[platform]?.trim() ?? '';
-    return filter
-      ? [PlatformDeviceFilter.fromPartial({ platform, filter })]
-      : [];
+    const raw = byPlat[platform];
+    const filter = (typeof raw === 'string' ? raw : raw?.filter)?.trim() ?? '';
+    if (!filter) return [];
+    const draft = typeof raw === 'string' ? null : raw;
+    return [
+      PlatformDeviceFilter.fromPartial({
+        platform,
+        filter,
+        hostingType: draft?.hostingType ?? H.HOSTING_TYPE_UNSPECIFIED,
+        supportedBy: draft?.supportedBy?.trim() ?? '',
+      }),
+    ];
   });
 }
 

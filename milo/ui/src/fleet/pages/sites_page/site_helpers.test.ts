@@ -20,6 +20,7 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
+  applyPlatformDraftPatch,
   buildPlatformFilters,
   computeSitePlatformRollup,
   filterAndSortSites,
@@ -32,6 +33,7 @@ import {
   getSnipItShortlinkLabel,
   normalizeSiteImageUrl,
   parseSiteImageUrlsInput,
+  platformFiltersToDraftMap,
   platformFiltersToMap,
   resolvePlatformRepairSites,
 } from './site_helpers';
@@ -385,5 +387,77 @@ describe('site_helpers', () => {
     expect(
       filterAndSortSites(withBlankSlaas, 'omnilab').map((s) => s.id),
     ).toEqual(['DEMO-MIXED']);
+  });
+
+  it('round-trips hostingType/supportedBy drafts and auto-suggests SLaaS for Android slaas filters', () => {
+    const H = HostingType;
+    const filters = [
+      PlatformDeviceFilter.fromPartial({
+        platform: Platform.ANDROID,
+        filter: '"lab_name" = "slaas-demo"',
+        hostingType: H.HOSTING_TYPE_SLAAS,
+        supportedBy: ' OmniLab ',
+      }),
+    ];
+    const drafts = platformFiltersToDraftMap(filters);
+    expect(buildPlatformFilters(drafts)).toEqual([
+      PlatformDeviceFilter.fromPartial({
+        platform: Platform.ANDROID,
+        filter: '"lab_name" = "slaas-demo"',
+        hostingType: H.HOSTING_TYPE_SLAAS,
+        supportedBy: 'OmniLab',
+      }),
+    ]);
+
+    const suggested = applyPlatformDraftPatch({}, Platform.ANDROID, {
+      filter: '"lab_name" = "slaas-demo"',
+    });
+    expect(suggested[Platform.ANDROID]).toEqual({
+      filter: '"lab_name" = "slaas-demo"',
+      hostingType: H.HOSTING_TYPE_SLAAS,
+      supportedBy: 'OmniLab',
+    });
+
+    const nonSlaas = applyPlatformDraftPatch({}, Platform.ANDROID, {
+      filter: '"lab_name" = "notslaas-demo"',
+    });
+    expect(nonSlaas[Platform.ANDROID]).toEqual({
+      filter: '"lab_name" = "notslaas-demo"',
+      hostingType: H.HOSTING_TYPE_UNSPECIFIED,
+      supportedBy: '',
+    });
+
+    const omittedEnumDrafts = platformFiltersToDraftMap([
+      {
+        platform: Platform.ANDROID,
+        filter: '"lab_name" = "legacy"',
+        supportedBy: '',
+      } as unknown as PlatformDeviceFilter,
+    ]);
+    expect(omittedEnumDrafts[Platform.ANDROID]?.hostingType).toBe(
+      H.HOSTING_TYPE_UNSPECIFIED,
+    );
+    expect(
+      applyPlatformDraftPatch(omittedEnumDrafts, Platform.ANDROID, {
+        filter: '"lab_name" = "slaas-demo"',
+      })[Platform.ANDROID]?.hostingType,
+    ).toBe(H.HOSTING_TYPE_SLAAS);
+
+    // Explicitly marking Dedicated prevents subsequent filter edits from
+    // re-enabling SLaaS auto-suggestion.
+    const explicitDedicated = applyPlatformDraftPatch(
+      suggested,
+      Platform.ANDROID,
+      { hostingType: H.HOSTING_TYPE_DEDICATED, supportedBy: '' },
+    );
+    expect(
+      applyPlatformDraftPatch(explicitDedicated, Platform.ANDROID, {
+        filter: '"lab_name" = "slaas-demo-2"',
+      })[Platform.ANDROID],
+    ).toEqual({
+      filter: '"lab_name" = "slaas-demo-2"',
+      hostingType: H.HOSTING_TYPE_DEDICATED,
+      supportedBy: '',
+    });
   });
 });
