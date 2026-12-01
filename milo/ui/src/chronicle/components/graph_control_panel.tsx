@@ -12,15 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
+import UnfoldLessDoubleIcon from '@mui/icons-material/UnfoldLessDouble';
+import UnfoldMoreDoubleIcon from '@mui/icons-material/UnfoldMoreDouble';
 import {
-  Button,
+  Badge,
+  Box,
   Checkbox,
   FormControl,
   FormControlLabel,
+  IconButton,
   InputLabel,
   MenuItem,
   Paper,
   Select,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { Panel as ReactFlowPanel } from '@xyflow/react';
@@ -54,6 +61,7 @@ export interface GraphControlPanelProps {
   onCollapseAllSuccessful: () => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
+  bottomClearancePx: number;
 }
 
 /**
@@ -71,6 +79,7 @@ export function GraphControlPanel({
   onCollapseAllSuccessful,
   onCollapseAll,
   onExpandAll,
+  bottomClearancePx,
 }: GraphControlPanelProps) {
   const { workplanId: urlWorkplanId } = useParams<{ workplanId: string }>();
   const navigate = useNavigate();
@@ -100,7 +109,15 @@ export function GraphControlPanel({
   } = search;
 
   return (
-    <ReactFlowPanel position="top-left">
+    <ReactFlowPanel
+      position="top-left"
+      style={{
+        bottom: bottomClearancePx,
+        display: 'flex',
+        flexDirection: 'column',
+        pointerEvents: 'none',
+      }}
+    >
       <Paper
         elevation={2}
         sx={{
@@ -109,6 +126,11 @@ export function GraphControlPanel({
           gap: 0,
           p: 1,
           borderRadius: 1,
+          maxHeight: '100%',
+          overflowY: 'auto',
+          pointerEvents: 'auto',
+          boxSizing: 'border-box',
+          '& > *': { flexShrink: 0 },
         }}
       >
         <NodeSearchBox
@@ -124,13 +146,14 @@ export function GraphControlPanel({
           onPrevMatch={handlePrevMatch}
           onStepToMatch={stepToMatch}
         />
-        <FormControl fullWidth size="small" sx={{ mt: 2 }}>
+        <FormControl fullWidth size="small" sx={{ mt: 1.5 }}>
           <InputLabel id="environment-select-label">Environment</InputLabel>
           <Select
             labelId="environment-select-label"
             id="environment-select"
             value={activeEnvironment || ''}
             label="Environment"
+            sx={{ '& .MuiSelect-select': { py: 0.75 } }}
             onChange={(e) => {
               const environment = e.target.value;
               if (environment === DEMO_ENVIRONMENT_NAME) {
@@ -163,7 +186,7 @@ export function GraphControlPanel({
           </Select>
         </FormControl>
         {workplanId === DEMO_WORKPLAN_ID && (
-          <FormControl fullWidth size="small" sx={{ mt: 2 }}>
+          <FormControl fullWidth size="small" sx={{ mt: 1.5 }}>
             <InputLabel id="workflow-type-select-label">
               Workflow Type
             </InputLabel>
@@ -172,6 +195,7 @@ export function GraphControlPanel({
               id="workflow-type-select"
               value={workflowType}
               label="Workflow Type"
+              sx={{ '& .MuiSelect-select': { py: 0.75 } }}
               onChange={(e) => setWorkflowType(e.target.value as WorkflowType)}
             >
               <MenuItem value={WorkflowType.ANDROID}>Android</MenuItem>
@@ -186,8 +210,11 @@ export function GraphControlPanel({
           </FormControl>
         )}
         <FormControlLabel
+          sx={{ mx: 0, mt: 1 }}
           control={
             <Checkbox
+              size="small"
+              sx={{ p: 0.5 }}
               checked={showAssignmentEdges}
               onChange={(e) => onShowAssignmentEdgesChange(e.target.checked)}
             />
@@ -196,8 +223,11 @@ export function GraphControlPanel({
           title={SHOW_ASSIGNMENT_EDGES_TOOLTIP}
         />
         <FormControlLabel
+          sx={{ mx: 0, mt: 0.25 }}
           control={
             <Checkbox
+              size="small"
+              sx={{ p: 0.5 }}
               checked={autoFitSelection}
               onChange={(e) => {
                 const checked = e.target.checked;
@@ -217,23 +247,70 @@ export function GraphControlPanel({
           label={<Typography variant="body2">Fit View on Selection</Typography>}
         />
         <FormControlLabel
+          sx={{ mx: 0, mt: 0.25 }}
           control={
             <Checkbox
+              size="small"
+              sx={{ p: 0.5 }}
               checked={showCriticalPath}
               onChange={(e) => onShowCriticalPathChange(e.target.checked)}
             />
           }
           label={<Typography variant="body2">Show Critical Path</Typography>}
         />
-        <Button onClick={onCollapseAllSuccessful} sx={{ mt: 1 }} size="small">
-          Collapse Successful
-        </Button>
-        <Button onClick={onCollapseAll} size="small">
-          Collapse All
-        </Button>
-        <Button onClick={onExpandAll} size="small">
-          Expand All
-        </Button>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-around',
+            mt: 0.75,
+            pt: 0.75,
+            borderTop: '1px solid',
+            borderColor: 'divider',
+          }}
+        >
+          <Tooltip title="Collapse successful">
+            <IconButton
+              size="small"
+              aria-label="Collapse successful"
+              onClick={onCollapseAllSuccessful}
+            >
+              <Badge
+                overlap="circular"
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                badgeContent={
+                  <CheckCircleIcon
+                    sx={{
+                      fontSize: 11,
+                      color: 'success.main',
+                      bgcolor: 'background.paper',
+                      borderRadius: '50%',
+                    }}
+                  />
+                }
+              >
+                <UnfoldLessIcon fontSize="small" />
+              </Badge>
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Collapse all">
+            <IconButton
+              size="small"
+              aria-label="Collapse all"
+              onClick={onCollapseAll}
+            >
+              <UnfoldLessDoubleIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Expand all">
+            <IconButton
+              size="small"
+              aria-label="Expand all"
+              onClick={onExpandAll}
+            >
+              <UnfoldMoreDoubleIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
       </Paper>
     </ReactFlowPanel>
   );

@@ -34,12 +34,21 @@ describe('NodeSearchBox', () => {
     jest.clearAllMocks();
   });
 
-  it('renders enabled search input by default', () => {
+  it('renders enabled search input and hides match row by default', () => {
     render(<NodeSearchBox {...defaultProps} />);
 
     const input = screen.getByPlaceholderText('Search nodes...');
     expect(input).toBeEnabled();
     expect(input).not.toBeDisabled();
+    expect(
+      screen.queryByTestId('search-match-display'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Previous match' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Next match' }),
+    ).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: 'build' } });
     expect(defaultProps.onSearchChange).toHaveBeenCalledWith('build');

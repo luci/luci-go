@@ -520,14 +520,26 @@ describe('GraphView filter match navigation', () => {
     expect(minimap).toHaveClass('bottom', 'left');
 
     const controls = screen.getByTestId('rf__controls');
-    expect(controls).toHaveClass('bottom', 'left');
-    expect(controls).toHaveStyle({ marginBottom: '180px' });
+    expect(controls).toHaveClass('horizontal');
+    expect(controls.parentElement).toHaveClass('bottom', 'left');
+    expect(controls.parentElement).toHaveStyle({ marginBottom: '180px' });
     expect(
       screen.queryByLabelText('toggle interactivity'),
     ).not.toBeInTheDocument();
 
+    const legendToggle = screen.getByRole('button', {
+      name: 'Show graph legend',
+    });
+    expect(legendToggle).toBeInTheDocument();
+    expect(controls.parentElement).toContainElement(legendToggle);
     expect(
-      screen.getByRole('button', { name: 'Show graph legend' }),
+      screen.getByRole('button', { name: 'Collapse successful' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Collapse all' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Expand all' }),
     ).toBeInTheDocument();
     expect(screen.getByTitle(/Draw assignment edges/)).toBeInTheDocument();
   });

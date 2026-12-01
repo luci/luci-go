@@ -67,9 +67,26 @@ const SELECTION_FIT_DURATION = 200;
 // screen pixels. Large enough to let the user pull nodes out from behind the
 // overlay panels (search panel, controls, minimap, legend) at any zoom level.
 const LEFT_PADDING_PX = 400;
-const RIGHT_PADDING_PX = 300;
+// Comfortable margin so nodes don't press directly against the viewport borders.
+const RIGHT_PADDING_PX = 50;
 const TOP_PADDING_PX = 50;
 const BOTTOM_PADDING_PX = 50;
+// Vertical clearance above the bottom-left MiniMap so Controls and GraphLegend
+// sit above it without overlapping.
+const MINIMAP_BOTTOM_OFFSET_PX = 180;
+// Vertical spacing between the horizontal Controls bar and GraphLegend.
+const BOTTOM_LEFT_STACK_GAP_PX = 12;
+// Combined height of the collapsed GraphLegend pill (~28px) and the horizontal
+// Controls bar (26px), plus a small buffer so the top-left control panel stops
+// cleanly above them.
+const COLLAPSED_BOTTOM_LEFT_CONTROLS_HEIGHT_PX = 60;
+// Bottom clearance for the top-left control panel so it caps and scrolls
+// internally above the bottom-left MiniMap, collapsed GraphLegend pill, and
+// horizontal Controls (the panel's 15px bottom margin provides the gap).
+const CONTROL_PANEL_BOTTOM_CLEARANCE_PX =
+  MINIMAP_BOTTOM_OFFSET_PX +
+  BOTTOM_LEFT_STACK_GAP_PX +
+  COLLAPSED_BOTTOM_LEFT_CONTROLS_HEIGHT_PX;
 
 function Graph() {
   const {
@@ -493,11 +510,6 @@ function Graph() {
     () => (
       <>
         <Background />
-        <Controls
-          showInteractive={false}
-          position="bottom-left"
-          style={{ marginBottom: 180 }}
-        />
         <MiniMap
           position="bottom-left"
           pannable
@@ -507,8 +519,27 @@ function Graph() {
           maskStrokeColor="var(--active-text-color)"
           maskStrokeWidth={1}
         />
-        <ReactFlowPanel position="top-right">
-          <GraphLegend />
+        <ReactFlowPanel
+          position="bottom-left"
+          style={{
+            marginBottom: MINIMAP_BOTTOM_OFFSET_PX,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: BOTTOM_LEFT_STACK_GAP_PX,
+            pointerEvents: 'none',
+            zIndex: 6,
+          }}
+        >
+          <Controls
+            showInteractive={false}
+            orientation="horizontal"
+            position="bottom-left"
+            style={{ position: 'static', margin: 0, pointerEvents: 'auto' }}
+          />
+          <Box sx={{ pointerEvents: 'auto' }}>
+            <GraphLegend />
+          </Box>
         </ReactFlowPanel>
       </>
     ),
@@ -604,6 +635,7 @@ function Graph() {
               onCollapseAllSuccessful={groupActions.collapseAllSuccessful}
               onCollapseAll={groupActions.collapseAll}
               onExpandAll={groupActions.expandAll}
+              bottomClearancePx={CONTROL_PANEL_BOTTOM_CLEARANCE_PX}
             />
           </ReactFlow>
         </div>
@@ -636,11 +668,16 @@ function Graph() {
 function GraphView() {
   useDeclareTabId('graph');
 
+  // Pin the inner container with position: absolute so tall InspectorPanel
+  // content cannot expand BaseLayout's 1fr grid row beyond the viewport height
+  // and instead scrolls inside the inspector.
   return (
-    <div style={{ height: '80vh' }}>
-      <ReactFlowProvider>
-        <Graph />
-      </ReactFlowProvider>
+    <div style={{ position: 'relative', flex: 1, minHeight: 0, width: '100%' }}>
+      <div style={{ position: 'absolute', inset: 0 }}>
+        <ReactFlowProvider>
+          <Graph />
+        </ReactFlowProvider>
+      </div>
     </div>
   );
 }

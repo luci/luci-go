@@ -61,7 +61,7 @@ export function NodeSearchBox({
         sx={{
           position: 'relative',
           width,
-          marginBottom: '6px',
+          marginBottom: searchQuery ? '6px' : 0,
         }}
       >
         <input
@@ -118,69 +118,66 @@ export function NodeSearchBox({
           </IconButton>
         )}
       </Box>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 0.5,
-          width,
-          height: '24px',
-          mb: 0.5,
-        }}
-      >
-        {searchQuery && (
-          <>
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              data-testid="search-match-display"
+      {searchQuery && (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 0.5,
+            width,
+            height: '24px',
+          }}
+        >
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="search-match-display"
+            sx={{
+              fontSize: '12px',
+              userSelect: 'none',
+            }}
+          >
+            {matchedNodeIds.length > 0
+              ? `Match ${isCurrentMatchSelected ? safeMatchIndex + 1 : '?'} of ${matchedNodeIds.length}`
+              : 'Match 0 of 0'}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 0.5 }}>
+            <Button
+              variant="outlined"
+              size="small"
+              aria-label="Previous match"
+              title="Previous match"
+              disabled={disabled || matchedNodeIds.length === 0}
+              onClick={onPrevMatch}
               sx={{
-                fontSize: '12px',
-                userSelect: 'none',
+                minWidth: '28px',
+                width: '28px',
+                height: '24px',
+                p: 0,
               }}
             >
-              {matchedNodeIds.length > 0
-                ? `Match ${isCurrentMatchSelected ? safeMatchIndex + 1 : '?'} of ${matchedNodeIds.length}`
-                : 'Match 0 of 0'}
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 0.5 }}>
-              <Button
-                variant="outlined"
-                size="small"
-                aria-label="Previous match"
-                title="Previous match"
-                disabled={disabled || matchedNodeIds.length === 0}
-                onClick={onPrevMatch}
-                sx={{
-                  minWidth: '28px',
-                  width: '28px',
-                  height: '24px',
-                  p: 0,
-                }}
-              >
-                <ChevronLeftIcon fontSize="small" />
-              </Button>
-              <Button
-                variant="outlined"
-                size="small"
-                aria-label="Next match"
-                title="Next match"
-                disabled={disabled || matchedNodeIds.length === 0}
-                onClick={onNextMatch}
-                sx={{
-                  minWidth: '28px',
-                  width: '28px',
-                  height: '24px',
-                  p: 0,
-                }}
-              >
-                <ChevronRightIcon fontSize="small" />
-              </Button>
-            </Box>
-          </>
-        )}
-      </Box>
+              <ChevronLeftIcon fontSize="small" />
+            </Button>
+            <Button
+              variant="outlined"
+              size="small"
+              aria-label="Next match"
+              title="Next match"
+              disabled={disabled || matchedNodeIds.length === 0}
+              onClick={onNextMatch}
+              sx={{
+                minWidth: '28px',
+                width: '28px',
+                height: '24px',
+                p: 0,
+              }}
+            >
+              <ChevronRightIcon fontSize="small" />
+            </Button>
+          </Box>
+        </Box>
+      )}
     </>
   );
 }
