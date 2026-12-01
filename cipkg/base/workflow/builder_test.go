@@ -516,6 +516,7 @@ type testStorage struct {
 	resolve func(ctx context.Context, pkg actions.Package, id string) (string, error)
 	fetch   func(ctx context.Context, pkg actions.Package, id string) (string, error)
 	upload  func(ctx context.Context, pkg actions.Package, ids []string) (string, error)
+	hash    func(ctx context.Context, pkg actions.Package) (string, error)
 }
 
 func (s *testStorage) Resolve(ctx context.Context, pkg actions.Package, id string) (string, error) {
@@ -531,4 +532,11 @@ func (s *testStorage) Fetch(ctx context.Context, pkg actions.Package, id string)
 
 func (s *testStorage) Upload(ctx context.Context, pkg actions.Package, ids []string) (string, error) {
 	return s.upload(ctx, pkg, ids)
+}
+
+func (s *testStorage) Hash(ctx context.Context, pkg actions.Package) (string, error) {
+	if s.hash != nil {
+		return s.hash(ctx, pkg)
+	}
+	return "", nil
 }

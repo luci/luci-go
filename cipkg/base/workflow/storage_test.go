@@ -515,6 +515,262 @@ func TestStableStorage(t *testing.T) {
 			assert.NoErr(t, err)
 			assert.Loosely(t, hash, should.Equal("alias-hash"))
 		})
+
+		t.Run("falls back to Hash when Upload returns empty (e.g. ReadOnlyStorage)", func(t *ftt.Test) {
+			remote := make(map[string]string)
+
+			pkgV1, err := ap.Process(ctx, "", pm1, makeAction("v1"))
+			assert.NoErr(t, err)
+			depV1 := pkgV1.BuildDependencies[0]
+
+			s1 := NewStableStorage(ap, &testStorage{
+				fetch: func(_ context.Context, _ actions.Package, _ string) (string, error) {
+					return "", core.ErrPackageNotExist
+				},
+				upload: func(_ context.Context, p actions.Package, ids []string) (string, error) {
+					if p.Action.Name == "dep" {
+						return "dep-same-hash", nil
+					}
+					for _, id := range ids {
+						remote[id] = "pkg-hash"
+					}
+					return "pkg-hash", nil
+				},
+			})
+			_, err = s1.Upload(ctx, depV1, nil)
+			assert.NoErr(t, err)
+			_, err = s1.Upload(ctx, pkgV1, nil)
+			assert.NoErr(t, err)
+
+			// Build 2 uses NewStableStorage(ap, NewReadOnlyStorage(...)): dep ("v2")
+			// cannot upload, so StableStorage.Upload falls back to Hash; pkg ("v2")
+			// hits remote cache, and its subsequent Upload skips Hash because Fetch
+			// already cached its hash.
+			pkgV2, err := ap.Process(ctx, "", pm2, makeAction("v2"))
+			assert.NoErr(t, err)
+			depV2 := pkgV2.BuildDependencies[0]
+
+			var hashed []string
+			uploadCalled := false
+			s2 := NewStableStorage(ap, NewReadOnlyStorage(&testStorage{
+				fetch: func(_ context.Context, _ actions.Package, id string) (string, error) {
+					if h, ok := remote[id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+				upload: func(_ context.Context, _ actions.Package, _ []string) (string, error) {
+					uploadCalled = true
+					return "", errors.New("unexpected upload")
+				},
+				hash: func(_ context.Context, p actions.Package) (string, error) {
+					hashed = append(hashed, p.Action.Name)
+					if p.Action.Name == "dep" {
+						return "dep-same-hash", nil
+					}
+					return "pkg-hash", nil
+				},
+			}))
+
+			h, err := s2.Upload(ctx, depV2, nil)
+			assert.NoErr(t, err)
+			assert.That(t, h, should.Equal("dep-same-hash"))
+			assert.Loosely(t, uploadCalled, should.BeFalse)
+
+			h, err = s2.Fetch(ctx, pkgV2, "")
+			assert.NoErr(t, err)
+			assert.That(t, h, should.Equal("pkg-hash"))
+
+			// Already cached by Fetch, so Upload returns cached hash without calling Hash.
+			h, err = s2.Upload(ctx, pkgV2, nil)
+			assert.NoErr(t, err)
+			assert.That(t, h, should.Equal("pkg-hash"))
+			assert.That(t, hashed, should.Match([]string{"dep"}))
+		})
+
+		t.Run("ActionRef and underlying target return the same stable hash", func(t *ftt.Test) {
+			makeWithRef := func(targetName, arg string) *core.Action {
+				target := &core.Action{
+					Name: targetName,
+					Spec: &core.Action_Command{
+						Command: &core.ActionCommand{Args: []string{arg}},
+					},
+				}
+				ref := &core.Action{
+					Name: "dep",
+					Deps: []*core.Action{target},
+					Spec: &core.Action_Ref{Ref: &core.ActionRef{}},
+				}
+				return &core.Action{
+					Name: "pkg",
+					Deps: []*core.Action{ref},
+					Spec: &core.Action_Command{
+						Command: &core.ActionCommand{Args: []string{"bin", actions.DepRef("dep")}},
+					},
+				}
+			}
+
+			remote := make(map[string]string)
+			pkgV1, err := ap.Process(ctx, "", pm1, makeWithRef("dep_git_1111", "v1"))
+			assert.NoErr(t, err)
+			refV1 := pkgV1.BuildDependencies[0]
+			targetV1 := refV1.BuildDependencies[0]
+
+			// Simulate CIPD where target (dep/fetch) and ref (dep) have distinct
+			// instance IDs because of different PackageName in manifest.
+			s1 := NewStableStorage(ap, &testStorage{
+				fetch: func(_ context.Context, _ actions.Package, _ string) (string, error) {
+					return "", core.ErrPackageNotExist
+				},
+				upload: func(_ context.Context, p actions.Package, ids []string) (string, error) {
+					var h string
+					switch p.Action.Name {
+					case "dep_git_1111":
+						h = "target-pin"
+					case "dep":
+						h = "ref-pin"
+					default:
+						h = "pkg-pin"
+					}
+					for _, id := range ids {
+						remote[p.Action.Name+":"+id] = h
+					}
+					return h, nil
+				},
+			})
+			_, err = s1.Upload(ctx, targetV1, nil)
+			assert.NoErr(t, err)
+			_, err = s1.Upload(ctx, refV1, nil)
+			assert.NoErr(t, err)
+			_, err = s1.Upload(ctx, pkgV1, nil)
+			assert.NoErr(t, err)
+
+			// Build 2 (read-only): target changes name/args ("v2") with the same
+			// content hash. Calling Hash on ref or Upload on target+ref both yield
+			// target's hash ("target-pin"), so pkg hits remote cache.
+			pkgV2, err := ap.Process(ctx, "", pm2, makeWithRef("dep_git_2222", "v2"))
+			assert.NoErr(t, err)
+			refV2 := pkgV2.BuildDependencies[0]
+			targetV2 := refV2.BuildDependencies[0]
+
+			var hashed []string
+			s2 := NewStableStorage(ap, NewReadOnlyStorage(&testStorage{
+				fetch: func(_ context.Context, p actions.Package, id string) (string, error) {
+					if h, ok := remote[p.Action.Name+":"+id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+				upload: func(_ context.Context, _ actions.Package, _ []string) (string, error) {
+					return "", errors.New("unexpected upload")
+				},
+				hash: func(_ context.Context, p actions.Package) (string, error) {
+					hashed = append(hashed, p.Action.Name)
+					if p.Action.Name == "dep" {
+						return "ref-pin", nil
+					}
+					return "target-pin", nil
+				},
+			}))
+
+			// Hash on ActionRef unwraps to target and returns target's hash.
+			hRef, err := s2.Hash(ctx, refV2)
+			assert.NoErr(t, err)
+			assert.That(t, hRef, should.Equal("target-pin"))
+
+			// Upload on target and ref reuse the cached target hash without re-hashing.
+			hTarget, err := s2.Upload(ctx, targetV2, nil)
+			assert.NoErr(t, err)
+			assert.That(t, hTarget, should.Equal("target-pin"))
+			hRefUpload, err := s2.Upload(ctx, refV2, nil)
+			assert.NoErr(t, err)
+			assert.That(t, hRefUpload, should.Equal("target-pin"))
+			assert.That(t, hashed, should.Match([]string{"dep_git_2222"}))
+
+			// pkg hits remote cache using target's hash.
+			hPkg, err := s2.Fetch(ctx, pkgV2, "")
+			assert.NoErr(t, err)
+			assert.That(t, hPkg, should.Equal("pkg-pin"))
+
+			// Cold Resolve on refV1 also resolves to target's hash ("target-pin").
+			s3 := NewStableStorage(ap, NewReadOnlyStorage(&testStorage{
+				resolve: func(_ context.Context, p actions.Package, id string) (string, error) {
+					if h, ok := remote[p.Action.Name+":"+id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+				fetch: func(_ context.Context, p actions.Package, id string) (string, error) {
+					if h, ok := remote[p.Action.Name+":"+id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+			}))
+			resolvedRef, err := s3.Resolve(ctx, refV1, "")
+			assert.NoErr(t, err)
+			assert.That(t, resolvedRef, should.Equal("target-pin"))
+
+			// Fetch on refV1 when target is absent from remote falls back to
+			// local Hash(target) so downstream pkg still uses "target-pin".
+			s3b := NewStableStorage(ap, &testStorage{
+				fetch: func(_ context.Context, p actions.Package, id string) (string, error) {
+					if h, ok := remote[p.Action.Name+":"+id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+				hash: func(_ context.Context, p actions.Package) (string, error) {
+					if p.Action.Name == "dep" {
+						return "ref-pin", nil
+					}
+					return "target-pin", nil
+				},
+			})
+			hFetchedRef, err := s3b.Fetch(ctx, refV1, "")
+			assert.NoErr(t, err)
+			assert.That(t, hFetchedRef, should.Equal("ref-pin"))
+			hResolvedAfterFetch, err := s3b.Resolve(ctx, refV1, "")
+			assert.NoErr(t, err)
+			assert.That(t, hResolvedAfterFetch, should.Equal("target-pin"))
+
+			// Warm local Upload(refV1) (without prior Upload(targetV1)) returns
+			// ref's uploaded pin while recording target's canonical hash.
+			s3c := NewStableStorage(ap, &testStorage{
+				resolve: func(_ context.Context, p actions.Package, id string) (string, error) {
+					if h, ok := remote[p.Action.Name+":"+id]; ok {
+						return h, nil
+					}
+					return "", core.ErrPackageNotExist
+				},
+				upload: func(_ context.Context, p actions.Package, _ []string) (string, error) {
+					if p.Action.Name == "dep" {
+						return "ref-pin", nil
+					}
+					return "target-pin", nil
+				},
+			})
+			hWarmUpload, err := s3c.Upload(ctx, refV1, nil)
+			assert.NoErr(t, err)
+			assert.That(t, hWarmUpload, should.Equal("ref-pin"))
+			hWarmResolved, err := s3c.Resolve(ctx, refV1, "")
+			assert.NoErr(t, err)
+			assert.That(t, hWarmResolved, should.Equal("target-pin"))
+
+			// And when inner target has no hash (e.g. unpack stage), ActionRef falls
+			// back to hashing itself.
+			s4 := NewStableStorage(ap, NewReadOnlyStorage(&testStorage{
+				hash: func(_ context.Context, p actions.Package) (string, error) {
+					if p.Action.Name == "dep" {
+						return "ref-only-pin", nil
+					}
+					return "", nil
+				},
+			}))
+			hRefOnly, err := s4.Hash(ctx, refV2)
+			assert.NoErr(t, err)
+			assert.That(t, hRefOnly, should.Equal("ref-only-pin"))
+		})
 	})
 }
 
@@ -533,6 +789,9 @@ func TestReadOnlyStorage(t *testing.T) {
 				uploadCalled = true
 				return "uploaded", nil
 			},
+			hash: func(_ context.Context, _ actions.Package) (string, error) {
+				return "hashed", nil
+			},
 		})
 
 		hash, err := s.Resolve(ctx, actions.Package{}, "id1")
@@ -547,5 +806,9 @@ func TestReadOnlyStorage(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, hash, should.BeEmpty)
 		assert.Loosely(t, uploadCalled, should.BeFalse)
+
+		hash, err = s.Hash(ctx, actions.Package{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, hash, should.Equal("hashed"))
 	})
 }

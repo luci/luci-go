@@ -17,6 +17,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"iter"
 	"path"
 	"slices"
 	"sync"
@@ -25,21 +26,22 @@ import (
 	"go.chromium.org/luci/cipkg/core"
 )
 
-// RemoteStorage represents a remote storage layer for resolving, fetching, and
-// uploading packages.
+// RemoteStorage represents a remote storage layer for resolving, fetching,
+// uploading, and hashing packages.
 // Resolve and Fetch should return core.ErrPackageNotExist if the package is not
-// found in remote storage. Resolve, Fetch, and Upload may return an optional
-// content hash.
+// found in remote storage. Resolve, Fetch, Upload, and Hash may return an
+// optional content hash.
 type RemoteStorage interface {
 	Resolve(ctx context.Context, pkg actions.Package, id string) (hash string, err error)
 	Fetch(ctx context.Context, pkg actions.Package, id string) (hash string, err error)
 	Upload(ctx context.Context, pkg actions.Package, ids []string) (hash string, err error)
+	Hash(ctx context.Context, pkg actions.Package) (hash string, err error)
 }
 
 var _ RemoteStorage = (*ReadOnlyStorage)(nil)
 
-// ReadOnlyStorage is a RemoteStorage middleware that forwards Resolve and Fetch
-// to the underlying RemoteStorage while making Upload a no-op.
+// ReadOnlyStorage is a RemoteStorage middleware that forwards Resolve, Fetch,
+// and Hash to the underlying RemoteStorage while making Upload a no-op.
 type ReadOnlyStorage struct {
 	inner RemoteStorage
 }
@@ -64,6 +66,11 @@ func (r *ReadOnlyStorage) Upload(context.Context, actions.Package, []string) (st
 	return "", nil
 }
 
+// Hash computes the content hash of pkg in the underlying RemoteStorage.
+func (r *ReadOnlyStorage) Hash(ctx context.Context, pkg actions.Package) (string, error) {
+	return r.inner.Hash(ctx, pkg)
+}
+
 var _ RemoteStorage = (*StableStorage)(nil)
 
 // StableStorage is a RemoteStorage middleware that resolves stable derivation
@@ -84,18 +91,99 @@ func NewStableStorage(ap *actions.ActionProcessor, inner RemoteStorage) *StableS
 	}
 }
 
+// refTargets yields any underlying ActionRef targets of p ordered from
+// innermost to outermost (excluding p itself).
+func refTargets(p actions.Package) iter.Seq[actions.Package] {
+	return func(yield func(actions.Package) bool) {
+		var walk func(actions.Package) bool
+		walk = func(cur actions.Package) bool {
+			if _, ok := cur.Action.Spec.(*core.Action_Ref); !ok {
+				return true
+			}
+			target := cur.BuildDependencies[0]
+			if !walk(target) {
+				return false
+			}
+			return yield(target)
+		}
+		walk(p)
+	}
+}
+
+func (s *StableStorage) storeHash(id, hash string) string {
+	if hash == "" {
+		return ""
+	}
+	actual, _ := s.hashes.LoadOrStore(id, hash)
+	return actual.(string)
+}
+
+// recordHash caches the canonical content hash for pkg under id. For an
+// ActionRef, it prefers the innermost underlying target's hash (via Resolve,
+// falling back to local Hash) so an ActionRef and its target always map to
+// the same hash regardless of wrapper metadata.
+func (s *StableStorage) recordHash(ctx context.Context, pkg actions.Package, id, hash string) error {
+	if _, ok := s.hashes.Load(id); ok || hash == "" {
+		return nil
+	}
+
+	for q := range refTargets(pkg) {
+		if h, err := s.inner.Resolve(ctx, q, id); err != nil && !errors.Is(err, core.ErrPackageNotExist) {
+			return err
+		} else if err == nil && s.storeHash(id, h) != "" {
+			return nil
+		}
+		if h, err := s.inner.Hash(ctx, q); err != nil {
+			return err
+		} else if s.storeHash(id, h) != "" {
+			return nil
+		}
+	}
+	s.storeHash(id, hash)
+	return nil
+}
+
+func (s *StableStorage) hashPkg(ctx context.Context, pkg actions.Package, id string) (string, error) {
+	if v, ok := s.hashes.Load(id); ok {
+		return v.(string), nil
+	}
+	for q := range refTargets(pkg) {
+		hash, err := s.inner.Hash(ctx, q)
+		if err != nil {
+			return "", err
+		}
+		if hash = s.storeHash(id, hash); hash != "" {
+			return hash, nil
+		}
+	}
+	hash, err := s.inner.Hash(ctx, pkg)
+	if err != nil {
+		return "", err
+	}
+	return s.storeHash(id, hash), nil
+}
+
 func (s *StableStorage) resolvePkg(ctx context.Context, buildPlat string, p actions.Package) (string, actions.Package, error) {
 	if v, ok := s.hashes.Load(p.DerivationID); ok {
 		return v.(string), p, nil
 	}
 
+	for q := range refTargets(p) {
+		hash, err := s.inner.Resolve(ctx, q, p.DerivationID)
+		if err != nil && !errors.Is(err, core.ErrPackageNotExist) {
+			return "", actions.Package{}, err
+		}
+		if err == nil {
+			if hash = s.storeHash(p.DerivationID, hash); hash != "" {
+				return hash, p, nil
+			}
+		}
+	}
+
 	hash, err := s.inner.Resolve(ctx, p, p.DerivationID)
 	switch {
 	case err == nil:
-		if hash != "" {
-			s.hashes.Store(p.DerivationID, hash)
-		}
-		return hash, p, nil
+		return s.storeHash(p.DerivationID, hash), p, nil
 	case !errors.Is(err, core.ErrPackageNotExist):
 		return "", actions.Package{}, err
 	}
@@ -105,13 +193,16 @@ func (s *StableStorage) resolvePkg(ctx context.Context, buildPlat string, p acti
 		return "", p, err
 	}
 
+	// If p is an ActionRef and resolving its target populated the shared
+	// hash, return that canonical hash directly.
+	if v, ok := s.hashes.Load(p.DerivationID); ok {
+		return v.(string), p, nil
+	}
+
 	hash, err = s.inner.Resolve(ctx, p, transformed.DerivationID)
 	switch {
 	case err == nil:
-		if hash != "" {
-			s.hashes.Store(p.DerivationID, hash)
-		}
-		return hash, transformed, nil
+		return s.storeHash(p.DerivationID, hash), transformed, nil
 	case errors.Is(err, core.ErrPackageNotExist):
 		return "", transformed, nil
 	default:
@@ -200,8 +291,8 @@ func (s *StableStorage) Fetch(ctx context.Context, pkg actions.Package, id strin
 	hash, err := s.inner.Fetch(ctx, pkg, relocID)
 	switch {
 	case err == nil:
-		if hash != "" {
-			s.hashes.Store(relocID, hash)
+		if err := s.recordHash(ctx, pkg, relocID, hash); err != nil {
+			return "", err
 		}
 		return hash, nil
 	case !errors.Is(err, core.ErrPackageNotExist):
@@ -217,14 +308,18 @@ func (s *StableStorage) Fetch(ctx context.Context, pkg actions.Package, id strin
 	}
 
 	hash, err = s.inner.Fetch(ctx, pkg, transformed.DerivationID)
-	if err == nil && hash != "" {
-		s.hashes.Store(relocID, hash)
+	if err == nil {
+		if err := s.recordHash(ctx, pkg, relocID, hash); err != nil {
+			return "", err
+		}
 	}
 	return hash, err
 }
 
 // Upload resolves stable IDs for pkg and uploads it to the underlying
-// RemoteStorage.
+// RemoteStorage. If Upload returns an empty hash (for example when wrapping a
+// ReadOnlyStorage) and no hash is cached yet, it falls back to Hash so
+// downstream packages can still resolve content-addressed IDs.
 func (s *StableStorage) Upload(ctx context.Context, pkg actions.Package, ids []string) (string, error) {
 	buildPlat := pkg.Derivation.GetPlatform()
 	relocPkg, err := s.processor.Process(ctx, buildPlat, stableStubPM, pkg.Action)
@@ -248,10 +343,25 @@ func (s *StableStorage) Upload(ctx context.Context, pkg actions.Package, ids []s
 	if err != nil {
 		return "", err
 	}
-	if hash != "" {
-		s.hashes.Store(relocID, hash)
+	if hash == "" {
+		return s.hashPkg(ctx, pkg, relocID)
+	}
+	if err := s.recordHash(ctx, pkg, relocID, hash); err != nil {
+		return "", err
 	}
 	return hash, nil
+}
+
+// Hash computes the content hash of pkg using the underlying RemoteStorage and
+// caches it for subsequent dependency resolutions. For an ActionRef, Hash
+// prefers the underlying target's hash.
+func (s *StableStorage) Hash(ctx context.Context, pkg actions.Package) (string, error) {
+	buildPlat := pkg.Derivation.GetPlatform()
+	relocPkg, err := s.processor.Process(ctx, buildPlat, stableStubPM, pkg.Action)
+	if err != nil {
+		return "", err
+	}
+	return s.hashPkg(ctx, pkg, relocPkg.DerivationID)
 }
 
 var stableStubPM = newStubPackageManager("/cipkg/v1")
