@@ -1517,6 +1517,12 @@ func (impl *repoImpl) setVerificationSummary(ctx context.Context, inst *model.In
 
 // ResolveVersion implements the corresponding RPC method, see the proto doc.
 func (impl *repoImpl) ResolveVersion(ctx context.Context, r *repopb.ResolveVersionRequest) (resp *repopb.Instance, err error) {
+	return impl.resolveVersionImpl(ctx, r, perm.Permission{})
+}
+
+// resolveVersionImpl implements ResolveVersion, but also allows the caller to
+// require an additional permission during the permission check.
+func (impl *repoImpl) resolveVersionImpl(ctx context.Context, r *repopb.ResolveVersionRequest, extraPerm perm.Permission) (resp *repopb.Instance, err error) {
 	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()
 
 	// Validate the request.
@@ -1528,7 +1534,7 @@ func (impl *repoImpl) ResolveVersion(ctx context.Context, r *repopb.ResolveVersi
 	}
 
 	// Check ACLs.
-	_, gotPerms, err := impl.hasPermission(ctx, r.Package, perm.ResolveVersion, perm.ReadInstanceInfo)
+	_, gotPerms, err := impl.hasPermission(ctx, r.Package, perm.SetOf(perm.ResolveVersion, extraPerm), perm.ReadInstanceInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -2163,10 +2169,10 @@ func (impl *repoImpl) handleClientBootstrap(ctx *router.Context) error {
 
 	// Resolve the version into a concrete instance. This also does rigorous
 	// argument validation, ACL checks and verifies the resulting instance exists.
-	inst, err := impl.ResolveVersion(c, &repopb.ResolveVersionRequest{
+	inst, err := impl.resolveVersionImpl(c, &repopb.ResolveVersionRequest{
 		Package: pkg,
 		Version: version,
-	})
+	}, perm.ReadInstanceData)
 	if err != nil {
 		return err
 	}
@@ -2229,10 +2235,10 @@ func (impl *repoImpl) handlePackageDownload(ctx *router.Context) error {
 
 	// Resolve the version into a concrete instance. This also does rigorous
 	// argument validation, ACL checks and verifies the resulting instance exists.
-	inst, err := impl.ResolveVersion(c, &repopb.ResolveVersionRequest{
+	inst, err := impl.resolveVersionImpl(c, &repopb.ResolveVersionRequest{
 		Package: pkg,
 		Version: version,
-	})
+	}, perm.ReadInstanceData)
 	if err != nil {
 		return err
 	}

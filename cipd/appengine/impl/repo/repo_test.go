@@ -3466,6 +3466,7 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-data-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+			authtest.MockPermission("user:realm-resolver-only@example.com", "project:realm", perm.ResolveVersion.Perm()),
 		)
 		ctx = as("reader@example.com")
 
@@ -3643,6 +3644,12 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 
 			t.Run("No access", func(t *ftt.Test) {
 				rr := call("/b/+/live")
+				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+
+				// Has permResolveVersion on "a/pkg", but lacks permReadInstanceData.
+				ctx = as("realm-resolver-only@example.com")
+				rr = call("/a/pkg/+/1111111111111111111111111111111111111111")
 				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
 				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
 			})
@@ -4468,6 +4475,7 @@ func TestClientBootstrap(t *testing.T) {
 			authtest.MockPermission("user:realm-client-data-only@example.com", "project:realm", perm.ReadInstanceData.Perm()),
 			authtest.MockPermission("user:realm-client-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
 			authtest.MockPermission("user:realm-client-reader@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
+			authtest.MockPermission("user:realm-resolver-only@example.com", "project:realm", perm.ResolveVersion.Perm()),
 		)
 		ctx = as("reader@example.com")
 
@@ -4591,6 +4599,12 @@ func TestClientBootstrap(t *testing.T) {
 			t.Run("No access", func(t *ftt.Test) {
 				ctx = as("someone@google.com")
 				rr := call(goodPlat, goodIID)
+				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+
+				// Has permResolveVersion, but lacks permReadInstanceData.
+				ctx = as("realm-resolver-only@example.com")
+				rr = call(goodPlat, goodIID)
 				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
 				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
 			})
