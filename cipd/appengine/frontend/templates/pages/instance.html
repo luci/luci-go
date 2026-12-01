@@ -30,6 +30,16 @@
           <td class="info-table-key"><b>{{.HashAlgo}}</b></td>
           <td class="user-select-all">{{.HexDigest}}</td>
         </tr>
+        {{if .OmittedInfo}}
+        <tr>
+          <td class="info-table-key"><b>Uploaded by</b></td>
+          <td class="text-muted"><i>Hidden (missing cipd.packages.readInstanceInfo permission)</i></td>
+        </tr>
+        <tr>
+          <td class="info-table-key"><b>Age</b></td>
+          <td class="text-muted"><i>Hidden (missing cipd.packages.readInstanceInfo permission)</i></td>
+        </tr>
+        {{else}}
         <tr>
           <td class="info-table-key"><b>Uploaded by</b></td>
           <td class="user-select-all">{{.Uploader}}</td>
@@ -38,11 +48,19 @@
           <td class="info-table-key"><b>Age</b></td>
           <td class="user-select-all">{{.Age}}</td>
         </tr>
+        {{end}}
       </table>
     </div>
   </div>
 
-  {{if .Metadata}}
+  {{if .OmittedMetadata}}
+  <div class="row mb-3">
+    <div class="col-sm-12">
+      <h4 class="text-center mb-3">Attached metadata</h4>
+      <p class="text-center text-muted"><i>Hidden (missing cipd.packages.readInstanceMetadata permission)</i></p>
+    </div>
+  </div>
+  {{else if .Metadata}}
   <div class="row mb-3">
     <div class="col-sm-12">
       <h4 class="text-center mb-3">Attached metadata</h4>

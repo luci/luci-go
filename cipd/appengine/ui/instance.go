@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/clock"
-	"go.chromium.org/luci/common/sync/parallel"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/templates"
 
@@ -44,56 +43,50 @@ func instancePage(c *router.Context, pkg, ver string) error {
 	ctx := c.Request.Context()
 	svc := state(ctx).services
 
-	// Resolve the version first (even if is already IID). This also checks ACLs
-	// and verifies the instance exists.
-	inst, err := svc.PublicRepo.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-		Package: pkg,
-		Version: ver,
+	var objRef *caspb.ObjectRef
+	if common.ValidateInstanceID(ver, common.KnownHash) == nil {
+		objRef = common.InstanceIDToObjectRef(ver)
+	} else {
+		resolved, err := svc.PublicRepo.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: pkg,
+			Version: ver,
+		})
+		if err != nil {
+			return err
+		}
+		objRef = resolved.Instance
+	}
+
+	desc, err := svc.PublicRepo.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
+		Package:                pkg,
+		Instance:               objRef,
+		DescribeRefs:           true,
+		DescribeTags:           true,
+		DescribeMetadata:       true,
+		OmitUnpermittedDetails: true,
 	})
 	if err != nil {
 		return err
 	}
 
-	// Do the rest in parallel. There can be only transient errors returned here,
-	// so collect them all into single Internal error.
-	var desc *repopb.DescribeInstanceResponse
-	var md *repopb.ListMetadataResponse
-	var url *caspb.ObjectURL
-	err = parallel.FanOutIn(func(tasks chan<- func() error) {
-		tasks <- func() (err error) {
-			desc, err = svc.PublicRepo.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:            inst.Package,
-				Instance:           inst.Instance,
-				DescribeRefs:       true,
-				DescribeTags:       true,
-				DescribeProcessors: true,
-			})
-			return
-		}
-		tasks <- func() (err error) {
-			md, err = svc.PublicRepo.ListMetadata(ctx, &repopb.ListMetadataRequest{
-				Package:  inst.Package,
-				Instance: inst.Instance,
-			})
-			return
-		}
-		tasks <- func() (err error) {
-			name := ""
-			chunks := strings.Split(pkg, "/")
-			if len(chunks) > 1 {
-				name = fmt.Sprintf("%s-%s", chunks[len(chunks)-2], chunks[len(chunks)-1])
-			} else {
-				name = chunks[0]
-			}
-			url, err = svc.PublicRepo.GetSignedURL(ctx, inst, name+".zip")
-			return
-		}
-	})
+	name := ""
+	chunks := strings.Split(pkg, "/")
+	if len(chunks) > 1 {
+		name = fmt.Sprintf("%s-%s", chunks[len(chunks)-2], chunks[len(chunks)-1])
+	} else {
+		name = chunks[0]
+	}
+	url, err := svc.PublicRepo.GetSignedURL(ctx, desc.Instance, name+".zip")
 	if err != nil {
-		return status.Errorf(codes.Internal, "%s", err)
+		return err
 	}
 
-	now := clock.Now(ctx)
+	inst := desc.Instance
+	now := clock.Now(ctx).UTC()
+	age := ""
+	if inst.RegisteredTs != nil {
+		age = humanize.RelTime(inst.RegisteredTs.AsTime(), now, "", "")
+	}
 	templates.MustRender(ctx, c.Writer, "pages/instance.html", map[string]any{
 		"Package":     pkg,
 		"Version":     ver,
@@ -102,11 +95,19 @@ func instancePage(c *router.Context, pkg, ver string) error {
 		"HashAlgo":    inst.Instance.HashAlgo.String(),
 		"HexDigest":   inst.Instance.HexDigest,
 		"DownloadURL": url.SignedUrl,
+		"OmittedInfo": desc.GetOmitted().GetInfo(),
 		"Uploader":    strings.TrimPrefix(inst.RegisteredBy, "user:"),
-		"Age":         humanize.RelTime(inst.RegisteredTs.AsTime(), now, "", ""),
-		"Refs":        refsBlock{Items: refsListing(desc.Refs, pkg, now)},
-		"Tags":        tagsBlock{Items: tagsListing(desc.Tags, pkg, now)},
-		"Metadata":    instanceMetadataListing(md.Metadata, now),
+		"Age":         age,
+		"Refs": refsBlock{
+			Items:   refsListing(desc.Refs, pkg, now),
+			Omitted: desc.GetOmitted().GetRefs(),
+		},
+		"Tags": tagsBlock{
+			Items:   tagsListing(desc.Tags, pkg, now),
+			Omitted: desc.GetOmitted().GetTags(),
+		},
+		"OmittedMetadata": desc.GetOmitted().GetMetadata(),
+		"Metadata":        instanceMetadataListing(desc.Metadata, now),
 	})
 	return nil
 }
