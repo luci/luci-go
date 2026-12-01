@@ -239,6 +239,38 @@ func (impl *repoImpl) GetInheritedPrefixMetadata(ctx context.Context, r *repopb.
 	return &repopb.InheritedPrefixMetadata{PerPrefixMetadata: metas}, nil
 }
 
+// GetPermissions implements the corresponding RPC method, see the proto doc.
+//
+// Note: it normalizes Prefix field inside the request.
+func (impl *repoImpl) GetPermissions(ctx context.Context, r *repopb.PrefixRequest) (resp *repopb.Permissions, err error) {
+	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()
+
+	r.Prefix, err = common.ValidatePackagePrefix(r.Prefix)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "bad 'prefix': %s", err)
+	}
+
+	allPerms := perm.AllPermissionsSet()
+	cfg, gotPerms, err := impl.hasPermission(ctx, r.Prefix, nil, allPerms)
+	if err != nil {
+		return nil, err
+	}
+
+	perms := make(map[string]bool, len(allPerms))
+	for p := range allPerms {
+		perms[p.Perm().Name()] = gotPerms.Has(p)
+	}
+
+	resp = &repopb.Permissions{Permissions: perms}
+	if gotPerms.Has(perm.DiagnoseACL) {
+		resp.OwningLuciProject = cfg.Service.OwningLuciProject
+		resp.Realm = cfg.Realm
+		resp.LegacyAclsDisabled = !cfg.Service.EnableLegacyAclFallback
+	}
+
+	return resp, nil
+}
+
 // UpdatePrefixMetadata implements the corresponding RPC method, see the proto doc.
 func (impl *repoImpl) UpdatePrefixMetadata(ctx context.Context, r *repopb.PrefixMetadata) (resp *repopb.PrefixMetadata, err error) {
 	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()

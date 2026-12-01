@@ -205,7 +205,7 @@ func (x Processor_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Processor_State.Descriptor instead.
 func (Processor_State) EnumDescriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{28, 0}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{29, 0}
 }
 
 type PrefixRequest struct {
@@ -499,6 +499,95 @@ func (x *RolesInPrefixResponse) GetRoles() []*RolesInPrefixResponse_RoleInPrefix
 	return nil
 }
 
+type Permissions struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The LUCI project which owns this prefix, if any.
+	//
+	// Only populated if caller has `cipd.packages.diagnoseACL`.
+	OwningLuciProject string `protobuf:"bytes,1,opt,name=owning_luci_project,json=owningLuciProject,proto3" json:"owning_luci_project,omitempty"`
+	// The globally scoped LUCI realm (e.g. "<project>:<realm>") that governs this
+	// prefix, if any.
+	//
+	// Only populated if caller has `cipd.packages.diagnoseACL`.
+	Realm string `protobuf:"bytes,2,opt,name=realm,proto3" json:"realm,omitempty"`
+	// True if legacy ACL fallback is disabled for this prefix.
+	//
+	// Only populated if caller has `cipd.packages.diagnoseACL`.
+	LegacyAclsDisabled bool `protobuf:"varint,3,opt,name=legacy_acls_disabled,json=legacyAclsDisabled,proto3" json:"legacy_acls_disabled,omitempty"`
+	// Map of all possible CIPD permissions to whether the caller has them in the
+	// requested prefix.
+	//
+	// Note that if legacy ACLs are enabled, or if the caller is part of one
+	// of the special groups (like "cipd-prefixes-viewers"), you will also see
+	// permissions here granted via those paths.
+	//
+	// Realm permissions will only be true if the caller has them unconditionally
+	// (specifically, permissions which are checked with an attribute in other
+	// RPCs are checked here without attributes, so conditional bindings will not
+	// match).
+	Permissions   map[string]bool `protobuf:"bytes,4,rep,name=permissions,proto3" json:"permissions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Permissions) Reset() {
+	*x = Permissions{}
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Permissions) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Permissions) ProtoMessage() {}
+
+func (x *Permissions) ProtoReflect() protoreflect.Message {
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Permissions.ProtoReflect.Descriptor instead.
+func (*Permissions) Descriptor() ([]byte, []int) {
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Permissions) GetOwningLuciProject() string {
+	if x != nil {
+		return x.OwningLuciProject
+	}
+	return ""
+}
+
+func (x *Permissions) GetRealm() string {
+	if x != nil {
+		return x.Realm
+	}
+	return ""
+}
+
+func (x *Permissions) GetLegacyAclsDisabled() bool {
+	if x != nil {
+		return x.LegacyAclsDisabled
+	}
+	return false
+}
+
+func (x *Permissions) GetPermissions() map[string]bool {
+	if x != nil {
+		return x.Permissions
+	}
+	return nil
+}
+
 type ListPrefixRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A prefix within the repository to list, e.g. "a/b/c". Empty prefix is also
@@ -514,7 +603,7 @@ type ListPrefixRequest struct {
 
 func (x *ListPrefixRequest) Reset() {
 	*x = ListPrefixRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[5]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +615,7 @@ func (x *ListPrefixRequest) String() string {
 func (*ListPrefixRequest) ProtoMessage() {}
 
 func (x *ListPrefixRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[5]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +628,7 @@ func (x *ListPrefixRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrefixRequest.ProtoReflect.Descriptor instead.
 func (*ListPrefixRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{5}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListPrefixRequest) GetPrefix() string {
@@ -575,7 +664,7 @@ type ListPrefixResponse struct {
 
 func (x *ListPrefixResponse) Reset() {
 	*x = ListPrefixResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[6]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -587,7 +676,7 @@ func (x *ListPrefixResponse) String() string {
 func (*ListPrefixResponse) ProtoMessage() {}
 
 func (x *ListPrefixResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[6]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -600,7 +689,7 @@ func (x *ListPrefixResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrefixResponse.ProtoReflect.Descriptor instead.
 func (*ListPrefixResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{6}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListPrefixResponse) GetPackages() []string {
@@ -627,7 +716,7 @@ type PackageRequest struct {
 
 func (x *PackageRequest) Reset() {
 	*x = PackageRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[7]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -639,7 +728,7 @@ func (x *PackageRequest) String() string {
 func (*PackageRequest) ProtoMessage() {}
 
 func (x *PackageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[7]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -652,7 +741,7 @@ func (x *PackageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackageRequest.ProtoReflect.Descriptor instead.
 func (*PackageRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{7}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PackageRequest) GetPackage() string {
@@ -689,7 +778,7 @@ type Instance struct {
 
 func (x *Instance) Reset() {
 	*x = Instance{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[8]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -701,7 +790,7 @@ func (x *Instance) String() string {
 func (*Instance) ProtoMessage() {}
 
 func (x *Instance) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[8]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -714,7 +803,7 @@ func (x *Instance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Instance.ProtoReflect.Descriptor instead.
 func (*Instance) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{8}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Instance) GetPackage() string {
@@ -774,7 +863,7 @@ type RegisterInstanceResponse struct {
 
 func (x *RegisterInstanceResponse) Reset() {
 	*x = RegisterInstanceResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[9]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +875,7 @@ func (x *RegisterInstanceResponse) String() string {
 func (*RegisterInstanceResponse) ProtoMessage() {}
 
 func (x *RegisterInstanceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[9]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +888,7 @@ func (x *RegisterInstanceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterInstanceResponse.ProtoReflect.Descriptor instead.
 func (*RegisterInstanceResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{9}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RegisterInstanceResponse) GetStatus() RegistrationStatus {
@@ -839,7 +928,7 @@ type ListInstancesRequest struct {
 
 func (x *ListInstancesRequest) Reset() {
 	*x = ListInstancesRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[10]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -851,7 +940,7 @@ func (x *ListInstancesRequest) String() string {
 func (*ListInstancesRequest) ProtoMessage() {}
 
 func (x *ListInstancesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[10]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -864,7 +953,7 @@ func (x *ListInstancesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInstancesRequest.ProtoReflect.Descriptor instead.
 func (*ListInstancesRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{10}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListInstancesRequest) GetPackage() string {
@@ -904,7 +993,7 @@ type ListInstancesResponse struct {
 
 func (x *ListInstancesResponse) Reset() {
 	*x = ListInstancesResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[11]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -916,7 +1005,7 @@ func (x *ListInstancesResponse) String() string {
 func (*ListInstancesResponse) ProtoMessage() {}
 
 func (x *ListInstancesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[11]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -929,7 +1018,7 @@ func (x *ListInstancesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInstancesResponse.ProtoReflect.Descriptor instead.
 func (*ListInstancesResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{11}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListInstancesResponse) GetInstances() []*Instance {
@@ -969,7 +1058,7 @@ type SearchInstancesRequest struct {
 
 func (x *SearchInstancesRequest) Reset() {
 	*x = SearchInstancesRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[12]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -981,7 +1070,7 @@ func (x *SearchInstancesRequest) String() string {
 func (*SearchInstancesRequest) ProtoMessage() {}
 
 func (x *SearchInstancesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[12]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -994,7 +1083,7 @@ func (x *SearchInstancesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchInstancesRequest.ProtoReflect.Descriptor instead.
 func (*SearchInstancesRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{12}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SearchInstancesRequest) GetPackage() string {
@@ -1041,7 +1130,7 @@ type SearchInstancesResponse struct {
 
 func (x *SearchInstancesResponse) Reset() {
 	*x = SearchInstancesResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[13]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1053,7 +1142,7 @@ func (x *SearchInstancesResponse) String() string {
 func (*SearchInstancesResponse) ProtoMessage() {}
 
 func (x *SearchInstancesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[13]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1066,7 +1155,7 @@ func (x *SearchInstancesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchInstancesResponse.ProtoReflect.Descriptor instead.
 func (*SearchInstancesResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{13}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SearchInstancesResponse) GetInstances() []*Instance {
@@ -1103,7 +1192,7 @@ type Ref struct {
 
 func (x *Ref) Reset() {
 	*x = Ref{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[14]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1115,7 +1204,7 @@ func (x *Ref) String() string {
 func (*Ref) ProtoMessage() {}
 
 func (x *Ref) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[14]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1128,7 +1217,7 @@ func (x *Ref) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ref.ProtoReflect.Descriptor instead.
 func (*Ref) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{14}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Ref) GetName() string {
@@ -1178,7 +1267,7 @@ type DeleteRefRequest struct {
 
 func (x *DeleteRefRequest) Reset() {
 	*x = DeleteRefRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[15]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1190,7 +1279,7 @@ func (x *DeleteRefRequest) String() string {
 func (*DeleteRefRequest) ProtoMessage() {}
 
 func (x *DeleteRefRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[15]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1203,7 +1292,7 @@ func (x *DeleteRefRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRefRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRefRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{15}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *DeleteRefRequest) GetName() string {
@@ -1230,7 +1319,7 @@ type ListRefsRequest struct {
 
 func (x *ListRefsRequest) Reset() {
 	*x = ListRefsRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[16]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1242,7 +1331,7 @@ func (x *ListRefsRequest) String() string {
 func (*ListRefsRequest) ProtoMessage() {}
 
 func (x *ListRefsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[16]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1255,7 +1344,7 @@ func (x *ListRefsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRefsRequest.ProtoReflect.Descriptor instead.
 func (*ListRefsRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{16}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListRefsRequest) GetPackage() string {
@@ -1275,7 +1364,7 @@ type ListRefsResponse struct {
 
 func (x *ListRefsResponse) Reset() {
 	*x = ListRefsResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[17]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1287,7 +1376,7 @@ func (x *ListRefsResponse) String() string {
 func (*ListRefsResponse) ProtoMessage() {}
 
 func (x *ListRefsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[17]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1300,7 +1389,7 @@ func (x *ListRefsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRefsResponse.ProtoReflect.Descriptor instead.
 func (*ListRefsResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{17}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListRefsResponse) GetRefs() []*Ref {
@@ -1334,7 +1423,7 @@ type Tag struct {
 
 func (x *Tag) Reset() {
 	*x = Tag{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[18]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1435,7 @@ func (x *Tag) String() string {
 func (*Tag) ProtoMessage() {}
 
 func (x *Tag) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[18]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1359,7 +1448,7 @@ func (x *Tag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tag.ProtoReflect.Descriptor instead.
 func (*Tag) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{18}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Tag) GetKey() string {
@@ -1404,7 +1493,7 @@ type AttachTagsRequest struct {
 
 func (x *AttachTagsRequest) Reset() {
 	*x = AttachTagsRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[19]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1416,7 +1505,7 @@ func (x *AttachTagsRequest) String() string {
 func (*AttachTagsRequest) ProtoMessage() {}
 
 func (x *AttachTagsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[19]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1429,7 +1518,7 @@ func (x *AttachTagsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachTagsRequest.ProtoReflect.Descriptor instead.
 func (*AttachTagsRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{19}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AttachTagsRequest) GetPackage() string {
@@ -1467,7 +1556,7 @@ type DetachTagsRequest struct {
 
 func (x *DetachTagsRequest) Reset() {
 	*x = DetachTagsRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[20]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1479,7 +1568,7 @@ func (x *DetachTagsRequest) String() string {
 func (*DetachTagsRequest) ProtoMessage() {}
 
 func (x *DetachTagsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[20]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1492,7 +1581,7 @@ func (x *DetachTagsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachTagsRequest.ProtoReflect.Descriptor instead.
 func (*DetachTagsRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{20}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *DetachTagsRequest) GetPackage() string {
@@ -1542,7 +1631,7 @@ type InstanceMetadata struct {
 
 func (x *InstanceMetadata) Reset() {
 	*x = InstanceMetadata{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[21]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1554,7 +1643,7 @@ func (x *InstanceMetadata) String() string {
 func (*InstanceMetadata) ProtoMessage() {}
 
 func (x *InstanceMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[21]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1567,7 +1656,7 @@ func (x *InstanceMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceMetadata.ProtoReflect.Descriptor instead.
 func (*InstanceMetadata) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{21}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *InstanceMetadata) GetKey() string {
@@ -1626,7 +1715,7 @@ type AttachMetadataRequest struct {
 
 func (x *AttachMetadataRequest) Reset() {
 	*x = AttachMetadataRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[22]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1638,7 +1727,7 @@ func (x *AttachMetadataRequest) String() string {
 func (*AttachMetadataRequest) ProtoMessage() {}
 
 func (x *AttachMetadataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[22]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1651,7 +1740,7 @@ func (x *AttachMetadataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachMetadataRequest.ProtoReflect.Descriptor instead.
 func (*AttachMetadataRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{22}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AttachMetadataRequest) GetPackage() string {
@@ -1689,7 +1778,7 @@ type DetachMetadataRequest struct {
 
 func (x *DetachMetadataRequest) Reset() {
 	*x = DetachMetadataRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[23]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1701,7 +1790,7 @@ func (x *DetachMetadataRequest) String() string {
 func (*DetachMetadataRequest) ProtoMessage() {}
 
 func (x *DetachMetadataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[23]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1714,7 +1803,7 @@ func (x *DetachMetadataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachMetadataRequest.ProtoReflect.Descriptor instead.
 func (*DetachMetadataRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{23}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DetachMetadataRequest) GetPackage() string {
@@ -1756,7 +1845,7 @@ type ListMetadataRequest struct {
 
 func (x *ListMetadataRequest) Reset() {
 	*x = ListMetadataRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[24]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1768,7 +1857,7 @@ func (x *ListMetadataRequest) String() string {
 func (*ListMetadataRequest) ProtoMessage() {}
 
 func (x *ListMetadataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[24]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +1870,7 @@ func (x *ListMetadataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMetadataRequest.ProtoReflect.Descriptor instead.
 func (*ListMetadataRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{24}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListMetadataRequest) GetPackage() string {
@@ -1832,7 +1921,7 @@ type ListMetadataResponse struct {
 
 func (x *ListMetadataResponse) Reset() {
 	*x = ListMetadataResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[25]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1844,7 +1933,7 @@ func (x *ListMetadataResponse) String() string {
 func (*ListMetadataResponse) ProtoMessage() {}
 
 func (x *ListMetadataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[25]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1857,7 +1946,7 @@ func (x *ListMetadataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMetadataResponse.ProtoReflect.Descriptor instead.
 func (*ListMetadataResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{25}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListMetadataResponse) GetMetadata() []*InstanceMetadata {
@@ -1886,7 +1975,7 @@ type ResolveVersionRequest struct {
 
 func (x *ResolveVersionRequest) Reset() {
 	*x = ResolveVersionRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[26]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1898,7 +1987,7 @@ func (x *ResolveVersionRequest) String() string {
 func (*ResolveVersionRequest) ProtoMessage() {}
 
 func (x *ResolveVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[26]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1911,7 +2000,7 @@ func (x *ResolveVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveVersionRequest.ProtoReflect.Descriptor instead.
 func (*ResolveVersionRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{26}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ResolveVersionRequest) GetPackage() string {
@@ -1940,7 +2029,7 @@ type GetInstanceURLRequest struct {
 
 func (x *GetInstanceURLRequest) Reset() {
 	*x = GetInstanceURLRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[27]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1952,7 +2041,7 @@ func (x *GetInstanceURLRequest) String() string {
 func (*GetInstanceURLRequest) ProtoMessage() {}
 
 func (x *GetInstanceURLRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[27]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1965,7 +2054,7 @@ func (x *GetInstanceURLRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInstanceURLRequest.ProtoReflect.Descriptor instead.
 func (*GetInstanceURLRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{27}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetInstanceURLRequest) GetPackage() string {
@@ -2002,7 +2091,7 @@ type Processor struct {
 
 func (x *Processor) Reset() {
 	*x = Processor{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[28]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2014,7 +2103,7 @@ func (x *Processor) String() string {
 func (*Processor) ProtoMessage() {}
 
 func (x *Processor) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[28]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2027,7 +2116,7 @@ func (x *Processor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Processor.ProtoReflect.Descriptor instead.
 func (*Processor) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{28}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Processor) GetId() string {
@@ -2123,7 +2212,7 @@ type DescribeInstanceRequest struct {
 
 func (x *DescribeInstanceRequest) Reset() {
 	*x = DescribeInstanceRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[29]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2135,7 +2224,7 @@ func (x *DescribeInstanceRequest) String() string {
 func (*DescribeInstanceRequest) ProtoMessage() {}
 
 func (x *DescribeInstanceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[29]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2148,7 +2237,7 @@ func (x *DescribeInstanceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeInstanceRequest.ProtoReflect.Descriptor instead.
 func (*DescribeInstanceRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{29}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *DescribeInstanceRequest) GetPackage() string {
@@ -2249,7 +2338,7 @@ type DescribeInstanceResponse struct {
 
 func (x *DescribeInstanceResponse) Reset() {
 	*x = DescribeInstanceResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[30]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2261,7 +2350,7 @@ func (x *DescribeInstanceResponse) String() string {
 func (*DescribeInstanceResponse) ProtoMessage() {}
 
 func (x *DescribeInstanceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[30]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2274,7 +2363,7 @@ func (x *DescribeInstanceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeInstanceResponse.ProtoReflect.Descriptor instead.
 func (*DescribeInstanceResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{30}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DescribeInstanceResponse) GetInstance() *Instance {
@@ -2333,7 +2422,7 @@ type DescribeClientRequest struct {
 
 func (x *DescribeClientRequest) Reset() {
 	*x = DescribeClientRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[31]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2345,7 +2434,7 @@ func (x *DescribeClientRequest) String() string {
 func (*DescribeClientRequest) ProtoMessage() {}
 
 func (x *DescribeClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[31]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2358,7 +2447,7 @@ func (x *DescribeClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeClientRequest.ProtoReflect.Descriptor instead.
 func (*DescribeClientRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{31}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *DescribeClientRequest) GetPackage() string {
@@ -2419,7 +2508,7 @@ type DescribeClientResponse struct {
 
 func (x *DescribeClientResponse) Reset() {
 	*x = DescribeClientResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[32]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2431,7 +2520,7 @@ func (x *DescribeClientResponse) String() string {
 func (*DescribeClientResponse) ProtoMessage() {}
 
 func (x *DescribeClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[32]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2444,7 +2533,7 @@ func (x *DescribeClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeClientResponse.ProtoReflect.Descriptor instead.
 func (*DescribeClientResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{32}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DescribeClientResponse) GetInstance() *Instance {
@@ -2520,7 +2609,7 @@ type DescribeBootstrapBundleRequest struct {
 
 func (x *DescribeBootstrapBundleRequest) Reset() {
 	*x = DescribeBootstrapBundleRequest{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[33]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2532,7 +2621,7 @@ func (x *DescribeBootstrapBundleRequest) String() string {
 func (*DescribeBootstrapBundleRequest) ProtoMessage() {}
 
 func (x *DescribeBootstrapBundleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[33]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2545,7 +2634,7 @@ func (x *DescribeBootstrapBundleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeBootstrapBundleRequest.ProtoReflect.Descriptor instead.
 func (*DescribeBootstrapBundleRequest) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{33}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DescribeBootstrapBundleRequest) GetPrefix() string {
@@ -2578,7 +2667,7 @@ type DescribeBootstrapBundleResponse struct {
 
 func (x *DescribeBootstrapBundleResponse) Reset() {
 	*x = DescribeBootstrapBundleResponse{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[34]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2590,7 +2679,7 @@ func (x *DescribeBootstrapBundleResponse) String() string {
 func (*DescribeBootstrapBundleResponse) ProtoMessage() {}
 
 func (x *DescribeBootstrapBundleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[34]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2603,7 +2692,7 @@ func (x *DescribeBootstrapBundleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeBootstrapBundleResponse.ProtoReflect.Descriptor instead.
 func (*DescribeBootstrapBundleResponse) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{34}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DescribeBootstrapBundleResponse) GetFiles() []*DescribeBootstrapBundleResponse_BootstrapFile {
@@ -2627,7 +2716,7 @@ type PrefixMetadata_ACL struct {
 
 func (x *PrefixMetadata_ACL) Reset() {
 	*x = PrefixMetadata_ACL{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[35]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2639,7 +2728,7 @@ func (x *PrefixMetadata_ACL) String() string {
 func (*PrefixMetadata_ACL) ProtoMessage() {}
 
 func (x *PrefixMetadata_ACL) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[35]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2678,7 +2767,7 @@ type RolesInPrefixResponse_RoleInPrefix struct {
 
 func (x *RolesInPrefixResponse_RoleInPrefix) Reset() {
 	*x = RolesInPrefixResponse_RoleInPrefix{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[36]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2690,7 +2779,7 @@ func (x *RolesInPrefixResponse_RoleInPrefix) String() string {
 func (*RolesInPrefixResponse_RoleInPrefix) ProtoMessage() {}
 
 func (x *RolesInPrefixResponse_RoleInPrefix) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[36]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2731,7 +2820,7 @@ type DescribeInstanceResponse_Omitted struct {
 
 func (x *DescribeInstanceResponse_Omitted) Reset() {
 	*x = DescribeInstanceResponse_Omitted{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[37]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2743,7 +2832,7 @@ func (x *DescribeInstanceResponse_Omitted) String() string {
 func (*DescribeInstanceResponse_Omitted) ProtoMessage() {}
 
 func (x *DescribeInstanceResponse_Omitted) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[37]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2756,7 +2845,7 @@ func (x *DescribeInstanceResponse_Omitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeInstanceResponse_Omitted.ProtoReflect.Descriptor instead.
 func (*DescribeInstanceResponse_Omitted) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{30, 0}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{31, 0}
 }
 
 func (x *DescribeInstanceResponse_Omitted) GetInfo() bool {
@@ -2808,7 +2897,7 @@ type DescribeBootstrapBundleResponse_BootstrapFile struct {
 
 func (x *DescribeBootstrapBundleResponse_BootstrapFile) Reset() {
 	*x = DescribeBootstrapBundleResponse_BootstrapFile{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[38]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2820,7 +2909,7 @@ func (x *DescribeBootstrapBundleResponse_BootstrapFile) String() string {
 func (*DescribeBootstrapBundleResponse_BootstrapFile) ProtoMessage() {}
 
 func (x *DescribeBootstrapBundleResponse_BootstrapFile) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[38]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2833,7 +2922,7 @@ func (x *DescribeBootstrapBundleResponse_BootstrapFile) ProtoReflect() protorefl
 
 // Deprecated: Use DescribeBootstrapBundleResponse_BootstrapFile.ProtoReflect.Descriptor instead.
 func (*DescribeBootstrapBundleResponse_BootstrapFile) Descriptor() ([]byte, []int) {
-	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{34, 0}
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{35, 0}
 }
 
 func (x *DescribeBootstrapBundleResponse_BootstrapFile) GetPackage() string {
@@ -2908,7 +2997,15 @@ const file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc = "" +
 	"\x05roles\x18\x01 \x03(\v2(.cipd.RolesInPrefixResponse.RoleInPrefixR\x05roles\x1a.\n" +
 	"\fRoleInPrefix\x12\x1e\n" +
 	"\x04role\x18\x01 \x01(\x0e2\n" +
-	".cipd.RoleR\x04role\"p\n" +
+	".cipd.RoleR\x04role\"\x8b\x02\n" +
+	"\vPermissions\x12.\n" +
+	"\x13owning_luci_project\x18\x01 \x01(\tR\x11owningLuciProject\x12\x14\n" +
+	"\x05realm\x18\x02 \x01(\tR\x05realm\x120\n" +
+	"\x14legacy_acls_disabled\x18\x03 \x01(\bR\x12legacyAclsDisabled\x12D\n" +
+	"\vpermissions\x18\x04 \x03(\v2\".cipd.Permissions.PermissionsEntryR\vpermissions\x1a>\n" +
+	"\x10PermissionsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"p\n" +
 	"\x11ListPrefixRequest\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12\x1c\n" +
 	"\trecursive\x18\x02 \x01(\bR\trecursive\x12%\n" +
@@ -3085,11 +3182,12 @@ const file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc = "" +
 	"\n" +
 	"REGISTERED\x10\x01\x12\x16\n" +
 	"\x12ALREADY_REGISTERED\x10\x02\x12\x10\n" +
-	"\fNOT_UPLOADED\x10\x032\xde\r\n" +
+	"\fNOT_UPLOADED\x10\x032\x98\x0e\n" +
 	"\n" +
 	"Repository\x12>\n" +
 	"\x11GetPrefixMetadata\x12\x13.cipd.PrefixRequest\x1a\x14.cipd.PrefixMetadata\x12P\n" +
-	"\x1aGetInheritedPrefixMetadata\x12\x13.cipd.PrefixRequest\x1a\x1d.cipd.InheritedPrefixMetadata\x12B\n" +
+	"\x1aGetInheritedPrefixMetadata\x12\x13.cipd.PrefixRequest\x1a\x1d.cipd.InheritedPrefixMetadata\x128\n" +
+	"\x0eGetPermissions\x12\x13.cipd.PrefixRequest\x1a\x11.cipd.Permissions\x12B\n" +
 	"\x14UpdatePrefixMetadata\x12\x14.cipd.PrefixMetadata\x1a\x14.cipd.PrefixMetadata\x12D\n" +
 	"\x10GetRolesInPrefix\x12\x13.cipd.PrefixRequest\x1a\x1b.cipd.RolesInPrefixResponse\x12X\n" +
 	"\x1aGetRolesInPrefixOnBehalfOf\x12\x1d.cipd.PrefixRequestOnBehalfOf\x1a\x1b.cipd.RolesInPrefixResponse\x12?\n" +
@@ -3130,164 +3228,169 @@ func file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP() []byte 
 }
 
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_goTypes = []any{
-	(Role)(0),                                             // 0: cipd.Role
-	(RegistrationStatus)(0),                               // 1: cipd.RegistrationStatus
-	(Processor_State)(0),                                  // 2: cipd.Processor.State
-	(*PrefixRequest)(nil),                                 // 3: cipd.PrefixRequest
-	(*PrefixRequestOnBehalfOf)(nil),                       // 4: cipd.PrefixRequestOnBehalfOf
-	(*PrefixMetadata)(nil),                                // 5: cipd.PrefixMetadata
-	(*InheritedPrefixMetadata)(nil),                       // 6: cipd.InheritedPrefixMetadata
-	(*RolesInPrefixResponse)(nil),                         // 7: cipd.RolesInPrefixResponse
-	(*ListPrefixRequest)(nil),                             // 8: cipd.ListPrefixRequest
-	(*ListPrefixResponse)(nil),                            // 9: cipd.ListPrefixResponse
-	(*PackageRequest)(nil),                                // 10: cipd.PackageRequest
-	(*Instance)(nil),                                      // 11: cipd.Instance
-	(*RegisterInstanceResponse)(nil),                      // 12: cipd.RegisterInstanceResponse
-	(*ListInstancesRequest)(nil),                          // 13: cipd.ListInstancesRequest
-	(*ListInstancesResponse)(nil),                         // 14: cipd.ListInstancesResponse
-	(*SearchInstancesRequest)(nil),                        // 15: cipd.SearchInstancesRequest
-	(*SearchInstancesResponse)(nil),                       // 16: cipd.SearchInstancesResponse
-	(*Ref)(nil),                                           // 17: cipd.Ref
-	(*DeleteRefRequest)(nil),                              // 18: cipd.DeleteRefRequest
-	(*ListRefsRequest)(nil),                               // 19: cipd.ListRefsRequest
-	(*ListRefsResponse)(nil),                              // 20: cipd.ListRefsResponse
-	(*Tag)(nil),                                           // 21: cipd.Tag
-	(*AttachTagsRequest)(nil),                             // 22: cipd.AttachTagsRequest
-	(*DetachTagsRequest)(nil),                             // 23: cipd.DetachTagsRequest
-	(*InstanceMetadata)(nil),                              // 24: cipd.InstanceMetadata
-	(*AttachMetadataRequest)(nil),                         // 25: cipd.AttachMetadataRequest
-	(*DetachMetadataRequest)(nil),                         // 26: cipd.DetachMetadataRequest
-	(*ListMetadataRequest)(nil),                           // 27: cipd.ListMetadataRequest
-	(*ListMetadataResponse)(nil),                          // 28: cipd.ListMetadataResponse
-	(*ResolveVersionRequest)(nil),                         // 29: cipd.ResolveVersionRequest
-	(*GetInstanceURLRequest)(nil),                         // 30: cipd.GetInstanceURLRequest
-	(*Processor)(nil),                                     // 31: cipd.Processor
-	(*DescribeInstanceRequest)(nil),                       // 32: cipd.DescribeInstanceRequest
-	(*DescribeInstanceResponse)(nil),                      // 33: cipd.DescribeInstanceResponse
-	(*DescribeClientRequest)(nil),                         // 34: cipd.DescribeClientRequest
-	(*DescribeClientResponse)(nil),                        // 35: cipd.DescribeClientResponse
-	(*DescribeBootstrapBundleRequest)(nil),                // 36: cipd.DescribeBootstrapBundleRequest
-	(*DescribeBootstrapBundleResponse)(nil),               // 37: cipd.DescribeBootstrapBundleResponse
-	(*PrefixMetadata_ACL)(nil),                            // 38: cipd.PrefixMetadata.ACL
-	(*RolesInPrefixResponse_RoleInPrefix)(nil),            // 39: cipd.RolesInPrefixResponse.RoleInPrefix
-	(*DescribeInstanceResponse_Omitted)(nil),              // 40: cipd.DescribeInstanceResponse.Omitted
-	(*DescribeBootstrapBundleResponse_BootstrapFile)(nil), // 41: cipd.DescribeBootstrapBundleResponse.BootstrapFile
-	(*timestamppb.Timestamp)(nil),                         // 42: google.protobuf.Timestamp
-	(*caspb.ObjectRef)(nil),                               // 43: cipd.ObjectRef
-	(*caspb.UploadOperation)(nil),                         // 44: cipd.UploadOperation
-	(*structpb.Struct)(nil),                               // 45: google.protobuf.Struct
-	(*caspb.ObjectURL)(nil),                               // 46: cipd.ObjectURL
-	(*status.Status)(nil),                                 // 47: google.rpc.Status
-	(*emptypb.Empty)(nil),                                 // 48: google.protobuf.Empty
+	(Role)(0),                                  // 0: cipd.Role
+	(RegistrationStatus)(0),                    // 1: cipd.RegistrationStatus
+	(Processor_State)(0),                       // 2: cipd.Processor.State
+	(*PrefixRequest)(nil),                      // 3: cipd.PrefixRequest
+	(*PrefixRequestOnBehalfOf)(nil),            // 4: cipd.PrefixRequestOnBehalfOf
+	(*PrefixMetadata)(nil),                     // 5: cipd.PrefixMetadata
+	(*InheritedPrefixMetadata)(nil),            // 6: cipd.InheritedPrefixMetadata
+	(*RolesInPrefixResponse)(nil),              // 7: cipd.RolesInPrefixResponse
+	(*Permissions)(nil),                        // 8: cipd.Permissions
+	(*ListPrefixRequest)(nil),                  // 9: cipd.ListPrefixRequest
+	(*ListPrefixResponse)(nil),                 // 10: cipd.ListPrefixResponse
+	(*PackageRequest)(nil),                     // 11: cipd.PackageRequest
+	(*Instance)(nil),                           // 12: cipd.Instance
+	(*RegisterInstanceResponse)(nil),           // 13: cipd.RegisterInstanceResponse
+	(*ListInstancesRequest)(nil),               // 14: cipd.ListInstancesRequest
+	(*ListInstancesResponse)(nil),              // 15: cipd.ListInstancesResponse
+	(*SearchInstancesRequest)(nil),             // 16: cipd.SearchInstancesRequest
+	(*SearchInstancesResponse)(nil),            // 17: cipd.SearchInstancesResponse
+	(*Ref)(nil),                                // 18: cipd.Ref
+	(*DeleteRefRequest)(nil),                   // 19: cipd.DeleteRefRequest
+	(*ListRefsRequest)(nil),                    // 20: cipd.ListRefsRequest
+	(*ListRefsResponse)(nil),                   // 21: cipd.ListRefsResponse
+	(*Tag)(nil),                                // 22: cipd.Tag
+	(*AttachTagsRequest)(nil),                  // 23: cipd.AttachTagsRequest
+	(*DetachTagsRequest)(nil),                  // 24: cipd.DetachTagsRequest
+	(*InstanceMetadata)(nil),                   // 25: cipd.InstanceMetadata
+	(*AttachMetadataRequest)(nil),              // 26: cipd.AttachMetadataRequest
+	(*DetachMetadataRequest)(nil),              // 27: cipd.DetachMetadataRequest
+	(*ListMetadataRequest)(nil),                // 28: cipd.ListMetadataRequest
+	(*ListMetadataResponse)(nil),               // 29: cipd.ListMetadataResponse
+	(*ResolveVersionRequest)(nil),              // 30: cipd.ResolveVersionRequest
+	(*GetInstanceURLRequest)(nil),              // 31: cipd.GetInstanceURLRequest
+	(*Processor)(nil),                          // 32: cipd.Processor
+	(*DescribeInstanceRequest)(nil),            // 33: cipd.DescribeInstanceRequest
+	(*DescribeInstanceResponse)(nil),           // 34: cipd.DescribeInstanceResponse
+	(*DescribeClientRequest)(nil),              // 35: cipd.DescribeClientRequest
+	(*DescribeClientResponse)(nil),             // 36: cipd.DescribeClientResponse
+	(*DescribeBootstrapBundleRequest)(nil),     // 37: cipd.DescribeBootstrapBundleRequest
+	(*DescribeBootstrapBundleResponse)(nil),    // 38: cipd.DescribeBootstrapBundleResponse
+	(*PrefixMetadata_ACL)(nil),                 // 39: cipd.PrefixMetadata.ACL
+	(*RolesInPrefixResponse_RoleInPrefix)(nil), // 40: cipd.RolesInPrefixResponse.RoleInPrefix
+	nil,                                      // 41: cipd.Permissions.PermissionsEntry
+	(*DescribeInstanceResponse_Omitted)(nil), // 42: cipd.DescribeInstanceResponse.Omitted
+	(*DescribeBootstrapBundleResponse_BootstrapFile)(nil), // 43: cipd.DescribeBootstrapBundleResponse.BootstrapFile
+	(*timestamppb.Timestamp)(nil),                         // 44: google.protobuf.Timestamp
+	(*caspb.ObjectRef)(nil),                               // 45: cipd.ObjectRef
+	(*caspb.UploadOperation)(nil),                         // 46: cipd.UploadOperation
+	(*structpb.Struct)(nil),                               // 47: google.protobuf.Struct
+	(*caspb.ObjectURL)(nil),                               // 48: cipd.ObjectURL
+	(*status.Status)(nil),                                 // 49: google.rpc.Status
+	(*emptypb.Empty)(nil),                                 // 50: google.protobuf.Empty
 }
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_depIdxs = []int32{
 	3,  // 0: cipd.PrefixRequestOnBehalfOf.prefix_request:type_name -> cipd.PrefixRequest
-	42, // 1: cipd.PrefixMetadata.update_time:type_name -> google.protobuf.Timestamp
-	38, // 2: cipd.PrefixMetadata.acls:type_name -> cipd.PrefixMetadata.ACL
+	44, // 1: cipd.PrefixMetadata.update_time:type_name -> google.protobuf.Timestamp
+	39, // 2: cipd.PrefixMetadata.acls:type_name -> cipd.PrefixMetadata.ACL
 	5,  // 3: cipd.InheritedPrefixMetadata.per_prefix_metadata:type_name -> cipd.PrefixMetadata
-	39, // 4: cipd.RolesInPrefixResponse.roles:type_name -> cipd.RolesInPrefixResponse.RoleInPrefix
-	43, // 5: cipd.Instance.instance:type_name -> cipd.ObjectRef
-	42, // 6: cipd.Instance.registered_ts:type_name -> google.protobuf.Timestamp
-	1,  // 7: cipd.RegisterInstanceResponse.status:type_name -> cipd.RegistrationStatus
-	11, // 8: cipd.RegisterInstanceResponse.instance:type_name -> cipd.Instance
-	44, // 9: cipd.RegisterInstanceResponse.upload_op:type_name -> cipd.UploadOperation
-	11, // 10: cipd.ListInstancesResponse.instances:type_name -> cipd.Instance
-	21, // 11: cipd.SearchInstancesRequest.tags:type_name -> cipd.Tag
-	11, // 12: cipd.SearchInstancesResponse.instances:type_name -> cipd.Instance
-	43, // 13: cipd.Ref.instance:type_name -> cipd.ObjectRef
-	42, // 14: cipd.Ref.modified_ts:type_name -> google.protobuf.Timestamp
-	17, // 15: cipd.ListRefsResponse.refs:type_name -> cipd.Ref
-	42, // 16: cipd.Tag.attached_ts:type_name -> google.protobuf.Timestamp
-	43, // 17: cipd.AttachTagsRequest.instance:type_name -> cipd.ObjectRef
-	21, // 18: cipd.AttachTagsRequest.tags:type_name -> cipd.Tag
-	43, // 19: cipd.DetachTagsRequest.instance:type_name -> cipd.ObjectRef
-	21, // 20: cipd.DetachTagsRequest.tags:type_name -> cipd.Tag
-	42, // 21: cipd.InstanceMetadata.attached_ts:type_name -> google.protobuf.Timestamp
-	43, // 22: cipd.AttachMetadataRequest.instance:type_name -> cipd.ObjectRef
-	24, // 23: cipd.AttachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
-	43, // 24: cipd.DetachMetadataRequest.instance:type_name -> cipd.ObjectRef
-	24, // 25: cipd.DetachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
-	43, // 26: cipd.ListMetadataRequest.instance:type_name -> cipd.ObjectRef
-	24, // 27: cipd.ListMetadataResponse.metadata:type_name -> cipd.InstanceMetadata
-	43, // 28: cipd.GetInstanceURLRequest.instance:type_name -> cipd.ObjectRef
-	2,  // 29: cipd.Processor.state:type_name -> cipd.Processor.State
-	42, // 30: cipd.Processor.finished_ts:type_name -> google.protobuf.Timestamp
-	45, // 31: cipd.Processor.result:type_name -> google.protobuf.Struct
-	43, // 32: cipd.DescribeInstanceRequest.instance:type_name -> cipd.ObjectRef
-	11, // 33: cipd.DescribeInstanceResponse.instance:type_name -> cipd.Instance
-	17, // 34: cipd.DescribeInstanceResponse.refs:type_name -> cipd.Ref
-	21, // 35: cipd.DescribeInstanceResponse.tags:type_name -> cipd.Tag
-	31, // 36: cipd.DescribeInstanceResponse.processors:type_name -> cipd.Processor
-	24, // 37: cipd.DescribeInstanceResponse.metadata:type_name -> cipd.InstanceMetadata
-	40, // 38: cipd.DescribeInstanceResponse.omitted:type_name -> cipd.DescribeInstanceResponse.Omitted
-	43, // 39: cipd.DescribeClientRequest.instance:type_name -> cipd.ObjectRef
-	11, // 40: cipd.DescribeClientResponse.instance:type_name -> cipd.Instance
-	43, // 41: cipd.DescribeClientResponse.client_ref:type_name -> cipd.ObjectRef
-	46, // 42: cipd.DescribeClientResponse.client_binary:type_name -> cipd.ObjectURL
-	43, // 43: cipd.DescribeClientResponse.client_ref_aliases:type_name -> cipd.ObjectRef
-	41, // 44: cipd.DescribeBootstrapBundleResponse.files:type_name -> cipd.DescribeBootstrapBundleResponse.BootstrapFile
-	0,  // 45: cipd.PrefixMetadata.ACL.role:type_name -> cipd.Role
-	0,  // 46: cipd.RolesInPrefixResponse.RoleInPrefix.role:type_name -> cipd.Role
-	47, // 47: cipd.DescribeBootstrapBundleResponse.BootstrapFile.status:type_name -> google.rpc.Status
-	43, // 48: cipd.DescribeBootstrapBundleResponse.BootstrapFile.instance:type_name -> cipd.ObjectRef
-	43, // 49: cipd.DescribeBootstrapBundleResponse.BootstrapFile.file:type_name -> cipd.ObjectRef
-	3,  // 50: cipd.Repository.GetPrefixMetadata:input_type -> cipd.PrefixRequest
-	3,  // 51: cipd.Repository.GetInheritedPrefixMetadata:input_type -> cipd.PrefixRequest
-	5,  // 52: cipd.Repository.UpdatePrefixMetadata:input_type -> cipd.PrefixMetadata
-	3,  // 53: cipd.Repository.GetRolesInPrefix:input_type -> cipd.PrefixRequest
-	4,  // 54: cipd.Repository.GetRolesInPrefixOnBehalfOf:input_type -> cipd.PrefixRequestOnBehalfOf
-	8,  // 55: cipd.Repository.ListPrefix:input_type -> cipd.ListPrefixRequest
-	10, // 56: cipd.Repository.HidePackage:input_type -> cipd.PackageRequest
-	10, // 57: cipd.Repository.UnhidePackage:input_type -> cipd.PackageRequest
-	10, // 58: cipd.Repository.DeletePackage:input_type -> cipd.PackageRequest
-	11, // 59: cipd.Repository.RegisterInstance:input_type -> cipd.Instance
-	13, // 60: cipd.Repository.ListInstances:input_type -> cipd.ListInstancesRequest
-	15, // 61: cipd.Repository.SearchInstances:input_type -> cipd.SearchInstancesRequest
-	17, // 62: cipd.Repository.CreateRef:input_type -> cipd.Ref
-	18, // 63: cipd.Repository.DeleteRef:input_type -> cipd.DeleteRefRequest
-	19, // 64: cipd.Repository.ListRefs:input_type -> cipd.ListRefsRequest
-	22, // 65: cipd.Repository.AttachTags:input_type -> cipd.AttachTagsRequest
-	23, // 66: cipd.Repository.DetachTags:input_type -> cipd.DetachTagsRequest
-	25, // 67: cipd.Repository.AttachMetadata:input_type -> cipd.AttachMetadataRequest
-	26, // 68: cipd.Repository.DetachMetadata:input_type -> cipd.DetachMetadataRequest
-	27, // 69: cipd.Repository.ListMetadata:input_type -> cipd.ListMetadataRequest
-	29, // 70: cipd.Repository.ResolveVersion:input_type -> cipd.ResolveVersionRequest
-	30, // 71: cipd.Repository.GetInstanceURL:input_type -> cipd.GetInstanceURLRequest
-	32, // 72: cipd.Repository.DescribeInstance:input_type -> cipd.DescribeInstanceRequest
-	34, // 73: cipd.Repository.DescribeClient:input_type -> cipd.DescribeClientRequest
-	36, // 74: cipd.Repository.DescribeBootstrapBundle:input_type -> cipd.DescribeBootstrapBundleRequest
-	5,  // 75: cipd.Repository.GetPrefixMetadata:output_type -> cipd.PrefixMetadata
-	6,  // 76: cipd.Repository.GetInheritedPrefixMetadata:output_type -> cipd.InheritedPrefixMetadata
-	5,  // 77: cipd.Repository.UpdatePrefixMetadata:output_type -> cipd.PrefixMetadata
-	7,  // 78: cipd.Repository.GetRolesInPrefix:output_type -> cipd.RolesInPrefixResponse
-	7,  // 79: cipd.Repository.GetRolesInPrefixOnBehalfOf:output_type -> cipd.RolesInPrefixResponse
-	9,  // 80: cipd.Repository.ListPrefix:output_type -> cipd.ListPrefixResponse
-	48, // 81: cipd.Repository.HidePackage:output_type -> google.protobuf.Empty
-	48, // 82: cipd.Repository.UnhidePackage:output_type -> google.protobuf.Empty
-	48, // 83: cipd.Repository.DeletePackage:output_type -> google.protobuf.Empty
-	12, // 84: cipd.Repository.RegisterInstance:output_type -> cipd.RegisterInstanceResponse
-	14, // 85: cipd.Repository.ListInstances:output_type -> cipd.ListInstancesResponse
-	16, // 86: cipd.Repository.SearchInstances:output_type -> cipd.SearchInstancesResponse
-	48, // 87: cipd.Repository.CreateRef:output_type -> google.protobuf.Empty
-	48, // 88: cipd.Repository.DeleteRef:output_type -> google.protobuf.Empty
-	20, // 89: cipd.Repository.ListRefs:output_type -> cipd.ListRefsResponse
-	48, // 90: cipd.Repository.AttachTags:output_type -> google.protobuf.Empty
-	48, // 91: cipd.Repository.DetachTags:output_type -> google.protobuf.Empty
-	48, // 92: cipd.Repository.AttachMetadata:output_type -> google.protobuf.Empty
-	48, // 93: cipd.Repository.DetachMetadata:output_type -> google.protobuf.Empty
-	28, // 94: cipd.Repository.ListMetadata:output_type -> cipd.ListMetadataResponse
-	11, // 95: cipd.Repository.ResolveVersion:output_type -> cipd.Instance
-	46, // 96: cipd.Repository.GetInstanceURL:output_type -> cipd.ObjectURL
-	33, // 97: cipd.Repository.DescribeInstance:output_type -> cipd.DescribeInstanceResponse
-	35, // 98: cipd.Repository.DescribeClient:output_type -> cipd.DescribeClientResponse
-	37, // 99: cipd.Repository.DescribeBootstrapBundle:output_type -> cipd.DescribeBootstrapBundleResponse
-	75, // [75:100] is the sub-list for method output_type
-	50, // [50:75] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	40, // 4: cipd.RolesInPrefixResponse.roles:type_name -> cipd.RolesInPrefixResponse.RoleInPrefix
+	41, // 5: cipd.Permissions.permissions:type_name -> cipd.Permissions.PermissionsEntry
+	45, // 6: cipd.Instance.instance:type_name -> cipd.ObjectRef
+	44, // 7: cipd.Instance.registered_ts:type_name -> google.protobuf.Timestamp
+	1,  // 8: cipd.RegisterInstanceResponse.status:type_name -> cipd.RegistrationStatus
+	12, // 9: cipd.RegisterInstanceResponse.instance:type_name -> cipd.Instance
+	46, // 10: cipd.RegisterInstanceResponse.upload_op:type_name -> cipd.UploadOperation
+	12, // 11: cipd.ListInstancesResponse.instances:type_name -> cipd.Instance
+	22, // 12: cipd.SearchInstancesRequest.tags:type_name -> cipd.Tag
+	12, // 13: cipd.SearchInstancesResponse.instances:type_name -> cipd.Instance
+	45, // 14: cipd.Ref.instance:type_name -> cipd.ObjectRef
+	44, // 15: cipd.Ref.modified_ts:type_name -> google.protobuf.Timestamp
+	18, // 16: cipd.ListRefsResponse.refs:type_name -> cipd.Ref
+	44, // 17: cipd.Tag.attached_ts:type_name -> google.protobuf.Timestamp
+	45, // 18: cipd.AttachTagsRequest.instance:type_name -> cipd.ObjectRef
+	22, // 19: cipd.AttachTagsRequest.tags:type_name -> cipd.Tag
+	45, // 20: cipd.DetachTagsRequest.instance:type_name -> cipd.ObjectRef
+	22, // 21: cipd.DetachTagsRequest.tags:type_name -> cipd.Tag
+	44, // 22: cipd.InstanceMetadata.attached_ts:type_name -> google.protobuf.Timestamp
+	45, // 23: cipd.AttachMetadataRequest.instance:type_name -> cipd.ObjectRef
+	25, // 24: cipd.AttachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
+	45, // 25: cipd.DetachMetadataRequest.instance:type_name -> cipd.ObjectRef
+	25, // 26: cipd.DetachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
+	45, // 27: cipd.ListMetadataRequest.instance:type_name -> cipd.ObjectRef
+	25, // 28: cipd.ListMetadataResponse.metadata:type_name -> cipd.InstanceMetadata
+	45, // 29: cipd.GetInstanceURLRequest.instance:type_name -> cipd.ObjectRef
+	2,  // 30: cipd.Processor.state:type_name -> cipd.Processor.State
+	44, // 31: cipd.Processor.finished_ts:type_name -> google.protobuf.Timestamp
+	47, // 32: cipd.Processor.result:type_name -> google.protobuf.Struct
+	45, // 33: cipd.DescribeInstanceRequest.instance:type_name -> cipd.ObjectRef
+	12, // 34: cipd.DescribeInstanceResponse.instance:type_name -> cipd.Instance
+	18, // 35: cipd.DescribeInstanceResponse.refs:type_name -> cipd.Ref
+	22, // 36: cipd.DescribeInstanceResponse.tags:type_name -> cipd.Tag
+	32, // 37: cipd.DescribeInstanceResponse.processors:type_name -> cipd.Processor
+	25, // 38: cipd.DescribeInstanceResponse.metadata:type_name -> cipd.InstanceMetadata
+	42, // 39: cipd.DescribeInstanceResponse.omitted:type_name -> cipd.DescribeInstanceResponse.Omitted
+	45, // 40: cipd.DescribeClientRequest.instance:type_name -> cipd.ObjectRef
+	12, // 41: cipd.DescribeClientResponse.instance:type_name -> cipd.Instance
+	45, // 42: cipd.DescribeClientResponse.client_ref:type_name -> cipd.ObjectRef
+	48, // 43: cipd.DescribeClientResponse.client_binary:type_name -> cipd.ObjectURL
+	45, // 44: cipd.DescribeClientResponse.client_ref_aliases:type_name -> cipd.ObjectRef
+	43, // 45: cipd.DescribeBootstrapBundleResponse.files:type_name -> cipd.DescribeBootstrapBundleResponse.BootstrapFile
+	0,  // 46: cipd.PrefixMetadata.ACL.role:type_name -> cipd.Role
+	0,  // 47: cipd.RolesInPrefixResponse.RoleInPrefix.role:type_name -> cipd.Role
+	49, // 48: cipd.DescribeBootstrapBundleResponse.BootstrapFile.status:type_name -> google.rpc.Status
+	45, // 49: cipd.DescribeBootstrapBundleResponse.BootstrapFile.instance:type_name -> cipd.ObjectRef
+	45, // 50: cipd.DescribeBootstrapBundleResponse.BootstrapFile.file:type_name -> cipd.ObjectRef
+	3,  // 51: cipd.Repository.GetPrefixMetadata:input_type -> cipd.PrefixRequest
+	3,  // 52: cipd.Repository.GetInheritedPrefixMetadata:input_type -> cipd.PrefixRequest
+	3,  // 53: cipd.Repository.GetPermissions:input_type -> cipd.PrefixRequest
+	5,  // 54: cipd.Repository.UpdatePrefixMetadata:input_type -> cipd.PrefixMetadata
+	3,  // 55: cipd.Repository.GetRolesInPrefix:input_type -> cipd.PrefixRequest
+	4,  // 56: cipd.Repository.GetRolesInPrefixOnBehalfOf:input_type -> cipd.PrefixRequestOnBehalfOf
+	9,  // 57: cipd.Repository.ListPrefix:input_type -> cipd.ListPrefixRequest
+	11, // 58: cipd.Repository.HidePackage:input_type -> cipd.PackageRequest
+	11, // 59: cipd.Repository.UnhidePackage:input_type -> cipd.PackageRequest
+	11, // 60: cipd.Repository.DeletePackage:input_type -> cipd.PackageRequest
+	12, // 61: cipd.Repository.RegisterInstance:input_type -> cipd.Instance
+	14, // 62: cipd.Repository.ListInstances:input_type -> cipd.ListInstancesRequest
+	16, // 63: cipd.Repository.SearchInstances:input_type -> cipd.SearchInstancesRequest
+	18, // 64: cipd.Repository.CreateRef:input_type -> cipd.Ref
+	19, // 65: cipd.Repository.DeleteRef:input_type -> cipd.DeleteRefRequest
+	20, // 66: cipd.Repository.ListRefs:input_type -> cipd.ListRefsRequest
+	23, // 67: cipd.Repository.AttachTags:input_type -> cipd.AttachTagsRequest
+	24, // 68: cipd.Repository.DetachTags:input_type -> cipd.DetachTagsRequest
+	26, // 69: cipd.Repository.AttachMetadata:input_type -> cipd.AttachMetadataRequest
+	27, // 70: cipd.Repository.DetachMetadata:input_type -> cipd.DetachMetadataRequest
+	28, // 71: cipd.Repository.ListMetadata:input_type -> cipd.ListMetadataRequest
+	30, // 72: cipd.Repository.ResolveVersion:input_type -> cipd.ResolveVersionRequest
+	31, // 73: cipd.Repository.GetInstanceURL:input_type -> cipd.GetInstanceURLRequest
+	33, // 74: cipd.Repository.DescribeInstance:input_type -> cipd.DescribeInstanceRequest
+	35, // 75: cipd.Repository.DescribeClient:input_type -> cipd.DescribeClientRequest
+	37, // 76: cipd.Repository.DescribeBootstrapBundle:input_type -> cipd.DescribeBootstrapBundleRequest
+	5,  // 77: cipd.Repository.GetPrefixMetadata:output_type -> cipd.PrefixMetadata
+	6,  // 78: cipd.Repository.GetInheritedPrefixMetadata:output_type -> cipd.InheritedPrefixMetadata
+	8,  // 79: cipd.Repository.GetPermissions:output_type -> cipd.Permissions
+	5,  // 80: cipd.Repository.UpdatePrefixMetadata:output_type -> cipd.PrefixMetadata
+	7,  // 81: cipd.Repository.GetRolesInPrefix:output_type -> cipd.RolesInPrefixResponse
+	7,  // 82: cipd.Repository.GetRolesInPrefixOnBehalfOf:output_type -> cipd.RolesInPrefixResponse
+	10, // 83: cipd.Repository.ListPrefix:output_type -> cipd.ListPrefixResponse
+	50, // 84: cipd.Repository.HidePackage:output_type -> google.protobuf.Empty
+	50, // 85: cipd.Repository.UnhidePackage:output_type -> google.protobuf.Empty
+	50, // 86: cipd.Repository.DeletePackage:output_type -> google.protobuf.Empty
+	13, // 87: cipd.Repository.RegisterInstance:output_type -> cipd.RegisterInstanceResponse
+	15, // 88: cipd.Repository.ListInstances:output_type -> cipd.ListInstancesResponse
+	17, // 89: cipd.Repository.SearchInstances:output_type -> cipd.SearchInstancesResponse
+	50, // 90: cipd.Repository.CreateRef:output_type -> google.protobuf.Empty
+	50, // 91: cipd.Repository.DeleteRef:output_type -> google.protobuf.Empty
+	21, // 92: cipd.Repository.ListRefs:output_type -> cipd.ListRefsResponse
+	50, // 93: cipd.Repository.AttachTags:output_type -> google.protobuf.Empty
+	50, // 94: cipd.Repository.DetachTags:output_type -> google.protobuf.Empty
+	50, // 95: cipd.Repository.AttachMetadata:output_type -> google.protobuf.Empty
+	50, // 96: cipd.Repository.DetachMetadata:output_type -> google.protobuf.Empty
+	29, // 97: cipd.Repository.ListMetadata:output_type -> cipd.ListMetadataResponse
+	12, // 98: cipd.Repository.ResolveVersion:output_type -> cipd.Instance
+	48, // 99: cipd.Repository.GetInstanceURL:output_type -> cipd.ObjectURL
+	34, // 100: cipd.Repository.DescribeInstance:output_type -> cipd.DescribeInstanceResponse
+	36, // 101: cipd.Repository.DescribeClient:output_type -> cipd.DescribeClientResponse
+	38, // 102: cipd.Repository.DescribeBootstrapBundle:output_type -> cipd.DescribeBootstrapBundleResponse
+	77, // [77:103] is the sub-list for method output_type
+	51, // [51:77] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_init() }
@@ -3301,7 +3404,7 @@ func file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc), len(file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   39,
+			NumMessages:   41,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

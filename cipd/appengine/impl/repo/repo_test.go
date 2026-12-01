@@ -50,6 +50,7 @@ import (
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
+	"go.chromium.org/luci/server/auth/realms"
 	"go.chromium.org/luci/server/auth/service/protocol"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
@@ -64,6 +65,7 @@ import (
 	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 	"go.chromium.org/luci/cipd/appengine/impl/repo/processing"
 	"go.chromium.org/luci/cipd/appengine/impl/repo/tasks"
+	"go.chromium.org/luci/cipd/appengine/impl/rpcacl"
 	"go.chromium.org/luci/cipd/appengine/impl/testutil"
 	"go.chromium.org/luci/cipd/appengine/impl/vsa"
 	vsapb "go.chromium.org/luci/cipd/appengine/impl/vsa/api"
@@ -676,18 +678,231 @@ func TestGetRolesInPrefix(t *testing.T) {
 	})
 }
 
+func TestGetPermissions(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("With fakes", t, func(t *ftt.Test) {
+		rootCtx, _, _ := testutil.TestingContext()
+
+		meta := testutil.MetadataStore{}
+		meta.Populate("", &repopb.PrefixMetadata{
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"user:admin@google.com"},
+				},
+			},
+		})
+		meta.Populate("a", &repopb.PrefixMetadata{
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_WRITER,
+					Principals: []string{"user:writer@google.com"},
+				},
+			},
+		})
+
+		countedMeta := &countingMetadataStore{MetadataStore: &meta}
+		impl := newMockImpl(&meta, nil)
+		impl.meta = countedMeta
+		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Service: &prefixcfg.ServiceEntry{
+					OwningLuciProject:       "project",
+					EnableLegacyAclFallback: true,
+				},
+				Realm: "project:realm",
+			}, nil
+		}
+
+		call := func(prefix string, user identity.Identity, mocks ...authtest.MockedDatum) (*repopb.Permissions, error) {
+			return impl.GetPermissions(auth.WithState(rootCtx, &authtest.FakeState{
+				Identity: user,
+				FakeDB:   authtest.NewFakeDB(mocks...),
+			}), &repopb.PrefixRequest{Prefix: prefix})
+		}
+
+		permsForRole := func(maxRole repopb.Role, extra ...realms.Permission) map[string]bool {
+			ret := make(map[string]bool, len(perm.AllPermissions))
+			extraSet := make(map[realms.Permission]bool, len(extra))
+			for _, e := range extra {
+				extraSet[e] = true
+			}
+			for p := range perm.AllPermissionsSet() {
+				has := (p.Role() != repopb.Role_ROLE_UNSPECIFIED && p.Role() <= maxRole) || extraSet[p.Perm()]
+				ret[p.Perm().Name()] = has
+			}
+			return ret
+		}
+
+		t.Run("Legacy ACL fallback enabled", func(t *ftt.Test) {
+			// Legacy WRITER implies READER (and therefore DiagnoseACL), so
+			// OwningLuciProject and Realm are populated.
+			resp, err := call("a/b/c/d/", "user:writer@google.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				OwningLuciProject: "project",
+				Realm:             "project:realm",
+				Permissions:       permsForRole(repopb.Role_WRITER),
+			}))
+
+			// Legacy OWNER at root prefix.
+			resp, err = call("", "user:admin@google.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				OwningLuciProject: "project",
+				Realm:             "project:realm",
+				Permissions:       permsForRole(repopb.Role_OWNER),
+			}))
+
+			// Anonymous without permissions gets all false entries and no config details.
+			resp, err = call("a/b/c/d", "anonymous:anonymous")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED),
+			}))
+		})
+
+		t.Run("Realm permissions with legacy fallback disabled", func(t *ftt.Test) {
+			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+				return &prefixcfg.Entry{
+					Service: &prefixcfg.ServiceEntry{
+						OwningLuciProject:       "project",
+						EnableLegacyAclFallback: false,
+					},
+					Realm: "project:realm",
+				}, nil
+			}
+
+			// Caller with DiagnoseACL, unconditional DetachRef, and conditional WriteRef:
+			// conditional WriteRef is false because permissions are checked unconditionally.
+			resp, err := call(
+				"a/b/c/d", "user:writer@google.com",
+				authtest.MockPermission("user:writer@google.com", "project:realm", perm.DiagnoseACL.Perm()),
+				authtest.MockPermission("user:writer@google.com", "project:realm", perm.DetachRef.Perm()),
+				authtest.MockPermission(
+					"user:writer@google.com", "project:realm", perm.WriteRef.Perm(),
+					authtest.RestrictAttribute("cipd.package.refName", "latest"),
+				),
+			)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				OwningLuciProject:  "project",
+				Realm:              "project:realm",
+				LegacyAclsDisabled: true,
+				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.DetachRef.Perm()),
+			}))
+
+			// Caller with read permissions but without DiagnoseACL gets Permissions,
+			// but none of OwningLuciProject, Realm, or LegacyAclsDisabled.
+			resp, err = call(
+				"a/b/c/d", "user:reader@example.com",
+				authtest.MockPermission("user:reader@example.com", "project:realm", perm.ListInstances.Perm()),
+				authtest.MockPermission("user:reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+			)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.ListInstances.Perm(), perm.ReadInstanceData.Perm()),
+			}))
+
+			// Caller in PrefixesViewers special group gets DiagnoseACL + ReadLegacyRoles
+			// and config details even when legacy ACLs are disabled.
+			resp, err = call(
+				"a/b/c/d", "user:viewer@example.com",
+				authtest.MockMembership("user:viewer@example.com", perm.PrefixesViewers),
+			)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				OwningLuciProject:  "project",
+				Realm:              "project:realm",
+				LegacyAclsDisabled: true,
+				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.ReadLegacyRoles.Perm()),
+			}))
+
+			// Legacy metadata is never fetched when fallback is disabled.
+			assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(0)))
+		})
+
+		t.Run("AllowWritersFromRegexp policy", func(t *ftt.Test) {
+			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+				return &prefixcfg.Entry{
+					Service: &prefixcfg.ServiceEntry{
+						OwningLuciProject:       "project",
+						EnableLegacyAclFallback: false,
+						AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^allowed@example\.com$`)},
+					},
+					Realm: "project:realm",
+				}, nil
+			}
+
+			// Blocked identity loses write and admin-group delete permissions.
+			resp, err := call(
+				"a/b/c/d", "user:writer@google.com",
+				authtest.MockPermission("user:writer@google.com", "project:realm", perm.ReadInstanceData.Perm()),
+				authtest.MockPermission("user:writer@google.com", "project:realm", perm.WriteRef.Perm()),
+				authtest.MockMembership("user:writer@google.com", rpcacl.AdminGroup),
+			)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.ReadInstanceData.Perm()),
+			}))
+
+			// Allowed identity retains write and admin-group delete permissions.
+			resp, err = call(
+				"a/b/c/d", "user:allowed@example.com",
+				authtest.MockPermission("user:allowed@example.com", "project:realm", perm.DiagnoseACL.Perm()),
+				authtest.MockPermission("user:allowed@example.com", "project:realm", perm.WriteRef.Perm()),
+				authtest.MockMembership("user:allowed@example.com", rpcacl.AdminGroup),
+			)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+				OwningLuciProject:  "project",
+				Realm:              "project:realm",
+				LegacyAclsDisabled: true,
+				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.WriteRef.Perm(), perm.DeletePackage.Perm()),
+			}))
+		})
+
+		t.Run("Errors", func(t *ftt.Test) {
+			t.Run("Bad prefix", func(t *ftt.Test) {
+				_, err := call("///", "user:writer@google.com")
+				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+				assert.ErrIsLike(t, err, "bad 'prefix'")
+			})
+
+			t.Run("lookupPrefixCfg error", func(t *ftt.Test) {
+				impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+					return nil, errors.New("cfg lookup boom")
+				}
+				_, err := call("a/b", "user:writer@google.com")
+				assert.ErrIsLike(t, err, "cfg lookup boom")
+			})
+
+			t.Run("GetMetadata error", func(t *ftt.Test) {
+				countedMeta.getErr = errors.New("meta get boom")
+				_, err := call("a/b", "user:writer@google.com")
+				assert.ErrIsLike(t, err, "meta get boom")
+			})
+		})
+	})
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Prefix listing.
 
 type countingMetadataStore struct {
 	*testutil.MetadataStore
 	getCalls   atomic.Int64
+	getErr     error
 	visitCalls int
 	visitErr   error
 }
 
 func (c *countingMetadataStore) GetMetadata(ctx context.Context, prefix string) ([]*repopb.PrefixMetadata, error) {
 	c.getCalls.Add(1)
+	if c.getErr != nil {
+		return nil, c.getErr
+	}
 	return c.MetadataStore.GetMetadata(ctx, prefix)
 }
 

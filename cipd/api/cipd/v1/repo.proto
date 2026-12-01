@@ -95,6 +95,16 @@ service Repository {
   // includes inherited properties from all parent prefixes).
   rpc GetInheritedPrefixMetadata(PrefixRequest) returns (InheritedPrefixMetadata);
 
+  // Returns information about the caller's current permissions in the given
+  // prefix.
+  //
+  // Does NOT directly return legacy permissions, a.k.a. roles (use e.g.
+  // GetRolesInPrefix for this).
+  //
+  // Some fields are only populated if the caller has
+  // `cipd.packages.diagnoseACL` (see [Permissions]).
+  rpc GetPermissions(PrefixRequest) returns (Permissions);
+
   // Updates or creates metadata associated with the given prefix.
   //
   // Requires legacy ACLs to be enabled for the prefix and the caller to have
@@ -130,6 +140,8 @@ service Repository {
   //
   // Returns empty set of roles if the caller has no permissions to access the
   // prefix at all or such prefix doesn't exist.
+  //
+  // LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
   rpc GetRolesInPrefix(PrefixRequest) returns (RolesInPrefixResponse);
 
   // Returns a set of roles a specific identity has in the given prefix.
@@ -138,6 +150,8 @@ service Repository {
   //   * The caller requires the same permission as GetPrefixMetadata.
   //   * Uses PrefixRequestOnBehalfOf.identity, rather than the caller's
   //   identity, for determining the returned Roles.
+  //
+  // LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
   rpc GetRolesInPrefixOnBehalfOf(PrefixRequestOnBehalfOf) returns (RolesInPrefixResponse);
 
   // Lists packages and subprefixes registered under the prefix.
@@ -595,6 +609,39 @@ message RolesInPrefixResponse {
 
   // Unordered set or roles the caller has in the requested prefix.
   repeated RoleInPrefix roles = 1;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+
+message Permissions {
+  // The LUCI project which owns this prefix, if any.
+  //
+  // Only populated if caller has `cipd.packages.diagnoseACL`.
+  string owning_luci_project = 1;
+
+  // The globally scoped LUCI realm (e.g. "<project>:<realm>") that governs this
+  // prefix, if any.
+  //
+  // Only populated if caller has `cipd.packages.diagnoseACL`.
+  string realm = 2;
+
+  // True if legacy ACL fallback is disabled for this prefix.
+  //
+  // Only populated if caller has `cipd.packages.diagnoseACL`.
+  bool legacy_acls_disabled = 3;
+
+  // Map of all possible CIPD permissions to whether the caller has them in the
+  // requested prefix.
+  //
+  // Note that if legacy ACLs are enabled, or if the caller is part of one
+  // of the special groups (like "cipd-prefixes-viewers"), you will also see
+  // permissions here granted via those paths.
+  //
+  // Realm permissions will only be true if the caller has them unconditionally
+  // (specifically, permissions which are checked with an attribute in other
+  // RPCs are checked here without attributes, so conditional bindings will not
+  // match).
+  map<string, bool> permissions = 4;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

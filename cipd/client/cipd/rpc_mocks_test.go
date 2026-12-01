@@ -169,6 +169,14 @@ func (m *mockedRepoClient) GetRolesInPrefixOnBehalfOf(ctx context.Context, in *r
 	return out.(*repopb.RolesInPrefixResponse), nil
 }
 
+func (m *mockedRepoClient) GetPermissions(ctx context.Context, in *repopb.PrefixRequest, opts ...grpc.CallOption) (*repopb.Permissions, error) {
+	out, err := m.call("GetPermissions", in, opts)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*repopb.Permissions), nil
+}
+
 func (m *mockedRepoClient) ListPrefix(ctx context.Context, in *repopb.ListPrefixRequest, opts ...grpc.CallOption) (*repopb.ListPrefixResponse, error) {
 	out, err := m.call("ListPrefix", in, opts)
 	if err != nil {

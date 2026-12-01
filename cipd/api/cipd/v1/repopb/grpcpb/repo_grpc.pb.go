@@ -39,6 +39,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Repository_GetPrefixMetadata_FullMethodName          = "/cipd.Repository/GetPrefixMetadata"
 	Repository_GetInheritedPrefixMetadata_FullMethodName = "/cipd.Repository/GetInheritedPrefixMetadata"
+	Repository_GetPermissions_FullMethodName             = "/cipd.Repository/GetPermissions"
 	Repository_UpdatePrefixMetadata_FullMethodName       = "/cipd.Repository/UpdatePrefixMetadata"
 	Repository_GetRolesInPrefix_FullMethodName           = "/cipd.Repository/GetRolesInPrefix"
 	Repository_GetRolesInPrefixOnBehalfOf_FullMethodName = "/cipd.Repository/GetRolesInPrefixOnBehalfOf"
@@ -137,6 +138,15 @@ type RepositoryClient interface {
 	// since it is needed to assemble the final metadata for the prefix (it
 	// includes inherited properties from all parent prefixes).
 	GetInheritedPrefixMetadata(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*InheritedPrefixMetadata, error)
+	// Returns information about the caller's current permissions in the given
+	// prefix.
+	//
+	// Does NOT directly return legacy permissions, a.k.a. roles (use e.g.
+	// GetRolesInPrefix for this).
+	//
+	// Some fields are only populated if the caller has
+	// `cipd.packages.diagnoseACL` (see [Permissions]).
+	GetPermissions(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//
 	// Requires legacy ACLs to be enabled for the prefix and the caller to have
@@ -171,6 +181,8 @@ type RepositoryClient interface {
 	//
 	// Returns empty set of roles if the caller has no permissions to access the
 	// prefix at all or such prefix doesn't exist.
+	//
+	// LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
 	GetRolesInPrefix(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*RolesInPrefixResponse, error)
 	// Returns a set of roles a specific identity has in the given prefix.
 	//
@@ -178,6 +190,8 @@ type RepositoryClient interface {
 	//   - The caller requires the same permission as GetPrefixMetadata.
 	//   - Uses PrefixRequestOnBehalfOf.identity, rather than the caller's
 	//     identity, for determining the returned Roles.
+	//
+	// LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
 	GetRolesInPrefixOnBehalfOf(ctx context.Context, in *PrefixRequestOnBehalfOf, opts ...grpc.CallOption) (*RolesInPrefixResponse, error)
 	// Lists packages and subprefixes registered under the prefix.
 	//
@@ -563,6 +577,16 @@ func (c *repositoryClient) GetInheritedPrefixMetadata(ctx context.Context, in *P
 	return out, nil
 }
 
+func (c *repositoryClient) GetPermissions(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*Permissions, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Permissions)
+	err := c.cc.Invoke(ctx, Repository_GetPermissions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *repositoryClient) UpdatePrefixMetadata(ctx context.Context, in *PrefixMetadata, opts ...grpc.CallOption) (*PrefixMetadata, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PrefixMetadata)
@@ -866,6 +890,15 @@ type RepositoryServer interface {
 	// since it is needed to assemble the final metadata for the prefix (it
 	// includes inherited properties from all parent prefixes).
 	GetInheritedPrefixMetadata(context.Context, *PrefixRequest) (*InheritedPrefixMetadata, error)
+	// Returns information about the caller's current permissions in the given
+	// prefix.
+	//
+	// Does NOT directly return legacy permissions, a.k.a. roles (use e.g.
+	// GetRolesInPrefix for this).
+	//
+	// Some fields are only populated if the caller has
+	// `cipd.packages.diagnoseACL` (see [Permissions]).
+	GetPermissions(context.Context, *PrefixRequest) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//
 	// Requires legacy ACLs to be enabled for the prefix and the caller to have
@@ -900,6 +933,8 @@ type RepositoryServer interface {
 	//
 	// Returns empty set of roles if the caller has no permissions to access the
 	// prefix at all or such prefix doesn't exist.
+	//
+	// LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
 	GetRolesInPrefix(context.Context, *PrefixRequest) (*RolesInPrefixResponse, error)
 	// Returns a set of roles a specific identity has in the given prefix.
 	//
@@ -907,6 +942,8 @@ type RepositoryServer interface {
 	//   - The caller requires the same permission as GetPrefixMetadata.
 	//   - Uses PrefixRequestOnBehalfOf.identity, rather than the caller's
 	//     identity, for determining the returned Roles.
+	//
+	// LEGACY ACLs ONLY. For modern permissions, use `GetPermissions`.
 	GetRolesInPrefixOnBehalfOf(context.Context, *PrefixRequestOnBehalfOf) (*RolesInPrefixResponse, error)
 	// Lists packages and subprefixes registered under the prefix.
 	//
@@ -1278,6 +1315,9 @@ func (UnimplementedRepositoryServer) GetPrefixMetadata(context.Context, *PrefixR
 func (UnimplementedRepositoryServer) GetInheritedPrefixMetadata(context.Context, *PrefixRequest) (*InheritedPrefixMetadata, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInheritedPrefixMetadata not implemented")
 }
+func (UnimplementedRepositoryServer) GetPermissions(context.Context, *PrefixRequest) (*Permissions, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPermissions not implemented")
+}
 func (UnimplementedRepositoryServer) UpdatePrefixMetadata(context.Context, *PrefixMetadata) (*PrefixMetadata, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdatePrefixMetadata not implemented")
 }
@@ -1400,6 +1440,24 @@ func _Repository_GetInheritedPrefixMetadata_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RepositoryServer).GetInheritedPrefixMetadata(ctx, req.(*PrefixRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Repository_GetPermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PrefixRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RepositoryServer).GetPermissions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Repository_GetPermissions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RepositoryServer).GetPermissions(ctx, req.(*PrefixRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1832,6 +1890,10 @@ var Repository_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetInheritedPrefixMetadata",
 			Handler:    _Repository_GetInheritedPrefixMetadata_Handler,
+		},
+		{
+			MethodName: "GetPermissions",
+			Handler:    _Repository_GetPermissions_Handler,
 		},
 		{
 			MethodName: "UpdatePrefixMetadata",
