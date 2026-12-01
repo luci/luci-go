@@ -103,6 +103,12 @@ service Repository {
   //
   // Some fields are only populated if the caller has
   // `cipd.packages.diagnoseACL` (see [Permissions]).
+  //
+  // This operation will return a response for any potentially valid prefix,
+  // even if the prefix does not exist.
+  //
+  // Will not return an error response unless the request is malformed (e.g.
+  // the given prefix is syntactically invalid).
   rpc GetPermissions(PrefixRequest) returns (Permissions);
 
   // Updates or creates metadata associated with the given prefix.

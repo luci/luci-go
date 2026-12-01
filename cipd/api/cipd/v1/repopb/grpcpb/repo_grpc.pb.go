@@ -146,6 +146,9 @@ type RepositoryClient interface {
 	//
 	// Some fields are only populated if the caller has
 	// `cipd.packages.diagnoseACL` (see [Permissions]).
+	//
+	// This operation will return a response for any potentially valid prefix,
+	// even if the prefix does not exist.
 	GetPermissions(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//
@@ -898,6 +901,9 @@ type RepositoryServer interface {
 	//
 	// Some fields are only populated if the caller has
 	// `cipd.packages.diagnoseACL` (see [Permissions]).
+	//
+	// This operation will return a response for any potentially valid prefix,
+	// even if the prefix does not exist.
 	GetPermissions(context.Context, *PrefixRequest) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//
