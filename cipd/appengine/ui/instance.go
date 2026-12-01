@@ -104,8 +104,8 @@ func instancePage(c *router.Context, pkg, ver string) error {
 		"DownloadURL": url.SignedUrl,
 		"Uploader":    strings.TrimPrefix(inst.RegisteredBy, "user:"),
 		"Age":         humanize.RelTime(inst.RegisteredTs.AsTime(), now, "", ""),
-		"Refs":        refsListing(desc.Refs, pkg, now),
-		"Tags":        tagsListing(desc.Tags, pkg, now),
+		"Refs":        refsBlock{Items: refsListing(desc.Refs, pkg, now)},
+		"Tags":        tagsBlock{Items: tagsListing(desc.Tags, pkg, now)},
 		"Metadata":    instanceMetadataListing(md.Metadata, now),
 	})
 	return nil

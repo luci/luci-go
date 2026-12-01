@@ -142,10 +142,12 @@ that can be found in the LICENSE file. -->
 
 {{define "refs-table"}}
   <h4 class="mb-3">Refs</h4>
-  {{if .}}
+  {{if .Omitted}}
+  <p class="text-muted"><i>Hidden (missing cipd.packages.listRefs permission)</i></p>
+  {{else if .Items}}
   <div class="table-responsive">
     <table class="table table-striped table-sm">
-    {{range $ref := .}}
+    {{range $ref := .Items}}
       <tr>
         <td class="age-td">{{.Age}}</td>
         <td class="text-truncate" style="max-width: 0px;">
@@ -166,10 +168,12 @@ that can be found in the LICENSE file. -->
 
 {{define "tags-table"}}
   <h4 class="mb-3">Tags</h4>
-  {{if .}}
+  {{if .Omitted}}
+  <p class="text-muted"><i>Hidden (missing cipd.packages.readInstanceTags permission)</i></p>
+  {{else if .Items}}
   <div class="table-responsive">
     <table class="table table-striped table-sm">
-    {{range $tag := .}}
+    {{range $tag := .Items}}
       <tr>
         <td class="age-td">{{.Age}}</td>
         <td class="text-truncate" style="max-width: 0px;">

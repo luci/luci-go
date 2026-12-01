@@ -31,6 +31,11 @@ type tagItem struct {
 	Age   string
 }
 
+type tagsBlock struct {
+	Items   []tagItem
+	Omitted bool
+}
+
 func tagsListing(tags []*repopb.Tag, pkg string, now time.Time) []tagItem {
 	l := make([]tagItem, len(tags))
 	for i, t := range tags {

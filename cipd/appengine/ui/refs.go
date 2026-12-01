@@ -30,6 +30,11 @@ type refItem struct {
 	Age   string
 }
 
+type refsBlock struct {
+	Items   []refItem
+	Omitted bool
+}
+
 func refsListing(refs []*repopb.Ref, pkg string, now time.Time) []refItem {
 	l := make([]refItem, len(refs))
 	for i, r := range refs {

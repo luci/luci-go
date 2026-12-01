@@ -189,7 +189,7 @@ func listingPage(c *router.Context, pkg string) error {
 		"Listing":     prefixListing(pkg, relatives),
 		"Metadata":    meta,
 		"Instances":   instListing,
-		"Refs":        refsListing(refs, pkg, now),
+		"Refs":        refsBlock{Items: refsListing(refs, pkg, now)},
 		"NextPageURL": nextPageURL,
 		"PrevPageURL": prevPageURL,
 	})
