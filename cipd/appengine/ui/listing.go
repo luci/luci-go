@@ -15,6 +15,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/dustin/go-humanize"
@@ -67,6 +68,7 @@ func listingPage(c *router.Context, pkg string) error {
 	// together with their siblings in the UI in a "highlighted" state. This also
 	// detects non-existing packages or prefixes.
 	var relatives *repopb.ListPrefixResponse
+	var listingSiblings bool
 	var missing bool
 	eg.Go(func() error {
 		var err error
@@ -77,6 +79,7 @@ func listingPage(c *router.Context, pkg string) error {
 			return err
 		}
 		// There are no child packages. Try to find siblings by listing the parent.
+		listingSiblings = true
 		parent := ""
 		if i := strings.LastIndex(pkg, "/"); i != -1 {
 			parent = pkg[:i]
@@ -89,22 +92,14 @@ func listingPage(c *router.Context, pkg string) error {
 		}
 		// Check if `pkg` actually exists (as a prefix or package). We should not
 		// show siblings of a missing entity, it looks very confusing.
-		isInList := func(s string, l []string) bool {
-			for _, p := range l {
-				if p == s {
-					return true
-				}
-			}
-			return false
-		}
-		missing = !isInList(pkg, relatives.Packages) && !isInList(pkg, relatives.Prefixes)
+		missing = !slices.Contains(relatives.Packages, pkg) && !slices.Contains(relatives.Prefixes, pkg)
 		return nil
 	})
 
-	// Fetch instance of this package, if it is a package. This will be empty if
-	// it is not a package or it doesn't exist or not visible. Non-existing
-	// entities are already checked by the prefix listing logic above.
+	// Fetch instances of this package, if it is a package.
 	var instances []*repopb.Instance
+	var hasInstancesOK bool
+	var instancesUnpermitted bool
 	if pkg != rootPackage {
 		eg.Go(func() error {
 			resp, err := svc.ListInstances(gctx, &repopb.ListInstancesRequest{
@@ -113,8 +108,12 @@ func listingPage(c *router.Context, pkg string) error {
 				PageToken: cursor,
 			})
 			switch status.Code(err) {
-			case codes.OK: // carry on
-			case codes.NotFound, codes.PermissionDenied:
+			case codes.OK:
+				hasInstancesOK = true
+			case codes.PermissionDenied:
+				instancesUnpermitted = true
+				return nil
+			case codes.NotFound:
 				return nil
 			default:
 				return err
@@ -133,14 +132,20 @@ func listingPage(c *router.Context, pkg string) error {
 
 	// Fetch refs of this package, if it is a package.
 	var refs []*repopb.Ref
+	var hasRefsOK bool
+	var refsUnpermitted bool
 	if pkg != rootPackage {
 		eg.Go(func() error {
 			resp, err := svc.ListRefs(gctx, &repopb.ListRefsRequest{
 				Package: pkg,
 			})
 			switch status.Code(err) {
-			case codes.OK: // carry on
-			case codes.NotFound, codes.PermissionDenied:
+			case codes.OK:
+				hasRefsOK = true
+			case codes.PermissionDenied:
+				refsUnpermitted = true
+				return nil
+			case codes.NotFound:
 				return nil
 			default:
 				return err
@@ -152,6 +157,19 @@ func listingPage(c *router.Context, pkg string) error {
 
 	if err := eg.Wait(); err != nil {
 		return err
+	}
+
+	isPkg := hasInstancesOK || hasRefsOK
+	if isPkg {
+		missing = false
+		if listingSiblings && !slices.Contains(relatives.Packages, pkg) {
+			pkgs := append(slices.Clone(relatives.Packages), pkg)
+			slices.Sort(pkgs)
+			relatives = &repopb.ListPrefixResponse{
+				Packages: pkgs,
+				Prefixes: relatives.Prefixes,
+			}
+		}
 	}
 
 	// Mapping "instance ID" => list of refs pointing to it.
@@ -173,23 +191,33 @@ func listingPage(c *router.Context, pkg string) error {
 	instListing := make([]instanceItem, len(instances))
 	for i, inst := range instances {
 		iid := common.ObjectRefToInstanceID(inst.Instance)
+		age := ""
+		if inst.RegisteredTs != nil {
+			age = humanize.RelTime(inst.RegisteredTs.AsTime(), now, "", "")
+		}
 		instListing[i] = instanceItem{
 			ID:          iid,
 			TruncatedID: iid[:30],
 			Href:        instancePageURL(pkg, iid),
-			Age:         humanize.RelTime(inst.RegisteredTs.AsTime(), now, "", ""),
+			Age:         age,
 			Refs:        refsListing(refMap[iid], pkg, now),
 		}
 	}
 
 	templates.MustRender(ctx, c.Writer, "pages/index.html", map[string]any{
-		"Package":     pkg,
-		"Missing":     missing,
-		"Breadcrumbs": breadcrumbs(pkg, "", len(instListing) != 0),
-		"Listing":     prefixListing(pkg, relatives),
-		"Metadata":    meta,
-		"Instances":   instListing,
-		"Refs":        refsBlock{Items: refsListing(refs, pkg, now)},
+		"Package":             pkg,
+		"Missing":             missing,
+		"IsPackage":           isPkg,
+		"Breadcrumbs":         breadcrumbs(pkg, "", isPkg),
+		"Listing":             prefixListing(pkg, relatives),
+		"Metadata":            meta,
+		"Instances":           instListing,
+		"InstancesOmitted":    instancesUnpermitted,
+		"InstanceInfoOmitted": !meta.CanReadInstanceInfo,
+		"Refs": refsBlock{
+			Items:   refsListing(refs, pkg, now),
+			Omitted: refsUnpermitted,
+		},
 		"NextPageURL": nextPageURL,
 		"PrevPageURL": prevPageURL,
 	})

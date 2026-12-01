@@ -52,6 +52,9 @@ type prefixMetadataBlock struct {
 	// the caller.
 	CallerPermissions []string
 
+	// CanReadInstanceInfo is true if the caller has `cipd.packages.readInstanceInfo`.
+	CanReadInstanceInfo bool
+
 	// CanViewLegacyACLs is true if the caller is able to see all legacy prefix
 	// metadata. Populated only when CanDiagnose && !LegacyACLsDisabled.
 	CanViewLegacyACLs bool
@@ -125,11 +128,12 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 	canViewLegacyACLs := permsResp.Permissions[perm.ReadLegacyRoles.Perm().Name()]
 
 	out := &prefixMetadataBlock{
-		CanDiagnose:        hasDiagnoseACL,
-		OwningLuciProject:  permsResp.OwningLuciProject,
-		Realm:              permsResp.Realm,
-		LegacyACLsDisabled: permsResp.LegacyAclsDisabled,
-		CallerPermissions:  perms,
+		CanDiagnose:         hasDiagnoseACL,
+		OwningLuciProject:   permsResp.OwningLuciProject,
+		Realm:               permsResp.Realm,
+		LegacyACLsDisabled:  permsResp.LegacyAclsDisabled,
+		CallerPermissions:   perms,
+		CanReadInstanceInfo: permsResp.Permissions[perm.ReadInstanceInfo.Perm().Name()],
 	}
 	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != (url.URL{}) && cfgURL.Scheme != "file" {
 		if out.OwningLuciProject != "" {

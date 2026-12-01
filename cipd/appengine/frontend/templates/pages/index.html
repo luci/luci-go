@@ -19,7 +19,7 @@
                   {{if $item.Package}}{{template "package-icon" .}}{{end}}
                   {{$item.Title}}
                 </b>
-                {{if $.Instances}}
+                {{if $.IsPackage}}
                   <a href="#instances" class="float-end me-2">{{template "arrow-down-icon" .}}</a>
                 {{end}}
               {{else}}
@@ -143,7 +143,7 @@
   </div>
 
 
-  {{if .Instances}}
+  {{if .IsPackage}}
   <div class="row mt-4">
     <div class="col-sm-12 border-top pt-4">
       <a name="instances"></a>
@@ -155,6 +155,9 @@
 
     <div class="col-sm-6 border-end">
       <h4 class="mb-3">Instances</h4>
+      {{if .InstancesOmitted}}
+      <p class="text-muted"><i>Hidden (missing cipd.packages.listInstances permission)</i></p>
+      {{else if .Instances}}
       <div class="table-responsive">
         <table class="table table-striped table-sm">
         {{if .PrevPageURL}}
@@ -165,7 +168,7 @@
         {{end}}
         {{range $item := .Instances}}
           <tr>
-            <td class="age-td">{{.Age}}</td>
+            <td class="age-td">{{if .Age}}{{.Age}}{{else if $.InstanceInfoOmitted}}<span class="text-muted" title="Hidden (missing cipd.packages.readInstanceInfo permission)">&mdash;</span>{{else}}<span class="text-muted">&mdash;</span>{{end}}</td>
             <td style="white-space: nowrap;">
               <a class="version-link" href="{{.Href}}" title="{{.ID}}">
                 {{.TruncatedID}}&hellip;
@@ -187,6 +190,9 @@
         {{end}}
         </table>
       </div>
+      {{else}}
+      <p>None</p>
+      {{end}}
     </div>
 
     <div class="col-sm-6">
