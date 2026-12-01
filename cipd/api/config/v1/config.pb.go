@@ -143,7 +143,8 @@ type PrefixesConfigFile struct {
 	// A list of per-prefix entries.
 	//
 	// Duplicates by `path` are not allowed.
-	Prefix        []*Prefix `protobuf:"bytes,1,rep,name=prefix,proto3" json:"prefix,omitempty"`
+	Prefix        []*Prefix                      `protobuf:"bytes,1,rep,name=prefix,proto3" json:"prefix,omitempty"`
+	GlobalAcls    *PrefixesConfigFile_GlobalACLs `protobuf:"bytes,2,opt,name=global_acls,json=globalAcls,proto3" json:"global_acls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -181,6 +182,13 @@ func (*PrefixesConfigFile) Descriptor() ([]byte, []int) {
 func (x *PrefixesConfigFile) GetPrefix() []*Prefix {
 	if x != nil {
 		return x.Prefix
+	}
+	return nil
+}
+
+func (x *PrefixesConfigFile) GetGlobalAcls() *PrefixesConfigFile_GlobalACLs {
+	if x != nil {
+		return x.GlobalAcls
 	}
 	return nil
 }
@@ -294,6 +302,151 @@ func (x *Prefix) GetEnableLegacyAclFallback() bool {
 	return false
 }
 
+// GlobalACLs is a set of global auth groups which imply some permissions
+// across all packages.
+//
+// Explicitly setting a group to "" disables that group (rather than having
+// it take the default group).
+//
+// Each group does NOT imply any other permissions. If you want a group to
+// imply e.g. acl diagnosis permissions, use CRIA group inclusion.
+type PrefixesConfigFile_GlobalACLs struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A LUCI group, membership in which grants the following permissions on
+	// all packages:
+	//   - cipd.packages.readLegacyRoles
+	//   - cipd.packages.diagnoseACL
+	//
+	// Note that for prefixes with legacy ACL fallback, `administrators` (sic)
+	// still implies these permissions (because under the legacy ACLs,
+	// administrators implies OWNER at root, which implies these permissions).
+	//
+	// Defaults to `cipd-prefixes-viewers`.
+	AclDiagnoseGroup *string `protobuf:"bytes,1,opt,name=acl_diagnose_group,json=aclDiagnoseGroup,proto3,oneof" json:"acl_diagnose_group,omitempty"`
+	// A LUCI group, membership in which grants the following permissions on
+	// all packages:
+	//   - cipd.packages.listInstances
+	//   - cipd.packages.listRefs
+	//   - cipd.packages.readInstanceData
+	//   - cipd.packages.readInstanceInfo
+	//   - cipd.packages.readInstanceMetadata
+	//   - cipd.packages.readInstanceProcessors
+	//   - cipd.packages.readInstanceTags
+	//   - cipd.packages.resolveVersion
+	//
+	// Note that for prefixes with legacy ACL fallback, `administrators` still
+	// implies these permissions.
+	//
+	// Defaults to `administrators`.
+	ReaderGroup *string `protobuf:"bytes,2,opt,name=reader_group,json=readerGroup,proto3,oneof" json:"reader_group,omitempty"`
+	// A LUCI group, membership in which grants the following permissions on
+	// all packages:
+	//   - cipd.packages.detachInstanceMetadata
+	//   - cipd.packages.detachInstanceTag
+	//   - cipd.packages.detachRef
+	//   - cipd.packages.hide
+	//
+	// Per-prefix `allow_writers_from_regexp` policy still applies.
+	//
+	// Note that for prefixes with legacy ACL fallback, `administrators` still
+	// implies these permissions.
+	//
+	// Defaults to `administrators`.
+	CleanerGroup *string `protobuf:"bytes,3,opt,name=cleaner_group,json=cleanerGroup,proto3,oneof" json:"cleaner_group,omitempty"`
+	// A LUCI group, membership in which grants the following permission on
+	// all packages:
+	//   - cipd.packages.delete
+	//
+	// Per-prefix `allow_writers_from_regexp` policy still applies.
+	//
+	// NOTE: This permission is ONLY grantable via this group, and cannot be
+	// granted via LUCI Realms.
+	//
+	// Defaults to `administrators`.
+	DestroyerGroup *string `protobuf:"bytes,4,opt,name=destroyer_group,json=destroyerGroup,proto3,oneof" json:"destroyer_group,omitempty"`
+	// A LUCI group, membership in which grants the following permissions on
+	// all packages:
+	//   - cipd.packages.writeInstance
+	//   - cipd.packages.writeInstanceMetadata
+	//   - cipd.packages.writeInstanceTag
+	//   - cipd.packages.writeRef
+	//
+	// Per-prefix `allow_writers_from_regexp` policy still applies.
+	//
+	// Note that for prefixes with legacy ACL fallback, `administrators` still
+	// implies these permissions.
+	//
+	// Defaults to `administrators`.
+	WriterGroup   *string `protobuf:"bytes,5,opt,name=writer_group,json=writerGroup,proto3,oneof" json:"writer_group,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) Reset() {
+	*x = PrefixesConfigFile_GlobalACLs{}
+	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrefixesConfigFile_GlobalACLs) ProtoMessage() {}
+
+func (x *PrefixesConfigFile_GlobalACLs) ProtoReflect() protoreflect.Message {
+	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrefixesConfigFile_GlobalACLs.ProtoReflect.Descriptor instead.
+func (*PrefixesConfigFile_GlobalACLs) Descriptor() ([]byte, []int) {
+	return file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDescGZIP(), []int{2, 0}
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) GetAclDiagnoseGroup() string {
+	if x != nil && x.AclDiagnoseGroup != nil {
+		return *x.AclDiagnoseGroup
+	}
+	return ""
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) GetReaderGroup() string {
+	if x != nil && x.ReaderGroup != nil {
+		return *x.ReaderGroup
+	}
+	return ""
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) GetCleanerGroup() string {
+	if x != nil && x.CleanerGroup != nil {
+		return *x.CleanerGroup
+	}
+	return ""
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) GetDestroyerGroup() string {
+	if x != nil && x.DestroyerGroup != nil {
+		return *x.DestroyerGroup
+	}
+	return ""
+}
+
+func (x *PrefixesConfigFile_GlobalACLs) GetWriterGroup() string {
+	if x != nil && x.WriterGroup != nil {
+		return *x.WriterGroup
+	}
+	return ""
+}
+
 // Controls billing of GCS calls to a customer project.
 //
 // If not set, gets inherited from the parent. If none of the ancestors set
@@ -313,7 +466,7 @@ type Prefix_Billing struct {
 
 func (x *Prefix_Billing) Reset() {
 	*x = Prefix_Billing{}
-	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[4]
+	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -325,7 +478,7 @@ func (x *Prefix_Billing) String() string {
 func (*Prefix_Billing) ProtoMessage() {}
 
 func (x *Prefix_Billing) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[4]
+	mi := &file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -363,9 +516,23 @@ const file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDesc = "" +
 	"\x13BootstrapConfigFile\x12G\n" +
 	"\x10bootstrap_config\x18\x01 \x03(\v2\x1c.cipd.config.BootstrapConfigR\x0fbootstrapConfig\")\n" +
 	"\x0fBootstrapConfig\x12\x16\n" +
-	"\x06prefix\x18\x01 \x01(\tR\x06prefix\"A\n" +
+	"\x06prefix\x18\x01 \x01(\tR\x06prefix\"\xd7\x03\n" +
 	"\x12PrefixesConfigFile\x12+\n" +
-	"\x06prefix\x18\x01 \x03(\v2\x13.cipd.config.PrefixR\x06prefix\"\xf6\x03\n" +
+	"\x06prefix\x18\x01 \x03(\v2\x13.cipd.config.PrefixR\x06prefix\x12K\n" +
+	"\vglobal_acls\x18\x02 \x01(\v2*.cipd.config.PrefixesConfigFile.GlobalACLsR\n" +
+	"globalAcls\x1a\xc6\x02\n" +
+	"\n" +
+	"GlobalACLs\x121\n" +
+	"\x12acl_diagnose_group\x18\x01 \x01(\tH\x00R\x10aclDiagnoseGroup\x88\x01\x01\x12&\n" +
+	"\freader_group\x18\x02 \x01(\tH\x01R\vreaderGroup\x88\x01\x01\x12(\n" +
+	"\rcleaner_group\x18\x03 \x01(\tH\x02R\fcleanerGroup\x88\x01\x01\x12,\n" +
+	"\x0fdestroyer_group\x18\x04 \x01(\tH\x03R\x0edestroyerGroup\x88\x01\x01\x12&\n" +
+	"\fwriter_group\x18\x05 \x01(\tH\x04R\vwriterGroup\x88\x01\x01B\x15\n" +
+	"\x13_acl_diagnose_groupB\x0f\n" +
+	"\r_reader_groupB\x10\n" +
+	"\x0e_cleaner_groupB\x12\n" +
+	"\x10_destroyer_groupB\x0f\n" +
+	"\r_writer_group\"\xf6\x03\n" +
 	"\x06Prefix\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +
 	"\x13owning_luci_project\x18\x02 \x01(\tR\x11owningLuciProject\x125\n" +
@@ -390,23 +557,25 @@ func file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDescGZIP() []b
 	return file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDescData
 }
 
-var file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_go_chromium_org_luci_cipd_api_config_v1_config_proto_goTypes = []any{
-	(*BootstrapConfigFile)(nil), // 0: cipd.config.BootstrapConfigFile
-	(*BootstrapConfig)(nil),     // 1: cipd.config.BootstrapConfig
-	(*PrefixesConfigFile)(nil),  // 2: cipd.config.PrefixesConfigFile
-	(*Prefix)(nil),              // 3: cipd.config.Prefix
-	(*Prefix_Billing)(nil),      // 4: cipd.config.Prefix.Billing
+	(*BootstrapConfigFile)(nil),           // 0: cipd.config.BootstrapConfigFile
+	(*BootstrapConfig)(nil),               // 1: cipd.config.BootstrapConfig
+	(*PrefixesConfigFile)(nil),            // 2: cipd.config.PrefixesConfigFile
+	(*Prefix)(nil),                        // 3: cipd.config.Prefix
+	(*PrefixesConfigFile_GlobalACLs)(nil), // 4: cipd.config.PrefixesConfigFile.GlobalACLs
+	(*Prefix_Billing)(nil),                // 5: cipd.config.Prefix.Billing
 }
 var file_go_chromium_org_luci_cipd_api_config_v1_config_proto_depIdxs = []int32{
 	1, // 0: cipd.config.BootstrapConfigFile.bootstrap_config:type_name -> cipd.config.BootstrapConfig
 	3, // 1: cipd.config.PrefixesConfigFile.prefix:type_name -> cipd.config.Prefix
-	4, // 2: cipd.config.Prefix.billing:type_name -> cipd.config.Prefix.Billing
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 2: cipd.config.PrefixesConfigFile.global_acls:type_name -> cipd.config.PrefixesConfigFile.GlobalACLs
+	5, // 3: cipd.config.Prefix.billing:type_name -> cipd.config.Prefix.Billing
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_go_chromium_org_luci_cipd_api_config_v1_config_proto_init() }
@@ -415,13 +584,14 @@ func file_go_chromium_org_luci_cipd_api_config_v1_config_proto_init() {
 		return
 	}
 	file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[3].OneofWrappers = []any{}
+	file_go_chromium_org_luci_cipd_api_config_v1_config_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDesc), len(file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

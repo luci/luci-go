@@ -46,6 +46,88 @@ message PrefixesConfigFile {
   //
   // Duplicates by `path` are not allowed.
   repeated Prefix prefix = 1;
+
+  // GlobalACLs is a set of global auth groups which imply some permissions
+  // across all packages.
+  //
+  // Explicitly setting a group to "" disables that group (rather than having
+  // it take the default group).
+  //
+  // Each group does NOT imply any other permissions. If you want a group to
+  // imply e.g. acl diagnosis permissions, use CRIA group inclusion.
+  message GlobalACLs {
+    // A LUCI group, membership in which grants the following permissions on
+    // all packages:
+    //   * cipd.packages.readLegacyRoles
+    //   * cipd.packages.diagnoseACL
+    //
+    // Note that for prefixes with legacy ACL fallback, `administrators` (sic)
+    // still implies these permissions (because under the legacy ACLs,
+    // administrators implies OWNER at root, which implies these permissions).
+    //
+    // Defaults to `cipd-prefixes-viewers`.
+    optional string acl_diagnose_group = 1;
+
+    // A LUCI group, membership in which grants the following permissions on
+    // all packages:
+    //   * cipd.packages.listInstances
+    //   * cipd.packages.listRefs
+    //   * cipd.packages.readInstanceData
+    //   * cipd.packages.readInstanceInfo
+    //   * cipd.packages.readInstanceMetadata
+    //   * cipd.packages.readInstanceProcessors
+    //   * cipd.packages.readInstanceTags
+    //   * cipd.packages.resolveVersion
+    //
+    // Note that for prefixes with legacy ACL fallback, `administrators` still
+    // implies these permissions.
+    //
+    // Defaults to `administrators`.
+    optional string reader_group = 2;
+
+    // A LUCI group, membership in which grants the following permissions on
+    // all packages:
+    //   * cipd.packages.detachInstanceMetadata
+    //   * cipd.packages.detachInstanceTag
+    //   * cipd.packages.detachRef
+    //   * cipd.packages.hide
+    //
+    // Per-prefix `allow_writers_from_regexp` policy still applies.
+    //
+    // Note that for prefixes with legacy ACL fallback, `administrators` still
+    // implies these permissions.
+    //
+    // Defaults to `administrators`.
+    optional string cleaner_group = 3;
+
+    // A LUCI group, membership in which grants the following permission on
+    // all packages:
+    //   * cipd.packages.delete
+    //
+    // Per-prefix `allow_writers_from_regexp` policy still applies.
+    //
+    // NOTE: This permission is ONLY grantable via this group, and cannot be
+    // granted via LUCI Realms.
+    //
+    // Defaults to `administrators`.
+    optional string destroyer_group = 4;
+
+    // A LUCI group, membership in which grants the following permissions on
+    // all packages:
+    //   * cipd.packages.writeInstance
+    //   * cipd.packages.writeInstanceMetadata
+    //   * cipd.packages.writeInstanceTag
+    //   * cipd.packages.writeRef
+    //
+    // Per-prefix `allow_writers_from_regexp` policy still applies.
+    //
+    // Note that for prefixes with legacy ACL fallback, `administrators` still
+    // implies these permissions.
+    //
+    // Defaults to `administrators`.
+    optional string writer_group = 5;
+  }
+  GlobalACLs global_acls = 2;
 }
 
 // A metadata to apply to a prefix (and all packages under it).
