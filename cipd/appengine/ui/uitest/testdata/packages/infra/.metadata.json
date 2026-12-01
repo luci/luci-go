@@ -1,0 +1,9 @@
+{
+  "WRITER": [
+    "group:missing-grp"
+  ],
+  "READER": [
+    "group:all",
+    "user:legacy-reader@example.com"
+  ]
+}

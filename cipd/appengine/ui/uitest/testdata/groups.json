@@ -1,0 +1,20 @@
+{
+  "all": [
+    "anonymous:anonymous",
+    "user:*"
+  ],
+  "administrators": [
+    "user:admin@example.com"
+  ],
+  "auth-service-access": [
+    "user:admin@example.com",
+    "user:legacy-viewer@example.com"
+  ],
+  "cipd-prefixes-viewers": [
+    "user:admin@example.com",
+    "user:prefixes-viewer@example.com"
+  ],
+  "known-grp": [
+    "user:group-member@example.com"
+  ]
+}
