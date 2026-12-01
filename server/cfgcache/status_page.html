@@ -28,6 +28,8 @@
     .muted { color: var(--muted); }
     .italic { font-style: italic; }
     .danger-text { color: #b91c1c; }
+    .cfg-link { color: var(--primary); text-decoration: none; }
+    .cfg-link:hover { text-decoration: underline; }
 
     .topbar {
       background: var(--nav-bg); color: var(--nav-fg); padding: 0.65rem 1.25rem;
@@ -197,7 +199,11 @@
             <span class="pipeline-id mono">{{$pipe.ID}}</span>
             {{if $pipe.IsService}}
               <span class="badge badge-info">ServicePipeline</span>
-              <span class="mono muted">services/{{$pipe.ServiceName}}</span>
+              {{if $pipe.ServiceConfigSetURL}}
+                <a class="mono cfg-link" href="{{$pipe.ServiceConfigSetURL}}" target="_blank" rel="noopener">services/{{$pipe.ServiceName}}</a>
+              {{else}}
+                <span class="mono muted">services/{{$pipe.ServiceName}}</span>
+              {{end}}
               {{if ne $pipe.ServiceName $pipe.ServiceNamePattern}}
                 <span class="muted" style="font-size: 0.78rem;">({{$pipe.ServiceNamePattern}})</span>
               {{end}}
@@ -285,7 +291,7 @@
                 <tbody class="mono">
                   {{range $pipe.ConfigSets}}
                     <tr class="{{if and (ne .SyncStatus "OK") (ne .SyncStatus "STORE_ONLY")}}row-err{{end}}">
-                      <td>{{.ConfigSet}}</td>
+                      <td>{{if .ConfigSetURL}}<a class="cfg-link" href="{{.ConfigSetURL}}" target="_blank" rel="noopener">{{.ConfigSet}}</a>{{else}}{{.ConfigSet}}{{end}}</td>
                       <td>
                         {{if eq .SyncStatus "OK"}}
                           <span class="badge badge-ok">OK</span>

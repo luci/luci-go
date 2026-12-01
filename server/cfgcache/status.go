@@ -38,6 +38,7 @@ import (
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/config"
+	"go.chromium.org/luci/config/cfgclient"
 
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/xsrf"
@@ -112,9 +113,10 @@ type pipelineStatus struct {
 	ID   string
 	Desc string
 
-	IsService          bool
-	ServiceName        string
-	ServiceNamePattern string
+	IsService           bool
+	ServiceName         string
+	ServiceNamePattern  string
+	ServiceConfigSetURL string
 
 	// IsGettable reports whether the pipeline's Store implements GettableStore
 	// (storeAdapter.gettable != nil), allowing stored configs to be fetched and
@@ -157,6 +159,7 @@ type fileStatus struct {
 
 type configSetStatus struct {
 	ConfigSet    config.Set
+	ConfigSetURL string
 	SyncStatus   string
 	StoreMeta    *cfgcachepb.Meta
 	AcceptedMeta *cfgcachepb.Meta
@@ -330,10 +333,11 @@ func (m *serverModule) renderStatusPage(c *router.Context, ingestRes *ingestActi
 		logging.WithError(err).Warningf(ctx, "cfgcache status: failed to generate logout URL")
 	}
 
+	cfgServiceURL := cfgclient.ServiceURL(ctx)
 	ids := slices.Sorted(maps.Keys(reg.ingestConfigs))
 	pipelines := make([]pipelineStatus, 0, len(ids))
 	for _, id := range ids {
-		pipelines = append(pipelines, collectPipelineStatus(ctx, reg.ingestConfigs[id]))
+		pipelines = append(pipelines, collectPipelineStatus(ctx, reg.ingestConfigs[id], cfgServiceURL))
 	}
 
 	data := statusPageData{
@@ -370,7 +374,7 @@ func (m *serverModule) renderStatusPage(c *router.Context, ingestRes *ingestActi
 	_, _ = c.Writer.Write(buf.Bytes())
 }
 
-func collectPipelineStatus(ctx context.Context, ic *ingestConfig) pipelineStatus {
+func collectPipelineStatus(ctx context.Context, ic *ingestConfig, cfgServiceURL url.URL) pipelineStatus {
 	hasMemoryRefresh := ic.toMemory != nil
 
 	snap := ic.state.snapshot()
@@ -385,20 +389,28 @@ func collectPipelineStatus(ctx context.Context, ic *ingestConfig) pipelineStatus
 		}
 	}
 
+	var serviceCSURL string
+	if ic.serviceName != "" {
+		if cs, err := config.ServiceSet(ic.serviceName); err == nil {
+			serviceCSURL = configServiceSetURL(cfgServiceURL, cs)
+		}
+	}
+
 	ps := pipelineStatus{
-		ID:                 ic.id,
-		Desc:               ic.desc,
-		IsService:          ic.serviceName != "",
-		ServiceName:        ic.serviceName,
-		ServiceNamePattern: ic.serviceNamePattern,
-		TransformVersion:   ic.transformVersion,
-		IsGettable:         ic.store.isGettable(),
-		HasMemoryRefresh:   hasMemoryRefresh,
-		ToMemoryMinVersion: ic.toMemoryMinVersion,
-		ToMemoryMaxVersion: ic.toMemoryMaxVersion,
-		Files:              files,
-		LastRefreshed:      snap.lastRefreshed,
-		LastRefreshAttempt: snap.lastRefreshAttempt,
+		ID:                  ic.id,
+		Desc:                ic.desc,
+		IsService:           ic.serviceName != "",
+		ServiceName:         ic.serviceName,
+		ServiceNamePattern:  ic.serviceNamePattern,
+		ServiceConfigSetURL: serviceCSURL,
+		TransformVersion:    ic.transformVersion,
+		IsGettable:          ic.store.isGettable(),
+		HasMemoryRefresh:    hasMemoryRefresh,
+		ToMemoryMinVersion:  ic.toMemoryMinVersion,
+		ToMemoryMaxVersion:  ic.toMemoryMaxVersion,
+		Files:               files,
+		LastRefreshed:       snap.lastRefreshed,
+		LastRefreshAttempt:  snap.lastRefreshAttempt,
 	}
 	if storeErr != nil {
 		ps.StoreErr = storeErr.Error()
@@ -426,6 +438,7 @@ func collectPipelineStatus(ctx context.Context, ic *ingestConfig) pipelineStatus
 
 		row := configSetStatus{
 			ConfigSet:    cs,
+			ConfigSetURL: configServiceSetURL(cfgServiceURL, cs),
 			StoreMeta:    storeMeta,
 			AcceptedMeta: acceptedMeta,
 		}
@@ -467,4 +480,15 @@ func collectPipelineStatus(ctx context.Context, ic *ingestConfig) pipelineStatus
 	}
 
 	return ps
+}
+
+func configServiceSetURL(cfgURL url.URL, cs config.Set) string {
+	if (cfgURL.Scheme != "https" && cfgURL.Scheme != "http") || cfgURL.Host == "" {
+		return ""
+	}
+	if err := cs.Validate(); err != nil {
+		return ""
+	}
+	domain, target := cs.Split()
+	return cfgURL.JoinPath("config_set", string(domain), target).String()
 }
