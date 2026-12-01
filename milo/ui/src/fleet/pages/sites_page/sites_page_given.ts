@@ -16,7 +16,7 @@ import { ANONYMOUS_IDENTITY } from '@/common/api/auth_state';
 import { enablePhysicalSites } from '@/fleet/features';
 import { genericGiven } from '@/fleet/testing_tools/integration/fleet_integration_test';
 import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
-import { PhysicalSite } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import { PartialPhysicalSite } from '@/fleet/testing_tools/mock_api/fake_physical_sites';
 
 export const given = {
   ...genericGiven,
@@ -40,7 +40,7 @@ export const given = {
     );
   },
 
-  sites(items: readonly Partial<PhysicalSite>[]) {
+  sites(items: readonly PartialPhysicalSite[]) {
     fakeFleetConsoleBackend.physicalSites.seed(items);
   },
 

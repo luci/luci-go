@@ -27,6 +27,10 @@ import {
 
 import { rpc, RpcJsonHandler } from './fake_priority_rules';
 
+export type PartialPhysicalSite = Parameters<
+  typeof PhysicalSite.fromPartial
+>[0];
+
 export function createPhysicalSitesFake() {
   const sites = new Map<string, PhysicalSite>();
 
@@ -111,7 +115,7 @@ export function createPhysicalSitesFake() {
       ),
     } satisfies Record<string, RpcJsonHandler>,
     sites,
-    seed(nextSites: readonly Partial<PhysicalSite>[]) {
+    seed(nextSites: readonly PartialPhysicalSite[]) {
       sites.clear();
       for (const s of nextSites) {
         const normalized = PhysicalSite.fromPartial({
