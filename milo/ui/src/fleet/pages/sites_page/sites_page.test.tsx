@@ -400,6 +400,11 @@ describe('<SitesPage /> (Full Page Integration)', () => {
             filter: '(labels."zone" = "ZONE_DEMO_CORE")',
             hostingType: H.HOSTING_TYPE_DEDICATED,
           },
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "demo-managed")',
+            hostingType: H.HOSTING_TYPE_DEDICATED,
+          },
         ],
       },
       {
@@ -432,7 +437,63 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     await then.siteCardIsVisible('Demo Mixed Lab', 'DEMO-MIXED');
     then.siteCardIsNotVisible('Demo Core Lab');
 
+    await when.userSelectsHostingFilter('Managed');
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+
     await when.userSelectsHostingFilter('All hosting');
     await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+
+    await when.userOpensEditSiteDialog('Demo Core Lab');
+    await then.platformSlaasControlIsHidden('chromeos');
+    await then.textIsVisible('Managed lab by default');
+    // Checking SLaaS on Android sets OmniLab as the supporting team.
+    await when.userTogglesPlatformSlaas('android');
+    await when.userSubmitsSiteForm();
+
+    then.rpcWasCalledWith('UpdatePhysicalSite', {
+      physicalSite: {
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          {
+            platform: 'CHROMEOS',
+            filter: '(labels."zone" = "ZONE_DEMO_CORE")',
+            hostingType: 'HOSTING_TYPE_DEDICATED',
+          },
+          {
+            platform: 'ANDROID',
+            filter: '("lab_name" = "demo-managed")',
+            hostingType: 'HOSTING_TYPE_SLAAS',
+            supportedBy: 'OmniLab',
+          },
+        ],
+      },
+    });
+    await then.siteCardShowsHostingBadge('DEMO-CORE', 'SLaaS · OmniLab');
+
+    // Unchecking SLaaS resets to managed default and clears supportedBy.
+    await when.userOpensEditSiteDialog('Demo Core Lab');
+    await when.userTogglesPlatformSlaas('android');
+    await when.userSubmitsSiteForm();
+
+    then.rpcWasCalledWith('UpdatePhysicalSite', {
+      physicalSite: {
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          {
+            platform: 'CHROMEOS',
+            filter: '(labels."zone" = "ZONE_DEMO_CORE")',
+            hostingType: 'HOSTING_TYPE_DEDICATED',
+          },
+          {
+            platform: 'ANDROID',
+            filter: '("lab_name" = "demo-managed")',
+            hostingType: 'HOSTING_TYPE_DEDICATED',
+          },
+        ],
+      },
+    });
+    await then.siteCardDoesNotShowHostingBadge('DEMO-CORE', /SLaaS/i);
   });
 });

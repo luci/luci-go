@@ -12,16 +12,38 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Box, MenuItem, Select, Tooltip } from '@mui/material';
+import {
+  Box,
+  Checkbox,
+  FormControlLabel,
+  MenuItem,
+  Select,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
-import { focusRingSx } from '@/fleet/theme/recipes';
+import { actionRowSx, focusRingSx } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
 import { HostingType } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { HOSTING_TYPE_OPTIONS, HostingBadge } from './site_helpers';
+import {
+  HOSTING_TYPE_OPTIONS,
+  HostingBadge,
+  SitePlatformFilterDraft,
+} from './site_helpers';
 
+const H = HostingType;
 const c = tk.fleetColors;
+const editorRowSx = { ...actionRowSx, gap: 1.25, pt: 0.25 } as const;
+const slaasCheckboxLabelSx = {
+  m: 0,
+  '& .MuiCheckbox-root': { p: 0.5 },
+  '& .MuiFormControlLabel-label': {
+    fontSize: tk.fontSizes.caption,
+    fontWeight: 500,
+  },
+} as const;
 const badgeWrapSx = {
   ...focusRingSx,
   display: 'inline-flex',
@@ -107,5 +129,47 @@ export const SiteHostingFilter = ({
         </MenuItem>
       ))}
     </Select>
+  );
+};
+
+export interface SitePlatformHostingControlsProps {
+  readonly platformLabel: string;
+  readonly draft: SitePlatformFilterDraft;
+  readonly onChange: (patch: Partial<SitePlatformFilterDraft>) => void;
+}
+
+export const SitePlatformHostingControls = ({
+  platformLabel,
+  draft,
+  onChange,
+}: SitePlatformHostingControlsProps) => {
+  const isSlaas = draft.hostingType === H.HOSTING_TYPE_SLAAS;
+  const handleToggle = (checked: boolean) =>
+    onChange(
+      checked
+        ? { hostingType: H.HOSTING_TYPE_SLAAS, supportedBy: 'OmniLab' }
+        : { hostingType: H.HOSTING_TYPE_DEDICATED, supportedBy: '' },
+    );
+
+  return (
+    <Box sx={editorRowSx}>
+      <FormControlLabel
+        sx={slaasCheckboxLabelSx}
+        control={
+          <Checkbox
+            size="small"
+            checked={isSlaas}
+            onChange={(_, checked) => handleToggle(checked)}
+            inputProps={{ 'aria-label': `Mark ${platformLabel} as SLaaS` }}
+          />
+        }
+        label="SLaaS (OmniLab supported)"
+      />
+      {!isSlaas && (
+        <Typography variant="caption" color="text.secondary">
+          Managed lab by default
+        </Typography>
+      )}
+    </Box>
   );
 };

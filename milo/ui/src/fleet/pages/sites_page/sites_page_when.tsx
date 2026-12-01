@@ -62,6 +62,15 @@ export const when = {
     await user.click(option);
   },
 
+  async userTogglesPlatformSlaas(
+    platformSlug: 'chromeos' | 'android' | 'chromium',
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const row = within(dialog).getByTestId(`site-filter-bar-${platformSlug}`);
+    const checkbox = within(row).getByRole('checkbox', { name: /SLaaS/i });
+    await getUser().click(checkbox);
+  },
+
   async userOpensAddSiteDialog() {
     await genericWhen.userClicksButton('Add site');
   },

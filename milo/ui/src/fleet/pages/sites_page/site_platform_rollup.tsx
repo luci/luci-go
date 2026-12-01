@@ -20,12 +20,16 @@ import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
 import { actionRowSx } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
 import {
+  HostingType,
   Platform,
   PlatformDeviceFilter,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import * as sh from './site_helpers';
-import { HostingBadgePill } from './site_hosting_controls';
+import {
+  HostingBadgePill,
+  SitePlatformHostingControls,
+} from './site_hosting_controls';
 import * as ps from './use_physical_sites';
 
 type RollupRow = sh.SitePlatformRollupSummary['rows'][number];
@@ -244,22 +248,35 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
   );
 };
 
+const EMPTY_DRAFT: sh.SitePlatformFilterDraft = {
+  filter: '',
+  hostingType: HostingType.HOSTING_TYPE_UNSPECIFIED,
+  supportedBy: '',
+};
+
 interface FilterBarRowProps {
   readonly cfg: sh.SitePlatformConfig;
-  readonly val: string;
+  readonly draft: sh.SitePlatformFilterDraft;
   readonly row?: RollupRow;
-  readonly onChange: (platform: Platform, value: string) => void;
+  readonly onChange: (
+    platform: Platform,
+    patch: Partial<sh.SitePlatformFilterDraft>,
+  ) => void;
 }
 
 const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
-  const { cfg, val, row, onChange } = p;
-  const fSt = ps.useSitePlatformFilterState(cfg.platform, val, (n) =>
-    onChange(cfg.platform, n),
+  const { cfg, draft, row, onChange } = p;
+  const fSt = ps.useSitePlatformFilterState(cfg.platform, draft.filter, (n) =>
+    onChange(cfg.platform, { filter: n }),
   );
   const logo = ps.PLATFORM_LOGOS[cfg.platform];
   const cntTxt = row?.isLoading
     ? '...'
     : `${(row?.total ?? 0).toLocaleString()} devices`;
+  const showHostingControls =
+    (cfg.platform === Platform.ANDROID && Boolean(draft.filter.trim())) ||
+    draft.hostingType === HostingType.HOSTING_TYPE_SLAAS ||
+    Boolean(draft.supportedBy.trim());
 
   return (
     <Box data-testid={`site-filter-bar-${cfg.slug}`} sx={filterCardSx}>
@@ -289,20 +306,32 @@ const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
         searchPlaceholder={cfg.placeholder}
         disableShortcut
       />
+      {showHostingControls && (
+        <SitePlatformHostingControls
+          platformLabel={cfg.label}
+          draft={draft}
+          onChange={(patch) => onChange(cfg.platform, patch)}
+        />
+      )}
     </Box>
   );
 };
 
 export interface SitePlatformFilterEditorProps {
-  readonly filterByPlatform: Partial<Record<Platform, string>>;
-  readonly onChangeFilter: (platform: Platform, value: string) => void;
+  readonly draftByPlatform: Partial<
+    Record<Platform, sh.SitePlatformFilterDraft>
+  >;
+  readonly onChangeDraft: (
+    platform: Platform,
+    patch: Partial<sh.SitePlatformFilterDraft>,
+  ) => void;
 }
 
 export const SitePlatformFilterEditor = (p: SitePlatformFilterEditorProps) => {
-  const { filterByPlatform, onChangeFilter } = p;
+  const { draftByPlatform, onChangeDraft } = p;
   const draft = useMemo(
-    () => sh.buildPlatformFilters(filterByPlatform),
-    [filterByPlatform],
+    () => sh.buildPlatformFilters(draftByPlatform),
+    [draftByPlatform],
   );
   const r = ps.useSitePlatformMetrics(draft);
   const totTxt = r.isAnyLoading
@@ -326,9 +355,9 @@ export const SitePlatformFilterEditor = (p: SitePlatformFilterEditorProps) => {
         <SitePlatformFilterBarRow
           key={c.platform}
           cfg={c}
-          val={filterByPlatform[c.platform] ?? ''}
+          draft={draftByPlatform[c.platform] ?? EMPTY_DRAFT}
           row={r.rows.find((x) => x.platform === c.platform)}
-          onChange={onChangeFilter}
+          onChange={onChangeDraft}
         />
       ))}
     </Box>

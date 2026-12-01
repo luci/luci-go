@@ -39,14 +39,7 @@ import {
   Platform,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import {
-  buildPlatformFilters,
-  getSnipItShortlinkLabel,
-  normalizeSiteImageUrl,
-  parseSiteImageUrlsInput,
-  platformFiltersToMap,
-  SNIPIT_UPLOAD_URL,
-} from './site_helpers';
+import * as sh from './site_helpers';
 import { SitePlatformFilterEditor } from './site_platform_rollup';
 
 export interface SiteFormDialogProps {
@@ -120,14 +113,14 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
   const isPhotosMode = mode === 'photos';
   const [siteId, setSiteId] = useState(editingSite?.id ?? '');
   const [siteName, setSiteName] = useState(editingSite?.name ?? '');
-  const [filterByPlatform, setFilterByPlatform] = useState<
-    Partial<Record<Platform, string>>
-  >(() => platformFiltersToMap(editingSite?.platformFilters));
+  const [draftByPlatform, setDraftByPlatform] = useState<
+    Partial<Record<Platform, sh.SitePlatformFilterDraft>>
+  >(() => sh.platformFiltersToDraftMap(editingSite?.platformFilters));
   const [imageUrls, setImageUrls] = useState<string[]>(() =>
     Array.from(
       new Set(
         (editingSite?.imageUrls ?? [])
-          .map(normalizeSiteImageUrl)
+          .map(sh.normalizeSiteImageUrl)
           .filter((u): u is string => u !== null),
       ),
     ),
@@ -142,7 +135,7 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
   ];
   const isInvalidPhoto = trimmedPhoto
     .split(/[\n,]+/)
-    .some((t) => t.trim() && !normalizeSiteImageUrl(t));
+    .some((t) => t.trim() && !sh.normalizeSiteImageUrl(t));
   const eqCI = (a: string, b: string) =>
     a.trim().toLowerCase() === b.toLowerCase();
   const isDuplicateId =
@@ -162,18 +155,24 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
 
   const handleAddPhoto = () => {
     if (isInvalidPhoto) return;
-    const parsed = parseSiteImageUrlsInput(photoInput);
+    const parsed = sh.parseSiteImageUrlsInput(photoInput);
     if (parsed.length === 0) return;
     setImageUrls((prev) => Array.from(new Set([...prev, ...parsed])));
     setPhotoInput('');
   };
+
+  const handleChangeDraft = (
+    plat: Platform,
+    patch: Partial<sh.SitePlatformFilterDraft>,
+  ) =>
+    setDraftByPlatform((prev) => sh.applyPlatformDraftPatch(prev, plat, patch));
 
   const handleSave = () => {
     if (!canSave) return;
     const base = {
       ...editingSite,
       imageUrls: Array.from(
-        new Set([...imageUrls, ...parseSiteImageUrlsInput(photoInput)]),
+        new Set([...imageUrls, ...sh.parseSiteImageUrlsInput(photoInput)]),
       ),
     };
     onSave(
@@ -184,7 +183,7 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
               ...base,
               id: isEditing ? editingSite!.id : trimmedId,
               name: trimmedName,
-              platformFilters: buildPlatformFilters(filterByPlatform),
+              platformFilters: sh.buildPlatformFilters(draftByPlatform),
             },
       ),
     );
@@ -239,10 +238,8 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
           />
         </Box>
         <SitePlatformFilterEditor
-          filterByPlatform={filterByPlatform}
-          onChangeFilter={(plat, val) =>
-            setFilterByPlatform((prev) => ({ ...prev, [plat]: val }))
-          }
+          draftByPlatform={draftByPlatform}
+          onChangeDraft={handleChangeDraft}
         />
       </>
     ),
@@ -254,7 +251,7 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
               Paste a SnipIt link (e.g. screen/ID) or image URL below.
             </Typography>
             <Link
-              href={SNIPIT_UPLOAD_URL}
+              href={sh.SNIPIT_UPLOAD_URL}
               target="_blank"
               rel="noopener noreferrer"
               underline="hover"
@@ -306,7 +303,7 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
           {imageUrls.length > 0 && (
             <Box sx={photoGridSx}>
               {imageUrls.map((url) => {
-                const label = getSnipItShortlinkLabel(url);
+                const label = sh.getSnipItShortlinkLabel(url);
                 return (
                   <Box key={url} sx={photoRowSx}>
                     <Box component="img" src={url} alt="" sx={photoThumbSx} />

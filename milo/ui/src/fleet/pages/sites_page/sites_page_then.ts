@@ -168,9 +168,19 @@ export const then = {
     expect(within(card).getByText(expectedLabel)).toBeInTheDocument();
   },
 
-  async siteCardDoesNotShowHostingBadge(id: string, label: string) {
+  async siteCardDoesNotShowHostingBadge(id: string, label: string | RegExp) {
     const card = await screen.findByTestId(`site-card-${id}`);
     expect(within(card).queryByText(label)).not.toBeInTheDocument();
+  },
+
+  async platformSlaasControlIsHidden(
+    platformSlug: 'chromeos' | 'android' | 'chromium',
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const row = within(dialog).getByTestId(`site-filter-bar-${platformSlug}`);
+    expect(
+      within(row).queryByRole('checkbox', { name: /SLaaS/i }),
+    ).not.toBeInTheDocument();
   },
 
   async dialogAddPhotoButtonIsDisabled() {
