@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -680,8 +681,14 @@ func TestGetRolesInPrefix(t *testing.T) {
 
 type countingMetadataStore struct {
 	*testutil.MetadataStore
+	getCalls   atomic.Int64
 	visitCalls int
 	visitErr   error
+}
+
+func (c *countingMetadataStore) GetMetadata(ctx context.Context, prefix string) ([]*repopb.PrefixMetadata, error) {
+	c.getCalls.Add(1)
+	return c.MetadataStore.GetMetadata(ctx, prefix)
 }
 
 func (c *countingMetadataStore) VisitMetadata(ctx context.Context, prefix string, cb metadata.Visitor) error {
@@ -3994,7 +4001,16 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 	t.Parallel()
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ctx, _, as := testutil.TestingContext()
+		ctx, _, as := testutil.TestingContext(
+			authtest.MockPermission("user:realm-resolver-only@example.com", "project:realm", perm.ResolveVersion.Perm()),
+			authtest.MockPermission("user:realm-data-only@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+			authtest.MockPermission("user:realm-list-only@example.com", "project:realm", perm.ListInstances.Perm()),
+			authtest.MockPermission("user:realm-no-list@example.com", "project:realm", perm.ResolveVersion.Perm()),
+			authtest.MockPermission("user:realm-no-list@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+			authtest.MockPermission("user:realm-bundle-reader@example.com", "project:realm", perm.ListInstances.Perm()),
+			authtest.MockPermission("user:realm-bundle-reader@example.com", "project:realm", perm.ResolveVersion.Perm()),
+			authtest.MockPermission("user:realm-bundle-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+		)
 		ctx = as("reader@example.com")
 
 		meta := testutil.MetadataStore{}
@@ -4007,7 +4023,18 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 			},
 		})
 
+		defaultRoot := &prefixcfg.Entry{
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}
+		cfgTree := makeCfgTree(defaultRoot, nil)
+
 		impl := newMockImpl(&meta, nil)
+		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return cfgTree.Get(pkg), nil
+		}
 
 		putInst := func(pkg, extracted string) {
 			inst := &model.Instance{
@@ -4092,6 +4119,13 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 						expectedFile("a/pkg/var-3", "file3"),
 					},
 				}))
+
+				resp2, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp2, should.Match(resp))
 			})
 
 			t.Run("With variants", func(t *ftt.Test) {
@@ -4230,6 +4264,194 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 					Version: "latest",
 				})
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+
+				// Missing perm.ListInstances on auto-discovery, but explicit variants succeed.
+				_, err = impl.DescribeBootstrapBundle(as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+				assert.ErrIsLike(t, err, "is not allowed to see it")
+
+				resp, err := impl.DescribeBootstrapBundle(as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-1"},
+					Version:  "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-1", "file1"),
+					},
+				}))
+
+				// Missing perm.ReadInstanceData on explicit variant.
+				_, err = impl.DescribeBootstrapBundle(as("realm-resolver-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-1"},
+					Version:  "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+				assert.ErrIsLike(t, err, "is not allowed to see it")
+
+				// Missing perm.ResolveVersion on explicit variant.
+				_, err = impl.DescribeBootstrapBundle(as("realm-data-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-1"},
+					Version:  "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+				assert.ErrIsLike(t, err, "is not allowed to see it")
+			})
+		})
+
+		t.Run("Subprefix realm overrides", func(t *ftt.Test) {
+			putInst("a/pkg/var-1", "file1")
+			putInst("a/pkg/var-2", "file2")
+			putInst("a/pkg/var-3", "file3")
+
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+
+			t.Run("Excluded subprefix in auto-discovery and explicit variants", func(t *ftt.Test) {
+				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+					"a/pkg/var-2": {
+						Service: noLegacy,
+						Realm:   "project:secret",
+					},
+				})
+
+				// Auto-discovery excludes a/pkg/var-2.
+				resp, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-1", "file1"),
+						expectedFile("a/pkg/var-3", "file3"),
+					},
+				}))
+
+				// Explicit variants reports PermissionDenied on the restricted variant.
+				resp, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-1", "var-2"},
+					Version:  "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-1", "file1"),
+						expectedError("a/pkg/var-2", codes.PermissionDenied, `prefix "a/pkg/var-2" doesn't exist or "user:realm-bundle-reader@example.com" is not allowed to see it`),
+					},
+				}))
+
+				// Requesting only the restricted variant fails the RPC with PermissionDenied.
+				_, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-2"},
+					Version:  "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+				assert.ErrIsLike(t, err, "is not allowed to see it")
+			})
+
+			t.Run("All auto-discovered variants denied returns NotFound", func(t *ftt.Test) {
+				// Caller has ListInstances on prefix, but lacks variant read perms.
+				_, err := impl.DescribeBootstrapBundle(as("realm-list-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+				assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
+
+				// All child variants overridden to an inaccessible realm.
+				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+					"a/pkg/var-1": {Service: noLegacy, Realm: "project:secret"},
+					"a/pkg/var-2": {Service: noLegacy, Realm: "project:secret"},
+					"a/pkg/var-3": {Service: noLegacy, Realm: "project:secret"},
+				})
+				_, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+				assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
+			})
+
+			t.Run("Legacy READER blocked by subprefix fallback disable and cached across variants", func(t *ftt.Test) {
+				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+					"a/pkg/var-2": {
+						Service: noLegacy,
+						Realm:   "project:secret",
+					},
+				})
+				countedMeta := &countingMetadataStore{MetadataStore: &meta}
+				impl.meta = countedMeta
+
+				// Auto-discovery for legacy reader excludes a/pkg/var-2 and fetches
+				// metadata at most once across prefix + all variants.
+				resp, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-1", "file1"),
+						expectedFile("a/pkg/var-3", "file3"),
+					},
+				}))
+				assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(1)))
+
+				// Realm-satisfied auto-discovery does not touch legacy metadata.
+				countedMeta.getCalls.Store(0)
+				resp, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-1", "file1"),
+						expectedFile("a/pkg/var-3", "file3"),
+					},
+				}))
+				assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(0)))
+			})
+
+			t.Run("Access granted only on child variant", func(t *ftt.Test) {
+				cfgTree = makeCfgTree(&prefixcfg.Entry{
+					Service: noLegacy,
+					Realm:   "project:secret",
+				}, map[string]*prefixcfg.Entry{
+					"a/pkg/var-2": {
+						Service: noLegacy,
+						Realm:   "project:realm",
+					},
+				})
+
+				// Auto-discovery requires access to the prefix itself.
+				_, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:  "a/pkg",
+					Version: "latest",
+				})
+				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+				assert.ErrIsLike(t, err, "is not allowed to see it")
+
+				// Explicit variant succeeds for the permitted child variant.
+				resp, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+					Prefix:   "a/pkg",
+					Variants: []string{"var-2"},
+					Version:  "latest",
+				})
+				assert.NoErr(t, err)
+				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+						expectedFile("a/pkg/var-2", "file2"),
+					},
+				}))
 			})
 		})
 	})

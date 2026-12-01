@@ -1834,20 +1834,56 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 		return nil, status.Errorf(codes.InvalidArgument, "bad 'version': %s", err)
 	}
 
-	// Check ACLs.
-	if _, err := impl.checkRole(ctx, r.Prefix, repopb.Role_READER); err != nil {
-		return nil, err
+	pcache := impl.newPermissionCache(ctx)
+	var pcacheMu sync.Mutex
+
+	hasLegacyReader := sync.OnceValues(func() (bool, error) {
+		metas, err := impl.meta.GetMetadata(ctx, r.Prefix)
+		if err != nil {
+			return false, err
+		}
+		has, _, err := perm.HasRole(ctx, nil, metas, repopb.Role_READER)
+		return has, err
+	})
+	hasRole := func(role repopb.Role) (bool, error) {
+		if role != repopb.Role_READER {
+			return false, errors.Fmt("only know how to check READER, got %s", role)
+		}
+		return hasLegacyReader()
 	}
 
+	leafPerms := perm.SetOf(perm.ResolveVersion, perm.ReadInstanceData)
+	checkPerms := func(ctx context.Context, pfx string, perms perm.Checkable) error {
+		cfg, err := impl.lookupPrefixCfg(ctx, pfx)
+		if err != nil {
+			return err
+		}
+		pfxCache := pcache.ForPrefix(pfx, cfg).SetHasRoleFunc(hasRole)
+
+		pcacheMu.Lock()
+		defer pcacheMu.Unlock()
+		_, err = pfxCache.Check(ctx, perms, nil)
+		return err
+	}
+	checkLeafPerms := func(ctx context.Context, pfx string) error {
+		return checkPerms(ctx, pfx, leafPerms)
+	}
+
+	explicitVariants := len(r.Variants) > 0
+
 	// Auto-discover all available packages if necessary.
-	if len(r.Variants) == 0 {
+	if !explicitVariants {
+		if err := checkPerms(ctx, r.Prefix, perm.ListInstances); err != nil {
+			return nil, err
+		}
+
 		// Note: ListPackages does recursive prefix listing.
 		for pkg, err := range model.ListPackages(ctx, r.Prefix, false, nil) {
 			if err != nil {
 				return nil, err
 			}
 			if !strings.HasPrefix(pkg, r.Prefix+"/") {
-				panic(fmt.Sprintf("ListPackages %q unexpected returned package %q", r.Prefix, pkg))
+				panic(fmt.Sprintf("ListPackages %q unexpectedly returned package %q", r.Prefix, pkg))
 			}
 			// `pkg` is either <prefix>/<variant> or <prefix>/<some>/<subpackage>.
 			// We are interested in the first case only.
@@ -1866,13 +1902,13 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 	if len(r.Variants) == 1 {
 		// A resolution of only one variant is a very common case (in particular it
 		// is used via handleBootstrapDownload). Avoid a work pool overhead.
-		files[r.Variants[0]], err = impl.describeBootstrapFile(ctx, r.Prefix+"/"+r.Variants[0], r.Version)
+		files[r.Variants[0]], err = impl.describeBootstrapFile(ctx, r.Prefix+"/"+r.Variants[0], r.Version, checkLeafPerms)
 	} else {
 		// Call describeBootstrapFile in parallel for each requested variant.
 		err = parallel.WorkPool(16, func(tasks chan<- func() error) {
 			for _, variant := range r.Variants {
 				tasks <- func() error {
-					bf, err := impl.describeBootstrapFile(ctx, r.Prefix+"/"+variant, r.Version)
+					bf, err := impl.describeBootstrapFile(ctx, r.Prefix+"/"+variant, r.Version, checkLeafPerms)
 					mu.Lock()
 					files[variant] = bf
 					mu.Unlock()
@@ -1892,7 +1928,14 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 		Files: make([]*repopb.DescribeBootstrapBundleResponse_BootstrapFile, 0, len(files)),
 	}
 	for _, v := range r.Variants {
-		resp.Files = append(resp.Files, files[v])
+		bf := files[v]
+		if !explicitVariants && bf.Status.GetCode() == int32(codes.PermissionDenied) {
+			continue
+		}
+		resp.Files = append(resp.Files, bf)
+	}
+	if len(resp.Files) == 0 {
+		return nil, status.Errorf(codes.NotFound, "no packages directly under prefix %q", r.Prefix)
 	}
 
 	// If *all* requests fatally failed with the same status code, use it as
@@ -1921,7 +1964,7 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 //
 // Returns only transient errors as `err`. Fatal errors are communicated via
 // `status` field in the response.
-func (impl *repoImpl) describeBootstrapFile(ctx context.Context, pkg, ver string) (resp *repopb.DescribeBootstrapBundleResponse_BootstrapFile, err error) {
+func (impl *repoImpl) describeBootstrapFile(ctx context.Context, pkg, ver string, checkPerms func(context.Context, string) error) (resp *repopb.DescribeBootstrapBundleResponse_BootstrapFile, err error) {
 	defer func() {
 		err = grpcutil.GRPCifyAndLogErr(ctx, err)
 		if err != nil && !grpcutil.IsTransientCode(status.Code(err)) {
@@ -1932,6 +1975,10 @@ func (impl *repoImpl) describeBootstrapFile(ctx context.Context, pkg, ver string
 			err = nil
 		}
 	}()
+
+	if err := checkPerms(ctx, pkg); err != nil {
+		return nil, err
+	}
 
 	// Resolve the version and verify the instance exists and finished processing.
 	inst, err := model.ResolveVersion(ctx, pkg, ver)

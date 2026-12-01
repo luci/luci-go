@@ -474,6 +474,8 @@ service Repository {
   // corresponding BootstrapFile entry in DescribeBootstrapBundleResponse.
   // Possible statuses communicated that way:
   //   NOT_FOUND if the requested version of the package doesn't exist.
+  //   PERMISSION_DENIED if the caller is not allowed to read a requested
+  //       variant package.
   //   FAILED_PRECONDITION if the instance is still being processed or it is not
   //       a bootstrap package at all.
   //   ABORTED if the instance has failed processors associated with it,
@@ -489,7 +491,11 @@ service Repository {
   // Returns:
   //   OK if the request was accepted and (perhaps partially) processed.
   //   NOT_FOUND if none of the requested instances exist.
-  //   PERMISSION_DENIED if the caller is not a READER for the prefix.
+  //   PERMISSION_DENIED if the caller lacks `cipd.packages.listInstances`
+  //       permission for the prefix (when auto-discovering variants), or lacks
+  //       `cipd.packages.resolveVersion` and `cipd.packages.readInstanceData`
+  //       permissions for all requested variants (or legacy READER role when
+  //       legacy ACL fallback is enabled).
   //   INVALID_ARGUMENT if the request is malformed.
   rpc DescribeBootstrapBundle(DescribeBootstrapBundleRequest) returns (DescribeBootstrapBundleResponse);
 }
