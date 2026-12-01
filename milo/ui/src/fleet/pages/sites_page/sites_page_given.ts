@@ -46,7 +46,11 @@ export const given = {
 
   platformCounts(counts: {
     chromeos?: { total: number; ready: number };
-    android?: { totalDevices: number; inService: number };
+    android?: {
+      totalDevices: number;
+      inService: number;
+      needManualRepair?: number;
+    };
     browser?: { total: number };
   }) {
     if (counts.chromeos) {
@@ -65,6 +69,11 @@ export const given = {
         totalDevices: counts.android.totalDevices,
         healthCategoryInService: {
           total: counts.android.inService,
+        },
+        healthCategoryNeedManualRepair: {
+          total:
+            counts.android.needManualRepair ??
+            counts.android.totalDevices - counts.android.inService,
         },
       });
     }

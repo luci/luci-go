@@ -55,12 +55,47 @@ export const then = {
     expect(highlightedText).toBe(expectedHighlightedSubstring);
   },
 
-  async siteCardHasLink(id: string, linkName: string, expectedHref: string) {
+  async siteCardHasLink(
+    id: string,
+    linkName: string,
+    expectedHref: string,
+    expectedText?: string,
+  ) {
     const card = await screen.findByTestId(`site-card-${id}`);
     const link = await within(card).findByRole('link', {
       name: new RegExp(linkName, 'i'),
     });
     expect(link).toHaveAttribute('href', expectedHref);
+    if (expectedText) {
+      expect(link).toHaveTextContent(expectedText);
+    }
+  },
+
+  siteCardDoesNotHaveLink(id: string, linkName: string) {
+    const card = screen.getByTestId(`site-card-${id}`);
+    expect(
+      within(card).queryByRole('link', { name: new RegExp(linkName, 'i') }),
+    ).not.toBeInTheDocument();
+  },
+
+  async siteCardRowShowsError(id: string, platformLabel: string) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    await waitFor(() => {
+      const rows = within(card).getAllByRole('row');
+      const row = rows.find((r) =>
+        within(r)
+          .queryAllByRole('cell')
+          .some((c) => c.textContent?.trim() === platformLabel),
+      ) as HTMLElement;
+      expect(row).toBeDefined();
+      const cells = within(row).getAllByRole('cell');
+      expect(cells.map((c) => c.textContent?.trim())).toEqual([
+        platformLabel,
+        '—',
+        '—',
+        'Error',
+      ]);
+    });
   },
 
   async siteCardHasCampusMapsLink(id: string, expectedHref: string) {
@@ -76,6 +111,7 @@ export const then = {
     id: string,
     expectedTotal: string,
     expectedHealth: string,
+    expectedBroken?: string,
   ) {
     const card = await screen.findByTestId(`site-card-${id}`);
     const totalRow = await within(card).findByTestId(
@@ -84,6 +120,9 @@ export const then = {
     await waitFor(() => {
       expect(within(totalRow).getByText(expectedTotal)).toBeInTheDocument();
       expect(within(totalRow).getByText(expectedHealth)).toBeInTheDocument();
+      if (expectedBroken) {
+        expect(within(totalRow).getByText(expectedBroken)).toBeInTheDocument();
+      }
     });
   },
 

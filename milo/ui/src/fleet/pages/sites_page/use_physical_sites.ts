@@ -135,11 +135,13 @@ type CountSt = Omit<
 const mkSt = (
   total: number | null,
   healthyCount: number | null,
+  brokenCount: number | null,
   q: { isLoading: boolean; isError: boolean },
   isHealthTbd = false,
 ): CountSt => ({
   total,
   healthyCount,
+  brokenCount,
   isHealthTbd,
   isLoading: q.isLoading,
   isError: q.isError,
@@ -147,6 +149,7 @@ const mkSt = (
 
 export function useSitePlatformMetrics(
   platformFilters: readonly rpc.PlatformDeviceFilter[] | undefined,
+  siteId = '',
 ): sh.SitePlatformRollupSummary {
   const c = useFleetConsoleClient();
   const findF = (p: rpc.Platform) =>
@@ -176,18 +179,30 @@ export function useSitePlatformMetrics(
 
   return useMemo(() => {
     const cTot = cD ? (cD.total ?? 0) : null;
-    const cH =
+    const cMetrics =
       cD && cTot !== null
-        ? parseChromeosDeviceMetrics(cD.deviceState, cTot).healthy
+        ? parseChromeosDeviceMetrics(cD.deviceState, cTot)
         : null;
     const byPlat: Partial<Record<rpc.Platform, CountSt>> = {
-      [P.CHROMEOS]: mkSt(cTot, cH, crosQ),
+      [P.CHROMEOS]: mkSt(
+        cTot,
+        cMetrics ? cMetrics.healthy : null,
+        cMetrics ? cMetrics.unhealthy : null,
+        crosQ,
+      ),
       [P.ANDROID]: mkSt(
         aD ? (aD.totalDevices ?? 0) : null,
         aD ? (aD.healthCategoryInService?.total ?? 0) : null,
+        aD ? (aD.healthCategoryNeedManualRepair?.total ?? 0) : null,
         androidQ,
       ),
-      [P.CHROMIUM]: mkSt(bD ? (bD.total ?? 0) : null, null, browserQ, true),
+      [P.CHROMIUM]: mkSt(
+        bD ? (bD.total ?? 0) : null,
+        null,
+        null,
+        browserQ,
+        true,
+      ),
     };
     return sh.computeSitePlatformRollup(
       (platformFilters ?? []).flatMap((e) => {
@@ -204,9 +219,10 @@ export function useSitePlatformMetrics(
             ]
           : [];
       }),
+      siteId,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aD, bD, cD, platformFilters, qSt]);
+  }, [aD, bD, cD, platformFilters, qSt, siteId]);
 }
 
 const mkBuilder = (label: string, values: readonly string[]) => {

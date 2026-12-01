@@ -142,6 +142,7 @@ export interface RawPlatformCountInput {
   readonly supportedBy?: string;
   readonly total: number | null;
   readonly healthyCount: number | null;
+  readonly brokenCount?: number | null;
   readonly isHealthTbd?: boolean;
   readonly isLoading: boolean;
   readonly isError: boolean;
@@ -172,21 +173,49 @@ export function getPlatformDevicesUrl(platform: Platform, filter: string) {
   return `${paths.generateDeviceListURL(c.slug)}?${new URLSearchParams({ filters: f })}`;
 }
 
+export function getPlatformRepairsUrl(
+  platform: Platform,
+  siteId: string,
+): string | null {
+  const s = siteId.trim();
+  if (!s) return null;
+  const base = paths.generateRepairsURL;
+  if (platform === P.CHROMEOS) {
+    return `${base(paths.CHROMEOS_PLATFORM)}?${new URLSearchParams({ site: s })}`;
+  }
+  return platform === P.ANDROID
+    ? `${base(paths.ANDROID_PLATFORM)}?${new URLSearchParams({ site: s })}`
+    : null;
+}
+
 export function formatHealthyPercentage(pct: number): string {
   return `${(Math.round(Math.min(Math.max(pct, 0), 100) * 10) / 10).toFixed(1)}%`;
 }
 
 export function computeSitePlatformRollup(
   inputs: readonly RawPlatformCountInput[],
+  siteId = '',
 ) {
   const valid = inputs.flatMap((i) => {
     const url = getPlatformDevicesUrl(i.platform, i.filter);
-    return url ? [{ ...i, filter: i.filter.trim(), url }] : [];
+    const repairsUrl = getPlatformRepairsUrl(i.platform, siteId);
+    return url ? [{ ...i, filter: i.filter.trim(), url, repairsUrl }] : [];
   });
+  const isAnyLoading = valid.some((r) => r.isLoading);
+  const isAnyError = valid.some((r) => r.isError);
+  const isComplete = !isAnyLoading && !isAnyError;
   const loaded = valid.filter((r) => r.total !== null);
-  const tot = loaded.length
-    ? loaded.reduce((s, r) => s + (r.total ?? 0), 0)
-    : null;
+  const tot =
+    isComplete && loaded.length
+      ? loaded.reduce((s, r) => s + (r.total ?? 0), 0)
+      : null;
+  const bRows = valid.filter(
+    (r) => r.brokenCount !== undefined && r.brokenCount !== null,
+  );
+  const totalBroken =
+    isComplete && bRows.length
+      ? bRows.reduce((s, r) => s + (r.brokenCount ?? 0), 0)
+      : null;
   const hRows = valid.filter(
     (i) => !i.isHealthTbd && i.total && i.healthyCount !== null,
   );
@@ -202,6 +231,7 @@ export function computeSitePlatformRollup(
       const hasH = !i.isHealthTbd && i.total && i.healthyCount !== null;
       return {
         ...i,
+        brokenCount: i.brokenCount ?? null,
         label: getPlatformLabel(i.platform),
         sharePercent: hasS ? Math.round((i.total! / tot!) * 100) : null,
         healthyPercent: hasH ? pct(i.healthyCount!, i.total!) : null,
@@ -209,11 +239,12 @@ export function computeSitePlatformRollup(
       };
     }),
     totalDevices: tot,
-    overallHealthyPercent: hDen > 0 ? pct(hNum, hDen) : null,
+    totalBroken,
+    overallHealthyPercent: isComplete && hDen > 0 ? pct(hNum, hDen) : null,
     sharedBadge: getSharedHostingBadge(valid),
     isAllHealthTbd: valid.length > 0 && valid.every((r) => r.isHealthTbd),
-    isAnyLoading: valid.some((r) => r.isLoading),
-    isAnyError: valid.some((r) => r.isError),
+    isAnyLoading,
+    isAnyError,
   };
 }
 

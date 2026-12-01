@@ -356,6 +356,7 @@ export const SiteCard = (props: SiteCardProps) => {
         </Box>
 
         <SitePlatformRollup
+          siteId={site.id}
           platformFilters={site.platformFilters}
           onAddFilters={onEdit ? () => onEdit(site) : undefined}
         />

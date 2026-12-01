@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { enableAndroidRepairQueue } from '@/fleet/features';
 import {
   HostingType,
   Platform,
@@ -56,6 +57,7 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       },
     ]);
 
+    given.featureFlag(enableAndroidRepairQueue, false);
     when.pageIsRendered();
 
     await then.siteCardIsVisible('Central Lab', 'LAB1');
@@ -66,19 +68,75 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       'US-PAO-EM25',
       'https://goto.google.com/where/?id=US-PAO-EM25',
     );
-    await then.siteCardShowsRollupTotal('US-PAO-EM25', '400', '85.0%');
+    await then.siteCardShowsRollupTotal('US-PAO-EM25', '400', '85.0%', '60');
     await then.siteCardHasLink(
       'US-PAO-EM25',
       'ChromeOS devices',
       '/ui/fleet/p/chromeos/devices?filters=%28labels.%22zone%22+%3D+%22ZONE_SFO36_OS%22%29',
+      '300',
+    );
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      '30 ChromeOS repairs',
+      '/ui/fleet/p/chromeos/repairs?site=US-PAO-EM25',
+      '30',
     );
     await then.siteCardHasLink(
       'US-PAO-EM25',
       'Android devices',
       '/ui/fleet/p/android/devices?filters=%28%22lab_name%22+%3D+%22sjc-mdpt9%22%29',
+      '100',
     );
+    then.siteCardDoesNotHaveLink('US-PAO-EM25', 'Android repairs');
     await then.siteCardIdOrderIs(['LAB1', 'LAB2', 'MTV', 'US-PAO-EM25']);
     await then.textIsVisible('4 sites');
+  });
+
+  it('links Android repairs when enabled, renders 0 broken links, and shows em-dash on count RPC errors', async () => {
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_SFO36_OS")',
+          },
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "sjc-mdpt9")',
+          },
+          {
+            platform: Platform.CHROMIUM,
+            filter: '(ufs_zone = "SFO36_BROWSER")',
+          },
+        ],
+      },
+    ]);
+    given.platformCounts({
+      chromeos: { total: 50, ready: 50 },
+      android: { totalDevices: 100, inService: 80, needManualRepair: 12 },
+    });
+    given.rpcError('CountBrowserDevices', 13, 'Browser count unavailable');
+    given.featureFlag(enableAndroidRepairQueue, true);
+
+    when.pageIsRendered();
+
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      '0 ChromeOS repairs',
+      '/ui/fleet/p/chromeos/repairs?site=US-PAO-EM25',
+      '0',
+    );
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      '12 Android repairs',
+      '/ui/fleet/p/android/repairs?site=US-PAO-EM25',
+      '12',
+    );
+    await then.siteCardRowShowsError('US-PAO-EM25', 'Browser');
+    await then.siteCardRowShowsError('US-PAO-EM25', 'Total');
+    then.siteCardDoesNotHaveLink('US-PAO-EM25', 'Browser devices');
   });
 
   it('filters physical site cards by name, building code, or platform chip and supports clearing the filter', async () => {

@@ -29,6 +29,7 @@ import {
   formatSiteUpdatedAt,
   getCampusMapsUrl,
   getPlatformDevicesUrl,
+  getPlatformRepairsUrl,
   getSharedHostingBadge,
   getSnipItShortlinkLabel,
   normalizeSiteImageUrl,
@@ -85,6 +86,7 @@ describe('site_helpers', () => {
         filter: 'labels.zone = "ZONE_SFO36_OS"',
         total: 300,
         healthyCount: 270,
+        brokenCount: 30,
         isLoading: false,
         isError: false,
       },
@@ -93,6 +95,7 @@ describe('site_helpers', () => {
         filter: 'lab_name = "sjc-mdpt9"',
         total: 100,
         healthyCount: 70,
+        brokenCount: 15,
         isLoading: false,
         isError: false,
       },
@@ -101,6 +104,7 @@ describe('site_helpers', () => {
         filter: 'ufs_zone = "SFO36_BROWSER"',
         total: 100,
         healthyCount: null,
+        brokenCount: null,
         isHealthTbd: true,
         isLoading: false,
         isError: false,
@@ -108,6 +112,7 @@ describe('site_helpers', () => {
     ]);
 
     expect(rollup.totalDevices).toBe(500);
+    expect(rollup.totalBroken).toBe(45);
     // Weighted across ChromeOS (270/300) + Android (70/100) = 340/400 = 85.0%
     expect(rollup.overallHealthyPercent).toBe(85);
     expect(formatHealthyPercentage(rollup.overallHealthyPercent!)).toBe(
@@ -115,12 +120,72 @@ describe('site_helpers', () => {
     );
     expect(rollup.isAllHealthTbd).toBe(false);
     expect(
-      rollup.rows.map((r) => [r.label, r.sharePercent, r.healthyPercent]),
+      rollup.rows.map((r) => [
+        r.label,
+        r.sharePercent,
+        r.healthyPercent,
+        r.brokenCount,
+      ]),
     ).toEqual([
-      ['ChromeOS', 60, 90],
-      ['Android', 20, 70],
-      ['Browser', 20, null],
+      ['ChromeOS', 60, 90, 30],
+      ['Android', 20, 70, 15],
+      ['Browser', 20, null, null],
     ]);
+  });
+
+  it('withholds rollup totals when any platform is loading or errored', () => {
+    const partialError = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "ZONE_SFO36_OS"',
+        total: 300,
+        healthyCount: 270,
+        brokenCount: 30,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.CHROMIUM,
+        filter: 'ufs_zone = "SFO36_BROWSER"',
+        total: null,
+        healthyCount: null,
+        brokenCount: null,
+        isHealthTbd: true,
+        isLoading: false,
+        isError: true,
+      },
+    ]);
+    expect(partialError.isAnyError).toBe(true);
+    expect(partialError.totalDevices).toBeNull();
+    expect(partialError.totalBroken).toBeNull();
+    expect(partialError.overallHealthyPercent).toBeNull();
+    expect(partialError.rows[0].total).toBe(300);
+    expect(partialError.rows[0].brokenCount).toBe(30);
+
+    const partialLoading = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "ZONE_SFO36_OS"',
+        total: 300,
+        healthyCount: 270,
+        brokenCount: 30,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.ANDROID,
+        filter: 'lab_name = "sjc-mdpt9"',
+        total: null,
+        healthyCount: null,
+        brokenCount: null,
+        isLoading: true,
+        isError: false,
+      },
+    ]);
+    expect(partialLoading.isAnyLoading).toBe(true);
+    expect(partialLoading.totalDevices).toBeNull();
+    expect(partialLoading.totalBroken).toBeNull();
+    expect(partialLoading.overallHealthyPercent).toBeNull();
   });
 
   it('round-trips non-empty platformFilters in canonical platform order', () => {
@@ -256,6 +321,18 @@ describe('site_helpers', () => {
         'SITE-BETA': 5,
       }).map((o) => o.id),
     ).toEqual(['SITE-ALPHA', 'SITE-BETA']);
+  });
+
+  it('builds manual repair queue URLs for supported platforms', () => {
+    expect(getPlatformRepairsUrl(Platform.CHROMEOS, 'SITE-ALPHA')).toBe(
+      '/ui/fleet/p/chromeos/repairs?site=SITE-ALPHA',
+    );
+    expect(getPlatformRepairsUrl(Platform.ANDROID, 'SITE-BETA')).toBe(
+      '/ui/fleet/p/android/repairs?site=SITE-BETA',
+    );
+    expect(getPlatformRepairsUrl(Platform.CHROMIUM, 'SITE-ALPHA')).toBeNull();
+    expect(getPlatformRepairsUrl(Platform.ANDROID, '')).toBeNull();
+    expect(getPlatformRepairsUrl(Platform.CHROMEOS, '   ')).toBeNull();
   });
 
   it('normalizes SnipIt shortlinks and URLs for facility photos', () => {

@@ -12,12 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { Box, Link, Tooltip, Typography } from '@mui/material';
 import { useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
 
+import { useFeatureFlag } from '@/common/feature_flags';
 import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
-import { actionRowSx } from '@/fleet/theme/recipes';
+import { StatusPill } from '@/fleet/components/status_pill/status_pill';
+import { enableAndroidRepairQueue } from '@/fleet/features';
+import {
+  actionRowSx,
+  focusRingSx,
+  subMetricRowSx,
+} from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
 import {
   HostingType,
@@ -44,6 +52,12 @@ const rightSx = {
   whiteSpace: 'nowrap',
   ...tnumSx,
 } as const;
+const cellFlexRightSx = {
+  ...rightSx,
+  display: 'inline-flex',
+  justifyContent: 'flex-end',
+  alignItems: 'center',
+} as const;
 const betweenSx = {
   ...actionRowSx,
   flexWrap: 'nowrap',
@@ -65,22 +79,71 @@ const logoSx = {
 } as const;
 const cleanRowSx = {
   display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) auto 68px',
+  gridTemplateColumns:
+    'minmax(0, 1fr) minmax(56px, auto) minmax(52px, auto) 64px',
   alignItems: 'center',
   columnGap: 1.5,
-  minHeight: 30,
-  py: 0.375,
-} as const;
-const emptyRowSx = {
-  ...betweenSx,
-  minHeight: 30,
-  py: 0.375,
-} as const;
-const filterCardSx = {
-  ...colSx,
+  minHeight: 34,
   py: 0.5,
-  gap: 0.75,
 } as const;
+const headerRowSx = {
+  ...cleanRowSx,
+  minHeight: 24,
+  py: 0,
+  pb: 0.625,
+  borderBottom: bdr,
+} as const;
+const totalRowSx = {
+  ...cleanRowSx,
+  borderTop: tk.borders.default,
+  pt: 0.75,
+  mt: 0.25,
+} as const;
+const colHeadSx = {
+  ...rightSx,
+  color: c.textTertiary,
+  fontWeight: 500,
+} as const;
+const BROKEN_COL_PAD = 1.25;
+const TOTAL_COL_PAD = 0.75;
+const mutedCellSx = {
+  fontSize: fs,
+  color: c.textTertiary,
+  pr: BROKEN_COL_PAD,
+} as const;
+const mutedTotalCellSx = {
+  fontSize: fs,
+  color: c.textTertiary,
+  pr: TOTAL_COL_PAD,
+} as const;
+const metricLinkSx = {
+  ...subMetricRowSx,
+  ...linkSx,
+  display: 'inline-flex',
+  py: 0.25,
+} as const;
+const totalLinkSx = { ...metricLinkSx, px: TOTAL_COL_PAD } as const;
+const zeroBrokenLinkSx = {
+  ...metricLinkSx,
+  color: c.textTertiary,
+  px: BROKEN_COL_PAD,
+  '&:hover': { ...subMetricRowSx['&:hover'], color: c.primary },
+} as const;
+const brokenPillLinkSx = {
+  ...focusRingSx,
+  display: 'inline-flex',
+  borderRadius: tk.radii.pill,
+  '&:hover:not(:focus-visible)': {
+    outline: `1px solid ${tk.statusTones.error.dot}`,
+  },
+} as const;
+const pillChevronSx = {
+  fontSize: tk.fontSizes.caption,
+  ml: -0.5,
+  mr: -0.5,
+} as const;
+const emptyRowSx = { ...betweenSx, minHeight: 30, py: 0.375 } as const;
+const filterCardSx = { ...colSx, py: 0.5, gap: 0.75 } as const;
 
 export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
   const pct = state.healthyPercent ?? state.overallHealthyPercent ?? null;
@@ -103,7 +166,7 @@ export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
         <Box
           component="span"
           tabIndex={0}
-          sx={{ fontSize: fs, color: c.textTertiary }}
+          sx={{ fontSize: fs, color: c.textTertiary, cursor: 'help' }}
         >
           TBD
         </Box>
@@ -132,14 +195,64 @@ export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
   );
 };
 
+const BrokenCountCell = ({
+  count,
+  label,
+  url,
+  isLoading,
+}: {
+  count: number | null;
+  label: string;
+  url: string | null;
+  isLoading: boolean;
+}) => {
+  if (isLoading || count === null || (count === 0 && !url)) {
+    const txt = isLoading ? '...' : count === null ? '—' : '0';
+    return (
+      <Box component="span" sx={mutedCellSx}>
+        {txt}
+      </Box>
+    );
+  }
+  if (!url) {
+    return (
+      <StatusPill tone="error" dot={false} size="compact">
+        {count.toLocaleString()}
+      </StatusPill>
+    );
+  }
+  return (
+    <Tooltip title={`View ${label} repair queue`}>
+      <Link
+        component={RouterLink}
+        to={url}
+        aria-label={`${count.toLocaleString()} ${label} repairs`}
+        underline={count === 0 ? 'hover' : 'none'}
+        sx={count === 0 ? zeroBrokenLinkSx : brokenPillLinkSx}
+      >
+        {count === 0 ? (
+          '0'
+        ) : (
+          <StatusPill tone="error" dot={false} size="compact">
+            {count.toLocaleString()}
+            <ChevronRightIcon aria-hidden="true" sx={pillChevronSx} />
+          </StatusPill>
+        )}
+      </Link>
+    </Tooltip>
+  );
+};
+
 export interface SitePlatformRollupProps {
+  readonly siteId?: string;
   readonly platformFilters: readonly PlatformDeviceFilter[] | undefined;
   readonly onAddFilters?: () => void;
 }
 
 export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
-  const { platformFilters, onAddFilters } = p;
-  const r = ps.useSitePlatformMetrics(platformFilters);
+  const { siteId, platformFilters, onAddFilters } = p;
+  const showAndroidRepairs = useFeatureFlag(enableAndroidRepairQueue);
+  const r = ps.useSitePlatformMetrics(platformFilters, siteId);
   if (r.rows.length === 0) {
     if (!onAddFilters) return null;
     return (
@@ -160,21 +273,63 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
       </Box>
     );
   }
-  const totCnt = r.isAnyLoading
-    ? '...'
-    : (r.totalDevices?.toLocaleString() ?? '—');
+  const totCnt = r.isAnyError
+    ? '—'
+    : r.isAnyLoading
+      ? '...'
+      : (r.totalDevices?.toLocaleString() ?? '—');
+  const totBroken = r.isAnyError
+    ? '—'
+    : r.isAnyLoading
+      ? '...'
+      : r.totalBroken !== null
+        ? r.totalBroken.toLocaleString()
+        : '—';
+  const totalUnavailableTip = r.isAnyError
+    ? 'Totals unavailable while a platform query failed'
+    : '';
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+    <Box
+      role="table"
+      aria-label="Platform device health summary"
+      sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}
+    >
+      <Box role="row" sx={headerRowSx}>
+        <Box role="columnheader" component="span" aria-label="Platform" />
+        <Typography
+          role="columnheader"
+          variant="caption"
+          sx={{ ...colHeadSx, pr: BROKEN_COL_PAD }}
+        >
+          Broken
+        </Typography>
+        <Typography
+          role="columnheader"
+          variant="caption"
+          sx={{ ...colHeadSx, pr: TOTAL_COL_PAD }}
+        >
+          Total
+        </Typography>
+        <Typography role="columnheader" variant="caption" sx={colHeadSx}>
+          Health
+        </Typography>
+      </Box>
       {r.rows.map((row, idx) => {
         const logo = ps.PLATFORM_LOGOS[row.platform];
+        const hasTotal = row.isLoading || row.total !== null;
         const cnt = row.isLoading ? '...' : (row.total ?? 0).toLocaleString();
         const lbl = `${row.label} devices`;
         const rowBadge = r.sharedBadge
           ? null
           : sh.formatHostingBadge(row.hostingType, row.supportedBy);
+        const repairsUrl =
+          row.platform === Platform.ANDROID && !showAndroidRepairs
+            ? null
+            : row.repairsUrl;
         return (
           <Box
+            role="row"
             key={`${row.platform}-${row.filter}`}
             data-testid={
               r.rows.length === 1 && idx === 0
@@ -186,32 +341,41 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
               ...(idx > 0 ? { borderTop: bdr } : {}),
             }}
           >
-            <Box sx={inlineSx}>
+            <Box role="cell" sx={inlineSx}>
               {logo && <Box component="img" src={logo} alt="" sx={logoSx} />}
               <Typography variant="caption" noWrap fontWeight={500}>
                 {row.label}
               </Typography>
               {rowBadge && <HostingBadgePill badge={rowBadge} />}
             </Box>
-            <Box sx={rightSx}>
-              <Tooltip title={`View ${lbl}`}>
-                <Link
-                  component={RouterLink}
-                  to={row.url}
-                  aria-label={lbl}
-                  underline="hover"
-                  sx={linkSx}
-                >
-                  <Box component="span">{cnt}</Box>
-                  {!row.isLoading && (
-                    <Box component="span" sx={{ fontWeight: 400 }}>
-                      {' devices'}
-                    </Box>
-                  )}
-                </Link>
-              </Tooltip>
+            <Box role="cell" sx={cellFlexRightSx}>
+              <BrokenCountCell
+                count={row.brokenCount}
+                label={row.label}
+                url={repairsUrl}
+                isLoading={row.isLoading}
+              />
             </Box>
-            <Box sx={rightSx}>
+            <Box role="cell" sx={cellFlexRightSx}>
+              {hasTotal ? (
+                <Tooltip title={`View ${lbl}`}>
+                  <Link
+                    component={RouterLink}
+                    to={row.url}
+                    aria-label={lbl}
+                    underline="hover"
+                    sx={totalLinkSx}
+                  >
+                    {cnt}
+                  </Link>
+                </Tooltip>
+              ) : (
+                <Box component="span" sx={mutedTotalCellSx}>
+                  —
+                </Box>
+              )}
+            </Box>
+            <Box role="cell" sx={rightSx}>
               <HealthIndicator state={row} />
             </Box>
           </Box>
@@ -219,27 +383,51 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
       })}
       {r.rows.length > 1 && (
         <Box
+          role="row"
           data-testid="site-platform-rollup-total"
-          sx={{ ...cleanRowSx, borderTop: bdr, pt: 0.625, mt: 0.25 }}
+          sx={totalRowSx}
         >
-          <Box sx={inlineSx}>
+          <Box role="cell" sx={inlineSx}>
             <Typography variant="caption" fontWeight={600} noWrap>
               Total
             </Typography>
             {r.sharedBadge && <HostingBadgePill badge={r.sharedBadge} />}
           </Box>
-          <Typography variant="caption" fontWeight={600} sx={rightSx}>
-            <Box component="span">{totCnt}</Box>
-            {!r.isAnyLoading && r.totalDevices !== null && (
-              <Box
-                component="span"
-                sx={{ color: c.textSecondary, fontWeight: 400 }}
-              >
-                {' devices'}
-              </Box>
-            )}
-          </Typography>
-          <Box sx={rightSx}>
+          <Tooltip title={totalUnavailableTip}>
+            <Typography
+              role="cell"
+              variant="caption"
+              fontWeight={600}
+              tabIndex={r.isAnyError ? 0 : undefined}
+              sx={{
+                ...rightSx,
+                pr: BROKEN_COL_PAD,
+                ...(r.isAnyError
+                  ? { color: c.textTertiary, cursor: 'help' }
+                  : {}),
+              }}
+            >
+              {totBroken}
+            </Typography>
+          </Tooltip>
+          <Tooltip title={totalUnavailableTip}>
+            <Typography
+              role="cell"
+              variant="caption"
+              fontWeight={600}
+              tabIndex={r.isAnyError ? 0 : undefined}
+              sx={{
+                ...rightSx,
+                pr: TOTAL_COL_PAD,
+                ...(r.isAnyError
+                  ? { color: c.textTertiary, cursor: 'help' }
+                  : {}),
+              }}
+            >
+              {totCnt}
+            </Typography>
+          </Tooltip>
+          <Box role="cell" sx={rightSx}>
             <HealthIndicator state={r} />
           </Box>
         </Box>
@@ -270,9 +458,13 @@ const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
     onChange(cfg.platform, { filter: n }),
   );
   const logo = ps.PLATFORM_LOGOS[cfg.platform];
-  const cntTxt = row?.isLoading
-    ? '...'
-    : `${(row?.total ?? 0).toLocaleString()} devices`;
+  const cntTxt = row?.isError
+    ? '—'
+    : row?.isLoading
+      ? '...'
+      : row?.total !== null && row?.total !== undefined
+        ? `${row.total.toLocaleString()} devices`
+        : '—';
   const showHostingControls =
     (cfg.platform === Platform.ANDROID && Boolean(draft.filter.trim())) ||
     draft.hostingType === HostingType.HOSTING_TYPE_SLAAS ||
@@ -334,9 +526,13 @@ export const SitePlatformFilterEditor = (p: SitePlatformFilterEditorProps) => {
     [draftByPlatform],
   );
   const r = ps.useSitePlatformMetrics(draft);
-  const totTxt = r.isAnyLoading
-    ? '...'
-    : `${(r.totalDevices ?? 0).toLocaleString()} devices`;
+  const totTxt = r.isAnyError
+    ? '—'
+    : r.isAnyLoading
+      ? '...'
+      : r.totalDevices !== null
+        ? `${r.totalDevices.toLocaleString()} devices`
+        : '—';
 
   return (
     <Box sx={{ ...colSx, gap: 1.25 }}>
