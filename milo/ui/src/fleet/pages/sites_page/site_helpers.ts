@@ -13,8 +13,10 @@
 // limitations under the License.
 
 import * as paths from '@/fleet/constants/paths';
+import { StatusTone } from '@/fleet/theme/tokens';
 import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
 import {
+  HostingType,
   PhysicalSite,
   Platform,
   PlatformDeviceFilter,
@@ -48,9 +50,62 @@ export const SUPPORTED_SITE_PLATFORMS: readonly SitePlatformConfig[] = [
   mkCfg(P.CHROMIUM, 'Browser', paths.CHROMIUM_PLATFORM, 'e.g. zone, pool, os'),
 ];
 
+const H = HostingType;
+
+export const HOSTING_TYPE_OPTIONS: readonly {
+  readonly value: HostingType;
+  readonly label: string;
+}[] = [
+  { value: H.HOSTING_TYPE_DEDICATED, label: 'Managed' },
+  { value: H.HOSTING_TYPE_SLAAS, label: 'SLaaS' },
+];
+
+export interface HostingBadge {
+  readonly label: string;
+  readonly tooltip: string;
+  readonly tone: StatusTone;
+}
+
+export function formatHostingBadge(
+  hostingType?: HostingType,
+  supportedBy?: string,
+): HostingBadge | null {
+  if (hostingType !== H.HOSTING_TYPE_SLAAS) return null;
+  const team = supportedBy?.trim() ?? '';
+  return {
+    label: team ? `SLaaS · ${team}` : 'SLaaS',
+    tooltip: team
+      ? `Satellite-Lab-as-a-Service (supported by ${team})`
+      : 'Satellite-Lab-as-a-Service',
+    tone: 'special',
+  };
+}
+
+export function getSharedHostingBadge(
+  entries: readonly {
+    readonly hostingType?: HostingType;
+    readonly supportedBy?: string;
+  }[],
+): HostingBadge | null {
+  if (entries.length < 2) return null;
+  const first = formatHostingBadge(
+    entries[0].hostingType,
+    entries[0].supportedBy,
+  );
+  if (!first) return null;
+  return entries.every((e) => {
+    const b = formatHostingBadge(e.hostingType, e.supportedBy);
+    return b?.label === first.label && b.tone === first.tone;
+  })
+    ? first
+    : null;
+}
+
 export interface RawPlatformCountInput {
   readonly platform: Platform;
   readonly filter: string;
+  readonly hostingType?: HostingType;
+  readonly supportedBy?: string;
   readonly total: number | null;
   readonly healthyCount: number | null;
   readonly isHealthTbd?: boolean;
@@ -121,6 +176,7 @@ export function computeSitePlatformRollup(
     }),
     totalDevices: tot,
     overallHealthyPercent: hDen > 0 ? pct(hNum, hDen) : null,
+    sharedBadge: getSharedHostingBadge(valid),
     isAllHealthTbd: valid.length > 0 && valid.every((r) => r.isHealthTbd),
     isAnyLoading: valid.some((r) => r.isLoading),
     isAnyError: valid.some((r) => r.isError),
@@ -158,25 +214,37 @@ export function filterAndSortSites(
   sites: readonly PhysicalSite[],
   searchQuery: string,
   platformFilter: Platform | null = null,
+  hostingFilter: HostingType | null = null,
 ): PhysicalSite[] {
   const sorted = [...sites].sort(
     (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   );
-  const byPlat =
-    platformFilter === null
+  const byFacets =
+    platformFilter === null && hostingFilter === null
       ? sorted
       : sorted.filter((s) =>
-          (s.platformFilters ?? []).some(
-            (e) => e.platform === platformFilter && Boolean(e.filter.trim()),
-          ),
+          (s.platformFilters ?? []).some((e) => {
+            const eff = e.hostingType || H.HOSTING_TYPE_DEDICATED;
+            return (
+              Boolean(e.filter.trim()) &&
+              (platformFilter === null || e.platform === platformFilter) &&
+              (hostingFilter === null || eff === hostingFilter)
+            );
+          }),
         );
   const q = searchQuery.trim();
   return q
-    ? byPlat.filter(
+    ? byFacets.filter(
         (s) =>
-          fuzzySubstring(q, s.name)[0] >= 0 || fuzzySubstring(q, s.id)[0] >= 0,
+          fuzzySubstring(q, s.name)[0] >= 0 ||
+          fuzzySubstring(q, s.id)[0] >= 0 ||
+          (s.platformFilters ?? []).some((e) => {
+            if (!e.filter.trim()) return false;
+            const b = formatHostingBadge(e.hostingType, e.supportedBy);
+            return b !== null && fuzzySubstring(q, b.label)[0] >= 0;
+          }),
       )
-    : byPlat;
+    : byFacets;
 }
 
 const SNIPIT_SHORTLINK_RE =

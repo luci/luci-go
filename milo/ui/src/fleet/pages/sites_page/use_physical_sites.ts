@@ -128,7 +128,10 @@ export const usePhysicalSites = ({
   };
 };
 
-type CountSt = Omit<sh.RawPlatformCountInput, 'platform' | 'filter'>;
+type CountSt = Omit<
+  sh.RawPlatformCountInput,
+  'platform' | 'filter' | 'hostingType' | 'supportedBy'
+>;
 const mkSt = (
   total: number | null,
   healthyCount: number | null,
@@ -190,7 +193,15 @@ export function useSitePlatformMetrics(
       (platformFilters ?? []).flatMap((e) => {
         const st = byPlat[e.platform];
         return e.filter.trim() && st
-          ? [{ platform: e.platform, filter: e.filter.trim(), ...st }]
+          ? [
+              {
+                platform: e.platform,
+                filter: e.filter.trim(),
+                hostingType: e.hostingType,
+                supportedBy: e.supportedBy,
+                ...st,
+              },
+            ]
           : [];
       }),
     );

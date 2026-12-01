@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  HostingType,
   PhysicalSite,
   Platform,
   PlatformDeviceFilter,
@@ -23,9 +24,11 @@ import {
   computeSitePlatformRollup,
   filterAndSortSites,
   formatHealthyPercentage,
+  formatHostingBadge,
   formatSiteUpdatedAt,
   getCampusMapsUrl,
   getPlatformDevicesUrl,
+  getSharedHostingBadge,
   getSnipItShortlinkLabel,
   normalizeSiteImageUrl,
   parseSiteImageUrlsInput,
@@ -294,5 +297,93 @@ describe('site_helpers', () => {
         'data:image/svg+xml;charset=utf-8,%3Csvg%20onload%3Dalert(1)%2F%3E',
       ),
     ).toBeNull();
+  });
+
+  it('formats SLaaS hosting badges and promotes shared multi-platform badges', () => {
+    const H = HostingType;
+    expect(formatHostingBadge(H.HOSTING_TYPE_UNSPECIFIED)).toBeNull();
+    expect(formatHostingBadge(H.HOSTING_TYPE_DEDICATED)).toBeNull();
+    expect(formatHostingBadge(H.HOSTING_TYPE_SLAAS, 'OmniLab')).toEqual({
+      label: 'SLaaS · OmniLab',
+      tooltip: 'Satellite-Lab-as-a-Service (supported by OmniLab)',
+      tone: 'special',
+    });
+
+    // Mixed site returns null so only the SLaaS platform row shows a badge.
+    expect(
+      getSharedHostingBadge([
+        { hostingType: H.HOSTING_TYPE_DEDICATED },
+        { hostingType: H.HOSTING_TYPE_SLAAS, supportedBy: 'OmniLab' },
+      ]),
+    ).toBeNull();
+
+    // Multi-platform site where all rows share SLaaS promotes once to Total.
+    expect(
+      getSharedHostingBadge([
+        { hostingType: H.HOSTING_TYPE_SLAAS, supportedBy: 'OmniLab' },
+        { hostingType: H.HOSTING_TYPE_SLAAS, supportedBy: 'OmniLab' },
+      ])?.label,
+    ).toBe('SLaaS · OmniLab');
+  });
+
+  it('filters sites by hosting type and supporting team search query', () => {
+    const H = HostingType;
+    const sites = [
+      PhysicalSite.fromPartial({
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          { platform: Platform.CHROMEOS, filter: 'labels.zone = "ZONE_DEMO"' },
+        ],
+      }),
+      PhysicalSite.fromPartial({
+        id: 'DEMO-MIXED',
+        name: 'Demo Mixed Lab',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: 'labels.zone = "ZONE_DEMO_2"',
+            hostingType: H.HOSTING_TYPE_DEDICATED,
+          },
+          {
+            platform: Platform.ANDROID,
+            filter: '"lab_name" = "slaas-demo"',
+            hostingType: H.HOSTING_TYPE_SLAAS,
+            supportedBy: 'OmniLab',
+          },
+        ],
+      }),
+    ];
+    expect(
+      filterAndSortSites(sites, '', null, H.HOSTING_TYPE_SLAAS).map(
+        (s) => s.id,
+      ),
+    ).toEqual(['DEMO-MIXED']);
+    expect(
+      filterAndSortSites(sites, '', Platform.CHROMEOS, H.HOSTING_TYPE_SLAAS),
+    ).toEqual([]);
+    expect(
+      filterAndSortSites(sites, '', null, H.HOSTING_TYPE_DEDICATED).map(
+        (s) => s.id,
+      ),
+    ).toEqual(['DEMO-CORE', 'DEMO-MIXED']);
+    const withBlankSlaas = [
+      ...sites,
+      PhysicalSite.fromPartial({
+        id: 'DEMO-BLANK',
+        name: 'Demo Blank Lab',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '   ',
+            hostingType: H.HOSTING_TYPE_SLAAS,
+            supportedBy: 'OmniLab',
+          },
+        ],
+      }),
+    ];
+    expect(
+      filterAndSortSites(withBlankSlaas, 'omnilab').map((s) => s.id),
+    ).toEqual(['DEMO-MIXED']);
   });
 });
