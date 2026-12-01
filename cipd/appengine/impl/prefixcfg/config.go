@@ -24,12 +24,14 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/config"
 	"go.chromium.org/luci/config/validation"
+	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/realms"
 	"go.chromium.org/luci/server/cfgcache"
 	"go.chromium.org/luci/server/cfgcache/dsstore"
 
 	configpb "go.chromium.org/luci/cipd/api/config/v1"
 	"go.chromium.org/luci/cipd/appengine/impl/prefix"
+	"go.chromium.org/luci/cipd/appengine/impl/rpcacl"
 	"go.chromium.org/luci/cipd/common"
 )
 
@@ -37,24 +39,25 @@ var prefixesCfgFile = &cfgcache.SingleFile[*configpb.PrefixesConfigFile]{
 	Path: "prefixes.cfg",
 }
 
-var defaultServiceTree, _ = transformServiceConfig(nil)
+var defaultServiceData, _ = transformServiceConfig(nil)
 
-var serviceConfig = &cfgcache.ServicePipeline[*configpb.PrefixesConfigFile, *prefix.Tree[*ServiceEntry]]{
+var serviceConfig = &cfgcache.ServicePipeline[*configpb.PrefixesConfigFile, *serviceConfigData]{
 	ID:                 "cipd-prefixes",
 	Store:              &dsstore.Store[*configpb.PrefixesConfigFile]{},
 	Files:              []cfgcache.File{prefixesCfgFile},
 	TransformVersion:   1,
-	ToMemoryMaxVersion: 1,
+	ToMemoryMinVersion: 1,
+	ToMemoryMaxVersion: 2,
 	Transform: func(c *validation.Context, snap *cfgcache.Snapshot) (*configpb.PrefixesConfigFile, error) {
 		msg := prefixesCfgFile.Get(snap)
 		validateServiceConfig(c, msg)
 		return msg, nil
 	},
-	ToMemory: func(ctx context.Context, cs config.Set, msg *configpb.PrefixesConfigFile) (*prefix.Tree[*ServiceEntry], error) {
+	ToMemory: func(ctx context.Context, cs config.Set, msg *configpb.PrefixesConfigFile) (*serviceConfigData, error) {
 		return transformServiceConfig(msg)
 	},
-	MemoryDefault: func() *prefix.Tree[*ServiceEntry] {
-		return defaultServiceTree
+	MemoryDefault: func() *serviceConfigData {
+		return defaultServiceData
 	},
 }
 
@@ -73,7 +76,11 @@ func RegisterConfig(reg *cfgcache.Registry) *Config {
 		Transform: func(c *validation.Context, snap *cfgcache.Snapshot) (*configpb.ProjectConfigFile, error) {
 			msg := projectCfgFile.Get(snap)
 			// This is optional, so ignore the error if any is given.
-			svcTree, _ := svcHandle.GetData(c.Context)
+			svcCfg, _ := svcHandle.GetData(c.Context)
+			var svcTree *prefix.Tree[*ServiceEntry]
+			if svcCfg != nil {
+				svcTree = svcCfg.prefixes
+			}
 			validateProjectConfig(c, msg, svcTree, snap.ConfigSet().Project())
 			return msg, nil
 		},
@@ -90,10 +97,15 @@ func RegisterConfig(reg *cfgcache.Registry) *Config {
 	}
 }
 
+type serviceConfigData struct {
+	prefixes *prefix.Tree[*ServiceEntry]
+	global   *GlobalGroups
+}
+
 // Config holds parsed and transformed configs in memory, refreshed in the
 // background.
 type Config struct {
-	svcHandle *cfgcache.RegisteredService[*prefix.Tree[*ServiceEntry]]
+	svcHandle *cfgcache.RegisteredService[*serviceConfigData]
 	prjHandle *cfgcache.RegisteredProjects[*prefix.Tree[string]]
 }
 
@@ -116,6 +128,34 @@ type ServiceEntry struct {
 	// EnableLegacyAclFallback a `*bool`. Only used by the merge function in
 	// `transformServiceConfig`.
 	hasEnableLegacyAclFallback bool
+}
+
+// GlobalGroups holds the resolved service-wide global ACL groups from
+// configpb.PrefixesConfigFile_GlobalACLs.
+//
+// These groups directly grant permissions via membership to allow global
+// administrative actions. An empty string means that global group is disabled.
+//
+// Returned *GlobalGroups values are shared across lookups and must not be
+// mutated by callers.
+type GlobalGroups struct {
+	AclDiagnoseGroup string
+	ReaderGroup      string
+	CleanerGroup     string
+	DestroyerGroup   string
+	WriterGroup      string
+}
+
+// DefaultGlobalGroups returns a new [GlobalGroups] populated with the defaults
+// used when fields in `global_acls` are unset.
+func DefaultGlobalGroups() *GlobalGroups {
+	return &GlobalGroups{
+		AclDiagnoseGroup: "cipd-prefixes-viewers",
+		ReaderGroup:      rpcacl.AdminGroup,
+		CleanerGroup:     rpcacl.AdminGroup,
+		DestroyerGroup:   rpcacl.AdminGroup,
+		WriterGroup:      rpcacl.AdminGroup,
+	}
 }
 
 func protoToServiceEntry(prefix *configpb.Prefix, out *ServiceEntry) error {
@@ -145,8 +185,11 @@ func protoToServiceEntry(prefix *configpb.Prefix, out *ServiceEntry) error {
 // Entry holds the effective configuration pertaining to a given CIPD package
 // path.
 type Entry struct {
-	// ServiceEntry is all the global settings which pertain to the CIPD package
-	// path.
+	// Global holds the service-wide global ACL groups.
+	Global *GlobalGroups
+
+	// Service holds the service-wide per-prefix settings which pertain to the
+	// CIPD package path.
 	Service *ServiceEntry
 
 	// Realm is the project-defined realm which pertains to the CIPD package
@@ -163,7 +206,7 @@ func (c *Config) Lookup(ctx context.Context, path string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	service := svcCfg.Get(path)
+	service := svcCfg.prefixes.Get(path)
 	var realm string
 	if service != nil && service.OwningLuciProject != "" {
 		var projCfg *prefix.Tree[string]
@@ -173,7 +216,11 @@ func (c *Config) Lookup(ctx context.Context, path string) (*Entry, error) {
 		realm = projCfg.Get(path)
 	}
 
-	return &Entry{service, realm}, nil
+	return &Entry{
+		Global:  svcCfg.global,
+		Service: service,
+		Realm:   realm,
+	}, nil
 }
 
 // Walk returns an iterator which walks over the combined Service and Project
@@ -187,12 +234,12 @@ func (c *Config) Lookup(ctx context.Context, path string) (*Entry, error) {
 func (c *Config) Walk(ctx context.Context, path string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *Entry], error) {
 	// Create a snapshot of the service config tree and all relevant project
 	// config trees.
-	svcTree, err := c.svcHandle.GetData(ctx)
+	svcCfg, err := c.svcHandle.GetData(ctx)
 	if err != nil {
 		return nil, err
 	}
 	seenProjects := stringset.New(10)
-	svcTrack := svcTree.Track()
+	svcTrack := svcCfg.prefixes.Track()
 	for range prefix.Walk(path, svcTrack) {
 		if proj := svcTrack.Value().OwningLuciProject; proj != "" {
 			seenProjects.Add(proj)
@@ -215,12 +262,14 @@ func (c *Config) Walk(ctx context.Context, path string, extraTrackers ...prefix.
 		// We set up 2 tracks (service + project configs) plus whatever extra
 		// trackers needed (usually `Tracker[bool]` if legacy ACL fallback is
 		// potentially enabled).
-		svcTrack := svcTree.Track()
+		svcTrack := svcCfg.prefixes.Track()
 		projTrack := prefix.NewTrack[string](nil)
 		trackers := append([]prefix.GenericTrack{svcTrack, projTrack}, extraTrackers...)
 
 		// We really don't need more than one of these, so just reuse the same one.
-		var entry Entry
+		entry := Entry{
+			Global: svcCfg.global,
+		}
 
 		for path := range prefix.Walk(path, trackers...) {
 			entry.Service = svcTrack.Value()
@@ -275,9 +324,24 @@ func validateServiceConfig(c *validation.Context, cfg *configpb.PrefixesConfigFi
 		}
 		c.Exit()
 	}
+
+	if ga := cfg.GetGlobalAcls(); ga != nil {
+		c.Enter("global_acls")
+		checkGroup := func(field string, val *string) {
+			if val != nil && *val != "" && !auth.IsValidGroupName(*val) {
+				c.Errorf("invalid %s %q", field, *val)
+			}
+		}
+		checkGroup("acl_diagnose_group", ga.AclDiagnoseGroup)
+		checkGroup("reader_group", ga.ReaderGroup)
+		checkGroup("cleaner_group", ga.CleanerGroup)
+		checkGroup("destroyer_group", ga.DestroyerGroup)
+		checkGroup("writer_group", ga.WriterGroup)
+		c.Exit()
+	}
 }
 
-func transformServiceConfig(cfg *configpb.PrefixesConfigFile) (*prefix.Tree[*ServiceEntry], error) {
+func transformServiceConfig(cfg *configpb.PrefixesConfigFile) (*serviceConfigData, error) {
 	prefixes := cfg.GetPrefix()
 	// Allocate all entries in a single allocation, for funsies.
 	allEntries := make([]ServiceEntry, len(prefixes))
@@ -305,7 +369,25 @@ func transformServiceConfig(cfg *configpb.PrefixesConfigFile) (*prefix.Tree[*Ser
 		return child
 	})
 
-	return tree, nil
+	ret := &serviceConfigData{
+		prefixes: tree,
+		global:   DefaultGlobalGroups(),
+	}
+	if ga := cfg.GetGlobalAcls(); ga != nil {
+		apply := func(outVal, inVal *string) {
+			if inVal != nil {
+				*outVal = *inVal
+			}
+		}
+
+		apply(&ret.global.AclDiagnoseGroup, ga.AclDiagnoseGroup)
+		apply(&ret.global.ReaderGroup, ga.ReaderGroup)
+		apply(&ret.global.CleanerGroup, ga.CleanerGroup)
+		apply(&ret.global.DestroyerGroup, ga.DestroyerGroup)
+		apply(&ret.global.WriterGroup, ga.WriterGroup)
+	}
+
+	return ret, nil
 }
 
 // validateProjectConfig validates correctness of the project config.

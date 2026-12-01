@@ -149,9 +149,100 @@ func TestTransform(t *testing.T) {
 			qr, err := transformServiceConfig(&configpb.PrefixesConfigFile{Prefix: cs.cfg})
 			assert.NoErr(t, err)
 			for _, q := range cs.queries {
-				svc := qr.Get(q.path)
+				svc := qr.prefixes.Get(q.path)
 				assert.That(t, svc, should.Match(q.want), truth.Explain("path %q", q.path))
 			}
+		})
+	}
+}
+
+func TestTransformGlobalGroups(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		cfg  *configpb.PrefixesConfigFile
+		want *GlobalGroups
+	}{
+		{
+			name: "nil_config",
+			cfg:  nil,
+			want: &GlobalGroups{
+				AclDiagnoseGroup: "cipd-prefixes-viewers",
+				ReaderGroup:      "administrators",
+				CleanerGroup:     "administrators",
+				DestroyerGroup:   "administrators",
+				WriterGroup:      "administrators",
+			},
+		},
+		{
+			name: "empty_config",
+			cfg:  &configpb.PrefixesConfigFile{},
+			want: DefaultGlobalGroups(),
+		},
+		{
+			name: "empty_global_acls",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{},
+			},
+			want: DefaultGlobalGroups(),
+		},
+		{
+			name: "partial_override",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+					ReaderGroup:    proto.String("cipd-global-readers"),
+					DestroyerGroup: proto.String("mdb/cipd-destroyers"),
+				},
+			},
+			want: &GlobalGroups{
+				AclDiagnoseGroup: "cipd-prefixes-viewers",
+				ReaderGroup:      "cipd-global-readers",
+				CleanerGroup:     "administrators",
+				DestroyerGroup:   "mdb/cipd-destroyers",
+				WriterGroup:      "administrators",
+			},
+		},
+		{
+			name: "full_override",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+					AclDiagnoseGroup: proto.String("custom-diagnose"),
+					ReaderGroup:      proto.String("custom-readers"),
+					CleanerGroup:     proto.String("custom-cleaners"),
+					DestroyerGroup:   proto.String("mdb/custom-destroyers"),
+					WriterGroup:      proto.String("custom-writers"),
+				},
+			},
+			want: &GlobalGroups{
+				AclDiagnoseGroup: "custom-diagnose",
+				ReaderGroup:      "custom-readers",
+				CleanerGroup:     "custom-cleaners",
+				DestroyerGroup:   "mdb/custom-destroyers",
+				WriterGroup:      "custom-writers",
+			},
+		},
+		{
+			name: "explicit_empty_disables",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+					AclDiagnoseGroup: proto.String(""),
+					ReaderGroup:      proto.String(""),
+					CleanerGroup:     proto.String(""),
+					DestroyerGroup:   proto.String(""),
+					WriterGroup:      proto.String(""),
+				},
+			},
+			want: &GlobalGroups{},
+		},
+	}
+
+	for _, cs := range cases {
+		t.Run(cs.name, func(t *testing.T) {
+			t.Parallel()
+			qr, err := transformServiceConfig(cs.cfg)
+			assert.NoErr(t, err)
+			assert.That(t, qr.global, should.Match(cs.want))
 		})
 	}
 }
@@ -176,6 +267,10 @@ func TestLookup(t *testing.T) {
 				{Path: "a", OwningLuciProject: "proj-a"},
 				{Path: "a/b/sub", OwningLuciProject: "proj-b"},
 			},
+			GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+				ReaderGroup: proto.String("custom-readers"),
+				WriterGroup: proto.String(""),
+			},
 		},
 	)
 	cfgstate.SetConfig(
@@ -197,6 +292,14 @@ func TestLookup(t *testing.T) {
 	)
 	assert.NoErr(t, cfgstate.IngestToStorage(ctx))
 	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
+
+	wantGlobal := &GlobalGroups{
+		AclDiagnoseGroup: "cipd-prefixes-viewers",
+		ReaderGroup:      "custom-readers",
+		CleanerGroup:     "administrators",
+		DestroyerGroup:   "administrators",
+		WriterGroup:      "",
+	}
 
 	cases := []struct {
 		path      string
@@ -223,6 +326,7 @@ func TestLookup(t *testing.T) {
 	for _, tc := range cases {
 		entry, err := cfg.Lookup(ctx, tc.path)
 		assert.NoErr(t, err)
+		assert.That(t, entry.Global, should.Match(wantGlobal), truth.Explain("path %q", tc.path))
 		assert.That(t, entry.Service, should.NotEqual((*ServiceEntry)(nil)), truth.Explain("path %q", tc.path))
 		assert.That(t, entry.Service.OwningLuciProject, should.Equal(tc.wantProj), truth.Explain("path %q", tc.path))
 		assert.That(t, entry.Realm, should.Equal(tc.wantRealm), truth.Explain("path %q", tc.path))
@@ -249,6 +353,10 @@ func TestWalk(t *testing.T) {
 				{Path: "no_proj_cfg", OwningLuciProject: "missing-proj"},
 				{Path: "unowned"},
 			},
+			GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+				CleanerGroup:   proto.String("custom-cleaners"),
+				DestroyerGroup: proto.String(""),
+			},
 		},
 	)
 	cfgstate.SetConfig(
@@ -273,6 +381,14 @@ func TestWalk(t *testing.T) {
 	assert.NoErr(t, cfgstate.IngestToStorage(ctx))
 	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
 
+	wantGlobal := &GlobalGroups{
+		AclDiagnoseGroup: "cipd-prefixes-viewers",
+		ReaderGroup:      "administrators",
+		CleanerGroup:     "custom-cleaners",
+		DestroyerGroup:   "",
+		WriterGroup:      "administrators",
+	}
+
 	type item struct {
 		Path  string
 		Proj  string
@@ -291,6 +407,7 @@ func TestWalk(t *testing.T) {
 
 		var out []item
 		for p, e := range walker {
+			assert.That(t, e.Global, should.Match(wantGlobal), truth.Explain("path %q", p))
 			var extraVal bool
 			if extra != nil {
 				extraVal = extra.Value()
@@ -436,6 +553,37 @@ func TestValidate(t *testing.T) {
 			},
 			errs: []string{`(prefix #0 "a/b"): invalid owning_luci_project "BAD:PROJECT"`},
 		},
+		{
+			name: "ok_global_acls",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+					AclDiagnoseGroup: proto.String("cipd-prefixes-viewers"),
+					ReaderGroup:      proto.String("mdb/cipd-readers"),
+					CleanerGroup:     proto.String(""),
+					DestroyerGroup:   proto.String("cipd-destroyers.aod"),
+					WriterGroup:      nil,
+				},
+			},
+		},
+		{
+			name: "bad_global_acls",
+			cfg: &configpb.PrefixesConfigFile{
+				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+					AclDiagnoseGroup: proto.String("group:cipd-prefixes-viewers"),
+					ReaderGroup:      proto.String("BAD GROUP"),
+					CleanerGroup:     proto.String("foo^"),
+					DestroyerGroup:   proto.String("a/b/c"),
+					WriterGroup:      proto.String("has space"),
+				},
+			},
+			errs: []string{
+				`(global_acls): invalid acl_diagnose_group "group:cipd-prefixes-viewers"`,
+				`(global_acls): invalid reader_group "BAD GROUP"`,
+				`(global_acls): invalid cleaner_group "foo^"`,
+				`(global_acls): invalid destroyer_group "a/b/c"`,
+				`(global_acls): invalid writer_group "has space"`,
+			},
+		},
 	}
 
 	for _, cs := range cases {
@@ -459,7 +607,7 @@ func TestValidate(t *testing.T) {
 func TestValidateProjectConfig(t *testing.T) {
 	t.Parallel()
 
-	svcTree, err := transformServiceConfig(&configpb.PrefixesConfigFile{
+	svcCfg, err := transformServiceConfig(&configpb.PrefixesConfigFile{
 		Prefix: []*configpb.Prefix{
 			{Path: "a/b", OwningLuciProject: "proj-a"},
 			{Path: "other", OwningLuciProject: "proj-b"},
@@ -479,7 +627,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		{
 			name:    "ok",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg: &configpb.ProjectConfigFile{
 				Prefixes: []*configpb.PrefixSettings{
 					{Path: "a/b", Realm: "realm-ab"},
@@ -499,13 +647,13 @@ func TestValidateProjectConfig(t *testing.T) {
 		{
 			name:    "empty",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg:     &configpb.ProjectConfigFile{},
 		},
 		{
 			name:    "not_owned_warning",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg: &configpb.ProjectConfigFile{
 				Prefixes: []*configpb.PrefixSettings{
 					{Path: "other/sub", Realm: "realm-a"},
@@ -520,7 +668,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		{
 			name:    "bad_pfx",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg: &configpb.ProjectConfigFile{
 				Prefixes: []*configpb.PrefixSettings{
 					{Path: "ABC", Realm: "realm-a"},
@@ -531,7 +679,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		{
 			name:    "dup_pfx",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg: &configpb.ProjectConfigFile{
 				Prefixes: []*configpb.PrefixSettings{
 					{Path: "a/b", Realm: "realm-a"},
@@ -543,7 +691,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		{
 			name:    "bad_realm",
 			project: "proj-a",
-			svcTree: svcTree,
+			svcTree: svcCfg.prefixes,
 			cfg: &configpb.ProjectConfigFile{
 				Prefixes: []*configpb.PrefixSettings{
 					{Path: "a/b", Realm: ""},
@@ -600,6 +748,8 @@ func TestValidateProjectConfig(t *testing.T) {
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
+	defaultGG := DefaultGlobalGroups()
+
 	ctx, cfgstate := cfgcache.TestingContext(memory.Use(t.Context()))
 	datastore.GetTestable(ctx).Consistent(true)
 	cfgstate.Vars.Register("cipdCfgFileName", func(context.Context) (string, error) {
@@ -614,6 +764,7 @@ func TestConfig(t *testing.T) {
 	entry, err := cfg.Lookup(ctx, "a/b/c")
 	assert.NoErr(t, err)
 	assert.That(t, entry, should.Match(&Entry{
+		Global: defaultGG,
 		Service: &ServiceEntry{
 			EnableLegacyAclFallback: true,
 		},
@@ -637,6 +788,7 @@ func TestConfig(t *testing.T) {
 	entry, err = cfg.Lookup(ctx, "a/b/c/d")
 	assert.NoErr(t, err)
 	assert.That(t, entry, should.Match(&Entry{
+		Global: defaultGG,
 		Service: &ServiceEntry{
 			OwningLuciProject:       "proj-abc",
 			EnableLegacyAclFallback: true,
@@ -644,11 +796,15 @@ func TestConfig(t *testing.T) {
 		Realm: "proj-abc:realm-abc",
 	}))
 
-	// Config changes (and proj-abc's project config is deleted).
+	// Config changes (global_acls customized, proj-abc's project config deleted).
 	cfgstate.SetConfig("services/my-app", "prefixes.cfg", &configpb.PrefixesConfigFile{
 		Prefix: []*configpb.Prefix{
 			{Path: "a/b/c", OwningLuciProject: "proj-abc"},
 			{Path: "a/b/c/d", OwningLuciProject: "proj-abcd"},
+		},
+		GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
+			ReaderGroup: proto.String("global-readers"),
+			WriterGroup: proto.String(""),
 		},
 	})
 	cfgstate.SetConfig("projects/proj-abc", "cipd.cfg", nil)
@@ -659,11 +815,20 @@ func TestConfig(t *testing.T) {
 	})
 	assert.NoErr(t, cfgstate.IngestToStorage(ctx))
 
+	customGG := &GlobalGroups{
+		AclDiagnoseGroup: "cipd-prefixes-viewers",
+		ReaderGroup:      "global-readers",
+		CleanerGroup:     "administrators",
+		DestroyerGroup:   "administrators",
+		WriterGroup:      "",
+	}
+
 	// Refresh picks it up.
 	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
 	entry, err = cfg.Lookup(ctx, "a/b/c/d")
 	assert.NoErr(t, err)
 	assert.That(t, entry, should.Match(&Entry{
+		Global: customGG,
 		Service: &ServiceEntry{
 			OwningLuciProject:       "proj-abcd",
 			EnableLegacyAclFallback: true,
@@ -673,6 +838,26 @@ func TestConfig(t *testing.T) {
 	entry, err = cfg.Lookup(ctx, "a/b/c")
 	assert.NoErr(t, err)
 	assert.That(t, entry, should.Match(&Entry{
+		Global: customGG,
+		Service: &ServiceEntry{
+			OwningLuciProject:       "proj-abc",
+			EnableLegacyAclFallback: true,
+		},
+		Realm: "proj-abc:@root",
+	}))
+
+	// Clearing global_acls reverts to legacy defaults.
+	cfgstate.SetConfig("services/my-app", "prefixes.cfg", &configpb.PrefixesConfigFile{
+		Prefix: []*configpb.Prefix{
+			{Path: "a/b/c", OwningLuciProject: "proj-abc"},
+		},
+	})
+	assert.NoErr(t, cfgstate.IngestToStorage(ctx))
+	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
+	entry, err = cfg.Lookup(ctx, "a/b/c")
+	assert.NoErr(t, err)
+	assert.That(t, entry, should.Match(&Entry{
+		Global: defaultGG,
 		Service: &ServiceEntry{
 			OwningLuciProject:       "proj-abc",
 			EnableLegacyAclFallback: true,
