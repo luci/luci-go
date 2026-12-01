@@ -21,18 +21,19 @@ import (
 	"go.chromium.org/luci/common/errors"
 
 	"go.chromium.org/luci/cipd/common/cipderr"
+	"go.chromium.org/luci/cipd/internal/cipdconst"
 )
 
 const (
 	// ServiceDir is a name of the directory inside the package zip file reserved
 	// for cipd stuff.
-	ServiceDir = ".cipdpkg"
+	ServiceDir = cipdconst.PackageServiceDir
 
 	// ManifestName is a full name of the manifest file inside the package.
-	ManifestName = ServiceDir + "/manifest.json"
+	ManifestName = cipdconst.ManifestName
 
 	// ManifestFormatVersion is a version to write to the manifest file.
-	ManifestFormatVersion = "1.1"
+	ManifestFormatVersion = cipdconst.ManifestFormatVersion
 )
 
 // Manifest defines structure of manifest.json file.

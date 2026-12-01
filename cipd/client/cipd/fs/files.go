@@ -28,12 +28,13 @@ import (
 	"go.chromium.org/luci/common/logging"
 
 	"go.chromium.org/luci/cipd/common/cipderr"
+	"go.chromium.org/luci/cipd/internal/cipdconst"
 )
 
 const (
 	// SiteServiceDir is a name of the directory inside an installation root
 	// reserved for cipd stuff.
-	SiteServiceDir = ".cipd"
+	SiteServiceDir = cipdconst.SiteServiceDir
 )
 
 // File defines a single file to be added or extracted from a package.

@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.chromium.org/luci/cipd/internal/cipdconst"
 )
 
 var (
@@ -97,7 +99,7 @@ func recoverSymlinkPath(p string) string {
 	// Search for .cipd to find site root.
 	var i int
 	for i = len(chunks) - 1; i >= 0; i-- {
-		if chunks[i] == ".cipd" {
+		if chunks[i] == cipdconst.SiteServiceDir {
 			break
 		}
 	}
