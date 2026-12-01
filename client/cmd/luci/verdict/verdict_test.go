@@ -298,7 +298,7 @@ func TestCmdVerdict(t *testing.T) {
 		assert.Loosely(t, getCmd, should.NotBeNil)
 		assert.Loosely(t, getCmd.UsageLine, should.Equal("get [-invocationid <invocation_id> -testid <test_id>] [-varianthash <hash>] [<target>]"))
 
-		t.Run(`flag aliases -invocation-id, -test-id, -variant-hash, and -show-artifacts`, func(t *ftt.Test) {
+		t.Run(`flag aliases -invocation-id, -invocation, -test-id, -variant-hash, and -show-artifacts`, func(t *ftt.Test) {
 			r := GetCmd(nil).CommandRun().(*verdictGetRun)
 			err := r.Flags.Parse([]string{
 				"-invocation-id", "inv-1",
@@ -311,6 +311,10 @@ func TestCmdVerdict(t *testing.T) {
 			assert.Loosely(t, r.testID, should.Equal("test-1"))
 			assert.Loosely(t, r.variantHash, should.Equal("vhash-1"))
 			assert.Loosely(t, r.showArtifacts, should.BeTrue)
+
+			r2 := GetCmd(nil).CommandRun().(*verdictGetRun)
+			assert.Loosely(t, r2.Flags.Parse([]string{"-invocation", "inv-2", "-testid", "test-2"}), should.BeNil)
+			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
 		})
 
 		t.Run(`verdictGetRun accepts positional verdict URL and prints derived IDs`, func(t *ftt.Test) {

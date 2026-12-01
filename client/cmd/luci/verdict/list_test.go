@@ -98,7 +98,8 @@ func TestListCmd(t *testing.T) {
 		assert.Loosely(t, run.maxVerdicts, should.Equal(25))
 
 		run2 := cmd.CommandRun().(*verdictListRun)
-		assert.Loosely(t, run2.Flags.Parse([]string{"-test-filter", "Playback", "-limit", "40", "-coarse", "com.android.media", "-fine", "AudioFocusTest", "-case", "testGain"}), should.BeNil)
+		assert.Loosely(t, run2.Flags.Parse([]string{"-invocation", "inv-2", "-test-filter", "Playback", "-limit", "40", "-coarse", "com.android.media", "-fine", "AudioFocusTest", "-case", "testGain"}), should.BeNil)
+		assert.Loosely(t, run2.invocationID, should.Equal("inv-2"))
 		assert.Loosely(t, run2.filter, should.Equal("Playback"))
 		assert.Loosely(t, run2.maxVerdicts, should.Equal(40))
 		assert.Loosely(t, run2.coarseName, should.Equal("com.android.media"))

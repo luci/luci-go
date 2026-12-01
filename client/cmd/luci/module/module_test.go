@@ -656,12 +656,16 @@ func TestModuleDetails(t *testing.T) {
 	})
 
 	ftt.Run(`moduleGetRun`, t, func(t *ftt.Test) {
-		t.Run(`flag aliases -invocation-id, -module-name, and -show-artifacts`, func(t *ftt.Test) {
+		t.Run(`flag aliases -invocation-id, -invocation, -module-name, and -show-artifacts`, func(t *ftt.Test) {
 			r := GetCmd(nil).CommandRun().(*moduleGetRun)
 			assert.Loosely(t, r.Flags.Parse([]string{"-invocation-id", "inv-1", "-module-name", "ModA", "-show-artifacts"}), should.BeNil)
 			assert.Loosely(t, r.invocationID, should.Equal("inv-1"))
 			assert.Loosely(t, r.moduleName, should.Equal("ModA"))
 			assert.Loosely(t, r.showArtifacts, should.BeTrue)
+
+			r2 := GetCmd(nil).CommandRun().(*moduleGetRun)
+			assert.Loosely(t, r2.Flags.Parse([]string{"-invocation", "inv-2", "-module", "ModB"}), should.BeNil)
+			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
 		})
 
 		t.Run(`rejects legacy invocation`, func(t *ftt.Test) {

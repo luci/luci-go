@@ -137,7 +137,7 @@ func TestCmdTestResult(t *testing.T) {
 		assert.Loosely(t, getCmd, should.NotBeNil)
 		assert.Loosely(t, getCmd.UsageLine, should.Equal("get [-invocationid <invocation_id> -testid <test_id> -resultid <result_id>] [<target>]"))
 
-		t.Run(`flag aliases -invocation-id, -test-id, -result-id, and -show-artifacts`, func(t *ftt.Test) {
+		t.Run(`flag aliases -invocation-id, -invocation, -test-id, -result-id, and -show-artifacts`, func(t *ftt.Test) {
 			r1 := GetCmd(nil).CommandRun().(*testResultGetRun)
 			err := r1.Flags.Parse([]string{
 				"-invocation-id", "inv-1",
@@ -150,6 +150,10 @@ func TestCmdTestResult(t *testing.T) {
 			assert.Loosely(t, r1.testID, should.Equal("test-1"))
 			assert.Loosely(t, r1.resultID, should.Equal("res-1"))
 			assert.Loosely(t, r1.showArtifacts, should.BeTrue)
+
+			r2 := GetCmd(nil).CommandRun().(*testResultGetRun)
+			assert.Loosely(t, r2.Flags.Parse([]string{"-invocation", "inv-2", "-testid", "test-2", "-resultid", "res-2"}), should.BeNil)
+			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
 		})
 
 		t.Run(`testResultGetRun accepts positional test result resource name and prints derived IDs`, func(t *ftt.Test) {

@@ -123,6 +123,10 @@ func TestCmdWorkUnit(t *testing.T) {
 			assert.Loosely(t, r2.Flags.Parse([]string{"-invocation-id", "inv-2", "-work-unit-id", "wu-2"}), should.BeNil)
 			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
 			assert.Loosely(t, r2.workUnitID, should.Equal("wu-2"))
+
+			r3 := GetCmd(nil).CommandRun().(*workUnitGetRun)
+			assert.Loosely(t, r3.Flags.Parse([]string{"-invocation", "inv-3", "-workunitid", "wu-3"}), should.BeNil)
+			assert.Loosely(t, r3.invocationID, should.Equal("inv-3"))
 		})
 
 		t.Run(`rejects legacy invocation`, func(t *ftt.Test) {
@@ -1543,6 +1547,12 @@ func TestWorkUnitList(t *testing.T) {
 				assert.Loosely(t, batchCalls, should.Equal(2))
 				assert.Loosely(t, buf.String(), should.ContainSubstring("Child Work Units of root in rootInvocations/ants-i123 (501):"))
 			})
+		})
+
+		t.Run(`ListCmd supports -invocation alias`, func(t *ftt.Test) {
+			r := ListCmd(nil).CommandRun().(*workUnitListRun)
+			assert.Loosely(t, r.Flags.Parse([]string{"-invocation", "inv-1"}), should.BeNil)
+			assert.Loosely(t, r.invocationID, should.Equal("inv-1"))
 		})
 	})
 }

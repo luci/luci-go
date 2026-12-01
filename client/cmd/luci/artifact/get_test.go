@@ -236,6 +236,7 @@ func TestFetchHTTPByteRange(t *testing.T) {
 		assert.Loosely(t, ok, should.BeTrue)
 		assert.Loosely(t, unknownRun.Flags.Lookup("invocationid"), should.NotBeNil)
 		assert.Loosely(t, unknownRun.Flags.Lookup("invocation-id"), should.NotBeNil)
+		assert.Loosely(t, unknownRun.Flags.Lookup("invocation"), should.NotBeNil)
 		assert.Loosely(t, unknownRun.Flags.Lookup("workunitid"), should.NotBeNil)
 		assert.Loosely(t, unknownRun.Flags.Lookup("work-unit-id"), should.NotBeNil)
 		assert.Loosely(t, unknownRun.Flags.Lookup("testid"), should.NotBeNil)

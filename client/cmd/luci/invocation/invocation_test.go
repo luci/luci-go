@@ -123,6 +123,10 @@ func TestInvocationGet(t *testing.T) {
 			r2 := GetCmd(nil).CommandRun().(*invocationGetRun)
 			assert.Loosely(t, r2.Flags.Parse([]string{"-invocation-id", "inv-2"}), should.BeNil)
 			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
+
+			r3 := GetCmd(nil).CommandRun().(*invocationGetRun)
+			assert.Loosely(t, r3.Flags.Parse([]string{"-invocation", "inv-3"}), should.BeNil)
+			assert.Loosely(t, r3.invocationID, should.Equal("inv-3"))
 		})
 
 		t.Run(`accepts positional URL and prints derived IDs`, func(t *ftt.Test) {

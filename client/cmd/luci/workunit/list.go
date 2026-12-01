@@ -63,6 +63,7 @@ func ListCmd(af *base.AuthFlags) *subcommands.Command {
 			r.Flags.StringVar(&r.host, "host", chromeinfra.ResultDBHost, "ResultDB host")
 			r.Flags.StringVar(&r.invocationID, "invocationid", "", "Root invocation ID (e.g. build-867... or ants-i...)")
 			r.Flags.StringVar(&r.invocationID, "invocation-id", "", "Alias for -invocationid")
+			r.Flags.StringVar(&r.invocationID, "invocation", "", "Alias for -invocationid")
 			r.Flags.StringVar(&r.invocationID, "id", "", "Alias for -invocationid")
 			r.Flags.StringVar(&r.parentID, "parent", "", "Parent work unit ID to list direct children of (e.g. root or ants-wu...)")
 			r.Flags.StringVar(&r.parentID, "parent-work-unit", "", "Alias for -parent")

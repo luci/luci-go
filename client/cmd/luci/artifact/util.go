@@ -72,6 +72,7 @@ func (r *artifactCommonRun) registerTargetFlags(af *base.AuthFlags, parentType P
 	r.Flags.StringVar(&r.host, "host", chromeinfra.ResultDBHost, "ResultDB host")
 	r.Flags.StringVar(&r.invocationID, "invocationid", "", "Invocation ID (e.g. build-867... or ants-i...)")
 	r.Flags.StringVar(&r.invocationID, "invocation-id", "", "Alias for -invocationid")
+	r.Flags.StringVar(&r.invocationID, "invocation", "", "Alias for -invocationid")
 	if parentType == ParentTypeTestResult {
 		r.Flags.StringVar(&r.testID, "testid", "", "Test ID (e.g. :module!junit:pkg.Class#Method)")
 		r.Flags.StringVar(&r.testID, "test-id", "", "Alias for -testid")
