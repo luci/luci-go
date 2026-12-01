@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
 	"go.chromium.org/luci/cipd/common"
@@ -35,6 +37,16 @@ import (
 // UnixTime is time.Time that serializes to integer unix timestamp in JSON
 // (represented as a number of seconds since January 1, 1970 UTC).
 type UnixTime time.Time
+
+// OptionalUnixTime checks if `t` is valid, and if so, returns it as [UnixTime].
+// Otherwise returns `nil`.
+func OptionalUnixTime(t *timestamppb.Timestamp) *UnixTime {
+	if t.IsValid() {
+		validTime := t.AsTime()
+		return (*UnixTime)(&validTime)
+	}
+	return nil
+}
 
 // String is needed to be able to print UnixTime.
 func (t UnixTime) String() string {
@@ -77,9 +89,9 @@ type InstanceInfo struct {
 	// Pin identifies package instance.
 	Pin common.Pin `json:"pin"`
 	// RegisteredBy is identity of whoever uploaded this instance.
-	RegisteredBy string `json:"registered_by"`
+	RegisteredBy string `json:"registered_by,omitempty"`
 	// RegisteredTs is when the instance was registered.
-	RegisteredTs UnixTime `json:"registered_ts"`
+	RegisteredTs *UnixTime `json:"registered_ts,omitempty"`
 }
 
 // TagInfo is returned by DescribeInstance.
@@ -134,6 +146,48 @@ type MetadataInfo struct {
 	AttachedTs UnixTime `json:"attached_ts"`
 }
 
+type ProcessorState string
+
+const (
+	ProcessorStateUnknown ProcessorState = "unknown"
+
+	ProcessorStatePending   ProcessorState = "pending"
+	ProcessorStateSucceeded ProcessorState = "succeeded"
+	ProcessorStateFailed    ProcessorState = "failed"
+)
+
+// ProcessorInfo describes the state of a processor for an instance.
+type ProcessorInfo struct {
+	// Id is the identifier of the processor, e.g. "cipd_client_binary:v1"
+	Id string `json:"id"`
+
+	// The state of this processor ("pending", "succeeded", "failed").
+	State ProcessorState `json:"state"`
+
+	// When the processor finished running (successfully or not).
+	FinishedTs *UnixTime `json:"finished_ts,omitempty"`
+
+	// For "succeeded" state, result of the processing.
+	Result json.RawMessage `json:"result,omitempty"`
+
+	// For FAILED state, the error message.
+	Error string `json:"error,omitempty"`
+}
+
+// OmittedDetails describes any requested-but-omitted-due-to-ACLs details.
+type OmittedDetails struct {
+	// `registered_by` and `registered_ts` were omitted from `instance`.
+	Info bool `json:"info,omitempty"`
+	// `refs` was requested, but omitted.
+	Refs bool `json:"refs,omitempty"`
+	// `tags` was requested, but omitted.
+	Tags bool `json:"tags,omitempty"`
+	// `processors` was requested, but omitted.
+	Processors bool `json:"processors,omitempty"`
+	// `metadata` was requested, but omitted.
+	Metadata bool `json:"metadata,omitempty"`
+}
+
 // InstanceDescription contains extended information about an instance as
 // returned by DescribeInstance.
 type InstanceDescription struct {
@@ -155,6 +209,13 @@ type InstanceDescription struct {
 	//
 	// Present only if DescribeMetadata in DescribeInstanceOpts is true.
 	Metadata []MetadataInfo `json:"metadata,omitempty"`
+
+	// Processors are the state of the processors (if any).
+	Processors []ProcessorInfo `json:"processor_info,omitempty"`
+
+	// OmittedDetails describes what information, if any, was omitted in the
+	// response due to insufficient permissions.
+	OmittedDetails OmittedDetails `json:"omitted_details"`
 }
 
 // ClientDescription contains extended information about a CIPD client binary
@@ -193,17 +254,13 @@ type ClientDescription struct {
 // Converters from proto API to JSON output structs.
 
 func apiInstanceToInfo(inst *repopb.Instance) InstanceInfo {
-	var t time.Time
-	if inst.RegisteredTs.IsValid() {
-		t = inst.RegisteredTs.AsTime()
-	}
 	return InstanceInfo{
 		Pin: common.Pin{
 			PackageName: inst.Package,
 			InstanceID:  common.ObjectRefToInstanceID(inst.Instance),
 		},
 		RegisteredBy: inst.RegisteredBy,
-		RegisteredTs: UnixTime(t),
+		RegisteredTs: OptionalUnixTime(inst.RegisteredTs),
 	}
 }
 
@@ -228,6 +285,38 @@ func apiTagToInfo(t *repopb.Tag) TagInfo {
 	}
 }
 
+func apiProcessorToInfo(p *repopb.Processor) ProcessorInfo {
+	state := ProcessorStateUnknown
+	switch p.State {
+	case repopb.Processor_PENDING:
+		state = ProcessorStatePending
+	case repopb.Processor_FAILED:
+		state = ProcessorStateFailed
+	case repopb.Processor_SUCCEEDED:
+		state = ProcessorStateSucceeded
+	}
+
+	var result json.RawMessage
+	if p.Result != nil {
+		resultBytes, err := p.Result.MarshalJSON()
+		if err != nil {
+			result = resultBytes
+		} else {
+			result, _ = json.Marshal(map[string]string{
+				"error": fmt.Sprintf("could not marshal result to JSON: %s", err),
+			})
+		}
+	}
+
+	return ProcessorInfo{
+		Id:         p.Id,
+		State:      state,
+		FinishedTs: OptionalUnixTime(p.FinishedTs),
+		Result:     result,
+		Error:      p.Error,
+	}
+}
+
 func apiMetadataToInfo(md *repopb.InstanceMetadata) MetadataInfo {
 	return MetadataInfo{
 		Fingerprint: md.GetFingerprint(),
@@ -236,6 +325,16 @@ func apiMetadataToInfo(md *repopb.InstanceMetadata) MetadataInfo {
 		ContentType: md.GetContentType(),
 		AttachedBy:  md.GetAttachedBy(),
 		AttachedTs:  UnixTime(md.GetAttachedTs().AsTime()),
+	}
+}
+
+func apiOmittedToDetails(o *repopb.DescribeInstanceResponse_Omitted) OmittedDetails {
+	return OmittedDetails{
+		Info:       o.Info,
+		Refs:       o.Refs,
+		Tags:       o.Tags,
+		Processors: o.Processors,
+		Metadata:   o.Metadata,
 	}
 }
 
@@ -255,11 +354,20 @@ func apiDescToInfo(d *repopb.DescribeInstanceResponse) *InstanceDescription {
 			desc.Tags[i] = apiTagToInfo(t)
 		}
 	}
+	if len(d.Processors) != 0 {
+		desc.Processors = make([]ProcessorInfo, len(d.Processors))
+		for i, p := range d.Processors {
+			desc.Processors[i] = apiProcessorToInfo(p)
+		}
+	}
 	if len(d.Metadata) != 0 {
 		desc.Metadata = make([]MetadataInfo, len(d.GetMetadata()))
 		for i, md := range d.GetMetadata() {
 			desc.Metadata[i] = apiMetadataToInfo(md)
 		}
+	}
+	if d.Omitted != nil {
+		desc.OmittedDetails = apiOmittedToDetails(d.Omitted)
 	}
 	return desc
 }

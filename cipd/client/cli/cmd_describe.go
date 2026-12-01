@@ -42,6 +42,7 @@ func cmdDescribe(params Parameters) *subcommands.Command {
 			c.registerBaseFlags()
 			c.clientOptions.registerFlags(&c.Flags, params, withoutRootDir, withoutMaxThreads)
 			c.Flags.StringVar(&c.version, "version", "<version>", "Package version to describe.")
+			c.Flags.BoolVar(&c.requireAll, "require-all-details", false, "If true, will require read access to all details (rather than omitting them).")
 			return c
 		},
 	}
@@ -51,7 +52,8 @@ type describeRun struct {
 	cipdSubcommand
 	clientOptions
 
-	version string
+	version    string
+	requireAll bool
 }
 
 func isPrintableContentType(contentType string) bool {
@@ -67,10 +69,10 @@ func (c *describeRun) Run(a subcommands.Application, args []string, env subcomma
 		return 1
 	}
 	ctx := cli.GetContext(a, c, env)
-	return c.done(describeInstance(ctx, args[0], c.version, c.clientOptions))
+	return c.done(describeInstance(ctx, args[0], c.version, c.requireAll, c.clientOptions))
 }
 
-func describeInstance(ctx context.Context, pkg, version string, clientOpts clientOptions) (*cipd.InstanceDescription, error) {
+func describeInstance(ctx context.Context, pkg, version string, requireAll bool, clientOpts clientOptions) (*cipd.InstanceDescription, error) {
 	pkg, err := expandTemplate(pkg)
 	if err != nil {
 		return nil, err
@@ -88,9 +90,12 @@ func describeInstance(ctx context.Context, pkg, version string, clientOpts clien
 	}
 
 	desc, err := client.DescribeInstance(ctx, pin, &cipd.DescribeInstanceOpts{
-		DescribeRefs:     true,
-		DescribeTags:     true,
-		DescribeMetadata: true,
+		RequireInfo:            requireAll,
+		DescribeRefs:           true,
+		DescribeTags:           true,
+		DescribeProcessors:     true,
+		DescribeMetadata:       true,
+		OmitUnpermittedDetails: !requireAll,
 	})
 	if err != nil {
 		return nil, err
@@ -98,13 +103,20 @@ func describeInstance(ctx context.Context, pkg, version string, clientOpts clien
 
 	fmt.Printf("Package:       %s\n", desc.Pin.PackageName)
 	fmt.Printf("Instance ID:   %s\n", desc.Pin.InstanceID)
-	fmt.Printf("Registered by: %s\n", desc.RegisteredBy)
-	fmt.Printf("Registered at: %s\n", time.Time(desc.RegisteredTs).Local())
+	if desc.OmittedDetails.Info {
+		fmt.Printf("Registered by: omitted due to ACLs\n")
+		fmt.Printf("Registered at: omitted due to ACLs\n")
+	} else {
+		fmt.Printf("Registered by: %s\n", desc.RegisteredBy)
+		fmt.Printf("Registered at: %s\n", time.Time(*desc.RegisteredTs).Local())
+	}
 	if len(desc.Refs) != 0 {
 		fmt.Printf("Refs:\n")
 		for _, t := range desc.Refs {
 			fmt.Printf("  %s\n", t.Ref)
 		}
+	} else if desc.OmittedDetails.Refs {
+		fmt.Printf("Refs:          omitted due to ACLs\n")
 	} else {
 		fmt.Printf("Refs:          none\n")
 	}
@@ -113,8 +125,29 @@ func describeInstance(ctx context.Context, pkg, version string, clientOpts clien
 		for _, t := range desc.Tags {
 			fmt.Printf("  %s\n", t.Tag)
 		}
+	} else if desc.OmittedDetails.Tags {
+		fmt.Printf("Tags:          omitted due to ACLs\n")
 	} else {
 		fmt.Printf("Tags:          none\n")
+	}
+	if len(desc.Processors) != 0 {
+		fmt.Printf("Processors:\n")
+		for _, p := range desc.Processors {
+			switch p.State {
+			case cipd.ProcessorStatePending:
+				fmt.Printf("  %s: %s\n", p.Id, p.State)
+			case cipd.ProcessorStateSucceeded:
+				fmt.Printf("  %s: %s at %s: %s\n", p.Id, p.State, p.FinishedTs, p.Result)
+			case cipd.ProcessorStateFailed:
+				fmt.Printf("  %s: %s at %s: %q\n", p.Id, p.State, p.FinishedTs, p.Error)
+			default:
+				fmt.Printf("  %s: %s\n", p.Id, p.State)
+			}
+		}
+	} else if desc.OmittedDetails.Processors {
+		fmt.Printf("Processors:    omitted due to ACLs\n")
+	} else {
+		fmt.Printf("Processors:    none\n")
 	}
 	if len(desc.Metadata) != 0 {
 		fmt.Printf("Metadata:\n")
@@ -133,6 +166,8 @@ func describeInstance(ctx context.Context, pkg, version string, clientOpts clien
 			}
 			fmt.Printf("  %s:%s\n", md.Key, printValue)
 		}
+	} else if desc.OmittedDetails.Metadata {
+		fmt.Printf("Metadata:      omitted due to ACLs\n")
 	} else {
 		fmt.Printf("Metadata:      none\n")
 	}

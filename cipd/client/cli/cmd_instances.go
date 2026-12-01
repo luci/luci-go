@@ -115,10 +115,25 @@ func listInstances(ctx context.Context, pkg string, limit int, clientOpts client
 		return nil, err
 	}
 
-	formatRow := func(instanceID, when, who, refs string) string {
-		if len(who) > 25 {
-			who = who[:22] + "..."
+	fmtWho := func(who string) string {
+		who = strings.TrimPrefix(who, "user:")
+		if len(who) == 0 {
+			return "..."
 		}
+		if len(who) > 25 {
+			return who[:22] + "..."
+		}
+		return who
+	}
+
+	fmtWhen := func(when *cipd.UnixTime) string {
+		if when != nil {
+			return time.Time(*when).Local().Format("Jan 02 15:04 MST 2006")
+		}
+		return "..."
+	}
+
+	formatRow := func(instanceID, when, who, refs string) string {
 		return fmt.Sprintf("%-44s │ %-21s │ %-25s │ %-12s", instanceID, when, who, refs)
 	}
 
@@ -171,8 +186,8 @@ func listInstances(ctx context.Context, pkg string, limit int, clientOpts client
 			})
 			fmt.Println(formatRow(
 				info.Pin.InstanceID,
-				time.Time(info.RegisteredTs).Local().Format("Jan 02 15:04 MST 2006"),
-				strings.TrimPrefix(info.RegisteredBy, "user:"),
+				fmtWhen(info.RegisteredTs),
+				fmtWho(info.RegisteredBy),
 				strings.Join(instanceRefs, " ")))
 		}
 	}

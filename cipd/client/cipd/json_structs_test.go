@@ -23,7 +23,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -35,52 +34,59 @@ import (
 func TestUnixTime(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Zero works", t, func(t *ftt.Test) {
+	t.Run("Zero works", func(t *testing.T) {
+		t.Parallel()
+
 		z := UnixTime{}
 
-		assert.Loosely(t, z.IsZero(), should.BeTrue)
-		assert.Loosely(t, z.String(), should.Equal("0001-01-01 00:00:00 +0000 UTC"))
+		assert.That(t, z.IsZero(), should.BeTrue)
+		assert.That(t, z.String(), should.Equal("0001-01-01 00:00:00 +0000 UTC"))
 
 		buf, err := json.Marshal(map[string]any{
 			"key": z,
 		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, string(buf), should.Equal(`{"key":0}`))
+		assert.NoErr(t, err)
+		assert.That(t, string(buf), should.Equal(`{"key":0}`))
 	})
 
-	ftt.Run("Non-zero works", t, func(t *ftt.Test) {
+	t.Run("Non-zero works", func(t *testing.T) {
+		t.Parallel()
 		t1 := UnixTime(time.Unix(1530934723, 0).UTC())
 
-		assert.Loosely(t, t1.IsZero(), should.BeFalse)
-		assert.Loosely(t, t1.String(), should.Equal("2018-07-07 03:38:43 +0000 UTC"))
+		assert.That(t, t1.IsZero(), should.BeFalse)
+		assert.That(t, t1.String(), should.Equal("2018-07-07 03:38:43 +0000 UTC"))
 
 		buf, err := json.Marshal(map[string]any{
 			"key": t1,
 		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, string(buf), should.Equal(`{"key":1530934723}`))
+		assert.NoErr(t, err)
+		assert.That(t, string(buf), should.Equal(`{"key":1530934723}`))
 
-		assert.Loosely(t, t1.Before(UnixTime{}), should.BeFalse)
+		assert.That(t, t1.Before(UnixTime{}), should.BeFalse)
 	})
 }
 
 func TestJSONError(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Nil works", t, func(t *ftt.Test) {
+	t.Run("Nil works", func(t *testing.T) {
+		t.Parallel()
+
 		buf, err := json.Marshal(map[string]any{
 			"key": JSONError{},
 		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, string(buf), should.Equal(`{"key":null}`))
+		assert.NoErr(t, err)
+		assert.That(t, string(buf), should.Equal(`{"key":null}`))
 	})
 
-	ftt.Run("Non-nil works", t, func(t *ftt.Test) {
+	t.Run("Non-nil works", func(t *testing.T) {
+		t.Parallel()
+
 		buf, err := json.Marshal(map[string]any{
 			"key": JSONError{fmt.Errorf("some error message")},
 		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, string(buf), should.Equal(`{"key":"some error message"}`))
+		assert.NoErr(t, err)
+		assert.That(t, string(buf), should.Equal(`{"key":"some error message"}`))
 	})
 }
 
@@ -105,18 +111,22 @@ func TestApiDescToInfo(t *testing.T) {
 			InstanceID:  common.ObjectRefToInstanceID(apiInst.Instance),
 		},
 		RegisteredBy: "user:a@example.com",
-		RegisteredTs: UnixTime(ts),
+		RegisteredTs: (*UnixTime)(&ts),
 	}
 
-	ftt.Run("Only instance info", t, func(t *ftt.Test) {
-		assert.Loosely(t,
+	t.Run("Only instance info", func(t *testing.T) {
+		t.Parallel()
+
+		assert.That(t,
 			apiDescToInfo(&repopb.DescribeInstanceResponse{Instance: apiInst}),
-			should.Resemble(
+			should.Match(
 				&InstanceDescription{InstanceInfo: instInfo},
 			))
 	})
 
-	ftt.Run("With tags and refs", t, func(t *ftt.Test) {
+	t.Run("With tags and refs", func(t *testing.T) {
+		t.Parallel()
+
 		in := &repopb.DescribeInstanceResponse{
 			Instance: apiInst,
 			Tags: []*repopb.Tag{
@@ -136,7 +146,7 @@ func TestApiDescToInfo(t *testing.T) {
 				},
 			},
 		}
-		assert.Loosely(t, apiDescToInfo(in), should.Resemble(&InstanceDescription{
+		assert.That(t, apiDescToInfo(in), should.Match(&InstanceDescription{
 			InstanceInfo: instInfo,
 			Tags: []TagInfo{
 				{

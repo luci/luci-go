@@ -144,7 +144,7 @@ var (
 	// ClientPackage is a package with the CIPD client. Used during self-update.
 	ClientPackage = "infra/tools/cipd/${platform}"
 	// UserAgent is HTTP user agent string for CIPD client.
-	UserAgent = "cipd 2.10.1"
+	UserAgent = "cipd 2.10.2"
 )
 
 func init() {
@@ -166,9 +166,16 @@ type UploadSession struct {
 
 // DescribeInstanceOpts is passed to DescribeInstance.
 type DescribeInstanceOpts struct {
-	DescribeRefs     bool // if true, will fetch all refs pointing to the instance
-	DescribeTags     bool // if true, will fetch all tags attached to the instance
-	DescribeMetadata bool // if true, will fetch all metadata attached to the instance
+	DescribeRefs       bool // if true, will fetch all refs pointing to the instance
+	DescribeTags       bool // if true, will fetch all tags attached to the instance
+	DescribeProcessors bool // if true, will fetch processor state for the instance
+	DescribeMetadata   bool // if true, will fetch all metadata attached to the instance
+
+	RequireInfo bool // if true, makes info details a hard requirement.
+
+	// if true, will silently drop requested details the caller has no access to
+	// rather than failing with permission denied.
+	OmitUnpermittedDetails bool
 }
 
 // Client provides high-level CIPD client interface. Thread safe.
@@ -1672,11 +1679,14 @@ func (c *clientImpl) DescribeInstance(ctx context.Context, pin common.Pin, opts 
 	}
 
 	resp, err := c.repo.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-		Package:          pin.PackageName,
-		Instance:         common.InstanceIDToObjectRef(pin.InstanceID),
-		DescribeRefs:     opts.DescribeRefs,
-		DescribeTags:     opts.DescribeTags,
-		DescribeMetadata: opts.DescribeMetadata,
+		Package:                pin.PackageName,
+		Instance:               common.InstanceIDToObjectRef(pin.InstanceID),
+		RequireInfo:            opts.RequireInfo,
+		DescribeRefs:           opts.DescribeRefs,
+		DescribeTags:           opts.DescribeTags,
+		DescribeProcessors:     opts.DescribeProcessors,
+		DescribeMetadata:       opts.DescribeMetadata,
+		OmitUnpermittedDetails: opts.OmitUnpermittedDetails,
 	}, expectedCodes)
 	if err != nil {
 		return nil, c.rpcErr(err, nil)
