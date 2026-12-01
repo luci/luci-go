@@ -16,10 +16,10 @@ package cfgclient
 
 import (
 	"context"
+	"net/url"
 	"testing"
 
 	configPB "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,8 +30,21 @@ import (
 func TestHelpers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ProjectsWithConfig works", t, func(t *ftt.Test) {
-		ctx := Use(context.Background(), memory.New(map[config.Set]memory.Files{
+	t.Run("ServiceURL works", func(t *testing.T) {
+		t.Parallel()
+
+		assert.That(t, ServiceURL(t.Context()), should.Equal(url.URL{}))
+
+		m := memory.New(nil)
+		memory.SetServiceURL(m, url.URL{Scheme: "https", Host: "example.com"})
+		ctx := Use(t.Context(), m)
+		assert.That(t, ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "example.com"}))
+	})
+
+	t.Run("ProjectsWithConfig works", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := Use(t.Context(), memory.New(map[config.Set]memory.Files{
 			"projects/a": {"f.cfg": ""},
 			"projects/b": {},
 			"projects/c": {"f.cfg": ""},
@@ -42,16 +55,23 @@ func TestHelpers(t *testing.T) {
 		assert.Loosely(t, p, should.Match([]string{"a", "c"}))
 	})
 
-	ftt.Run("Get works", t, func(t *ftt.Test) {
-		ctx := Use(context.Background(), memory.New(map[config.Set]memory.Files{
+	mkCtx := func(t *testing.T) context.Context {
+		return Use(t.Context(), memory.New(map[config.Set]memory.Files{
 			"projects/a": {
 				"cfg.text":   `blah`,
 				"cfg.textpb": `name: "blah"`,
 				"cfg.jsonpb": `{"name": "blah"}`,
 			},
 		}))
+	}
 
-		t.Run("Bytes", func(t *ftt.Test) {
+	t.Run("Get works", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Bytes", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			dst := []byte(nil)
 			meta := config.Meta{}
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.text", Bytes(&dst), &meta), should.BeNil)
@@ -60,7 +80,10 @@ func TestHelpers(t *testing.T) {
 			assert.Loosely(t, meta.ContentSize, should.Equal(4))
 		})
 
-		t.Run("String", func(t *ftt.Test) {
+		t.Run("String", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			dst := ""
 			meta := config.Meta{}
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.text", String(&dst), &meta), should.BeNil)
@@ -69,7 +92,10 @@ func TestHelpers(t *testing.T) {
 			assert.Loosely(t, meta.ContentSize, should.Equal(4))
 		})
 
-		t.Run("ProtoText", func(t *ftt.Test) {
+		t.Run("ProtoText", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			dst := configPB.ProjectCfg{}
 			meta := config.Meta{}
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.textpb", ProtoText(&dst), &meta), should.BeNil)
@@ -78,7 +104,10 @@ func TestHelpers(t *testing.T) {
 			assert.Loosely(t, meta.ContentSize, should.Equal(12))
 		})
 
-		t.Run("ProtoJSON", func(t *ftt.Test) {
+		t.Run("ProtoJSON", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			dst := configPB.ProjectCfg{}
 			meta := config.Meta{}
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.jsonpb", ProtoJSON(&dst), &meta), should.BeNil)
@@ -87,14 +116,20 @@ func TestHelpers(t *testing.T) {
 			assert.Loosely(t, meta.ContentSize, should.Equal(16))
 		})
 
-		t.Run("Meta only", func(t *ftt.Test) {
+		t.Run("Meta only", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			meta := config.Meta{}
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.text", nil, &meta), should.BeNil)
 			assert.Loosely(t, meta.ContentHash, should.NotBeBlank)
 			assert.Loosely(t, meta.ContentSize, should.Equal(4))
 		})
 
-		t.Run("Presence only", func(t *ftt.Test) {
+		t.Run("Presence only", func(t *testing.T) {
+			t.Parallel()
+			ctx := mkCtx(t)
+
 			assert.Loosely(t, Get(ctx, "projects/a", "cfg.text", nil, nil), should.BeNil)
 			assert.Loosely(t, Get(ctx, "projects/a", "missing", nil, nil), should.Equal(config.ErrNoConfig))
 		})

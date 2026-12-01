@@ -96,6 +96,12 @@ type Project struct {
 //
 // Transient errors are tagged with transient.Tag.
 type Interface interface {
+	// ServiceURL returns the URL of the LUCI Config service (e.g.
+	// "https://config.luci.app"), a "file://" URL if backed by a local
+	// filesystem directory, or an empty url.URL if the client is not backed by a
+	// service (e.g. unconfigured).
+	ServiceURL(ctx context.Context) url.URL
+
 	// GetConfig returns a config at a path in a config set or ErrNoConfig
 	// if missing. If metaOnly is true, returned Config struct has only Meta set
 	// (and the call is faster).

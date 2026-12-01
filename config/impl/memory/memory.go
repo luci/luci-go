@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -45,6 +46,14 @@ func SetError(impl config.Interface, err error) {
 	impl.(*memoryImpl).err = err
 }
 
+// SetServiceURL sets the serviceURL returned by the impl.
+//
+// impl must be a memory config instance created with New, else SetServiceURL
+// will panic.
+func SetServiceURL(impl config.Interface, serviceURL url.URL) {
+	impl.(*memoryImpl).serviceURL = serviceURL
+}
+
 // New makes an implementation of the config service which takes all configs
 // from provided mapping {config set name -> map of configs}. For unit testing.
 func New(cfg map[config.Set]Files) config.Interface {
@@ -52,8 +61,13 @@ func New(cfg map[config.Set]Files) config.Interface {
 }
 
 type memoryImpl struct {
-	sets map[config.Set]Files
-	err  error
+	sets       map[config.Set]Files
+	err        error
+	serviceURL url.URL
+}
+
+func (m *memoryImpl) ServiceURL(ctx context.Context) url.URL {
+	return m.serviceURL
 }
 
 func (m *memoryImpl) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {

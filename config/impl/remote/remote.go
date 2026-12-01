@@ -128,6 +128,7 @@ func New(ctx context.Context, opts Options) (config.Interface, error) {
 	}
 
 	return &remoteImpl{
+		host:       opts.Host,
 		conn:       conn,
 		grpcClient: pb.NewConfigsClient(conn),
 		httpClient: srvhttp.DefaultClient(ctx),
@@ -139,10 +140,19 @@ var _ config.Interface = &remoteImpl{}
 // remoteImpl implements config.Interface and will make gRPC calls to LUCI
 // Config gRPC service.
 type remoteImpl struct {
+	host       string
 	conn       *grpc.ClientConn
 	grpcClient pb.ConfigsClient
-	// A http client with no additional authentication. Only used for downloading from signed urls.
+	// A http client with no additional authentication. Only used for downloading
+	// from signed urls.
 	httpClient *http.Client
+}
+
+func (r *remoteImpl) ServiceURL(ctx context.Context) url.URL {
+	if r == nil || r.host == "" {
+		return url.URL{}
+	}
+	return url.URL{Scheme: "https", Host: r.host}
 }
 
 func (r *remoteImpl) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {

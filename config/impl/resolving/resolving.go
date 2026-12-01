@@ -19,6 +19,7 @@ package resolving
 
 import (
 	"context"
+	"net/url"
 
 	"go.chromium.org/luci/common/errors"
 
@@ -51,6 +52,10 @@ func (r *resolvingInterface) path(ctx context.Context, p string) (string, error)
 		return "", errors.Fmt("bad path %q: %w", p, err)
 	}
 	return out, nil
+}
+
+func (r *resolvingInterface) ServiceURL(ctx context.Context) url.URL {
+	return r.next.ServiceURL(ctx)
 }
 
 func (r *resolvingInterface) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {

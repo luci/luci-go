@@ -399,6 +399,16 @@ func (fs *filesystemImpl) slurpScannedConfigs(revision string, scanned *scannedC
 	fs.contentRevisionsScanned.Add(revision)
 }
 
+func (fs *filesystemImpl) ServiceURL(ctx context.Context) url.URL {
+	// We do this for Windows (heh) because otherwise `fs.basePath.s()` produces
+	// an invalid URL.
+	p := filepath.ToSlash(fs.basePath.s())
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return url.URL{Scheme: "file", Path: p}
+}
+
 func (fs *filesystemImpl) GetConfig(ctx context.Context, cfgSet config.Set, cfgPath string, metaOnly bool) (*config.Config, error) {
 	cs := configSet{luciPath(cfgSet)}
 	path := luciPath(cfgPath)

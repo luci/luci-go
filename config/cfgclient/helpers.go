@@ -16,6 +16,7 @@ package cfgclient
 
 import (
 	"context"
+	"net/url"
 	"sort"
 
 	"github.com/golang/protobuf/jsonpb"
@@ -61,6 +62,16 @@ func ProtoJSON(msg proto.Message) Destination {
 	return func(body string) error {
 		return jsonpb.UnmarshalString(body, msg)
 	}
+}
+
+// ServiceURL returns the URL of the LUCI Config service (e.g.
+// "https://config.luci.app"), a "file://" URL if backed by a local filesystem
+// directory, or an empty url.URL if the client in the context is not backed by
+// a service (e.g. unconfigured).
+//
+// It is a convenience wrapper over Client(ctx).ServiceURL(ctx).
+func ServiceURL(ctx context.Context) url.URL {
+	return Client(ctx).ServiceURL(ctx)
 }
 
 // Get fetches and optionally deserializes a single config file.

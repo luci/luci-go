@@ -86,10 +86,6 @@ func (n nativePath) read() ([]byte, error) {
 	return os.ReadFile(n.s())
 }
 
-func (n nativePath) toLUCI() luciPath {
-	return luciPath(filepath.ToSlash(n.s()))
-}
-
 func (n nativePath) s() string {
 	return string(n)
 }

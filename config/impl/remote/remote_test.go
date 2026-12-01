@@ -49,10 +49,22 @@ func TestRemoteCalls(t *testing.T) {
 		ctl := gomock.NewController(t)
 		mockClient := pb.NewMockConfigsClient(ctl)
 		impl := remoteImpl{
+			host:       "config.example.com",
 			grpcClient: mockClient,
 			httpClient: http.DefaultClient,
 		}
 		ctx := context.Background()
+
+		t.Run("ServiceURL", func(t *ftt.Test) {
+			assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "config.example.com"}))
+			var nilImpl *remoteImpl
+			assert.That(t, nilImpl.ServiceURL(ctx), should.Equal(url.URL{}))
+
+			c, err := New(ctx, Options{Host: "config.luci.app"})
+			assert.NoErr(t, err)
+			defer func() { _ = c.Close() }()
+			assert.That(t, c.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "config.luci.app"}))
+		})
 
 		t.Run("GetConfig", func(t *ftt.Test) {
 			t.Run("ok - raw content", func(t *ftt.Test) {

@@ -16,6 +16,7 @@ package gaeconfig
 
 import (
 	"context"
+	"net/url"
 	"sync"
 
 	"go.chromium.org/luci/config"
@@ -43,6 +44,12 @@ func (client *lazyConfigClient) lazyInit(ctx context.Context) {
 	client.innerOnce.Do(func() {
 		client.inner = client.clientFactory(ctx)
 	})
+}
+
+// ServiceURL implements config.Interface.
+func (client *lazyConfigClient) ServiceURL(ctx context.Context) url.URL {
+	client.lazyInit(ctx)
+	return client.inner.ServiceURL(ctx)
 }
 
 // GetConfig implements config.Interface.

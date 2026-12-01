@@ -16,6 +16,7 @@ package memory
 
 import (
 	"context"
+	"net/url"
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
@@ -40,6 +41,13 @@ func TestMemoryImpl(t *testing.T) {
 				"file":         "project2 file",
 				"another/file": "project2 another file",
 			},
+		})
+
+		t.Run("ServiceURL works", func(t *ftt.Test) {
+			assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{}))
+
+			SetServiceURL(impl, url.URL{Scheme: "https", Host: "example.com"})
+			assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "example.com"}))
 		})
 
 		t.Run("GetConfig works", func(t *ftt.Test) {
