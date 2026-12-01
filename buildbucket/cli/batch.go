@@ -88,7 +88,7 @@ func (r *batchRun) Run(a subcommands.Application, args []string, env subcommands
 	// real buildbucket tokens, so we cannot make them  any builds's parent,
 	// even for the builds they scheduled.
 	if r.scheduleBuildToken != "" && r.scheduleBuildToken != buildbucket.DummyBuildbucketToken {
-		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, r.scheduleBuildToken))
+		ctx = metadata.AppendToOutgoingContext(ctx, buildbucket.BuildbucketTokenHeader, r.scheduleBuildToken)
 	}
 
 	// For led build, also clear out the canOutliveParent fields.

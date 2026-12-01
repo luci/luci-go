@@ -102,7 +102,7 @@ func (bb *liveBBClient) UpdateBuild(ctx context.Context, in *bbpb.UpdateBuildReq
 	if bb.buildToken == "" {
 		return nil, errors.New("update build token not found.")
 	}
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, bb.buildToken))
+	ctx = metadata.AppendToOutgoingContext(ctx, buildbucket.BuildbucketTokenHeader, bb.buildToken)
 	err = retryRPC(ctx, bb.retryF, "UpdateBuild", func() (err error) {
 		build, err = bb.c.UpdateBuild(ctx, in)
 		return grpcutil.WrapIfTransientOr(err, codes.DeadlineExceeded, codes.NotFound)
@@ -114,7 +114,7 @@ func (bb *liveBBClient) StartBuild(ctx context.Context, in *bbpb.StartBuildReque
 	if bb.startBuildToken == "" {
 		return nil, errors.New("start build token not found.")
 	}
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, bb.startBuildToken))
+	ctx = metadata.AppendToOutgoingContext(ctx, buildbucket.BuildbucketTokenHeader, bb.startBuildToken)
 	err = retryRPC(ctx, bb.retryF, "StartBuild", func() (err error) {
 		res, err = bb.c.StartBuild(ctx, in)
 		return grpcutil.WrapIfTransientOr(err, codes.DeadlineExceeded, codes.NotFound)

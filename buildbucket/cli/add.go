@@ -191,7 +191,7 @@ func (r *addRun) Run(a subcommands.Application, args []string, env subcommands.E
 	}
 
 	if r.scheduleBuildToken != "" && r.scheduleBuildToken != bb.DummyBuildbucketToken {
-		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, r.scheduleBuildToken))
+		ctx = metadata.AppendToOutgoingContext(ctx, bb.BuildbucketTokenHeader, r.scheduleBuildToken)
 	}
 
 	i := int32(0)
