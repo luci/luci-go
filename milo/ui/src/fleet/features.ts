@@ -70,7 +70,7 @@ export const enablePhysicalSites = createFleetFeatureFlag({
   name: 'physical-sites',
   percentage: {
     dev: 100,
-    prod: 0,
+    prod: 100,
   },
   trackingBug: '572906043',
   allowedEnvironments: ['dev', 'prod'],
