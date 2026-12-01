@@ -52,6 +52,16 @@ export const when = {
     await getUser().click(chip);
   },
 
+  async userSelectsHostingFilter(optionLabel: string) {
+    const combo = await screen.findByRole('combobox', {
+      name: 'Filter sites by hosting type',
+    });
+    const user = getUser();
+    await user.click(combo);
+    const option = await screen.findByRole('option', { name: optionLabel });
+    await user.click(option);
+  },
+
   async userOpensAddSiteDialog() {
     await genericWhen.userClicksButton('Add site');
   },

@@ -25,6 +25,7 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import * as sh from './site_helpers';
+import { HostingBadgePill } from './site_hosting_controls';
 import * as ps from './use_physical_sites';
 
 type RollupRow = sh.SitePlatformRollupSummary['rows'][number];
@@ -165,6 +166,9 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
         const logo = ps.PLATFORM_LOGOS[row.platform];
         const cnt = row.isLoading ? '...' : (row.total ?? 0).toLocaleString();
         const lbl = `${row.label} devices`;
+        const rowBadge = r.sharedBadge
+          ? null
+          : sh.formatHostingBadge(row.hostingType, row.supportedBy);
         return (
           <Box
             key={`${row.platform}-${row.filter}`}
@@ -183,6 +187,7 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
               <Typography variant="caption" noWrap fontWeight={500}>
                 {row.label}
               </Typography>
+              {rowBadge && <HostingBadgePill badge={rowBadge} />}
             </Box>
             <Box sx={rightSx}>
               <Tooltip title={`View ${lbl}`}>
@@ -213,9 +218,12 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
           data-testid="site-platform-rollup-total"
           sx={{ ...cleanRowSx, borderTop: bdr, pt: 0.625, mt: 0.25 }}
         >
-          <Typography variant="caption" fontWeight={600} noWrap>
-            Total
-          </Typography>
+          <Box sx={inlineSx}>
+            <Typography variant="caption" fontWeight={600} noWrap>
+              Total
+            </Typography>
+            {r.sharedBadge && <HostingBadgePill badge={r.sharedBadge} />}
+          </Box>
           <Typography variant="caption" fontWeight={600} sx={rightSx}>
             <Box component="span">{totCnt}</Box>
             {!r.isAnyLoading && r.totalDevices !== null && (

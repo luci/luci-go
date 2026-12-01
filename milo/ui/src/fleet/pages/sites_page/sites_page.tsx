@@ -50,6 +50,7 @@ import { borders, fleetColors, iconSizes } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
+  HostingType,
   PhysicalSite,
   Platform,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
@@ -58,6 +59,7 @@ import { DeleteSiteDialog } from './delete_site_dialog';
 import { SiteCard } from './site_card';
 import { SiteFormDialog, SitePhotosDialog } from './site_form_dialog';
 import { filterAndSortSites, SUPPORTED_SITE_PLATFORMS } from './site_helpers';
+import { SiteHostingFilter } from './site_hosting_controls';
 import { PLATFORM_LOGOS, usePhysicalSites } from './use_physical_sites';
 
 const headerWrapSx = {
@@ -99,6 +101,7 @@ export const SitesPage = () => {
   const { hasPermission, fetchPermissions } = useAdminTaskPermission();
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState<Platform | null>(null);
+  const [hostingFilter, setHostingFilter] = useState<HostingType | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<PhysicalSite | null>(null);
   const [photosSite, setPhotosSite] = useState<PhysicalSite | null>(null);
@@ -106,8 +109,8 @@ export const SitesPage = () => {
   const [isAdminDialogOpen, setIsAdminDialogOpen] = useState(false);
 
   const filteredSites = useMemo(
-    () => filterAndSortSites(sites, searchQuery, platformFilter),
-    [platformFilter, searchQuery, sites],
+    () => filterAndSortSites(sites, searchQuery, platformFilter, hostingFilter),
+    [hostingFilter, platformFilter, searchQuery, sites],
   );
 
   const runWithAdmin = async (action: () => void) => {
@@ -261,6 +264,10 @@ export const SitesPage = () => {
                 );
               })}
             </Box>
+            <SiteHostingFilter
+              value={hostingFilter}
+              onChange={setHostingFilter}
+            />
             <TextField
               size="small"
               placeholder="Filter by site name or code..."
@@ -304,7 +311,9 @@ export const SitesPage = () => {
             <Typography variant="body1" color="text.secondary">
               {searchQuery.trim()
                 ? `No sites match "${searchQuery.trim()}".`
-                : 'No sites match the selected platform filter.'}
+                : hostingFilter !== null
+                  ? 'No sites match the selected filters.'
+                  : 'No sites match the selected platform filter.'}
             </Typography>
             <Button
               variant="toolbar"
@@ -312,6 +321,7 @@ export const SitesPage = () => {
               onClick={() => {
                 setSearchQuery('');
                 setPlatformFilter(null);
+                setHostingFilter(null);
               }}
             >
               Clear filter

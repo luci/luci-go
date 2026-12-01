@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  HostingType,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { given } from './sites_page_given';
 import { then } from './sites_page_then';
@@ -383,5 +386,53 @@ describe('<SitesPage /> (Full Page Integration)', () => {
 
     await then.textIsVisible('Sign in to Fleet Console');
     then.mainLandmarkIsNotVisible();
+  });
+
+  it('displays SLaaS badges and filters physical sites by hosting type', async () => {
+    const H = HostingType;
+    given.sites([
+      {
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_DEMO_CORE")',
+            hostingType: H.HOSTING_TYPE_DEDICATED,
+          },
+        ],
+      },
+      {
+        id: 'DEMO-MIXED',
+        name: 'Demo Mixed Lab',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_DEMO_MIXED")',
+            hostingType: H.HOSTING_TYPE_DEDICATED,
+          },
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "slaas-demo")',
+            hostingType: H.HOSTING_TYPE_SLAAS,
+            supportedBy: 'OmniLab',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+    await then.siteCardIsVisible('Demo Mixed Lab', 'DEMO-MIXED');
+    await then.siteCardShowsHostingBadge('DEMO-MIXED', 'SLaaS · OmniLab');
+    await then.siteCardDoesNotShowHostingBadge('DEMO-CORE', 'Managed');
+
+    await when.userSelectsHostingFilter('SLaaS');
+    await then.siteCardIsVisible('Demo Mixed Lab', 'DEMO-MIXED');
+    then.siteCardIsNotVisible('Demo Core Lab');
+
+    await when.userSelectsHostingFilter('All hosting');
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
   });
 });

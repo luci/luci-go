@@ -163,6 +163,16 @@ export const then = {
     ).toBeInTheDocument();
   },
 
+  async siteCardShowsHostingBadge(id: string, expectedLabel: string) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    expect(within(card).getByText(expectedLabel)).toBeInTheDocument();
+  },
+
+  async siteCardDoesNotShowHostingBadge(id: string, label: string) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    expect(within(card).queryByText(label)).not.toBeInTheDocument();
+  },
+
   async dialogAddPhotoButtonIsDisabled() {
     const dialog = await screen.findByRole('dialog');
     const addBtn = within(dialog).getByRole('button', { name: 'Add photo' });
