@@ -137,7 +137,7 @@ func (p *PrefixCache) CheckOne(ctx context.Context, perm Permission) (has, polic
 		return false, true, nil
 	}
 
-	if has, err = p.pcache.HasPerm(ctx, p.cfg.Realm, perm); has || err != nil {
+	if has, err = p.pcache.HasPerm(ctx, p.cfg.Global, p.cfg.Realm, perm); has || err != nil {
 		return
 	}
 

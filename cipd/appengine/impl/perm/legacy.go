@@ -31,10 +31,6 @@ import (
 	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 )
 
-// PrefixesViewers is a group membership in which grants read access to all
-// prefix metadata regardless of individual prefix ACLs.
-const PrefixesViewers = "cipd-prefixes-viewers"
-
 // impliedRoles defines what roles are "inherited" by other roles, e.g. WRITERs
 // are automatically READERs, so HasRole(..., READER) should return true for
 // WRITERs too.

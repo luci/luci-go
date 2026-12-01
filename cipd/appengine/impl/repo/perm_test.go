@@ -80,6 +80,7 @@ func TestRepoHasPermissionHelpers(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global:  prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 				Realm:   testRealm,
 			}, nil

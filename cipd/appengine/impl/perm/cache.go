@@ -81,22 +81,31 @@ func NewCache(ctx context.Context, metaSvc metadata.Storage) *Cache {
 
 // RawGroupCheck checks if the caller has membership in the given group.
 //
+// An empty group name always returns (false, nil) without querying authdb.
+//
 // This is exposed only to allow Repo to reuse the group cache for some legacy
 // ACL things.
 func (r *Cache) RawGroupCheck(ctx context.Context, group string) (bool, error) {
+	if group == "" {
+		return false, nil
+	}
 	return r.checkedGroups.getOrCompute(group, func() (bool, error) {
 		return r.authdb.IsMember(ctx, r.ident, []string{group})
 	})
 }
 
-// HasPerm checks whether the current identity has `perm` via its implied group
-// (if any) or via LUCI Realms in `realm` (when `realm` is non-empty and `perm`
-// is not groupOnly).
-func (r *Cache) HasPerm(ctx context.Context, realm string, perm Permission) (has bool, err error) {
-	// Check if the current identity has access to the group which implies `perm`
-	// (if any).
-	if perm.core.group != "" {
-		if has, err = r.RawGroupCheck(ctx, perm.core.group); has || err != nil {
+// HasPerm checks whether the current identity has `perm` via its configured
+// global group in `groups` or via LUCI Realms in `realm` (when `realm`
+// is non-empty and `perm` is not groupOnly).
+//
+// Does not check global write policy (`AllowWritersFromRegexp`) or legacy ACL
+// fallback (`EnableLegacyAclFallback`); use [PrefixCache.CheckOne] for full
+// prefix permission evaluation.
+func (r *Cache) HasPerm(ctx context.Context, groups *prefixcfg.GlobalGroups, realm string, perm Permission) (has bool, err error) {
+	// Check if the current identity has access to the global group which implies
+	// `perm` (if enabled).
+	if grp := perm.group(groups); grp != "" {
+		if has, err = r.RawGroupCheck(ctx, grp); has || err != nil {
 			return
 		}
 	}

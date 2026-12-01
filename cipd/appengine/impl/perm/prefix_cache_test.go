@@ -122,6 +122,7 @@ func TestCheckRealms(t *testing.T) {
 			t.Parallel()
 
 			cfg := &prefixcfg.Entry{
+				Global:  prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 				Realm:   tc.realm,
 			}
@@ -152,6 +153,7 @@ func TestCheckRealms(t *testing.T) {
 		t.Parallel()
 
 		cfg := &prefixcfg.Entry{
+			Global:  prefixcfg.DefaultGlobalGroups(),
 			Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 			Realm:   testRealm,
 		}
@@ -261,6 +263,7 @@ func TestCheckSetsAndOptional(t *testing.T) {
 	}
 
 	cfg := &prefixcfg.Entry{
+		Global:  prefixcfg.DefaultGlobalGroups(),
 		Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 		Realm:   testRealm,
 	}
@@ -331,6 +334,7 @@ func TestCheckAttrsUnconditional(t *testing.T) {
 	)
 
 	cfg := &prefixcfg.Entry{
+		Global:  prefixcfg.DefaultGlobalGroups(),
 		Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 		Realm:   testRealm,
 	}
@@ -439,6 +443,7 @@ func TestCheckAttrs(t *testing.T) {
 	}
 
 	cfg := &prefixcfg.Entry{
+		Global:  prefixcfg.DefaultGlobalGroups(),
 		Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 		Realm:   testRealm,
 	}
@@ -480,25 +485,40 @@ func TestCheckGroups(t *testing.T) {
 		testRealm = "proj:realm"
 	)
 
+	defaultGG := prefixcfg.DefaultGlobalGroups()
+	customGG := &prefixcfg.GlobalGroups{
+		AclDiagnoseGroup: "custom-diagnose",
+		ReaderGroup:      "custom-readers",
+		CleanerGroup:     "custom-cleaners",
+		DestroyerGroup:   "custom-destroyers",
+		WriterGroup:      "custom-writers",
+	}
+
 	fakeDB := authtest.NewFakeDB(
-		authtest.MockMembership("user:viewer@admins.example.com", PrefixesViewers),
+		authtest.MockMembership("user:viewer@admins.example.com", defaultGG.AclDiagnoseGroup),
 		authtest.MockMembership("user:admin@admins.example.com", "administrators"),
+		authtest.MockMembership("user:custom-diagnose@admins.example.com", customGG.AclDiagnoseGroup),
+		authtest.MockMembership("user:custom-reader@admins.example.com", customGG.ReaderGroup),
+		authtest.MockMembership("user:custom-cleaner@admins.example.com", customGG.CleanerGroup),
+		authtest.MockMembership("user:custom-destroyer@admins.example.com", customGG.DestroyerGroup),
+		authtest.MockMembership("user:custom-writer@admins.example.com", customGG.WriterGroup),
 
 		// Even if granted in a realm, DeletePackage must not be checked against realms.
 		authtest.MockPermission("user:realm-delete-holder@admins.example.com", testRealm, DeletePackage.Perm()),
 		authtest.MockPermission("user:realm-delete-holder@admins.example.com", testRealm, DiagnoseACL.Perm()),
 
-		// user@ is not in PrefixesViewers, but has ReadLegacyRoles in the realm.
-		// Conversely, viewer@ IS in PrefixesViewers, but doesn't explicitly have ReadLegacyRoles in the realm.
+		// user@ is not in acl_diagnose_group, but has ReadLegacyRoles in the realm.
+		// Conversely, viewer@ IS in acl_diagnose_group, but doesn't explicitly have ReadLegacyRoles in the realm.
 		authtest.MockPermission("user:user@example.com", testRealm, ReadLegacyRoles.Perm()),
 	)
 
 	cases := []struct {
 		name string
 
-		user  identity.Identity
-		perms Checkable
-		realm string
+		user   identity.Identity
+		perms  Checkable
+		realm  string
+		global *prefixcfg.GlobalGroups
 
 		dbOverride  *authtest.FakeDB
 		wantCode    codes.Code
@@ -539,6 +559,11 @@ func TestCheckGroups(t *testing.T) {
 			perms: DeletePackage,
 		},
 		{
+			name:  "implied_group_administrators_allows_reader_cleaner_writer_by_default",
+			user:  "user:admin@admins.example.com",
+			perms: SetOf(ListInstances, ResolveVersion, DetachRef.Bind("latest"), HidePackage, WriteInstance),
+		},
+		{
 			name:        "delete_package_does_not_check_realm",
 			user:        "user:realm-delete-holder@admins.example.com",
 			perms:       DeletePackage,
@@ -566,13 +591,85 @@ func TestCheckGroups(t *testing.T) {
 			realm: testRealm,
 			perms: ReadLegacyRoles,
 		},
+		{
+			name:   "custom_acl_diagnose_group_grants_diagnose_and_legacy_roles",
+			user:   "user:custom-diagnose@admins.example.com",
+			global: customGG,
+			perms:  SetOf(DiagnoseACL, ReadLegacyRoles),
+		},
+		{
+			name:   "custom_reader_group_grants_reader_perms",
+			user:   "user:custom-reader@admins.example.com",
+			global: customGG,
+			perms:  SetOf(ListInstances, ListRefs, ReadInstanceData, ReadInstanceInfo, ReadInstanceMetadata, ReadInstanceProcessors, ReadInstanceTags, ResolveVersion),
+		},
+		{
+			name:        "custom_reader_group_does_not_imply_diagnose_or_read_legacy_roles",
+			user:        "user:custom-reader@admins.example.com",
+			global:      customGG,
+			perms:       ReadLegacyRoles,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:custom-reader@admins.example.com" is not allowed to see it`,
+		},
+		{
+			name:   "custom_cleaner_group_grants_cleaner_perms_including_detach_ref",
+			user:   "user:custom-cleaner@admins.example.com",
+			global: customGG,
+			perms:  SetOf(DetachRef.Bind("latest"), DetachInstanceTag.Bind("k"), DetachInstanceMetadata.Bind("m"), HidePackage),
+		},
+		{
+			name:        "custom_cleaner_group_does_not_imply_writer",
+			user:        "user:custom-cleaner@admins.example.com",
+			global:      customGG,
+			perms:       WriteRef.Bind("latest"),
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:custom-cleaner@admins.example.com" is not allowed to see it`,
+		},
+		{
+			name:   "custom_destroyer_group_grants_delete",
+			user:   "user:custom-destroyer@admins.example.com",
+			global: customGG,
+			perms:  DeletePackage,
+		},
+		{
+			name:   "custom_writer_group_grants_writer_perms",
+			user:   "user:custom-writer@admins.example.com",
+			global: customGG,
+			perms:  SetOf(WriteInstance, WriteInstanceMetadata.Bind("m"), WriteInstanceTag.Bind("k"), WriteRef.Bind("latest")),
+		},
+		{
+			name:        "custom_writer_group_does_not_imply_detach_ref",
+			user:        "user:custom-writer@admins.example.com",
+			global:      customGG,
+			perms:       DetachRef.Bind("latest"),
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:custom-writer@admins.example.com" is not allowed to see it`,
+		},
+		{
+			name:        "disabled_global_groups_deny_default_admins_and_viewers",
+			user:        "user:admin@admins.example.com",
+			global:      &prefixcfg.GlobalGroups{},
+			perms:       DeletePackage,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:admin@admins.example.com" is not allowed to see it`,
+		},
+		{
+			name:        "disabled_acl_diagnose_group_denies_prefixes_viewers",
+			user:        "user:viewer@admins.example.com",
+			global:      &prefixcfg.GlobalGroups{},
+			perms:       DiagnoseACL,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:viewer@admins.example.com" is not allowed to see it`,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			gg := cmp.Or(tc.global, defaultGG)
 			cfg := &prefixcfg.Entry{
+				Global:  gg,
 				Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj"},
 				Realm:   tc.realm,
 			}
@@ -606,9 +703,10 @@ func TestCheckWritePolicy(t *testing.T) {
 	)
 
 	adminsOnlyWriters := []*regexp.Regexp{regexp.MustCompile(`^.*@admins\.example\.com$`)}
+	defaultGG := prefixcfg.DefaultGlobalGroups()
 
 	fakeDB := authtest.NewFakeDB(
-		authtest.MockMembership("user:viewer@example.com", PrefixesViewers),
+		authtest.MockMembership("user:viewer@example.com", defaultGG.AclDiagnoseGroup),
 		authtest.MockMembership("user:admin@example.com", "administrators"),
 
 		authtest.MockPermission("user:realm-writer@admins.example.com", testRealm, WriteInstance.Perm()),
@@ -659,6 +757,25 @@ func TestCheckWritePolicy(t *testing.T) {
 			perms: ReadLegacyRoles,
 		},
 		{
+			name:  "writers_regexp_does_not_block_global_reader",
+			user:  "user:admin@example.com",
+			perms: ListInstances,
+		},
+		{
+			name:        "writers_regexp_blocks_global_cleaner",
+			user:        "user:admin@example.com",
+			perms:       HidePackage,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:admin@example.com" is not allowed to see it`,
+		},
+		{
+			name:        "writers_regexp_blocks_global_writer",
+			user:        "user:admin@example.com",
+			perms:       WriteInstance,
+			wantCode:    codes.PermissionDenied,
+			wantErrLike: `prefix "a/b" doesn't exist or "user:admin@example.com" is not allowed to see it`,
+		},
+		{
 			name:        "writers_regexp_blocks_delete_package",
 			user:        "user:admin@example.com",
 			perms:       DeletePackage,
@@ -696,6 +813,7 @@ func TestCheckWritePolicy(t *testing.T) {
 	}
 
 	cfg := &prefixcfg.Entry{
+		Global: defaultGG,
 		Service: &prefixcfg.ServiceEntry{
 			OwningLuciProject:      "proj",
 			AllowWritersFromRegexp: adminsOnlyWriters,
@@ -742,6 +860,7 @@ func TestPrefixCacheHasRoleEdgeCases(t *testing.T) {
 
 	meta := testutil.MetadataStore{}
 	cfg := &prefixcfg.Entry{
+		Global:  prefixcfg.DefaultGlobalGroups(),
 		Service: &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true},
 	}
 	ctx := auth.WithState(t.Context(), &authtest.FakeState{
@@ -970,7 +1089,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 			if !tc.disableFallback {
 				se.EnableLegacyAclFallback = true
 			}
-			cfg := &prefixcfg.Entry{Service: &se, Realm: tc.realm}
+			cfg := &prefixcfg.Entry{Global: prefixcfg.DefaultGlobalGroups(), Service: &se, Realm: tc.realm}
 
 			ctx := auth.WithState(t.Context(), &authtest.FakeState{
 				Identity: tc.user,
@@ -1005,6 +1124,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 		t.Parallel()
 
 		cfg := &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
 			Service: &prefixcfg.ServiceEntry{
 				OwningLuciProject:       "proj",
 				EnableLegacyAclFallback: true,
@@ -1049,6 +1169,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 			},
 		})
 		cfgWithFallback := &prefixcfg.Entry{
+			Global:  prefixcfg.DefaultGlobalGroups(),
 			Service: &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true},
 		}
 		scopedCtx := auth.WithState(t.Context(), &authtest.FakeState{
@@ -1083,6 +1204,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 		// writeAllowed is evaluated lazily and enforced for non-READER roles even
 		// when SetHasRoleFunc is installed.
 		cfgRestrictedWriters := &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
 			Service: &prefixcfg.ServiceEntry{
 				EnableLegacyAclFallback: true,
 				AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^allowed@example\.com$`)},

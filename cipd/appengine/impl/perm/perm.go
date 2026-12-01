@@ -24,6 +24,7 @@ import (
 	"go.chromium.org/luci/server/auth/realms"
 
 	"go.chromium.org/luci/cipd/api/cipd/v1/repopb"
+	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 )
 
 // Checkable is an interface which allows methods to accept either a [Set] or a
@@ -55,14 +56,15 @@ type corePermission struct {
 	// OWNER, but is not a write operation).
 	isWrite bool
 
+	// group is the category of global group in the service-wide prefixes.cfg
+	// config which implies this permission. If the caller is in this group,
+	// then they have this permission.
+	group group
+
 	// role is the smallest legacy role which implies this permission. If the
 	// caller has this role, and legacy ACLs are enabled for the prefix in which
 	// this is being checked, then they have this permission.
 	role repopb.Role
-
-	// group is a CRIA group which implies this permission. If the caller is in
-	// this group, then they have this permission.
-	group string
 
 	// attrKey is the attribute key of this corePermission (if any).
 	//
@@ -120,7 +122,7 @@ func (c Permission) Perm() realms.Permission {
 }
 
 // IsGroupOnly reports whether this permission is only grantable via
-// [Permission.Group] (and not via LUCI Realms).
+// its configured global group (and not via LUCI Realms).
 func (c Permission) IsGroupOnly() bool { return c.core.groupOnly }
 
 // IsWrite reports whether this permission mutates state and is subject to
@@ -131,8 +133,14 @@ func (c Permission) IsWrite() bool { return c.core.isWrite }
 // [repopb.Role_ROLE_UNSPECIFIED].
 func (c Permission) Role() repopb.Role { return c.core.role }
 
-// Group returns the CRIA group whose membership implies this permission, or "".
-func (c Permission) Group() string { return c.core.group }
+// group returns the CRIA group from `gg` whose membership implies this
+// permission, or "" if disabled.
+func (c Permission) group(gg *prefixcfg.GlobalGroups) string {
+	if c.core == nil {
+		return ""
+	}
+	return c.core.group.lookup(gg)
+}
 
 // Perms implements [Checkable].
 func (c Permission) Perms() Set { return SetOf(c) }

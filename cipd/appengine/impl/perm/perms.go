@@ -16,20 +16,27 @@ package perm
 
 import (
 	"go.chromium.org/luci/cipd/api/cipd/v1/repopb"
-	"go.chromium.org/luci/cipd/appengine/impl/rpcacl"
 )
 
 var (
 	readerPermOpts = permOpts{
-		role: repopb.Role_READER,
+		role:  repopb.Role_READER,
+		group: readerGroup,
+	}
+	cleanerPermOpts = permOpts{
+		role:    repopb.Role_WRITER,
+		isWrite: true,
+		group:   cleanerGroup,
 	}
 	writerPermOpts = permOpts{
 		role:    repopb.Role_WRITER,
 		isWrite: true,
+		group:   writerGroup,
 	}
 	ownerPermOpts = permOpts{
 		role:    repopb.Role_OWNER,
 		isWrite: true,
+		group:   cleanerGroup,
 	}
 )
 
@@ -39,7 +46,7 @@ var (
 	ListInstances = definePerm("cipd.packages.listInstances", readerPermOpts)
 	DiagnoseACL   = definePerm("cipd.packages.diagnoseACL", permOpts{
 		role:  repopb.Role_READER,
-		group: PrefixesViewers,
+		group: aclDiagnoseGroup,
 	})
 	ListRefs               = definePerm("cipd.packages.listRefs", readerPermOpts)
 	ReadInstanceData       = definePerm("cipd.packages.readInstanceData", readerPermOpts)
@@ -50,7 +57,7 @@ var (
 	ReadInstanceMetadata   = definePerm("cipd.packages.readInstanceMetadata", readerPermOpts)
 
 	// WRITER permissions
-	DetachRef             = defineBindable("cipd.packages.detachRef", attrRefNameKey, writerPermOpts)
+	DetachRef             = defineBindable("cipd.packages.detachRef", attrRefNameKey, cleanerPermOpts)
 	WriteInstance         = definePerm("cipd.packages.writeInstance", writerPermOpts)
 	WriteInstanceMetadata = defineBindable("cipd.packages.writeInstanceMetadata", attrMetadataKey, writerPermOpts)
 	WriteInstanceTag      = defineBindable("cipd.packages.writeInstanceTag", attrTagKey, writerPermOpts)
@@ -61,17 +68,17 @@ var (
 	DetachInstanceTag      = defineBindable("cipd.packages.detachInstanceTag", attrTagKey, ownerPermOpts)
 	HidePackage            = definePerm("cipd.packages.hide", ownerPermOpts)
 
-	// NOTE: This permission is implied by OWNER, but the PrefixesViewers group
-	// (typically associated with READER) is granted this.
+	// NOTE: This permission is implied by OWNER, but the acl_diagnose_group
+	// (defaulting to `cipd-prefixes-viewers`) is granted this.
 	ReadLegacyRoles = definePerm("cipd.packages.readLegacyRoles", permOpts{
 		role:  repopb.Role_OWNER,
-		group: PrefixesViewers,
+		group: aclDiagnoseGroup,
 	})
 
 	// DeletePackage is not a real realm permission, but is here for API uniformity.
 	DeletePackage = definePerm("cipd.packages.delete", permOpts{
 		isWrite:   true,
-		group:     rpcacl.AdminGroup,
+		group:     destroyerGroup,
 		groupOnly: true,
 	})
 

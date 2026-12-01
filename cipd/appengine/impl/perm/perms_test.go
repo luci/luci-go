@@ -15,6 +15,7 @@
 package perm
 
 import (
+	"slices"
 	"testing"
 
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -22,13 +23,23 @@ import (
 	"go.chromium.org/luci/server/auth/realms"
 
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
+	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 )
 
 func TestRegisteredPermissionsInvariants(t *testing.T) {
 	t.Parallel()
 
+	sentinelGG := &prefixcfg.GlobalGroups{
+		AclDiagnoseGroup: "acl_diagnose",
+		ReaderGroup:      "reader",
+		CleanerGroup:     "cleaner",
+		DestroyerGroup:   "destroyer",
+		WriterGroup:      "writer",
+	}
+
 	assert.That(t, len(AllPermissions), should.Equal(19))
 	seen := make(map[realms.Permission]struct{}, len(AllPermissions))
+	byGroup := map[string][]string{}
 	for g := range AllPermissions {
 		seen[g.Perm()] = struct{}{}
 
@@ -37,12 +48,52 @@ func TestRegisteredPermissionsInvariants(t *testing.T) {
 			t.Fatalf("unexpected Grantable type %T", g)
 		}
 		assert.Loosely(t, core, should.NotBeNil)
+		assert.That(t, core.group, should.NotEqual(noGroup))
+
+		grp := core.group.lookup(sentinelGG)
+		assert.That(t, grp, should.NotEqual(""))
+		byGroup[grp] = append(byGroup[grp], core.perm.Name())
 
 		if core.isWrite && core.role != repopb.Role_ROLE_UNSPECIFIED {
 			assert.Loosely(t, core.role, should.BeGreaterThanOrEqual(repopb.Role_WRITER))
 		}
 	}
 	assert.That(t, len(seen), should.Equal(len(AllPermissions)))
+
+	for k := range byGroup {
+		slices.Sort(byGroup[k])
+	}
+	assert.That(t, byGroup, should.Match(map[string][]string{
+		"acl_diagnose": {
+			"cipd.packages.diagnoseACL",
+			"cipd.packages.readLegacyRoles",
+		},
+		"reader": {
+			"cipd.packages.listInstances",
+			"cipd.packages.listRefs",
+			"cipd.packages.readInstanceData",
+			"cipd.packages.readInstanceInfo",
+			"cipd.packages.readInstanceMetadata",
+			"cipd.packages.readInstanceProcessors",
+			"cipd.packages.readInstanceTags",
+			"cipd.packages.resolveVersion",
+		},
+		"cleaner": {
+			"cipd.packages.detachInstanceMetadata",
+			"cipd.packages.detachInstanceTag",
+			"cipd.packages.detachRef",
+			"cipd.packages.hide",
+		},
+		"destroyer": {
+			"cipd.packages.delete",
+		},
+		"writer": {
+			"cipd.packages.writeInstance",
+			"cipd.packages.writeInstanceMetadata",
+			"cipd.packages.writeInstanceTag",
+			"cipd.packages.writeRef",
+		},
+	}))
 }
 
 func TestAllPermissionsCheckable(t *testing.T) {

@@ -15,14 +15,50 @@
 package perm
 
 import (
+	"fmt"
+
 	"go.chromium.org/luci/server/auth/realms"
 
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
+	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 )
+
+// group indicates which of the 'global groups' from prefixes.cfg implies a
+// given permission.
+//
+// Each defined permission has exactly one group which implies it.
+type group byte
+
+const (
+	noGroup group = iota
+
+	aclDiagnoseGroup
+	readerGroup
+	cleanerGroup
+	destroyerGroup
+	writerGroup
+)
+
+func (g group) lookup(gg *prefixcfg.GlobalGroups) string {
+	switch g {
+	case aclDiagnoseGroup:
+		return gg.AclDiagnoseGroup
+	case readerGroup:
+		return gg.ReaderGroup
+	case cleanerGroup:
+		return gg.CleanerGroup
+	case destroyerGroup:
+		return gg.DestroyerGroup
+	case writerGroup:
+		return gg.WriterGroup
+	default:
+		panic(fmt.Sprintf("unknown group %d", g))
+	}
+}
 
 type permOpts struct {
 	role      repopb.Role
-	group     string
+	group     group
 	groupOnly bool
 	isWrite   bool
 }
@@ -31,8 +67,8 @@ func (opts permOpts) register(permission string, attrKey attrKey) *corePermissio
 	if permission == "" {
 		panic("permission is required")
 	}
-	if opts.groupOnly && opts.group == "" {
-		panic("groupOnly requires a group")
+	if opts.group == noGroup {
+		panic("group is required")
 	}
 	if opts.groupOnly && opts.role != 0 {
 		panic("groupOnly requires no role")

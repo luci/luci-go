@@ -84,6 +84,14 @@ func init() {
 // Prefix metadata RPC methods + related helpers including ACL checks.
 
 func makeCfgTree(root *prefixcfg.Entry, entries map[string]*prefixcfg.Entry) *prefix.Tree[*prefixcfg.Entry] {
+	if root != nil && root.Global == nil {
+		root.Global = prefixcfg.DefaultGlobalGroups()
+	}
+	for _, e := range entries {
+		if e != nil && e.Global == nil {
+			e.Global = prefixcfg.DefaultGlobalGroups()
+		}
+	}
 	return prefix.New(root, len(entries), maps.All(entries), nil)
 }
 
@@ -104,6 +112,7 @@ func mockWalkPrefixCfg(cfgTree *prefix.Tree[*prefixcfg.Entry]) func(ctx context.
 // newMockImpl will create an mock repoImpl with default value for most fields.
 func newMockImpl(meta *testutil.MetadataStore, cas *testutil.MockCAS) *repoImpl {
 	baseEntry := &prefixcfg.Entry{
+		Global: prefixcfg.DefaultGlobalGroups(),
 		Service: &prefixcfg.ServiceEntry{
 			EnableLegacyAclFallback: true,
 		},
@@ -151,7 +160,7 @@ func TestMetadataFetching(t *testing.T) {
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		_, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@google.com", perm.PrefixesViewers),
+			authtest.MockMembership("user:prefixes-viewer@google.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
 			authtest.MockPermission("user:realm-viewer@example.com", "project:realm", perm.ReadLegacyRoles.Perm()),
 		)
 
@@ -183,6 +192,7 @@ func TestMetadataFetching(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -429,6 +439,7 @@ func TestMetadataUpdating(t *testing.T) {
 		t.Run("Legacy ACL fallback disabled", func(t *ftt.Test) {
 			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 				return &prefixcfg.Entry{
+					Global:  prefixcfg.DefaultGlobalGroups(),
 					Service: &prefixcfg.ServiceEntry{},
 					Realm:   "project:realm",
 				}, nil
@@ -523,6 +534,7 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -533,7 +545,7 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 		call := func(prefix string, user identity.Identity, callerIsPrefixViewer bool, mocks ...authtest.MockedDatum) (*repopb.RolesInPrefixResponse, error) {
 			caller := identity.Identity("user:roles-caller@google.com")
 			if callerIsPrefixViewer {
-				mocks = append(mocks, authtest.MockMembership(caller, perm.PrefixesViewers))
+				mocks = append(mocks, authtest.MockMembership(caller, prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup))
 			}
 			return impl.GetRolesInPrefixOnBehalfOf(auth.WithState(rootCtx, &authtest.FakeState{
 				Identity: caller,
@@ -707,6 +719,7 @@ func TestGetPermissions(t *testing.T) {
 		impl.meta = countedMeta
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					OwningLuciProject:       "project",
 					EnableLegacyAclFallback: true,
@@ -766,6 +779,7 @@ func TestGetPermissions(t *testing.T) {
 		t.Run("Realm permissions with legacy fallback disabled", func(t *ftt.Test) {
 			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 				return &prefixcfg.Entry{
+					Global: prefixcfg.DefaultGlobalGroups(),
 					Service: &prefixcfg.ServiceEntry{
 						OwningLuciProject:       "project",
 						EnableLegacyAclFallback: false,
@@ -809,7 +823,7 @@ func TestGetPermissions(t *testing.T) {
 			// and config details even when legacy ACLs are disabled.
 			resp, err = call(
 				"a/b/c/d", "user:viewer@example.com",
-				authtest.MockMembership("user:viewer@example.com", perm.PrefixesViewers),
+				authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
 			)
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
@@ -826,6 +840,7 @@ func TestGetPermissions(t *testing.T) {
 		t.Run("AllowWritersFromRegexp policy", func(t *ftt.Test) {
 			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 				return &prefixcfg.Entry{
+					Global: prefixcfg.DefaultGlobalGroups(),
 					Service: &prefixcfg.ServiceEntry{
 						OwningLuciProject:       "project",
 						EnableLegacyAclFallback: false,
@@ -835,7 +850,9 @@ func TestGetPermissions(t *testing.T) {
 				}, nil
 			}
 
-			// Blocked identity loses write and admin-group delete permissions.
+			// Blocked identity loses write, cleaner, and admin-group delete
+			// permissions, but retains read permissions (including via default
+			// global ReaderGroup = administrators).
 			resp, err := call(
 				"a/b/c/d", "user:writer@google.com",
 				authtest.MockPermission("user:writer@google.com", "project:realm", perm.ReadInstanceData.Perm()),
@@ -843,11 +860,14 @@ func TestGetPermissions(t *testing.T) {
 				authtest.MockMembership("user:writer@google.com", rpcacl.AdminGroup),
 			)
 			assert.NoErr(t, err)
+			wantBlocked := permsForRole(repopb.Role_READER)
+			wantBlocked[perm.DiagnoseACL.Perm().Name()] = false
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.ReadInstanceData.Perm()),
+				Permissions: wantBlocked,
 			}))
 
-			// Allowed identity retains write and admin-group delete permissions.
+			// Allowed identity retains realm and global reader/cleaner/writer/delete
+			// permissions.
 			resp, err = call(
 				"a/b/c/d", "user:allowed@example.com",
 				authtest.MockPermission("user:allowed@example.com", "project:realm", perm.DiagnoseACL.Perm()),
@@ -855,11 +875,13 @@ func TestGetPermissions(t *testing.T) {
 				authtest.MockMembership("user:allowed@example.com", rpcacl.AdminGroup),
 			)
 			assert.NoErr(t, err)
+			wantAllowed := permsForRole(repopb.Role_OWNER, perm.DeletePackage.Perm())
+			wantAllowed[perm.ReadLegacyRoles.Perm().Name()] = false
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
 				OwningLuciProject:  "project",
 				Realm:              "project:realm",
 				LegacyAclsDisabled: true,
-				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.WriteRef.Perm(), perm.DeletePackage.Perm()),
+				Permissions:        wantAllowed,
 			}))
 		})
 
@@ -919,7 +941,8 @@ func TestListPrefix(t *testing.T) {
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		ctx, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@example.com", perm.PrefixesViewers),
+			authtest.MockMembership("user:prefixes-viewer@example.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
+			authtest.MockMembership("user:global-reader@example.com", "custom-global-readers"),
 			authtest.MockPermission("user:realm-reader@example.com", "proj:public", perm.ListInstances.Perm()),
 		)
 
@@ -1180,6 +1203,24 @@ func TestListPrefix(t *testing.T) {
 			assert.That(t, countedMeta.visitCalls, should.Equal(0))
 		})
 
+		t.Run("Global ReaderGroup grants ListPrefix without metadata walk", func(t *ftt.Test) {
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			customGlobal := &prefixcfg.GlobalGroups{ReaderGroup: "custom-global-readers"}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Global: customGlobal, Service: noLegacy}, map[string]*prefixcfg.Entry{
+				"1/a": {Global: customGlobal, Service: noLegacy, Realm: "proj:private"},
+			})
+			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+			countedMeta := &countingMetadataStore{MetadataStore: &meta}
+			impl.meta = countedMeta
+
+			resp, err := call("", true, false, "user:global-reader@example.com")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+			}))
+			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		})
+
 		t.Run("PrefixesViewers does not grant ListPrefix access with legacy fallback enabled", func(t *ftt.Test) {
 			resp, err := call("", true, true, "user:prefixes-viewer@example.com")
 			assert.NoErr(t, err)
@@ -1386,6 +1427,7 @@ func TestHideUnhidePackage(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -1411,6 +1453,7 @@ func TestHideUnhidePackage(t *testing.T) {
 		t.Run("Hides and unhides via realm permission", func(t *ftt.Test) {
 			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 				return &prefixcfg.Entry{
+					Global: prefixcfg.DefaultGlobalGroups(),
 					Service: &prefixcfg.ServiceEntry{
 						EnableLegacyAclFallback: false,
 					},
@@ -1467,6 +1510,7 @@ func TestDeletePackage(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -1555,6 +1599,7 @@ func TestRegisterInstance(t *testing.T) {
 				realm = "project:realm"
 			}
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^.*@google\.com$`)},
 					EnableLegacyAclFallback: true,
@@ -2096,6 +2141,7 @@ func TestListInstances(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -2271,6 +2317,7 @@ func TestSearchInstances(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -2436,6 +2483,7 @@ func TestRefs(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -2791,6 +2839,7 @@ func TestTags(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -3100,6 +3149,7 @@ func TestInstanceMetadata(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -3547,6 +3597,7 @@ func TestResolveVersion(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -3702,7 +3753,7 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 		cas := testutil.MockCAS{}
 		impl := newMockImpl(&meta, &cas)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{Service: &prefixCfgPb, Realm: "project:realm"}, nil
+			return &prefixcfg.Entry{Global: prefixcfg.DefaultGlobalGroups(), Service: &prefixCfgPb, Realm: "project:realm"}, nil
 		}
 		impl.lookupBillingProject = func(ctx context.Context, luciProject, prefix string) (string, error) {
 			return "gcs-" + luciProject, nil
@@ -3909,6 +3960,7 @@ func TestDescribeInstance(t *testing.T) {
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -4246,6 +4298,7 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 		})
 
 		defaultRoot := &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
 			Service: &prefixcfg.ServiceEntry{
 				EnableLegacyAclFallback: true,
 			},
@@ -4715,6 +4768,7 @@ func TestClientBootstrap(t *testing.T) {
 		impl := newMockImpl(&meta, &cas)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
 				Service: &prefixcfg.ServiceEntry{
 					EnableLegacyAclFallback: true,
 				},
@@ -5422,6 +5476,7 @@ func TestVSA(t *testing.T) {
 		t.Run("Exemption", func(t *ftt.Test) {
 			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 				return &prefixcfg.Entry{
+					Global: prefixcfg.DefaultGlobalGroups(),
 					Service: &prefixcfg.ServiceEntry{
 						EnableLegacyAclFallback:           true,
 						ExemptFromVerifySoftwareArtifacts: true,
