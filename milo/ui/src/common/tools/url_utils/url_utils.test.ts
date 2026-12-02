@@ -13,11 +13,13 @@
 // limitations under the License.
 
 import { TestIdentifier } from '@/proto/go.chromium.org/luci/resultdb/proto/v1/common.pb';
+import { TestLocation } from '@/proto/go.chromium.org/luci/resultdb/proto/v1/test_metadata.pb';
 
 import {
   generateTestInvestigateUrl,
   generateTestInvestigateUrlFromOld,
   getBuilderURLPath,
+  getCodeSourceUrl,
   getSwarmingBotListURL,
   getTestHistoryURLPath,
   setSingleQueryParam,
@@ -186,5 +188,65 @@ describe('generateTestInvestigateUrlFromOld', () => {
   it('should not match the URL if it is missing the /test-investigate/ prefix', () => {
     const oldUrl = '/ui/invocations/inv123/tests/test.name/variants/abc';
     expect(generateTestInvestigateUrlFromOld(oldUrl)).toBe(oldUrl);
+  });
+});
+
+describe('getCodeSourceUrl', () => {
+  it('should build a Gitiles URL for valid repos', () => {
+    expect(
+      getCodeSourceUrl(
+        TestLocation.fromPartial({
+          repo: 'https://chromium.googlesource.com/chromium/src',
+          fileName: '//base/test.cc',
+          line: 42,
+        }),
+        'refs/heads/main',
+      ),
+    ).toBe(
+      'https://chromium.googlesource.com/chromium/src/+/refs/heads/main/base/test.cc#42',
+    );
+  });
+
+  it('should handle trailing slash in valid repo URL', () => {
+    expect(
+      getCodeSourceUrl(
+        TestLocation.fromPartial({
+          repo: 'https://webrtc.googlesource.com/src/',
+          fileName: '//pc/peer_connection_unittest.cc',
+        }),
+      ),
+    ).toBe(
+      'https://webrtc.googlesource.com/src/+/HEAD/pc/peer_connection_unittest.cc',
+    );
+  });
+
+  it.each([
+    ['external host', 'https://evil.example.com/chromium/src'],
+    ['lookalike suffix', 'https://chromium.googlesource.com.evil.com/src'],
+    ['userinfo spoofing', 'https://chromium.googlesource.com@evil.com/src'],
+    ['http scheme', 'http://chromium.googlesource.com/chromium/src'],
+    ['javascript scheme', 'javascript:alert(1)'],
+    ['explicit port', 'https://chromium.googlesource.com:443/chromium/src'],
+    ['query string', 'https://chromium.googlesource.com/chromium/src?a=1'],
+    ['fragment', 'https://chromium.googlesource.com/chromium/src#frag'],
+    ['missing project path', 'https://chromium.googlesource.com'],
+    ['root slash only', 'https://chromium.googlesource.com/'],
+    ['path traversal', 'https://chromium.googlesource.com/chromium/../src'],
+    ['plus in path', 'https://chromium.googlesource.com/chromium/+/main'],
+    ['.git suffix', 'https://chromium.googlesource.com/chromium/src.git'],
+    [
+      'percent-encoded path',
+      'https://chromium.googlesource.com/chromium%2fsrc',
+    ],
+  ])('should return null for unsafe repo (%s)', (_label, repo) => {
+    expect(
+      getCodeSourceUrl(
+        TestLocation.fromPartial({
+          repo,
+          fileName: '//base/test.cc',
+          line: 10,
+        }),
+      ),
+    ).toBeNull();
   });
 });

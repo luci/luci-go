@@ -913,7 +913,7 @@ func validTestResult(now time.Time) *pb.TestResult {
 		Duration:    durationpb.New(time.Minute),
 		TestMetadata: &pb.TestMetadata{
 			Location: &pb.TestLocation{
-				Repo:     "https://git.example.com",
+				Repo:     "https://chromium.googlesource.com/chromium/src",
 				FileName: "//a_test.go",
 				Line:     54,
 			},

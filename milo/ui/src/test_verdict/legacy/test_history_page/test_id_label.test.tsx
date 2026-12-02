@@ -87,6 +87,34 @@ describe('TestIdLabel', () => {
     ).toStrictEqual(expectedSource);
   });
 
+  it('should not render a link for untrusted test location repo', async () => {
+    const testMetadataStub = jest.spyOn(
+      ResultDBClientImpl.prototype,
+      'QueryTestMetadata',
+    );
+    testMetadataStub.mockResolvedValueOnce(
+      QueryTestMetadataResponse.fromPartial({
+        testMetadata: [
+          {
+            ...baseTestMetadata,
+            testMetadata: {
+              ...baseTestMetadata.testMetadata,
+              location: {
+                repo: 'https://evil.example.com/phish',
+                fileName: '//testfile',
+                line: 440,
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    renderTestIdLabel();
+    const label = await screen.findByText('fakename');
+    expect(label.getAttribute('href')).toBeNull();
+  });
+
   it('should not crash if no test metadata returned from the query', async () => {
     const testMetadataStub = jest.spyOn(
       ResultDBClientImpl.prototype,

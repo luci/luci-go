@@ -193,9 +193,68 @@ export function getLogoutUrl(redirectTo: string) {
   return `/auth/openid/logout?${new URLSearchParams({ r: redirectTo })}`;
 }
 
-export function getCodeSourceUrl(testLocation: TestLocation, branch = 'HEAD') {
+const GITILES_HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.googlesource\.com$/;
+
+export function getCodeSourceUrl(
+  testLocation: TestLocation,
+  branch = 'HEAD',
+): string | null {
+  if (!testLocation.repo || !testLocation.fileName) {
+    return null;
+  }
+  if (
+    !testLocation.fileName.startsWith('//') ||
+    testLocation.fileName.includes('\\')
+  ) {
+    return null;
+  }
+  if (/[\s]/.test(testLocation.repo)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(testLocation.repo);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    !GITILES_HOST_RE.test(parsed.hostname) ||
+    !testLocation.repo.startsWith(parsed.origin + '/')
+  ) {
+    return null;
+  }
+
+  // Inspect the raw path before URL normalization can collapse `..` segments.
+  const rawPath = testLocation.repo.slice(parsed.origin.length);
+  if (
+    rawPath.includes('?') ||
+    rawPath.includes('#') ||
+    rawPath.includes('\\') ||
+    rawPath.includes('+') ||
+    rawPath.includes('//') ||
+    rawPath.includes('%')
+  ) {
+    return null;
+  }
+  const trimmedPath = rawPath.replace(/\/+$/, '');
+  if (trimmedPath === '' || trimmedPath.endsWith('.git')) {
+    return null;
+  }
+  const segments = trimmedPath.slice(1).split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return null;
+  }
+
   return (
-    testLocation.repo +
+    parsed.origin +
+    trimmedPath +
     '/+/' +
     branch +
     testLocation.fileName.slice(1) +

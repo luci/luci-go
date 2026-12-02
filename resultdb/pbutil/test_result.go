@@ -58,6 +58,7 @@ var (
 	projectRe              = regexpf("^%s$", projectPattern)
 	resultIDRe             = regexpf("^%s$", resultIDPattern)
 	variantHashRe          = regexp.MustCompile(`^` + variantHashRePattern + `$`)
+	gitilesHostRe          = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.googlesource\.com$`)
 	legacyTestResultNameRe = regexpf(
 		"^invocations/(%s)/tests/([^/]+)/results/(%s)$", invocationIDPattern,
 		resultIDPattern,
@@ -383,15 +384,10 @@ func ValidateBugComponent(bugComponent *pb.BugComponent) error {
 
 // ValidateTestLocation returns a non-nil error if loc is invalid.
 func ValidateTestLocation(loc *pb.TestLocation) error {
+	if err := validateTestLocationRepo(loc.GetRepo()); err != nil {
+		return errors.Fmt("repo: %w", err)
+	}
 	switch {
-	case loc.GetRepo() == "":
-		return errors.New("repo: required")
-	case !strings.HasPrefix(loc.Repo, "https://"):
-		return errors.New("repo: must start with https://")
-	case strings.HasSuffix(loc.Repo, ".git"):
-		return errors.New("repo: must not end with .git")
-	case len(loc.Repo) > maxLenRepoName:
-		return errors.Fmt("repo: exceeds the maximum size of %d bytes", maxLenRepoName)
 	case loc.FileName == "":
 		return errors.New("file_name: unspecified")
 	case loc.Line < 0:
@@ -400,6 +396,64 @@ func ValidateTestLocation(loc *pb.TestLocation) error {
 
 	if err := validateFileName(loc.FileName); err != nil {
 		return errors.Fmt("file_name: %w", err)
+	}
+	return nil
+}
+
+func validateTestLocationRepo(repo string) error {
+	switch {
+	case repo == "":
+		return errors.New("required")
+	case !strings.HasPrefix(repo, "https://"):
+		return errors.New("must start with https://")
+	case len(repo) > maxLenRepoName:
+		return errors.Fmt("exceeds the maximum size of %d bytes", maxLenRepoName)
+	case strings.ContainsAny(repo, " \t\r\n"):
+		return errors.New("must not contain whitespace")
+	}
+
+	u, err := url.Parse(repo)
+	if err != nil {
+		return errors.Fmt("invalid URL: %w", err)
+	}
+	switch {
+	case u.Scheme != "https":
+		return errors.New("must start with https://")
+	case u.Opaque != "":
+		return errors.New("invalid URL")
+	case u.User != nil:
+		return errors.New("must not contain userinfo")
+	case u.Port() != "":
+		return errors.New("must not specify a port")
+	case !gitilesHostRe.MatchString(u.Host):
+		return errors.New("host must be a valid *.googlesource.com Gitiles host")
+	case u.RawQuery != "" || u.ForceQuery:
+		return errors.New("must not contain query")
+	case u.Fragment != "" || strings.Contains(repo, "#"):
+		return errors.New("must not contain fragment")
+	case u.RawPath != "" || strings.Contains(repo, "%"):
+		return errors.New("path must not contain escaped characters")
+	case !strings.HasPrefix(u.Path, "/"):
+		return errors.New("must specify a repository project path")
+	case strings.Contains(u.Path, "//"):
+		return errors.New("path must not contain //")
+	case strings.Contains(u.Path, "\\"):
+		return errors.New("path must not contain \\")
+	case strings.Contains(u.Path, "+"):
+		return errors.New("path must not contain +")
+	}
+
+	trimmedPath := strings.TrimSuffix(u.Path, "/")
+	if trimmedPath == "" {
+		return errors.New("must specify a repository project path")
+	}
+	if strings.HasSuffix(trimmedPath, ".git") {
+		return errors.New("must not end with .git")
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(trimmedPath, "/"), "/") {
+		if seg == "." || seg == ".." {
+			return errors.New("path must not contain . or .. segments")
+		}
 	}
 	return nil
 }

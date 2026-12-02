@@ -497,7 +497,7 @@ func TestValidateTestResult(t *testing.T) {
 			})
 			t.Run("Location", func(t *ftt.Test) {
 				msg.TestMetadata.Location = &pb.TestLocation{
-					Repo:     "https://git.example.com",
+					Repo:     "https://chromium.googlesource.com/chromium/src",
 					FileName: "//a_test.go",
 					Line:     54,
 				}
@@ -532,12 +532,24 @@ func TestValidateTestResult(t *testing.T) {
 					assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: line: must not be negative"))
 				})
 				t.Run("repo", func(t *ftt.Test) {
+					t.Run("valid with trailing slash", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://webrtc.googlesource.com/src/"
+						assert.Loosely(t, validateTR(msg), should.BeNil)
+					})
+					t.Run("valid hyphenated host", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chrome-internal.googlesource.com/chrome/src-internal"
+						assert.Loosely(t, validateTR(msg), should.BeNil)
+					})
 					t.Run("no https prefix", func(t *ftt.Test) {
 						msg.TestMetadata.Location.Repo = "http://chromium.googlesource.com/chromium/src"
 						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must start with https://"))
 					})
 					t.Run("invalid", func(t *ftt.Test) {
 						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src.git"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not end with .git"))
+					})
+					t.Run("ends with .git/", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src.git/"
 						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not end with .git"))
 					})
 					t.Run("unspecified", func(t *ftt.Test) {
@@ -547,6 +559,74 @@ func TestValidateTestResult(t *testing.T) {
 					t.Run("too long", func(t *ftt.Test) {
 						msg.TestMetadata.Location.Repo = "https://" + strings.Repeat("a", maxLenRepoName+1)
 						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: exceeds the maximum size"))
+					})
+					t.Run("non-gitiles host", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://evil.example.com/chromium/src"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: host must be a valid *.googlesource.com Gitiles host"))
+					})
+					t.Run("lookalike host suffix", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com.evil.com/chromium/src"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: host must be a valid *.googlesource.com Gitiles host"))
+					})
+					t.Run("userinfo spoofing", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com@evil.com/chromium/src"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not contain userinfo"))
+					})
+					t.Run("port specified", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com:443/chromium/src"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not specify a port"))
+					})
+					t.Run("query string", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src?foo=bar"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not contain query"))
+					})
+					t.Run("bare query marker", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src?"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not contain query"))
+					})
+					t.Run("fragment", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src#frag"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not contain fragment"))
+					})
+					t.Run("bare fragment marker", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src#"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must not contain fragment"))
+					})
+					t.Run("missing project path", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must specify a repository project path"))
+					})
+					t.Run("root slash only", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: must specify a repository project path"))
+					})
+					t.Run("path traversal", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/../src"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain . or .. segments"))
+					})
+					t.Run("plus in path", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/+/main"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain +"))
+					})
+					t.Run("escaped path", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium%2f..%2fsrc"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain escaped characters"))
+					})
+					t.Run("canonical percent-escaped space", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src%20foo"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain escaped characters"))
+					})
+					t.Run("canonical percent-escaped newline", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src%0Afoo"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain escaped characters"))
+					})
+					t.Run("canonical percent-escaped hash", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src%23foo"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain escaped characters"))
+					})
+					t.Run("canonical percent-escaped question mark", func(t *ftt.Test) {
+						msg.TestMetadata.Location.Repo = "https://chromium.googlesource.com/chromium/src%3Ffoo"
+						assert.Loosely(t, validateTR(msg), should.ErrLike("test_metadata: location: repo: path must not contain escaped characters"))
 					})
 				})
 			})
@@ -1158,7 +1238,7 @@ func validTestResult(now time.Time) *pb.TestResult {
 		Duration:    durationpb.New(time.Minute),
 		TestMetadata: &pb.TestMetadata{
 			Location: &pb.TestLocation{
-				Repo:     "https://git.example.com",
+				Repo:     "https://chromium.googlesource.com/chromium/src",
 				FileName: "//a_test.go",
 				Line:     54,
 			},
