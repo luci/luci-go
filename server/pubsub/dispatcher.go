@@ -177,6 +177,16 @@ func (d *Dispatcher) RegisterHandler(id string, h Handler) {
 	d.h[id] = h
 }
 
+// HasHandler just returns `true` if the Dispatcher already has a handler
+// installed with this ID.
+//
+// Intended for writing tests that check module wiring.
+func (d *Dispatcher) HasHandler(id string) bool {
+	d.m.RLock()
+	defer d.m.RUnlock()
+	return d.h[id] != nil
+}
+
 // InstallPubSubRoutes installs routes that handle requests from Cloud Pub/Sub.
 func (d *Dispatcher) InstallPubSubRoutes(r *router.Router, prefix string) {
 	if prefix == "" {
@@ -195,7 +205,11 @@ func (d *Dispatcher) InstallPubSubRoutes(r *router.Router, prefix string) {
 		header := ""
 		mw = internal.CloudAuthMiddleware(d.AuthorizedCallers, header,
 			func(c *router.Context) {
-				callsCounter.Add(c.Request.Context(), 1, handlerID(c), "auth")
+				handler := handlerID(c)
+				if !d.HasHandler(handler) {
+					handler = "<unknown>"
+				}
+				callsCounter.Add(c.Request.Context(), 1, handler, "auth")
 			},
 		)
 	}
@@ -273,7 +287,7 @@ func (d *Dispatcher) executeHandlerByID(ctx context.Context, id string, c *route
 	h := d.h[id]
 	d.m.RUnlock()
 	if h == nil {
-		callsCounter.Add(ctx, 1, id, "no_handler")
+		callsCounter.Add(ctx, 1, "<unknown>", "no_handler")
 		return errors.Fmt("no pubsub handler with ID %q is registered", id)
 	}
 

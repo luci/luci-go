@@ -105,8 +105,8 @@ func TestDispatcher(t *testing.T) {
 		})
 
 		t.Run("Unknown handler", func(t *ftt.Test) {
-			assert.Loosely(t, call("/crons/unknown"), should.Equal(202))
-			assert.Loosely(t, metric(callsCounter, "unknown", "no_handler"), should.Equal(1))
+			assert.Loosely(t, call("/crons/blerbplerp"), should.Equal(202))
+			assert.Loosely(t, metric(callsCounter, "<unknown>", "no_handler"), should.Equal(1))
 		})
 
 		t.Run("Panic", func(t *ftt.Test) {

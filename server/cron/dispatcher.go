@@ -119,8 +119,8 @@ func (d *Dispatcher) RegisterHandler(id string, h Handler) {
 //
 // Intended for writing tests that check module wiring.
 func (d *Dispatcher) HasHandler(id string) bool {
-	d.m.Lock()
-	defer d.m.Unlock()
+	d.m.RLock()
+	defer d.m.RUnlock()
 	return d.h[id] != nil
 }
 
@@ -145,7 +145,11 @@ func (d *Dispatcher) InstallCronRoutes(r *router.Router, prefix string) {
 		}
 		mw = internal.CloudAuthMiddleware(d.AuthorizedCallers, header,
 			func(c *router.Context) {
-				callsCounter.Add(c.Request.Context(), 1, handlerID(c), "auth")
+				handler := handlerID(c)
+				if !d.HasHandler(handler) {
+					handler = "<unknown>"
+				}
+				callsCounter.Add(c.Request.Context(), 1, handler, "auth")
 			},
 		)
 	}
@@ -184,7 +188,7 @@ func (d *Dispatcher) executeHandlerByID(ctx context.Context, id string) error {
 	h := d.h[id]
 	d.m.RUnlock()
 	if h == nil {
-		callsCounter.Add(ctx, 1, id, "no_handler")
+		callsCounter.Add(ctx, 1, "<unknown>", "no_handler")
 		return errors.Fmt("no cron handler with ID %q is registered", id)
 	}
 
