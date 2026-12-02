@@ -26,7 +26,6 @@ import (
 	"github.com/golang/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -55,7 +54,7 @@ import (
 	"go.chromium.org/luci/luci_notify/testutil"
 )
 
-func dummyBuildWithEmails(builder string, status buildbucketpb.Status, creationTime time.Time, revision string, notifyEmails ...EmailNotify) *Build {
+func dummyBuildWithEmails(builder string, status buildbucketpb.Status, creationTime time.Time, revision string) *Build {
 	ret := &Build{
 		Build: &buildbucketpb.Build{
 			Builder: &buildbucketpb.BuilderID{
@@ -72,7 +71,6 @@ func dummyBuildWithEmails(builder string, status buildbucketpb.Status, creationT
 				},
 			},
 		},
-		EmailNotify: notifyEmails,
 	}
 	ret.Build.CreateTime = timestamppb.New(creationTime)
 	return ret
@@ -106,122 +104,6 @@ func dummyBuildWithFailingSteps(status buildbucketpb.Status, failingSteps []stri
 	}
 
 	return build
-}
-
-func TestExtractEmailNotifyValues(t *testing.T) {
-	ftt.Run(`Test Environment for extractEmailNotifyValues`, t, func(t *ftt.Test) {
-		extract := func(buildJSONPB string) ([]EmailNotify, error) {
-			build := &buildbucketpb.Build{}
-			err := protojson.Unmarshal([]byte(buildJSONPB), build)
-			assert.Loosely(t, err, should.BeNil)
-			return extractEmailNotifyValues(build, "")
-		}
-
-		t.Run(`empty`, func(t *ftt.Test) {
-			results, err := extract(`{}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.HaveLength(0))
-		})
-
-		t.Run(`populated without email_notify`, func(t *ftt.Test) {
-			results, err := extract(`{
-				"input": {
-					"properties": {
-						"foo": 1
-					}
-				}
-			}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.HaveLength(0))
-		})
-
-		t.Run(`single email_notify value in input`, func(t *ftt.Test) {
-			results, err := extract(`{
-				"input": {
-					"properties": {
-						"email_notify": [{"email": "test@email"}]
-					}
-				}
-			}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match([]EmailNotify{
-				{
-					Email:    "test@email",
-					Template: "",
-				},
-			}))
-		})
-
-		t.Run(`single email_notify value_with_template`, func(t *ftt.Test) {
-			results, err := extract(`{
-				"input": {
-					"properties": {
-						"email_notify": [{
-							"email": "test@email",
-							"template": "test-template"
-						}]
-					}
-				}
-			}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match([]EmailNotify{
-				{
-					Email:    "test@email",
-					Template: "test-template",
-				},
-			}))
-		})
-
-		t.Run(`multiple email_notify values`, func(t *ftt.Test) {
-			results, err := extract(`{
-				"input": {
-					"properties": {
-						"email_notify": [
-							{"email": "test@email"},
-							{"email": "test2@email"}
-						]
-					}
-				}
-			}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match([]EmailNotify{
-				{
-					Email:    "test@email",
-					Template: "",
-				},
-				{
-					Email:    "test2@email",
-					Template: "",
-				},
-			}))
-		})
-
-		t.Run(`output takes precedence`, func(t *ftt.Test) {
-			results, err := extract(`{
-				"input": {
-					"properties": {
-						"email_notify": [
-							{"email": "test@email"}
-						]
-					}
-				},
-				"output": {
-					"properties": {
-						"email_notify": [
-							{"email": "test2@email"}
-						]
-					}
-				}
-			}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match([]EmailNotify{
-				{
-					Email:    "test2@email",
-					Template: "",
-				},
-			}))
-		})
-	})
 }
 
 func init() {
@@ -297,9 +179,6 @@ func TestHandleBuild(t *testing.T) {
 			assert.Loosely(t, builder.GitilesCommits, should.Match(expectCommits))
 		}
 
-		propEmail := EmailNotify{
-			Email: "property@google.com",
-		}
 		successEmail := EmailNotify{
 			Email: "test-example-success@google.com",
 		}
@@ -333,11 +212,6 @@ func TestHandleBuild(t *testing.T) {
 			build := dummyBuildWithEmails("not-a-builder", buildbucketpb.Status_FAILURE, oldTime, rev1)
 			assertTasks(build, mockCheckoutFunc(nil))
 			grepLog("No builder")
-		})
-
-		t.Run(`no config w/property`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("not-a-builder", buildbucketpb.Status_FAILURE, oldTime, rev1, propEmail)
-			assertTasks(build, mockCheckoutFunc(nil), propEmail)
 		})
 
 		t.Run(`no repository in-order`, func(t *ftt.Test) {
@@ -375,22 +249,16 @@ func TestHandleBuild(t *testing.T) {
 			verifyBuilder(build, rev1, nil)
 		})
 
-		t.Run(`init builder w/property`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1, propEmail)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail, propEmail)
-			verifyBuilder(build, rev1, nil)
-		})
-
 		t.Run(`source manifest return error`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1, propEmail)
-			assertTasks(build, mockCheckoutReturnsErrorFunc(), failEmail, propEmail)
+			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
+			assertTasks(build, mockCheckoutReturnsErrorFunc(), failEmail)
 			verifyBuilder(build, rev1, nil)
 			grepLog("Got error when getting source manifest for build")
 		})
 
 		t.Run(`repository mismatch`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1, propEmail)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail, propEmail)
+			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
+			assertTasks(build, mockCheckoutFunc(nil), failEmail)
 			verifyBuilder(build, rev1, nil)
 
 			newBuild := &Build{
@@ -410,7 +278,7 @@ func TestHandleBuild(t *testing.T) {
 					},
 				},
 			}
-			assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, propEmail, successEmail)
+			assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, successEmail)
 			grepLog("triggered by commit")
 		})
 
@@ -432,17 +300,6 @@ func TestHandleBuild(t *testing.T) {
 			newBuild := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_FAILURE, newTime, rev2)
 			newBuild.Id++
 			assertTasks(newBuild, mockCheckoutFunc(nil), successEmail, failEmail, changeEmail)
-			verifyBuilder(newBuild, rev2, nil)
-		})
-
-		t.Run(`revision update w/property`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_SUCCESS, oldTime, rev1, propEmail)
-			assertTasks(build, mockCheckoutFunc(nil), successEmail, propEmail)
-			verifyBuilder(build, rev1, nil)
-
-			newBuild := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_FAILURE, newTime, rev2, propEmail)
-			newBuild.Id++
-			assertTasks(newBuild, mockCheckoutFunc(nil), successEmail, propEmail, failEmail, changeEmail, propEmail)
 			verifyBuilder(newBuild, rev2, nil)
 		})
 
@@ -734,7 +591,6 @@ func TestExtractBuild(t *testing.T) {
 			assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
 			assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
 			assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-			assert.Loosely(t, b.EmailNotify, should.Match([]EmailNotify{{Email: "abc@gmail.com"}}))
 		})
 
 		t.Run("success with no email_notify field", func(t *ftt.Test) {
@@ -785,7 +641,6 @@ func TestExtractBuild(t *testing.T) {
 			assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
 			assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
 			assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-			assert.Loosely(t, b.EmailNotify, should.BeNil)
 		})
 
 		t.Run("incompleted build", func(t *ftt.Test) {
@@ -881,7 +736,6 @@ func TestExtractBuild(t *testing.T) {
 				assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
 				assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
 				assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-				assert.Loosely(t, b.EmailNotify, should.Match([]EmailNotify{{Email: "abc@gmail.com"}}))
 			})
 			t.Run("response too large", func(t *ftt.Test) {
 				st := status.New(codes.Unavailable, "the response size exceeds the client limit")

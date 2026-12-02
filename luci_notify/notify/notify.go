@@ -481,8 +481,8 @@ func UpdateTreeClosers(c context.Context, build *Build, oldStatus buildbucketpb.
 	return datastore.Put(c, toUpdate)
 }
 
-// Notify discovers, consolidates and filters recipients from a Builder's notifications,
-// and 'email_notify' properties, then dispatches notifications if necessary.
+// Notify consolidates and filters recipients from a Builder's notifications,
+// then dispatches notifications if necessary.
 // Does not dispatch a notification for same email, template and build more than
 // once. Ignores current transaction in c, if any.
 func Notify(c context.Context, recipients []EmailNotify, templateParams *notifypb.TemplateInput) error {

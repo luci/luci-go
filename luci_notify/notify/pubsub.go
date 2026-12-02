@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand"
@@ -72,8 +71,8 @@ func getBuilderID(b *buildbucketpb.Build) string {
 
 // EmailNotify contains information for delivery and personalization of notification emails.
 type EmailNotify struct {
-	Email         string `json:"email"`
-	Template      string `json:"template"`
+	Email         string
+	Template      string
 	MatchingSteps []*buildbucketpb.Step
 }
 
@@ -88,43 +87,6 @@ func sortEmailNotify(en []EmailNotify) {
 		}
 		return emailResult < 0
 	})
-}
-
-// extractEmailNotifyValues extracts EmailNotify slice from the build.
-// TODO(nodir): remove parametersJSON once clients move to properties.
-func extractEmailNotifyValues(build *buildbucketpb.Build, parametersJSON string) ([]EmailNotify, error) {
-	const propertyName = "email_notify"
-	value := build.GetOutput().GetProperties().GetFields()[propertyName]
-	if value == nil {
-		value = build.GetInput().GetProperties().GetFields()[propertyName]
-	}
-	if value != nil {
-		notifiesPB := value.GetListValue().GetValues()
-		ret := make([]EmailNotify, len(notifiesPB))
-		for i, notifyPB := range notifiesPB {
-			notifyFields := notifyPB.GetStructValue().GetFields()
-			ret[i] = EmailNotify{
-				Email:    notifyFields["email"].GetStringValue(),
-				Template: notifyFields["template"].GetStringValue(),
-				// MatchingSteps is left blank, as it is only available for recipients
-				// derived from Notifications with step filters.
-			}
-		}
-		return ret, nil
-	}
-
-	if parametersJSON == "" {
-		return nil, nil
-	}
-	// json equivalent: {"email_notify": [{"email": "<address>"}, ...]}
-	var output struct {
-		EmailNotify []EmailNotify `json:"email_notify"`
-	}
-
-	if err := json.NewDecoder(strings.NewReader(parametersJSON)).Decode(&output); err != nil {
-		return nil, errors.Fmt("invalid msg.ParametersJson: %w", err)
-	}
-	return output.EmailNotify, nil
 }
 
 func randInRange(upper, lower float64) float64 {
@@ -207,14 +169,10 @@ func handleBuild(c context.Context, build *Build, getCheckout CheckoutFunc, hist
 		Build:               build.Build,
 	}
 
-	// Set up the initial list of recipients, derived from the build.
-	recipients := make([]EmailNotify, len(build.EmailNotify))
-	copy(recipients, build.EmailNotify)
-
 	// Helper functions for notifying and updating tree closer status.
 	notifyNoBlame := func(c context.Context, b config.Builder, oldStatus buildbucketpb.Status) error {
 		notifications := Filter(c, b.Notifications, oldStatus, build.Build)
-		recipients = append(recipients, ComputeRecipients(c, notifications, nil, nil)...)
+		recipients := ComputeRecipients(c, notifications, nil, nil)
 		templateInput.OldStatus = oldStatus
 		return Notify(c, recipients, templateInput)
 	}
@@ -241,10 +199,8 @@ func handleBuild(c context.Context, build *Build, getCheckout CheckoutFunc, hist
 
 		switch err := datastore.Get(c, &builder); {
 		case err == datastore.ErrNoSuchEntity:
-			// Even if the builder isn't found, we may still want to notify if the build
-			// specifies email addresses to notify.
 			logging.Infof(c, "No builder %q found for project %q", builderID, luciProject)
-			return Notify(c, recipients, templateInput)
+			return nil
 		case err != nil:
 			return transient.Tag.Apply(errors.Fmt("failed to get builder: %w", err))
 		}
@@ -391,7 +347,7 @@ func handleBuild(c context.Context, build *Build, getCheckout CheckoutFunc, hist
 
 		// Notify, and include the blamelist.
 		n := Filter(c, builder.Notifications, builder.Status, build.Build)
-		recipients = append(recipients, ComputeRecipients(c, n, commits[:index], aggregateLogs)...)
+		recipients := ComputeRecipients(c, n, commits[:index], aggregateLogs)
 		templateInput.OldStatus = builder.Status
 
 		return parallel.FanOutIn(func(ch chan<- func() error) {
@@ -454,11 +410,10 @@ func errStatus(err error) string {
 	}
 }
 
-// Build is buildbucketpb.Build along with the parsed 'email_notify' values.
+// Build wraps buildbucketpb.Build along with its Buildbucket hostname.
 type Build struct {
 	BuildbucketHostname string
 	*buildbucketpb.Build
-	EmailNotify []EmailNotify
 }
 
 func extractBuild(c context.Context, buildsV2Msg *buildbucketpb.BuildsV2PubSub) (*Build, error) {
@@ -477,15 +432,9 @@ func extractBuild(c context.Context, buildsV2Msg *buildbucketpb.BuildsV2PubSub) 
 		}
 	}
 
-	emails, err := extractEmailNotifyValues(buildsV2Msg.Build, "")
-	if err != nil {
-		return nil, errors.Fmt("could not decode email_notify in builds_v2 pubsub message for build %d: %w", buildsV2Msg.Build.GetId(), err)
-	}
-
 	return &Build{
 		BuildbucketHostname: buildsV2Msg.Build.GetInfra().GetBuildbucket().GetHostname(),
 		Build:               proto.Clone(buildsV2Msg.Build).(*buildbucketpb.Build),
-		EmailNotify:         emails,
 	}, nil
 }
 

@@ -1,7 +1,7 @@
 # Email templates
 
 Users of luci-notify service can define custom email templates.
-A notifier configuration or a build can specify the template to be used when
+A notifier configuration can specify the template to be used when
 generating an email.
 
 [TOC]
