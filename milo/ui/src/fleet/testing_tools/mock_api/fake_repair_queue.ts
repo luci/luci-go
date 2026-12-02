@@ -18,11 +18,13 @@ import {
   FleetConsole,
   ListRepairQueueRequest,
   ListRepairQueueResponse,
+  Platform,
   RepairQueueItem,
   UnclaimRepairTaskRequest,
   UnclaimRepairTaskResponse,
 } from '../../../proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { createPhysicalSitesFake } from './fake_physical_sites';
 import {
   Aip160Matcher,
   createPriorityRulesFake,
@@ -32,6 +34,7 @@ import {
 
 export function createRepairQueueFake(deps: {
   priorityRules: ReturnType<typeof createPriorityRulesFake>;
+  physicalSites?: ReturnType<typeof createPhysicalSitesFake>;
   matchesFilter: Aip160Matcher;
   getCurrentUserEmail: () => string;
 }) {
@@ -50,13 +53,18 @@ export function createRepairQueueFake(deps: {
     },
   });
 
-  const scoreItem = (item: RepairQueueItem, idx: number): RepairQueueItem => {
+  const scoreItem = (
+    item: RepairQueueItem,
+    idx: number,
+    lab = '',
+  ): RepairQueueItem => {
     const rank = item.rank || idx + 1;
     if (deps.priorityRules.rules.size === 0) {
       return RepairQueueItem.create({ ...item, rank });
     }
     const { totalScore, matchedRuleIds } = deps.priorityRules.evaluateItemScore(
       toFilterableItem(item),
+      lab,
     );
     return RepairQueueItem.create({
       ...item,
@@ -86,18 +94,32 @@ export function createRepairQueueFake(deps: {
     'ListRepairQueue' | 'ClaimRepairTask' | 'UnclaimRepairTask'
   > = {
     async ListRepairQueue(req: ListRepairQueueRequest) {
-      let scored = items.map(scoreItem);
-      if (req.filter) {
-        scored = scored.filter((item) =>
-          deps.matchesFilter(toFilterableItem(item), req.filter),
-        );
+      if ((req.filter ?? '').trim() !== '') {
+        throw new Error('filtering is not supported in ListRepairQueue');
       }
+      const reqLab = (req.siteId || req.lab || '').trim().toLowerCase();
+      let filtered = [...items];
+      const site = Array.from(deps.physicalSites?.sites.values() ?? []).find(
+        (s) => s.id.toLowerCase() === reqLab,
+      );
+      const siteFilter =
+        site?.platformFilters
+          ?.find((f) => f.platform === Platform.CHROMEOS)
+          ?.filter.trim() ?? '';
+      if (siteFilter) {
+        filtered = filtered.filter((item) =>
+          deps.matchesFilter(toFilterableItem(item), siteFilter),
+        );
+      } else if (site) {
+        filtered = [];
+      }
+      const scored = filtered.map((item, idx) => scoreItem(item, idx, reqLab));
       const ordered = pinCallerClaimedFirst(scored);
       const inProgressCount = ordered.filter((i) =>
         Boolean(i.claimedBy),
       ).length;
       const totalSize =
-        !req.filter && explicitTotalSize !== undefined
+        !site && explicitTotalSize !== undefined
           ? explicitTotalSize
           : ordered.length;
       const startIndex = req.pageToken?.startsWith('token-')
@@ -110,9 +132,7 @@ export function createRepairQueueFake(deps: {
           ? `token-${startIndex + pageSize}`
           : '';
       const nextPageToken =
-        !req.filter && explicitNextPageToken
-          ? explicitNextPageToken
-          : computedNext;
+        !site && explicitNextPageToken ? explicitNextPageToken : computedNext;
 
       return ListRepairQueueResponse.create({
         repairQueueItems: paged,
@@ -189,7 +209,7 @@ export function createRepairQueueFake(deps: {
       ),
     } satisfies Record<string, RpcJsonHandler>,
     getSnapshot() {
-      const scored = items.map(scoreItem);
+      const scored = items.map((item, idx) => scoreItem(item, idx));
       const inProgressCount = scored.filter((i) => Boolean(i.claimedBy)).length;
       return ListRepairQueueResponse.create({
         repairQueueItems: scored,

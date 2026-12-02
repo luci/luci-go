@@ -149,9 +149,12 @@ export const aPriorityRule = (
   id: string,
   expressionAip160: string,
   weight: string,
+  lab = 'MTV',
 ): PriorityRule =>
   PriorityRule.fromPartial({
     id,
     expressionAip160,
     weight,
+    lab,
+    siteId: lab,
   });

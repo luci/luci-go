@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+
 import {
   aTechnicianActivity,
   buildWorkforceActivityJson,
@@ -382,6 +384,7 @@ describe('<WorkforceActivityView /> (Full Page Integration with Fake pRPC Backen
 
     when.viewIsRendered();
 
+    await then.technicianIsVisible('Andrew Miller');
     await then.selectedLabIs('EM25');
     then.rpcWasCalledWith('GetWorkforceActivity', {
       timeframe: 'TIMEFRAME_1D',
@@ -404,6 +407,7 @@ describe('<WorkforceActivityView /> (Full Page Integration with Fake pRPC Backen
     });
 
     when.viewIsRendered();
+    await then.selectedLabIs('MTV');
     await when.userClicksBackToQueue();
 
     then.navigatedTo('/ui/fleet/p/chromeos/repairs');
@@ -469,5 +473,55 @@ describe('<WorkforceActivityView /> (Full Page Integration with Fake pRPC Backen
 
     then.headerIsVisible();
     await then.technicianIsVisible('Andrew Miller');
+  });
+
+  it('defaults PhysicalSites workforce view to All sites, scopes by siteId, and carries ?site= back', async () => {
+    given.mountedPath('/p/:platform/repairs/workforce');
+    given.initialUrl('/p/chromeos/repairs/workforce');
+    given.physicalSites([
+      {
+        id: 'SITE-ALPHA',
+        name: 'Alpha Test Lab',
+        platformFilters: [
+          { platform: Platform.CHROMEOS, filter: 'model = "mock-model-alpha"' },
+        ],
+      },
+    ]);
+    given.workforceActivity({
+      technicians: [aTechnicianActivity({ name: 'Andrew Miller' })],
+    });
+
+    when.viewIsRendered();
+
+    await then.technicianIsVisible('Andrew Miller');
+    await then.selectedLabIs('');
+    then.lastRpcCallPayloadIs('GetWorkforceActivity', {
+      timeframe: 'TIMEFRAME_1D',
+    });
+
+    await when.userSelectsLab('SITE-ALPHA');
+    await then.selectedLabIs('SITE-ALPHA');
+    then.searchParamIs('site', 'SITE-ALPHA');
+    then.searchParamIs('lab', null);
+    then.rpcWasCalledWith('GetWorkforceActivity', {
+      timeframe: 'TIMEFRAME_1D',
+      lab: 'SITE-ALPHA',
+      siteId: 'SITE-ALPHA',
+    });
+
+    await when.userSelectsLab('');
+    await then.selectedLabIs('');
+    then.searchParamIs('site', null);
+    then.searchParamIs('lab', null);
+    then.lastRpcCallPayloadIs('GetWorkforceActivity', {
+      timeframe: 'TIMEFRAME_1D',
+    });
+
+    await when.userSelectsLab('SITE-ALPHA');
+    await then.selectedLabIs('SITE-ALPHA');
+    await when.userClicksBackToQueue();
+    then.navigatedTo('/ui/fleet/p/chromeos/repairs');
+    then.searchParamIs('site', 'SITE-ALPHA');
+    then.searchParamIs('lab', null);
   });
 });

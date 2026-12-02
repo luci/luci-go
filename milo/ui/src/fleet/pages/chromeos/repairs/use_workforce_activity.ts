@@ -19,11 +19,15 @@ import { GetWorkforceActivityRequest } from '@/proto/go.chromium.org/infra/fleet
 
 export const WORKFORCE_ACTIVITY_QUERY_KEY = ['workforceActivity'] as const;
 
-export const useWorkforceActivity = (request: GetWorkforceActivityRequest) => {
+export const useWorkforceActivity = (
+  request: GetWorkforceActivityRequest,
+  options?: { enabled?: boolean },
+) => {
   const client = useFleetConsoleClient();
   return useQuery({
     ...client.GetWorkforceActivity.query(request),
     queryKey: [...WORKFORCE_ACTIVITY_QUERY_KEY, request],
     refetchInterval: 10000,
+    enabled: options?.enabled,
   });
 };

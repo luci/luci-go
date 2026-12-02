@@ -72,6 +72,8 @@ export const when = {
   async userSelectsLab(lab: RepairLab) {
     const user = getUser();
     await user.click(await screen.findByTestId('repair-lab-select'));
-    await user.click(await screen.findByTestId(`repair-lab-option-${lab}`));
+    await user.click(
+      await screen.findByTestId(`repair-lab-option-${lab || 'all'}`),
+    );
   },
 };

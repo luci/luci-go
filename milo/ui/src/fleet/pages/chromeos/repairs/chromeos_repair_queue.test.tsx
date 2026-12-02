@@ -16,6 +16,7 @@ import {
   aPriorityRule,
   aRepairQueueItem,
 } from '@/fleet/testing_tools/builders/repair_queue_item_builder';
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { given } from './chromeos_repair_dashboard_given';
 import { then } from './chromeos_repair_dashboard_then';
@@ -476,7 +477,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
   it('forwards explicit lab prop on ChromeOSRepairTable to both ListRepairQueue and ListPriorityRules', async () => {
     given.initialUrl('/?lab=IAD65');
     given.priorityRules([
-      aPriorityRule('rule-em25', 'model = "volteer"', '80'),
+      aPriorityRule('rule-em25', 'model = "volteer"', '80', 'EM25'),
     ]);
     given.repairQueue([
       aRepairQueueItem(1)
@@ -498,5 +499,193 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       /1 rule matched/i,
       /volteer/i,
     );
+  });
+
+  describe('PhysicalSites scoping', () => {
+    const ALPHA_FILTER = 'model = "mock-model-alpha"';
+    const BETA_FILTER = 'model = "mock-model-beta"';
+    const MOCK_SITES = [
+      {
+        id: 'SITE-ALPHA',
+        name: 'Alpha Test Lab',
+        platformFilters: [
+          { platform: Platform.CHROMEOS, filter: ALPHA_FILTER },
+        ],
+      },
+      {
+        id: 'SITE-BETA',
+        name: 'Beta Test Lab',
+        platformFilters: [{ platform: Platform.CHROMEOS, filter: BETA_FILTER }],
+      },
+      {
+        id: 'SITE-ANDROID-ONLY',
+        name: 'Android Only Lab',
+        platformFilters: [
+          { platform: Platform.ANDROID, filter: 'lab_name = "mock-android"' },
+        ],
+      },
+    ];
+    const mockQueueItems = () => [
+      aRepairQueueItem(1)
+        .withDutId('demo-dut-alpha-1')
+        .withModel('mock-model-alpha')
+        .unclaimed(),
+      aRepairQueueItem(2)
+        .withDutId('demo-dut-beta-1')
+        .withModel('mock-model-beta')
+        .unclaimed(),
+    ];
+
+    it('resolves ?lab= case-insensitively, scopes queue/rules/claim without raw filters, and carries ?site= to workforce', async () => {
+      given.initialUrl(
+        '/?lab=site-beta&filters=model+%3D+%22mock-model-alpha%22',
+      );
+      given.physicalSites(MOCK_SITES);
+      given.priorityRules([
+        aPriorityRule('rule-all', BETA_FILTER, '50', ''),
+        aPriorityRule('rule-alpha', ALPHA_FILTER, '300', 'SITE-ALPHA'),
+        aPriorityRule('rule-beta', BETA_FILTER, '150', 'SITE-BETA'),
+      ]);
+      given.repairQueue(mockQueueItems());
+
+      when.dashboardIsRendered();
+
+      await then.selectedLabIs('SITE-BETA');
+      await then.repairTaskMatches('demo-dut-beta-1', {
+        rank: 1,
+        score: '+150 pts',
+      });
+      then.textIsNotVisible('demo-dut-alpha-1');
+      await then.ruleExists('rule-beta');
+      await then.ruleDoesNotExist('rule-all');
+      then.everyRpcCallPayloadIs('ListRepairQueue', {
+        pageSize: 100,
+        lab: 'SITE-BETA',
+        siteId: 'SITE-BETA',
+      });
+
+      await when.userClaimsTask('demo-dut-beta-1');
+      await then.repairTaskIsClaimed('demo-dut-beta-1');
+      then.rpcWasCalledWith('ClaimRepairTask', { siteId: 'SITE-BETA' });
+
+      await when.userOpensWorkforceActivity();
+      then.navigatedTo('/ui/fleet/p/chromeos/repairs/workforce');
+      then.searchParamIs('site', 'SITE-BETA');
+      then.searchParamIs('lab', null);
+    });
+
+    it('defaults to All sites, sorts sites by broken count in LabSelector, and isolates rules when switching', async () => {
+      given.physicalSites(MOCK_SITES);
+      given.siteBrokenCounts({ [ALPHA_FILTER]: 2, [BETA_FILTER]: 12 });
+      given.priorityRules([
+        aPriorityRule('rule-all', ALPHA_FILTER, '50', ''),
+        aPriorityRule('rule-alpha', ALPHA_FILTER, '300', 'SITE-ALPHA'),
+      ]);
+      given.repairQueue(mockQueueItems());
+
+      when.dashboardIsRendered();
+
+      await then.selectedLabIs('');
+      await then.repairTaskMatches('demo-dut-alpha-1', {
+        rank: 1,
+        score: '+50 pts',
+      });
+      await then.repairTaskMatches('demo-dut-beta-1', { rank: 2 });
+      then.everyRpcCallPayloadIs('ListRepairQueue', { pageSize: 100 });
+      then.everyRpcCallPayloadIs('ListPriorityRules', {});
+
+      await when.userOpensLabSelector();
+      await then.labOptionsAre([
+        { id: '', label: 'All sites' },
+        { id: 'SITE-BETA', label: /Beta Test Lab \(SITE-BETA\).*12 broken/ },
+        { id: 'SITE-ALPHA', label: /Alpha Test Lab \(SITE-ALPHA\).*2 broken/ },
+      ]);
+      await then.manageSitesLinkPointsTo('/ui/fleet/sites');
+
+      await when.userClicksLabOption('SITE-ALPHA');
+      await then.selectedLabIs('SITE-ALPHA');
+      then.searchParamIs('site', 'SITE-ALPHA');
+      then.searchParamIs('lab', null);
+      then.storedRepairLabIs('SITE-ALPHA');
+      await then.repairTaskMatches('demo-dut-alpha-1', {
+        rank: 1,
+        score: '+300 pts',
+      });
+      then.textIsNotVisible('demo-dut-beta-1');
+
+      await when.userSelectsLab('');
+      await then.selectedLabIs('');
+      then.searchParamIs('site', null);
+      then.searchParamIs('lab', null);
+      then.storedRepairLabIs('');
+      await then.repairTaskMatches('demo-dut-alpha-1', {
+        rank: 1,
+        score: '+50 pts',
+      });
+      await then.repairTaskMatches('demo-dut-beta-1', { rank: 2 });
+    });
+
+    it('preserves URL site param when ListPhysicalSites fails instead of falling back to MTV', async () => {
+      given.initialUrl('/?lab=US-PAO-EM25');
+      given.physicalSitesError(14, 'PhysicalSites unavailable');
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('demo-dut-em25-1')
+          .withModel('mock-model-alpha'),
+      ]);
+
+      when.dashboardIsRendered();
+
+      await then.selectedLabIs('US-PAO-EM25');
+      await then.repairTaskMatches('demo-dut-em25-1', { rank: 1 });
+      then.rpcWasCalledWith('ListRepairQueue', {
+        lab: 'US-PAO-EM25',
+        siteId: 'US-PAO-EM25',
+      });
+      then.rpcWasCalledWith('ListPriorityRules', {
+        lab: 'US-PAO-EM25',
+        siteId: 'US-PAO-EM25',
+      });
+      then.searchParamIs('lab', 'US-PAO-EM25');
+
+      await when.userOpensLabSelector();
+      await then.labOptionsAre([{ id: '', label: 'All sites' }]);
+      await then.manageSitesLinkPointsTo('/ui/fleet/sites');
+    });
+
+    it('switches to All sites from a stored lab when URL has no site param', async () => {
+      given.storedRepairLab('SITE-ALPHA');
+      given.physicalSites(MOCK_SITES);
+      given.priorityRules([
+        aPriorityRule('rule-all', BETA_FILTER, '50', ''),
+        aPriorityRule('rule-alpha', ALPHA_FILTER, '300', 'SITE-ALPHA'),
+      ]);
+      given.repairQueue(mockQueueItems());
+
+      when.dashboardIsRendered();
+
+      await then.selectedLabIs('SITE-ALPHA');
+      await then.repairTaskMatches('demo-dut-alpha-1', {
+        rank: 1,
+        score: '+300 pts',
+      });
+      then.textIsNotVisible('demo-dut-beta-1');
+      then.searchParamIs('site', null);
+      then.searchParamIs('lab', null);
+
+      await when.userSelectsLab('');
+
+      await then.selectedLabIs('');
+      then.storedRepairLabIs('');
+      then.searchParamIs('site', null);
+      then.searchParamIs('lab', null);
+      await then.ruleExists('rule-all');
+      await then.ruleDoesNotExist('rule-alpha');
+      await then.repairTaskMatches('demo-dut-alpha-1', { rank: 1 });
+      await then.repairTaskMatches('demo-dut-beta-1', {
+        rank: 2,
+        score: '+50 pts',
+      });
+    });
   });
 });

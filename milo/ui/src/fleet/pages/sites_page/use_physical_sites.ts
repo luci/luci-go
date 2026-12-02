@@ -81,14 +81,13 @@ const BASELINE_FILTERS: Partial<
 };
 
 /**
- * Fetches PhysicalSite records and provides create/update/delete mutations.
+ * Read-only query for PhysicalSite records (without CRUD mutations).
  * Pass `enabled: false` to avoid issuing ListPhysicalSites when gated off.
  */
-export const usePhysicalSites = ({
+export const usePhysicalSitesQuery = ({
   enabled = true,
 }: { enabled?: boolean } = {}) => {
   const c = useFleetConsoleClient();
-  const qc = useQueryClient();
   const q = useQuery({
     ...(c.ListPhysicalSites?.query({}) ?? {
       queryFn: async () => ({ physicalSites: [] }),
@@ -98,6 +97,17 @@ export const usePhysicalSites = ({
     retry: false,
   });
   const sites = useMemo(() => q.data?.physicalSites ?? [], [q.data]);
+  return { sites, isLoading: q.isLoading, isError: q.isError, error: q.error };
+};
+
+/**
+ * Fetches PhysicalSite records and provides create/update/delete mutations.
+ * Pass `enabled: false` to avoid issuing ListPhysicalSites when gated off.
+ */
+export const usePhysicalSites = (options?: { enabled?: boolean }) => {
+  const c = useFleetConsoleClient();
+  const qc = useQueryClient();
+  const query = usePhysicalSitesQuery(options);
   const onSuccess = () =>
     qc.invalidateQueries({ queryKey: PHYSICAL_SITES_QUERY_KEY });
   const mkReq = rpc.CreatePhysicalSiteRequest.fromPartial;
@@ -118,10 +128,7 @@ export const usePhysicalSites = ({
     onSuccess,
   });
   return {
-    sites,
-    isLoading: q.isLoading,
-    isError: q.isError,
-    error: q.error,
+    ...query,
     createSiteMutation,
     updateSiteMutation,
     deleteSiteMutation,

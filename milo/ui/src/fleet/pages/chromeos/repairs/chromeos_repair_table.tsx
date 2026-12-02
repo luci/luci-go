@@ -54,7 +54,7 @@ export const ChromeOSRepairTable = ({
   columns: propColumns,
   lab: labProp,
 }: ChromeOSRepairTableProps) => {
-  const { lab: contextLab } = useRepairLab();
+  const { lab: contextLab, isPending: isLabPending } = useRepairLab();
   const lab = labProp ?? contextLab;
 
   const pagerCtx = usePagerContext({
@@ -72,12 +72,16 @@ export const ChromeOSRepairTable = ({
       ListRepairQueueRequest.fromPartial({
         pageSize,
         pageToken,
+        // TODO(b/572906043): Drop legacy lab once backend site_id rollout settles.
         lab,
+        siteId: lab,
       }),
     [pageSize, pageToken, lab],
   );
 
-  const queueQuery = useRepairQueue(request);
+  const queueQuery = useRepairQueue(request, {
+    enabled: labProp !== undefined || !isLabPending,
+  });
 
   const {
     repairQueueItems = EMPTY_CHROMEOS_QUEUE_ITEMS,
@@ -96,7 +100,7 @@ export const ChromeOSRepairTable = ({
     pageSize,
     pinnedRowIndices,
     onError: setErrorMessage,
-    lab,
+    lab: labProp,
   });
   const columns = propColumns || defaultColumns;
 

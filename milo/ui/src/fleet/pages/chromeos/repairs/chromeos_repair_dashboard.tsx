@@ -35,25 +35,27 @@ import { ActiveIrmTable } from './active_irm_table';
 import { ChromeOSRepairTable } from './chromeos_repair_table';
 import { LabSelector } from './lab_selector';
 import { PriorityRulesPanel } from './priority_rules_panel';
-import { useRepairLab } from './use_repair_lab';
+import { buildRepairLabQuery, useRepairLab } from './use_repair_lab';
 import { useRepairQueue } from './use_repair_queue';
 
 export const ChromeOSRepairDashboard = () => {
   const navigate = useNavigate();
   const currentPlatform = useCurrentPlatform();
-  const { lab } = useRepairLab();
+  const { lab, isPending, searchParamKey } = useRepairLab();
 
   const request = useMemo(
     () =>
       ListRepairQueueRequest.fromPartial({
         pageSize: 100,
         pageToken: '',
+        // TODO(b/572906043): Drop legacy lab once backend site_id rollout settles.
         lab,
+        siteId: lab,
       }),
     [lab],
   );
 
-  const queueQuery = useRepairQueue(request);
+  const queueQuery = useRepairQueue(request, { enabled: !isPending });
 
   const inProgressCount = queueQuery.data?.inProgressCount ?? 0;
 
@@ -99,7 +101,7 @@ export const ChromeOSRepairDashboard = () => {
                   currentPlatform
                     ? platformToURL(currentPlatform)
                     : CHROMEOS_PLATFORM,
-                ) + `?lab=${lab}`,
+                ) + buildRepairLabQuery(lab, searchParamKey),
               )
             }
           />
@@ -124,7 +126,7 @@ export const ChromeOSRepairDashboard = () => {
             py: 2,
           }}
         >
-          <PriorityRulesPanel lab={lab} />
+          <PriorityRulesPanel />
         </Box>
         <Box
           sx={{
@@ -164,7 +166,7 @@ export const ChromeOSRepairDashboard = () => {
       </Box>
 
       <div css={{ marginTop: 16 }}>
-        <ChromeOSRepairTable lab={lab} />
+        <ChromeOSRepairTable />
       </div>
     </div>
   );

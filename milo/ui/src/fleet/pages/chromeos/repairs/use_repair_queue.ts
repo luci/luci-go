@@ -19,11 +19,15 @@ import { ListRepairQueueRequest } from '@/proto/go.chromium.org/infra/fleetconso
 
 export const REPAIR_QUEUE_QUERY_KEY = ['repairQueue'] as const;
 
-export const useRepairQueue = (request: ListRepairQueueRequest) => {
+export const useRepairQueue = (
+  request: ListRepairQueueRequest,
+  options?: { enabled?: boolean },
+) => {
   const client = useFleetConsoleClient();
   return useQuery({
     ...client.ListRepairQueue.query(request),
     queryKey: [...REPAIR_QUEUE_QUERY_KEY, request],
+    enabled: options?.enabled,
     refetchInterval: 10000,
   });
 };

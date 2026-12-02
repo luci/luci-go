@@ -832,13 +832,24 @@ describe('FleetConsoleMockAPI', () => {
       filter: '',
       pageSize: 50,
       pageToken: '',
-      lab: '',
+      lab: 'EM25',
     });
     const devItem = queueRes.repairQueueItems.find(
       (i) => i.taskId === 'task-001',
     );
     expect(devItem?.priorityScore).toBe('420');
     expect(devItem?.matchedRuleIds).toContain('rule-direct-1');
+
+    backend.physicalSites.seed([
+      { id: 'SITE-EMPTY', name: 'Unconfigured Site', platformFilters: [] },
+    ]);
+    const emptySiteQueue = await backend.repairQueue.ListRepairQueue({
+      filter: '',
+      pageSize: 50,
+      pageToken: '',
+      siteId: 'SITE-EMPTY',
+    });
+    expect(emptySiteQueue.repairQueueItems).toEqual([]);
 
     // 3. Direct IRM update persists in FakeIrmService
     const updateIrmRes = await backend.irm.UpdateIrmIncident({

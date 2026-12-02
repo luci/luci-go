@@ -24,6 +24,7 @@ import {
   fleetTable,
   genericThen,
 } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
 
 export interface ExpectedRepairTaskRow {
   rank?: string | number;
@@ -347,13 +348,53 @@ export const then = {
   },
 
   async selectedLabIs(lab: RepairLab) {
-    expect(await screen.findByTestId('repair-lab-select')).toHaveTextContent(
-      `Lab: ${lab}`,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('repair-lab-select')).toHaveTextContent(
+        lab ? `Lab: ${lab}` : 'All sites',
+      );
+    });
+  },
+
+  async labOptionsAre(
+    expected: readonly { id: string; label: string | RegExp }[],
+  ) {
+    await waitFor(() => {
+      const items = screen
+        .getAllByRole('menuitem')
+        .filter((el) =>
+          el.getAttribute('data-testid')?.startsWith('repair-lab-option-'),
+        );
+      expect(items.map((el) => el.getAttribute('data-testid'))).toEqual(
+        expected.map((e) => `repair-lab-option-${e.id || 'all'}`),
+      );
+      expected.forEach((e, i) => {
+        expect(items[i]).toHaveTextContent(e.label);
+      });
+    });
+  },
+
+  async manageSitesLinkPointsTo(expectedHref: string) {
+    const link = await screen.findByTestId('repair-manage-sites-link');
+    expect(link).toHaveAttribute('href', expectedHref);
   },
 
   storedRepairLabIs(lab: RepairLab) {
-    expect(window.localStorage.getItem(REPAIR_LAB_LOCAL_STORAGE_KEY)).toBe(lab);
+    expect(window.localStorage.getItem(REPAIR_LAB_LOCAL_STORAGE_KEY)).toBe(
+      lab || null,
+    );
+  },
+
+  everyRpcCallPayloadIs(
+    method: string,
+    expectedPayload: Record<string, unknown>,
+  ) {
+    const payloads = fakeFleetConsoleBackend
+      .getCalls(method)
+      .map((c) => c.payload);
+    expect(payloads.length).toBeGreaterThan(0);
+    for (const payload of payloads) {
+      expect(payload).toEqual(expectedPayload);
+    }
   },
 
   async irmIncidentWithoutBugFallbackIsVisible() {

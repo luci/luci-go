@@ -23,6 +23,7 @@ import {
   UnclaimRepairTaskResponse,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { useRepairLab } from './use_repair_lab';
 import { REPAIR_QUEUE_QUERY_KEY } from './use_repair_queue';
 import { WORKFORCE_ACTIVITY_QUERY_KEY } from './use_workforce_activity';
 
@@ -33,6 +34,7 @@ interface UseRepairTaskMutationOptions {
 export const useClaimRepairTask = (options?: UseRepairTaskMutationOptions) => {
   const client = useFleetConsoleClient();
   const currentUser = useCurrentUserEmail();
+  const { lab: siteId } = useRepairLab();
 
   return useRepairQueueOptimisticMutation<
     ClaimRepairTaskResponse,
@@ -41,7 +43,13 @@ export const useClaimRepairTask = (options?: UseRepairTaskMutationOptions) => {
   >({
     queryKey: REPAIR_QUEUE_QUERY_KEY,
     invalidateQueryKeys: [WORKFORCE_ACTIVITY_QUERY_KEY],
-    mutationFn: (req: ClaimRepairTaskRequest) => client.ClaimRepairTask(req),
+    mutationFn: (req: ClaimRepairTaskRequest) =>
+      client.ClaimRepairTask(
+        ClaimRepairTaskRequest.fromPartial({
+          ...req,
+          siteId: req.siteId || siteId,
+        }),
+      ),
     updateItem: (item) => ({
       ...item,
       claimedBy: currentUser,

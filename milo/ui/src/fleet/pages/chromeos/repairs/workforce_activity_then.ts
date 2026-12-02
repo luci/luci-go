@@ -17,6 +17,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { TimeframeOption } from '@/fleet/components/repair_queue/workforce_helpers';
 import { RepairLab } from '@/fleet/pages/chromeos/repairs/use_repair_lab';
 import { genericThen } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
 
 export interface ExpectedTechnicianRow {
   email?: string;
@@ -149,9 +150,11 @@ export const then = {
   },
 
   async selectedLabIs(lab: RepairLab) {
-    expect(await screen.findByTestId('repair-lab-select')).toHaveTextContent(
-      `Lab: ${lab}`,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('repair-lab-select')).toHaveTextContent(
+        lab ? `Lab: ${lab}` : 'All sites',
+      );
+    });
   },
 
   loadingPlaceholdersAreVisible(expectedSkeletonCount = 5) {
@@ -175,6 +178,15 @@ export const then = {
     const cell = await screen.findByTestId('workforce-empty-table');
     expect(cell).toHaveTextContent(
       `No workforce activity recorded for the selected timeframe (${timeframe}).`,
+    );
+  },
+
+  lastRpcCallPayloadIs(
+    method: string,
+    expectedPayload: Record<string, unknown>,
+  ) {
+    expect(fakeFleetConsoleBackend.getCalls(method).at(-1)?.payload).toEqual(
+      expectedPayload,
     );
   },
 };

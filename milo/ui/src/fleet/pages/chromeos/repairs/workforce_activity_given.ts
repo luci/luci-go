@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  enablePhysicalSites,
   enableWorkforceInProgressRepairs,
   enableWorkforcePickupRank,
   enableWorkforceTimeframeFilter,
@@ -22,6 +23,8 @@ import {
   RepairLab,
 } from '@/fleet/pages/chromeos/repairs/use_repair_lab';
 import { genericGiven } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
+import { PartialPhysicalSite } from '@/fleet/testing_tools/mock_api/fake_physical_sites';
 import {
   GetWorkforceActivityResponse,
   TechnicianActivity,
@@ -106,5 +109,10 @@ export const given = {
 
   storedRepairLab(lab: RepairLab) {
     window.localStorage.setItem(REPAIR_LAB_LOCAL_STORAGE_KEY, lab);
+  },
+
+  physicalSites(sites: readonly PartialPhysicalSite[]) {
+    genericGiven.featureFlag(enablePhysicalSites, true);
+    fakeFleetConsoleBackend.physicalSites.seed(sites);
   },
 };

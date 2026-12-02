@@ -107,8 +107,10 @@ export function createFakeFleetConsoleBackend(
   let nativeFetch: typeof globalThis.fetch | null = null;
 
   const priorityRules = createPriorityRulesFake(matchesFilter);
+  const physicalSites = createPhysicalSitesFake();
   const repairQueue = createRepairQueueFake({
     priorityRules,
+    physicalSites,
     matchesFilter,
     getCurrentUserEmail: () =>
       authState.email || authState.identity.replace(/^user:/, ''),
@@ -121,7 +123,6 @@ export function createFakeFleetConsoleBackend(
       authState.email || authState.identity.replace(/^user:/, ''),
   });
   const irm = createIrmFake();
-  const physicalSites = createPhysicalSitesFake();
   const permissions = createPermissionsFake();
 
   const staticResponses = new Map<string, unknown>();

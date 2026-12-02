@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { RepairIrmIncident } from '@/fleet/components/repair_queue/active_irm_table';
+import { enablePhysicalSites } from '@/fleet/features';
 import {
   REPAIR_LAB_LOCAL_STORAGE_KEY,
   RepairLab,
@@ -23,6 +24,7 @@ import {
 } from '@/fleet/testing_tools/builders/repair_queue_item_builder';
 import { genericGiven } from '@/fleet/testing_tools/integration/fleet_integration_test';
 import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
+import { PartialPhysicalSite } from '@/fleet/testing_tools/mock_api/fake_physical_sites';
 import {
   IrmIncident,
   PriorityRule,
@@ -36,6 +38,7 @@ const setupRepairDashboardTest = () => {
     );
     fakeFleetConsoleBackend.priorityRules.seed([]);
     fakeFleetConsoleBackend.irm.seed([]);
+    fakeFleetConsoleBackend.physicalSites.seed([]);
   });
 };
 
@@ -97,5 +100,26 @@ export const given = {
 
   irmIncidentsError(grpcCode: number, message: string) {
     genericGiven.rpcError('ListIrmIncidents', grpcCode, message);
+  },
+
+  physicalSites(sites: readonly PartialPhysicalSite[]) {
+    genericGiven.featureFlag(enablePhysicalSites, true);
+    fakeFleetConsoleBackend.physicalSites.seed(sites);
+  },
+
+  physicalSitesError(grpcCode: number, message: string) {
+    genericGiven.featureFlag(enablePhysicalSites, true);
+    genericGiven.rpcError('ListPhysicalSites', grpcCode, message);
+  },
+
+  siteBrokenCounts(byFilter: Record<string, number>) {
+    fakeFleetConsoleBackend.setStaticResponse(
+      'CountDevices',
+      (req: Record<string, unknown>) => ({
+        deviceState: {
+          needManualRepair: byFilter[String(req.filter ?? '')] ?? 0,
+        },
+      }),
+    );
   },
 };

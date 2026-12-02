@@ -256,10 +256,19 @@ export const when = {
     await genericWhen.userClicksButton(/Workforce Activity/i);
   },
 
+  async userOpensLabSelector() {
+    await getUser().click(await screen.findByTestId('repair-lab-select'));
+  },
+
+  async userClicksLabOption(lab: RepairLab) {
+    await getUser().click(
+      await screen.findByTestId(`repair-lab-option-${lab || 'all'}`),
+    );
+  },
+
   async userSelectsLab(lab: RepairLab) {
-    const user = getUser();
-    await user.click(await screen.findByTestId('repair-lab-select'));
-    await user.click(await screen.findByTestId(`repair-lab-option-${lab}`));
+    await when.userOpensLabSelector();
+    await when.userClicksLabOption(lab);
   },
 
   async userOpensIrmFilterDialog(bugId: string) {

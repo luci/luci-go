@@ -35,16 +35,19 @@ export const getPriorityRulesQueryKey = (lab: string) =>
 const EMPTY_RULES: readonly PriorityRule[] = [];
 
 export const usePriorityRules = (labProp?: string) => {
-  const { lab: contextLab } = useRepairLab();
+  const { lab: contextLab, isPending: isLabPending } = useRepairLab();
   const lab = labProp ?? contextLab;
+  const enabled = labProp !== undefined || !isLabPending;
   const client = useFleetConsoleClient();
   const queryClient = useQueryClient();
 
   const queryKey = useMemo(() => getPriorityRulesQueryKey(lab), [lab]);
 
   const rulesQuery = useQuery({
-    ...client.ListPriorityRules.query({ lab }),
+    // TODO(b/572906043): Drop legacy lab once backend site_id rollout settles.
+    ...client.ListPriorityRules.query({ lab, siteId: lab }),
     queryKey,
+    enabled,
   });
 
   const invalidateRepairQueueQueries = () => {
@@ -58,7 +61,9 @@ export const usePriorityRules = (labProp?: string) => {
       const priorityRule = req.priorityRule
         ? {
             ...req.priorityRule,
+            // TODO(b/572906043): Drop legacy lab once backend site_id rollout settles.
             lab: req.priorityRule.lab || lab,
+            siteId: req.priorityRule.siteId || req.priorityRule.lab || lab,
           }
         : undefined;
       return client.CreatePriorityRule({ ...req, priorityRule });
@@ -92,6 +97,7 @@ export const usePriorityRules = (labProp?: string) => {
                     ? updatedReq.weight
                     : rule.weight,
                 lab: rule.lab || lab,
+                siteId: rule.siteId || rule.lab || lab,
               };
             }
             return rule;
@@ -140,8 +146,9 @@ export const usePriorityRules = (labProp?: string) => {
   });
 
   return {
+    lab,
     rules: rulesQuery.data?.priorityRules ?? EMPTY_RULES,
-    isLoading: rulesQuery.isLoading,
+    isLoading: rulesQuery.isLoading || !enabled,
     isError: rulesQuery.isError,
     error: rulesQuery.error,
     refetch: rulesQuery.refetch,

@@ -43,6 +43,11 @@ export function rpc<Req, Res>(
     ) as Record<string, unknown>;
 }
 
+const normalizeRuleSite = (raw?: string) => {
+  const norm = (raw ?? '').trim().toLowerCase();
+  return norm === 'all' ? '' : norm;
+};
+
 export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
   const rules = new Map<string, PriorityRule>();
   let nextRuleId = 1;
@@ -54,9 +59,12 @@ export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
     | 'UpdatePriorityRule'
     | 'DeletePriorityRule'
   > = {
-    async ListPriorityRules(_req: ListPriorityRulesRequest) {
+    async ListPriorityRules(req: ListPriorityRulesRequest) {
+      const reqLab = normalizeRuleSite(req.siteId || req.lab);
       return ListPriorityRulesResponse.create({
-        priorityRules: Array.from(rules.values()),
+        priorityRules: Array.from(rules.values()).filter(
+          (r) => normalizeRuleSite(r.siteId || r.lab) === reqLab,
+        ),
       });
     },
 
@@ -66,11 +74,13 @@ export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
         incoming?.id && incoming.id !== '0'
           ? incoming.id
           : `rule-${nextRuleId++}`;
+      const site = incoming?.siteId || incoming?.lab || '';
       const created = PriorityRule.create({
         id,
         expressionAip160: incoming?.expressionAip160 ?? '',
         weight: incoming?.weight ?? '0',
-        lab: incoming?.lab ?? '',
+        lab: site,
+        siteId: site,
       });
       rules.set(created.id, created);
       return CreatePriorityRuleResponse.create({ priorityRule: created });
@@ -78,6 +88,7 @@ export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
 
     async UpdatePriorityRule(req: UpdatePriorityRuleRequest) {
       const existing = rules.get(req.id);
+      const site = existing?.siteId || existing?.lab || '';
       const updated = PriorityRule.create({
         id: req.id,
         expressionAip160:
@@ -86,7 +97,8 @@ export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
             : (existing?.expressionAip160 ?? ''),
         weight:
           req.weight !== undefined ? req.weight : (existing?.weight ?? '0'),
-        lab: existing?.lab ?? '',
+        lab: site,
+        siteId: site,
       });
       rules.set(updated.id, updated);
       return UpdatePriorityRuleResponse.create({ priorityRule: updated });
@@ -135,9 +147,13 @@ export function createPriorityRulesFake(matchesFilter: Aip160Matcher) {
         }
       }
     },
-    evaluateItemScore(item: Record<string, unknown>) {
+    evaluateItemScore(item: Record<string, unknown>, lab = '') {
+      const reqLab = normalizeRuleSite(lab);
       const matched = Array.from(rules.values()).filter(
-        (r) => r.expressionAip160 && matchesFilter(item, r.expressionAip160),
+        (r) =>
+          normalizeRuleSite(r.siteId || r.lab) === reqLab &&
+          r.expressionAip160 &&
+          matchesFilter(item, r.expressionAip160),
       );
       const totalScore = matched.reduce(
         (sum, r) => sum + (parseInt(String(r.weight || '0'), 10) || 0),

@@ -39,7 +39,7 @@ import {
 
 import { LabSelector } from './lab_selector';
 import { useUnclaimRepairTask } from './use_claim_repair_task';
-import { RepairLab, useRepairLab } from './use_repair_lab';
+import { buildRepairLabQuery, RepairLab, useRepairLab } from './use_repair_lab';
 import { useWorkforceActivity } from './use_workforce_activity';
 
 const CHROMEOS_TIMEFRAME_TO_PROTO: Record<
@@ -63,19 +63,28 @@ export const WorkforceActivityView = ({
 }: WorkforceActivityViewProps) => {
   const navigate = useNavigate();
   const currentPlatform = useCurrentPlatform();
-  const { lab: contextLab } = useRepairLab();
+  const {
+    lab: contextLab,
+    isPending: isLabPending,
+    searchParamKey,
+  } = useRepairLab();
   const lab = labProp ?? contextLab;
+  const workforceEnabled = labProp !== undefined || !isLabPending;
   const [timeframe, setTimeframe] = useState<TimeframeOption>('1D');
 
   const request = useMemo(
     () =>
       GetWorkforceActivityRequest.fromPartial({
+        // TODO(b/572906043): Drop legacy lab once backend site_id rollout settles.
         lab,
+        siteId: lab,
         timeframe: CHROMEOS_TIMEFRAME_TO_PROTO[timeframe],
       }),
     [lab, timeframe],
   );
-  const { data, isPending, isError, error } = useWorkforceActivity(request);
+  const { data, isPending, isError, error } = useWorkforceActivity(request, {
+    enabled: workforceEnabled,
+  });
   const viewData = useMemo(
     () => (data ? toWorkforceActivityData(data) : undefined),
     [data],
@@ -86,7 +95,7 @@ export const WorkforceActivityView = ({
   return (
     <SharedWorkforceActivityView
       data={viewData}
-      isPending={isPending}
+      isPending={isPending || !workforceEnabled}
       isError={isError}
       error={error}
       timeframe={timeframe}
@@ -99,14 +108,14 @@ export const WorkforceActivityView = ({
               currentPlatform
                 ? platformToURL(currentPlatform)
                 : CHROMEOS_PLATFORM,
-            ) + `?lab=${lab}`,
+            ) + buildRepairLabQuery(lab, searchParamKey),
           ))
       }
       onUnclaimTask={(taskId) =>
         unclaimTask(UnclaimRepairTaskRequest.fromPartial({ taskId }))
       }
       isUnclaimPending={isUnclaimPending}
-      headerActions={<LabSelector value={lab} />}
+      headerActions={<LabSelector value={labProp} />}
     />
   );
 };

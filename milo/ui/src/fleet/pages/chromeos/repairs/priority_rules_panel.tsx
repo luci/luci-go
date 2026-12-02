@@ -18,12 +18,9 @@ import { PriorityRulesPanel as SharedPriorityRulesPanel } from '@/fleet/componen
 import { usePriorityRules } from './use_priority_rules';
 import { useRepairQueueFilterBuilders } from './use_repair_queue_filter_builders';
 
-export interface PriorityRulesPanelProps {
-  lab?: string;
-}
-
-export const PriorityRulesPanel = ({ lab }: PriorityRulesPanelProps = {}) => {
+export const PriorityRulesPanel = () => {
   const {
+    lab: activeLab,
     rules,
     isLoading,
     isError,
@@ -34,7 +31,7 @@ export const PriorityRulesPanel = ({ lab }: PriorityRulesPanelProps = {}) => {
     isUpdating,
     deleteRule,
     isDeleting,
-  } = usePriorityRules(lab);
+  } = usePriorityRules();
 
   const { filterBuilders, isLoading: isBuildersLoading } =
     useRepairQueueFilterBuilders();
@@ -43,6 +40,7 @@ export const PriorityRulesPanel = ({ lab }: PriorityRulesPanelProps = {}) => {
 
   return (
     <SharedPriorityRulesPanel
+      key={activeLab}
       rules={rules}
       isLoading={isLoading}
       isError={isError}
