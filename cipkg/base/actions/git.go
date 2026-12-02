@@ -30,6 +30,8 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/client"
 	"github.com/go-git/go-git/v6/plumbing/transport"
 
+	"go.chromium.org/luci/common/logging"
+
 	"go.chromium.org/luci/cipkg/core"
 )
 
@@ -50,8 +52,9 @@ func ActionGitFetchExecutor(ctx context.Context, a *core.ActionGitFetch, out str
 		return err
 	}
 
-	// Clean up any .git files or directories that may have been created
-	// in the worktree (e.g., inside submodule directories).
+	// Export the checkout as a self-contained, relocatable directory tree by
+	// stripping git metadata (including submodules' .git entries) and relative
+	// symlinks that point outside the output directory.
 	if a.Export {
 		if err := filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -64,14 +67,43 @@ func ActionGitFetchExecutor(ctx context.Context, a *core.ActionGitFetch, out str
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				outside, err := isRelativeSymlinkOutsideRoot(out, path)
+				if err != nil {
+					return err
+				}
+				if outside {
+					logging.Warningf(ctx, "removing relative symlink pointing outside root: %q", path)
+					if err := os.Remove(path); err != nil {
+						return err
+					}
+				}
 			}
 			return nil
 		}); err != nil {
-			return fmt.Errorf("failed to remove .git metadata: %w", err)
+			return fmt.Errorf("failed to export git worktree: %w", err)
 		}
 	}
 
 	return nil
+}
+
+func isRelativeSymlinkOutsideRoot(root, path string) (bool, error) {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return false, err
+	}
+	target = filepath.FromSlash(target)
+	if filepath.IsAbs(target) {
+		return false, nil
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false, err
+	}
+	return !filepath.IsLocal(filepath.Join(filepath.Dir(rel), target)), nil
 }
 
 func gitFetchRepo(ctx context.Context, a *core.ActionGitFetch, commit plumbing.Hash, out string) (err error) {
