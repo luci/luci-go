@@ -904,6 +904,46 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
 		})
+		t.Run("Ignore bot belonging to another swarming", func(t *ftt.Test) {
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-1",
+				Hostname: "vm-1-abcd",
+				Swarming: "https://other-swarming.appspot.com",
+				URL:      "https://www.googleapis.com/compute/v1/projects/other-proj/zones/us-central1-a/instances/vm-1-abcd",
+				Created:  time.Now().Add(-time.Hour).Unix(),
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-2",
+				Hostname: "vm-2-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+				URL:      "https://www.googleapis.com/compute/v1/projects/gce-proj/zones/us-central1-a/instances/vm-2-abcd",
+				Created:  time.Now().Add(-time.Hour).Unix(),
+			}), should.BeNil)
+			swr.listBotsResponse = &swarmingpb.BotInfoListResponse{
+				Cursor: "",
+				Items: []*swarmingpb.BotInfo{
+					{
+						BotId:       "vm-1-abcd",
+						FirstSeenTs: someTimeAgo,
+						IsDead:      true,
+						Deleted:     true,
+					},
+					{
+						BotId:       "vm-2-abcd",
+						FirstSeenTs: someTimeAgo,
+					},
+				},
+			}
+			err := inspectSwarming(c, &tasks.InspectSwarming{
+				Swarming: "https://gce-swarming.appspot.com",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DeleteStaleSwarmingBots])
+			batch := sched.Tasks().Payloads()[0].(*tasks.DeleteStaleSwarmingBots)
+			assert.Loosely(t, batch.GetBots(), should.HaveLength(1))
+			assert.Loosely(t, batch.GetBots()[0].GetId(), should.Equal("vm-2"))
+		})
 	})
 }
 

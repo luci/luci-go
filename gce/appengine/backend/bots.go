@@ -247,6 +247,10 @@ func inspectSwarming(c context.Context, payload proto.Message) error {
 				logging.Debugf(c, "bot %s query error: %s", bot.BotId, err)
 				continue
 			}
+			if vm.Swarming != task.GetSwarming() {
+				logging.Warningf(c, "InspectSwarming: skipping VM %s (%s) belonging to swarming %q (inspecting %q)", vm.ID, vm.Hostname, vm.Swarming, task.GetSwarming())
+				continue
+			}
 			// Skip VMs currently reimaging or whose Swarming bot record still
 			// reflects a previous lifetime; manageBot handles their timeouts.
 			if vm.Reimaging > 0 || botFromPreviousLifetime(bot, vm) {
