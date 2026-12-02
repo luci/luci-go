@@ -1297,6 +1297,39 @@ func TestCreateBuild(t *testing.T) {
 			assert.Loosely(t, datastore.Get(ctx, bld), should.BeNil)
 		})
 
+		t.Run("logdog prefix", func(t *ftt.Test) {
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: "user:someone@example.com",
+				IdentityPermissions: []authtest.RealmPermission{
+					{Realm: "project:bucket", Permission: bbperms.BuildsCreate},
+				},
+			})
+			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+				Constraints: &pb.Bucket_Constraints{
+					Pools:           []string{"example.pool"},
+					ServiceAccounts: []string{"example@account.com"},
+				}})
+			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+			req.Mask = &pb.BuildMask{AllFields: true}
+
+			b1, err := srv.CreateBuild(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			// Withheld while SCHEDULED.
+			assert.Loosely(t, b1.GetInfra().GetLogdog().GetPrefix(), should.BeEmpty)
+
+			inf1 := &model.BuildInfra{Build: datastore.KeyForObj(ctx, &model.Build{ID: b1.Id})}
+			assert.Loosely(t, datastore.Get(ctx, inf1), should.BeNil)
+			pfx1 := inf1.Proto.GetLogdog().GetPrefix()
+			assert.Loosely(t, pfx1, should.MatchRegexp(fmt.Sprintf(`^buildbucket/[^/]+/%d/[0-9a-f]{32}$`, b1.Id)))
+
+			req.RequestId = "request_id_2"
+			b2, err := srv.CreateBuild(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			inf2 := &model.BuildInfra{Build: datastore.KeyForObj(ctx, &model.Build{ID: b2.Id})}
+			assert.Loosely(t, datastore.Get(ctx, inf2), should.BeNil)
+			assert.Loosely(t, inf2.Proto.GetLogdog().GetPrefix(), should.NotEqual(pfx1))
+		})
+
 		t.Run("fails", func(t *ftt.Test) {
 			t.Run("permission denied", func(t *ftt.Test) {
 				ctx = auth.WithState(ctx, &authtest.FakeState{

@@ -212,9 +212,15 @@ func TestStartBuild(t *testing.T) {
 						},
 					},
 				}
+				infra.Proto.Logdog = &pb.BuildInfra_LogDog{
+					Hostname: "logs.example.com",
+					Project:  "project",
+					Prefix:   "buildbucket/app/87654321/0123456789abcdef0123456789abcdef",
+				}
 				assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
 				res, err := srv.StartBuild(ctx, req)
 				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Build.GetInfra().GetLogdog().GetPrefix(), should.Equal("buildbucket/app/87654321/0123456789abcdef0123456789abcdef"))
 
 				err = datastore.Get(ctx, build, bs)
 				assert.Loosely(t, err, should.BeNil)

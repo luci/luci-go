@@ -414,6 +414,37 @@ func TestBuild(t *testing.T) {
 					},
 				}))
 				assert.Loosely(t, b.Proto.Infra, should.BeNil)
+
+				t.Run("logdog prefix withheld while SCHEDULED", func(t *ftt.Test) {
+					assert.Loosely(t, datastore.Put(ctx, &BuildInfra{
+						Build: key,
+						Proto: &pb.BuildInfra{
+							Logdog: &pb.BuildInfra_LogDog{
+								Hostname: "logs.example.com",
+								Project:  "project",
+								Prefix:   "buildbucket/app/1/deadbeef",
+							},
+						},
+					}), should.BeNil)
+					prefixMask := HardcodedBuildMask("infra.logdog")
+
+					b.Proto.Status = pb.Status_SCHEDULED
+					p, err := b.ToProto(ctx, prefixMask, nil)
+					assert.NoErr(t, err)
+					assert.Loosely(t, p.Infra.Logdog, should.Resemble(&pb.BuildInfra_LogDog{
+						Hostname: "logs.example.com",
+						Project:  "project",
+					}))
+
+					b.Proto.Status = pb.Status_STARTED
+					p, err = b.ToProto(ctx, prefixMask, nil)
+					assert.NoErr(t, err)
+					assert.Loosely(t, p.Infra.Logdog, should.Resemble(&pb.BuildInfra_LogDog{
+						Hostname: "logs.example.com",
+						Project:  "project",
+						Prefix:   "buildbucket/app/1/deadbeef",
+					}))
+				})
 			})
 
 			t.Run("input properties", func(t *ftt.Test) {

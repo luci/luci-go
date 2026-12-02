@@ -16,6 +16,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
@@ -33,6 +34,7 @@ import (
 
 	cipdCommon "go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/clock"
+	"go.chromium.org/luci/common/data/rand/cryptorand"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
@@ -637,8 +639,15 @@ func createBuilds(ctx context.Context, builds []*buildToCreate, bldrsMCB strings
 	ids := buildid.NewBuildIDs(ctx, now, len(builds))
 	nums := make([]*model.Build, 0, len(builds))
 	var idxMapNums []int
+	merr := make(errors.MultiError, len(builds))
 
 	for i, b := range builds {
+		nonce := make([]byte, 16)
+		if _, err := cryptorand.Read(ctx, nonce); err != nil {
+			merr[i] = errors.Fmt("error generating logdog prefix nonce: %w", err)
+			continue
+		}
+
 		b.build.ID = ids[i]
 		b.build.CreatedBy = user
 		b.build.CreateTime = now
@@ -650,7 +659,9 @@ func createBuilds(ctx context.Context, builds []*buildToCreate, bldrsMCB strings
 		if b.build.Proto.Infra.Buildbucket.Hostname == "" {
 			b.build.Proto.Infra.Buildbucket.Hostname = fmt.Sprintf("%s.appspot.com", appID)
 		}
-		b.build.Proto.Infra.Logdog.Prefix = fmt.Sprintf("buildbucket/%s/%d", appID, b.build.Proto.Id)
+		if b.build.Proto.Infra.GetLogdog() != nil {
+			b.build.Proto.Infra.Logdog.Prefix = fmt.Sprintf("buildbucket/%s/%d/%s", appID, b.build.Proto.Id, hex.EncodeToString(nonce))
+		}
 		protoutil.SetStatus(now, b.build.Proto, pb.Status_SCHEDULED)
 
 		if b.build.Proto.GetInfra().GetBuildbucket().GetBuildNumber() {
@@ -660,7 +671,6 @@ func createBuilds(ctx context.Context, builds []*buildToCreate, bldrsMCB strings
 	}
 
 	// Attempt to generate build numbers for builds that requested them.
-	merr := make(errors.MultiError, len(builds))
 	if err := generateBuildNumbers(ctx, nums); err != nil {
 		merr = mergeErrs(merr, err.(errors.MultiError), "error generating build numbers", func(idx int) int { return idxMapNums[idx] })
 	}
