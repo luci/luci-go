@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
+	logdogtypes "go.chromium.org/luci/logdog/common/types"
 	"go.chromium.org/luci/resultdb/pbutil"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
 )
@@ -51,6 +53,7 @@ type ExtractedIDs struct {
 	InvocationID       string `json:"invocation_id,omitempty"`
 	StepName           string `json:"step_name,omitempty"`
 	LogName            string `json:"log_name,omitempty"`
+	LogDogURL          string `json:"logdog_url,omitempty"`
 	ModuleName         string `json:"module_name,omitempty"`
 	WorkUnitID         string `json:"work_unit_id,omitempty"`
 	TestID             string `json:"test_id,omitempty"`
@@ -85,6 +88,7 @@ func (e *ExtractedIDs) IsEmpty() bool {
 		e.InvocationID == "" &&
 		e.StepName == "" &&
 		e.LogName == "" &&
+		e.LogDogURL == "" &&
 		e.ModuleName == "" &&
 		e.WorkUnitID == "" &&
 		e.TestID == "" &&
@@ -201,6 +205,7 @@ type TargetBindings struct {
 	InvocationID                       *string
 	StepName                           *string
 	LogName                            *string
+	LogDogURL                          *string
 	ModuleName                         *string
 	WorkUnitID                         *string
 	TestID                             *string
@@ -271,6 +276,7 @@ func (e *ExtractedIDs) Apply(b TargetBindings) {
 	bind(b.InvocationID, &e.InvocationID)
 	bind(b.StepName, &e.StepName)
 	bind(b.LogName, &e.LogName)
+	bind(b.LogDogURL, &e.LogDogURL)
 	bind(b.TestID, &e.TestID)
 	if e.ModuleName == "" && e.TestID != "" {
 		e.ModuleName = base.ExtractModuleNameFromTestID(e.TestID)
@@ -433,6 +439,10 @@ func nextStepHint(extracted *ExtractedIDs, msg string) string {
 		return fmt.Sprintf("Hint: a Gerrit CL has multiple tryjob builds; to list them, run:\n  luci build list -cl %s", extracted.GerritURL)
 	}
 
+	if extracted.LogDogURL != "" {
+		return fmt.Sprintf("Hint: this target is a standalone LogDog stream; to read it, run:\n  luci build log tail %s -n 50", base.ShellQuoteIfNeeded(extracted.LogDogURL))
+	}
+
 	if extracted.Rotation != "" {
 		if (strings.Contains(msg, "-id") || strings.Contains(msg, "-alertgroupid")) && extracted.AlertGroupID == "" {
 			return fmt.Sprintf("Hint: to list alert groups for this rotation first, run:\n  luci notify alert-group list -rotation %s", extracted.Rotation)
@@ -574,6 +584,9 @@ func printExtractedIDs(out io.Writer, extracted *ExtractedIDs, jsonOut bool) err
 	if extracted.LogName != "" {
 		fmt.Fprintf(out, "Log Name:          %s\n", extracted.LogName)
 	}
+	if extracted.LogDogURL != "" {
+		fmt.Fprintf(out, "LogDog URL:        %s\n", extracted.LogDogURL)
+	}
 	if extracted.ModuleName != "" {
 		fmt.Fprintf(out, "Module Name:       %s\n", extracted.ModuleName)
 	}
@@ -696,7 +709,7 @@ func extractIDs(ctx context.Context, raw string, opts extractOptions) (*Extracte
 	wantAntsMeta := opts.resolveLegacy || opts.resolveAntsMeta
 	if ok, err := extractFromAntsTarget(ctx, ensureRDBClient, raw, wantAntsMeta, extracted); err != nil {
 		return nil, err
-	} else if !ok && !extractFromLogDogBuildURL(raw, extracted) && !extractFromLUCIAnalysisTarget(raw, extracted) && !extractFromLUCINotifyTarget(raw, extracted) {
+	} else if !ok && !extractFromLogDogBuildURL(raw, extracted) && !extractFromLogDogURL(raw, extracted) && !extractFromLUCIAnalysisTarget(raw, extracted) && !extractFromLUCINotifyTarget(raw, extracted) {
 		clean := base.TrimResourceURL(raw)
 
 		// 2. Milo module URL without test cases: .../modules/<module>
@@ -1202,6 +1215,82 @@ func extractFromLogDogBuildURL(raw string, extracted *ExtractedIDs) bool {
 		}
 	}
 	return true
+}
+
+// extractFromLogDogURL handles standalone (non-Buildbucket) LogDog stream URLs
+// across any LogDog host and project, including:
+//   - logdog://<host>/<project>/<prefix>/+/<name>
+//   - https://<host>/logs/<project>/<prefix>/+/<name>[?...]
+//   - https://<host>/v/?s=<project>/<prefix>/+/<name>
+func extractFromLogDogURL(raw string, extracted *ExtractedIDs) bool {
+	addr, ok := parseLogDogStreamAddr(raw)
+	if !ok {
+		return false
+	}
+	extracted.Project = addr.Project
+	extracted.LogDogURL = addr.String()
+	_, name := addr.Path.Split()
+	if nameStr := strings.Trim(string(name), "/"); nameStr != "" {
+		segs := strings.Split(nameStr, "/")
+		if leaf := segs[len(segs)-1]; leaf != "" {
+			extracted.LogName = leaf
+		}
+	}
+	return true
+}
+
+var trustedLogDogHostRE = regexp.MustCompile(`^(?:logs\.chromium\.org|luci-logdog(?:-dev)?\.appspot\.com|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:luci\.app|cr\.dev))$`)
+
+// parseLogDogStreamAddr parses a logdog:// or HTTPS LogDog viewer URL into a
+// validated StreamAddr restricted to trusted LogDog hosts to avoid sending
+// OAuth credentials to arbitrary hosts.
+func parseLogDogStreamAddr(raw string) (*logdogtypes.StreamAddr, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil {
+		return nil, false
+	}
+	host := strings.ToLower(u.Host)
+	if !trustedLogDogHostRE.MatchString(host) {
+		return nil, false
+	}
+	var projAndPath string
+	switch u.Scheme {
+	case "logdog":
+		projAndPath = strings.TrimPrefix(u.Path, "/")
+	case "https":
+		switch {
+		case strings.HasPrefix(u.Path, "/logs/"):
+			projAndPath = strings.TrimPrefix(u.Path, "/logs/")
+		case u.Path == "/v" || u.Path == "/v/":
+			for _, part := range strings.Split(u.RawQuery, "&") {
+				if k, v, ok := strings.Cut(part, "="); ok && k == "s" {
+					decoded, err := url.PathUnescape(v)
+					if err != nil {
+						return nil, false
+					}
+					projAndPath = strings.TrimPrefix(decoded, "/")
+					break
+				}
+			}
+		default:
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	project, path, ok := strings.Cut(projAndPath, "/")
+	if !ok || project == "" || path == "" {
+		return nil, false
+	}
+	addr := &logdogtypes.StreamAddr{
+		Host:    host,
+		Project: project,
+		Path:    logdogtypes.StreamPath(strings.TrimRight(path, "/")),
+	}
+	if err := addr.Validate(); err != nil {
+		return nil, false
+	}
+	return addr, true
 }
 
 func resolveLogDogStepAndLog(ctx context.Context, bbClient grpcpb.BuildsClient, extracted *ExtractedIDs) {

@@ -1238,6 +1238,67 @@ func TestPrintExtractedIDs(t *testing.T) {
 			assert.Loosely(t, printExtractedIDs(&buf, ids3, false), should.BeNil)
 			assert.Loosely(t, buf.String(), should.ContainSubstring("Step Name:         builder cache|check if empty\n"))
 			assert.Loosely(t, buf.String(), should.ContainSubstring("Log Name:          $execution details\n"))
+			assert.Loosely(t, buf.String(), should.NotContainSubstring("LogDog URL:"))
+		})
+
+		t.Run(`ExtractIDs extracts standalone LogDog stream URLs across hosts and projects`, func(t *ftt.Test) {
+			ctx := context.Background()
+
+			// HTTPS /logs/ viewer URL with query parameter (e.g., standalone logcat stream)
+			httpsURL := "https://logs.chromium.org/logs/chromium/android/swarming/logcats/7c0ffa000b584a10/+/logcat_logcat_123?format=raw"
+			got, err := ExtractIDs(ctx, nil, nil, httpsURL, false)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, got.BuildID, should.BeEmpty)
+			assert.Loosely(t, got.Project, should.Equal("chromium"))
+			assert.Loosely(t, got.LogName, should.Equal("logcat_logcat_123"))
+			assert.Loosely(t, got.LogDogURL, should.Equal("logdog://logs.chromium.org/chromium/android/swarming/logcats/7c0ffa000b584a10/+/logcat_logcat_123"))
+
+			var buf bytes.Buffer
+			assert.Loosely(t, printExtractedIDs(&buf, got, false), should.BeNil)
+			assert.Loosely(t, buf.String(), should.ContainSubstring("Project:           chromium\n"))
+			assert.Loosely(t, buf.String(), should.ContainSubstring("LogDog URL:        logdog://logs.chromium.org/chromium/android/swarming/logcats/7c0ffa000b584a10/+/logcat_logcat_123\n"))
+
+			// Missing -buildid hint directs to luci build log tail
+			var hintBuf bytes.Buffer
+			PrintMissingFlagsError(&hintBuf, got, "flag -buildid or a positional target is required")
+			assert.Loosely(t, hintBuf.String(), should.ContainSubstring("luci build log tail logdog://logs.chromium.org/chromium/android/swarming/logcats/7c0ffa000b584a10/+/logcat_logcat_123 -n 50"))
+
+			// Non-Chromium trusted LogDog host with logdog:// scheme
+			genericURL := "logdog://logs.luci.app/fuchsia/led/user/1234/+/u/test/stdout"
+			got2, err := ExtractIDs(ctx, nil, nil, genericURL, false)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, got2.BuildID, should.BeEmpty)
+			assert.Loosely(t, got2.Project, should.Equal("fuchsia"))
+			assert.Loosely(t, got2.LogName, should.Equal("stdout"))
+			assert.Loosely(t, got2.LogDogURL, should.Equal(genericURL))
+
+			// Legacy /v/?s= and /v?s= viewer URLs (both percent-encoded %2B and literal +)
+			for _, legacyViewer := range []string{
+				"https://luci-logdog.appspot.com/v/?s=myproj%2Fprefix%2F%2B%2Fstream_a",
+				"https://luci-logdog.appspot.com/v?format=raw&s=myproj/prefix/+/stream_a",
+			} {
+				got3, err := ExtractIDs(ctx, nil, nil, legacyViewer, false)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, got3.Project, should.Equal("myproj"))
+				assert.Loosely(t, got3.LogDogURL, should.Equal("logdog://luci-logdog.appspot.com/myproj/prefix/+/stream_a"))
+			}
+
+			// Malformed or untrusted LogDog URLs are rejected
+			for _, rejected := range []string{
+				"https://logs.chromium.org/logs/chromium/no_plus_separator",
+				"https://evil.example.com/logs/chromium/prefix/+/stream_a",
+				"logdog://evil.example.com/chromium/prefix/+/stream_a",
+				"https://evil-attacker.appspot.com/logs/chromium/prefix/+/stream_a",
+				"logdog://evil-attacker.appspot.com/chromium/prefix/+/stream_a",
+				"http://logs.chromium.org/logs/chromium/prefix/+/stream_a",
+				"https://logs.chromium.org:8443/logs/chromium/prefix/+/stream_a",
+				"https://user@logs.chromium.org/logs/chromium/prefix/+/stream_a",
+				"https://.luci.app/logs/chromium/prefix/+/stream_a",
+			} {
+				gotBad, err := ExtractIDs(ctx, nil, nil, rejected, false)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, gotBad.LogDogURL, should.BeEmpty)
+			}
 		})
 
 		t.Run(`ExtractIDs extracts LUCI Analysis rule/cluster URLs and resource names`, func(t *ftt.Test) {

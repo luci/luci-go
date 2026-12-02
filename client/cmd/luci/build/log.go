@@ -16,6 +16,7 @@ package build
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -40,12 +41,12 @@ func LogCmd(af *base.AuthFlags) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "log <subcommand>",
 		ShortDesc: "Manage build step logs",
-		LongDesc: "Manage Buildbucket step and build logs stored in LogDog.\n\n" +
+		LongDesc: "Manage Buildbucket step logs and standalone LogDog streams.\n\n" +
 			"Available subcommands:\n" +
 			"  list      List logs for a build or build step\n" +
-			"  get       Download or print content of a step log (default stdout capped at 9.5 KB)\n" +
-			"  head      Print first N lines/bytes of a step log\n" +
-			"  tail      Print last N lines/bytes of a step log",
+			"  get       Download or print content of a step or LogDog stream log (default stdout capped at 9.5 KB)\n" +
+			"  head      Print first N lines/bytes of a step or LogDog stream log\n" +
+			"  tail      Print last N lines/bytes of a step or LogDog stream log",
 		CommandRun: func() subcommands.CommandRun {
 			return &logParentRun{af: af}
 		},
@@ -72,8 +73,8 @@ func newBuildLogFetchCmd(af *base.AuthFlags, mode string) *subcommands.Command {
 	switch mode {
 	case "head":
 		usage = "head [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-n <lines>] [-c <bytes>] [-o <file>] [<target>]"
-		shortDesc = "Print the first N lines of a build step log"
-		longDesc = "Print the first N lines (default 10) of a Buildbucket step log via LogDog.\n" +
+		shortDesc = "Print the first N lines of a build step or LogDog stream log"
+		longDesc = "Print the first N lines (default 10) of a Buildbucket step log or standalone LogDog stream.\n" +
 			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
 			"  $ luci build log head https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout -n 50\n" +
@@ -81,8 +82,8 @@ func newBuildLogFetchCmd(af *base.AuthFlags, mode string) *subcommands.Command {
 			"  $ luci build log head -buildid 8738491827364512345 -step compile -log \"raw_io.output_text[failure_summary]\""
 	case "tail":
 		usage = "tail [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-n <lines>] [-c <bytes>] [-o <file>] [<target>]"
-		shortDesc = "Print the last N lines of a build step log"
-		longDesc = "Print the last N lines (default 10) of a Buildbucket step log via LogDog.\n" +
+		shortDesc = "Print the last N lines of a build step or LogDog stream log"
+		longDesc = "Print the last N lines (default 10) of a Buildbucket step log or standalone LogDog stream.\n" +
 			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
 			"  $ luci build log tail https://logs.chromium.org/logs/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout -n 50\n" +
@@ -90,8 +91,8 @@ func newBuildLogFetchCmd(af *base.AuthFlags, mode string) *subcommands.Command {
 			"  $ luci build log tail -buildid 8738491827364512345 -step compile -log \"raw_io.output_text[failure_summary]\""
 	default:
 		usage = "get [-buildid <build_id>] [-step <step_name>] [-log <log_name>] [-c <bytes>] [-o <file>] [<target>]"
-		shortDesc = "Download or print content of a build step log"
-		longDesc = "Fetch or save the content of a Buildbucket step log via LogDog.\n" +
+		shortDesc = "Download or print content of a build step or LogDog stream log"
+		longDesc = "Fetch or save the content of a Buildbucket step log or standalone LogDog stream.\n" +
 			"By default, stdout output is capped at 9.5 KB (pass -o <file> to save the full log, -c <bytes> to adjust limit, or -c 0 for unlimited stdout).\n" +
 			"If -log is omitted, defaults to 'failure_summary', 'raw_io.output_text[failure_summary]', 'stdout', or the single log if only one exists.\n\n" +
 			"Examples:\n" +
@@ -145,6 +146,7 @@ type buildLogRun struct {
 	id         int64
 	step       string
 	logName    string
+	logdogURL  string
 	lines      int
 	maxBytes   int64
 	outputFile string
@@ -180,18 +182,20 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 		BuildIDInt64: &r.id,
 		StepName:     &r.step,
 		LogName:      &r.logName,
+		LogDogURL:    &r.logdogURL,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to extract IDs from %q: %s\n", target, err)
 		return 1
 	}
 
-	if r.id <= 0 {
+	standalone := r.id <= 0 && r.logdogURL != ""
+	if !standalone && r.id <= 0 {
 		ids.PrintMissingFlagsError(os.Stderr, extracted, "flag -buildid or a positional target is required")
 		return 1
 	}
 
-	if r.step == "" && r.logName == "" {
+	if !standalone && r.step == "" && r.logName == "" {
 		if extracted != nil && !extracted.IsEmpty() {
 			ids.PrintMissingFlagsError(os.Stderr, extracted, "flag -step (or a positional LogDog step log URL) is required")
 		} else {
@@ -214,55 +218,14 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 		r.lines = 0
 	}
 
-	buildsClient, ok := ensureBuildsClient(ctx, r.af, r.host, r.buildsClient)
+	addr, logDisplayName, ok := r.resolveStreamAddr(ctx, standalone)
 	if !ok {
 		return 1
 	}
 
-	req := &pb.GetBuildRequest{
-		Id: r.id,
-		Mask: &pb.BuildMask{
-			Fields: &field_mask.FieldMask{
-				Paths: []string{"id", "steps", "output.logs"},
-			},
-		},
-	}
-
-	b, err := buildsClient.GetBuild(ctx, req)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "GetBuild RPC failed: %s\n", err)
+	logsClient, ok := r.ensureLogsClient(ctx, addr.Host)
+	if !ok {
 		return 1
-	}
-
-	targetLog, err := resolveTargetLog(b, r.step, r.logName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", err)
-		return 1
-	}
-
-	if targetLog.Url == "" {
-		fmt.Fprintf(os.Stderr, "log %q has an empty LogDog URL\n", targetLog.Name)
-		return 1
-	}
-
-	addr, err := types.ParseURL(targetLog.Url)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "log %q has invalid LogDog URL %q: %s\n", targetLog.Name, targetLog.Url, err)
-		return 1
-	}
-
-	logsClient := r.logsClient
-	if logsClient == nil {
-		if r.af == nil {
-			fmt.Fprintf(os.Stderr, "auth flags not configured\n")
-			return 1
-		}
-		var errClient error
-		logsClient, errClient = r.af.NewLogDogClient(ctx, addr.Host)
-		if errClient != nil {
-			fmt.Fprintf(os.Stderr, "failed to create LogDog client for %s: %s\n", addr.Host, errClient)
-			return 1
-		}
 	}
 
 	stdoutOut := r.out
@@ -271,41 +234,11 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 	}
 
 	if extracted != nil && extracted.LogName == "" {
-		extracted.LogName = targetLog.Name
+		extracted.LogName = logDisplayName
 	}
 
 	if r.mode == "get" && !r.hasExplicitBytesFlag() && r.outputFile == "" {
-		var derivedBuf bytes.Buffer
-		ids.PrintDerivedIDs(&derivedBuf, extracted)
-		remaining := max(format.DefaultMaxOutputBytes-derivedBuf.Len(), 0)
-
-		var logBuf bytes.Buffer
-		if err := FetchLogDogFull(ctx, logsClient, addr.Project, addr.Path, int64(remaining)+1, &logBuf); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to fetch log %q: %s\n", targetLog.Name, err)
-			return 1
-		}
-
-		_, _ = stdoutOut.Write(derivedBuf.Bytes())
-		if logBuf.Len() <= remaining {
-			_, _ = stdoutOut.Write(logBuf.Bytes())
-			return 0
-		}
-
-		tailCmd := fmt.Sprintf("luci build log tail -buildid %d", r.id)
-		if r.step != "" {
-			tailCmd += " -step " + base.ShellQuoteIfNeeded(r.step)
-		}
-		if targetLog.Name != "" {
-			tailCmd += " -log " + base.ShellQuoteIfNeeded(targetLog.Name)
-		}
-		tailCmd += " -n 100"
-		footer := fmt.Sprintf("\n... (output capped at 9.5 KB; pass -o <file> to save the full log, -c <bytes> to adjust limit, or run: %s) ...\n", tailCmd)
-		if len(footer) >= remaining {
-			_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(footer, remaining))
-			return 0
-		}
-		_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(logBuf.String(), remaining-len(footer))+footer)
-		return 0
+		return r.runCappedGet(ctx, logsClient, addr, logDisplayName, standalone, extracted, stdoutOut)
 	}
 
 	out := stdoutOut
@@ -332,12 +265,126 @@ func (r *buildLogRun) Run(a subcommands.Application, args []string, env subcomma
 	}
 
 	if fetchErr != nil {
-		fmt.Fprintf(os.Stderr, "failed to fetch log %q: %s\n", targetLog.Name, fetchErr)
+		fmt.Fprintf(os.Stderr, "failed to fetch log %q: %s\n", logDisplayName, fetchErr)
 		return 1
 	}
 
 	if r.outputFile != "" {
-		fmt.Fprintf(os.Stderr, "Saved log %q to %s\n", targetLog.Name, r.outputFile)
+		fmt.Fprintf(os.Stderr, "Saved log %q to %s\n", logDisplayName, r.outputFile)
 	}
+	return 0
+}
+
+func (r *buildLogRun) resolveStreamAddr(ctx context.Context, standalone bool) (*types.StreamAddr, string, bool) {
+	if standalone {
+		addr, err := types.ParseURL(r.logdogURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid LogDog URL %q: %s\n", r.logdogURL, err)
+			return nil, "", false
+		}
+		displayName := r.logName
+		if displayName == "" {
+			displayName = r.logdogURL
+		}
+		return addr, displayName, true
+	}
+
+	buildsClient, ok := ensureBuildsClient(ctx, r.af, r.host, r.buildsClient)
+	if !ok {
+		return nil, "", false
+	}
+
+	req := &pb.GetBuildRequest{
+		Id: r.id,
+		Mask: &pb.BuildMask{
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"id", "steps", "output.logs"},
+			},
+		},
+	}
+
+	b, err := buildsClient.GetBuild(ctx, req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "GetBuild RPC failed: %s\n", err)
+		return nil, "", false
+	}
+
+	targetLog, err := resolveTargetLog(b, r.step, r.logName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s\n", err)
+		return nil, "", false
+	}
+
+	if targetLog.Url == "" {
+		fmt.Fprintf(os.Stderr, "log %q has an empty LogDog URL\n", targetLog.Name)
+		return nil, "", false
+	}
+
+	addr, err := types.ParseURL(targetLog.Url)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "log %q has invalid LogDog URL %q: %s\n", targetLog.Name, targetLog.Url, err)
+		return nil, "", false
+	}
+	return addr, targetLog.Name, true
+}
+
+func (r *buildLogRun) ensureLogsClient(ctx context.Context, host string) (logdog.LogsClient, bool) {
+	if r.logsClient != nil {
+		return r.logsClient, true
+	}
+	if r.af == nil {
+		fmt.Fprintf(os.Stderr, "auth flags not configured\n")
+		return nil, false
+	}
+	if r.af.ParsedOpts == nil {
+		if err := r.af.Parse(); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to parse auth flags: %s\n", err)
+			return nil, false
+		}
+	}
+	client, err := r.af.NewLogDogClient(ctx, host)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to create LogDog client for %s: %s\n", host, err)
+		return nil, false
+	}
+	return client, true
+}
+
+func (r *buildLogRun) runCappedGet(ctx context.Context, logsClient logdog.LogsClient, addr *types.StreamAddr, logDisplayName string, standalone bool, extracted *ids.ExtractedIDs, stdoutOut io.Writer) int {
+	var derivedBuf bytes.Buffer
+	ids.PrintDerivedIDs(&derivedBuf, extracted)
+	remaining := max(format.DefaultMaxOutputBytes-derivedBuf.Len(), 0)
+
+	var logBuf bytes.Buffer
+	if err := FetchLogDogFull(ctx, logsClient, addr.Project, addr.Path, int64(remaining)+1, &logBuf); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to fetch log %q: %s\n", logDisplayName, err)
+		return 1
+	}
+
+	_, _ = stdoutOut.Write(derivedBuf.Bytes())
+	if logBuf.Len() <= remaining {
+		_, _ = stdoutOut.Write(logBuf.Bytes())
+		return 0
+	}
+
+	var tailCmd string
+	if standalone {
+		tailCmd = fmt.Sprintf("luci build log tail %s -n 100", base.ShellQuoteIfNeeded(r.logdogURL))
+	} else {
+		tailCmd = fmt.Sprintf("luci build log tail -buildid %d", r.id)
+		if r.step != "" {
+			tailCmd += " -step " + base.ShellQuoteIfNeeded(r.step)
+		}
+		if logDisplayName != "" {
+			tailCmd += " -log " + base.ShellQuoteIfNeeded(logDisplayName)
+		}
+		tailCmd += " -n 100"
+	}
+	footer := fmt.Sprintf("\n... (output capped at 9.5 KB; pass -o <file> to save the full log, -c <bytes> to adjust limit, or run: %s) ...\n", tailCmd)
+	if len(footer) >= remaining {
+		_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(footer, remaining))
+		return 0
+	}
+	_, _ = io.WriteString(stdoutOut, format.TruncateUTF8Prefix(logBuf.String(), remaining-len(footer))+footer)
 	return 0
 }

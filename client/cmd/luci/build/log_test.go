@@ -848,5 +848,133 @@ func TestBuildLogRun(t *testing.T) {
 				assert.Loosely(t, len(gotZero), should.Equal(50000))
 			})
 		})
+
+		t.Run(`build log get/head/tail supports standalone LogDog stream URLs without Buildbucket`, func(t *ftt.Test) {
+			standaloneURL := "https://luci-logdog.appspot.com/logs/myproj/swarming/logcats/7c0ffa000b584a10/+/device_logcat?format=raw"
+			wantProject := "myproj"
+			wantPath := "swarming/logcats/7c0ffa000b584a10/+/device_logcat"
+
+			logcatResp := &logdog.GetResponse{
+				State: &logdog.LogStreamState{TerminalIndex: 0},
+				Desc:  &logpb.LogStreamDescriptor{StreamType: logpb.StreamType_TEXT},
+				Logs: []*logpb.LogEntry{
+					{
+						StreamIndex: 0,
+						Content: &logpb.LogEntry_Text{
+							Text: &logpb.Text{
+								Lines: []*logpb.Text_Line{
+									{Value: []byte("logcat line 1"), Delimiter: "\n"},
+									{Value: []byte("logcat line 2"), Delimiter: "\n"},
+									{Value: []byte("logcat line 3"), Delimiter: "\n"},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			var getCalled, tailCalled bool
+			mockLD := &mockLogsClient{
+				get: func(ctx context.Context, in *logdog.GetRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+					getCalled = true
+					assert.Loosely(t, in.Project, should.Equal(wantProject))
+					assert.Loosely(t, in.Path, should.Equal(wantPath))
+					if in.Index == 0 {
+						return logcatResp, nil
+					}
+					return &logdog.GetResponse{}, nil
+				},
+				tail: func(ctx context.Context, in *logdog.TailRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+					tailCalled = true
+					assert.Loosely(t, in.Project, should.Equal(wantProject))
+					assert.Loosely(t, in.Path, should.Equal(wantPath))
+					return logcatResp, nil
+				},
+			}
+
+			// 1. get (buildsClient is nil — must not call Buildbucket)
+			var getOut bytes.Buffer
+			getRun := LogGetCmd(af).CommandRun().(*buildLogRun)
+			getRun.logsClient = mockLD
+			getRun.out = &getOut
+			assert.Loosely(t, getRun.Flags.Parse([]string{standaloneURL}), should.BeNil)
+			assert.Loosely(t, getRun.Run(nil, getRun.Flags.Args(), nil), should.Equal(0))
+			assert.Loosely(t, getCalled, should.BeTrue)
+			assert.Loosely(t, getOut.String(), should.ContainSubstring("LogDog URL:        logdog://luci-logdog.appspot.com/myproj/swarming/logcats/7c0ffa000b584a10/+/device_logcat"))
+			assert.Loosely(t, getOut.String(), should.ContainSubstring("logcat line 1\nlogcat line 2\nlogcat line 3\n"))
+
+			// 2. head -n 1
+			var headOut bytes.Buffer
+			headRun := LogHeadCmd(af).CommandRun().(*buildLogRun)
+			headRun.logsClient = mockLD
+			headRun.out = &headOut
+			assert.Loosely(t, headRun.Flags.Parse([]string{standaloneURL, "-n", "1"}), should.BeNil)
+			assert.Loosely(t, headRun.Run(nil, headRun.Flags.Args(), nil), should.Equal(0))
+			assert.Loosely(t, headOut.String(), should.ContainSubstring("logcat line 1\n"))
+			assert.Loosely(t, headOut.String(), should.NotContainSubstring("logcat line 2"))
+
+			// 3. tail -n 1
+			var tailOut bytes.Buffer
+			tailRun := LogTailCmd(af).CommandRun().(*buildLogRun)
+			tailRun.logsClient = mockLD
+			tailRun.out = &tailOut
+			assert.Loosely(t, tailRun.Flags.Parse([]string{standaloneURL, "-n", "1"}), should.BeNil)
+			assert.Loosely(t, tailRun.Run(nil, tailRun.Flags.Args(), nil), should.Equal(0))
+			assert.Loosely(t, tailCalled, should.BeTrue)
+			assert.Loosely(t, tailOut.String(), should.ContainSubstring("logcat line 3\n"))
+			assert.Loosely(t, tailOut.String(), should.NotContainSubstring("logcat line 2"))
+
+			// 4. get default 9.5 KB cap emits standalone URL in tail hint (not -buildid 0)
+			largeLD := &mockLogsClient{
+				get: func(ctx context.Context, in *logdog.GetRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+					if in.Index == 0 {
+						return &logdog.GetResponse{
+							State: &logdog.LogStreamState{TerminalIndex: 0},
+							Desc:  &logpb.LogStreamDescriptor{StreamType: logpb.StreamType_TEXT},
+							Logs: []*logpb.LogEntry{
+								{
+									StreamIndex: 0,
+									Content: &logpb.LogEntry_Text{
+										Text: &logpb.Text{
+											Lines: []*logpb.Text_Line{{Value: []byte(strings.Repeat("a", 12000)), Delimiter: ""}},
+										},
+									},
+								},
+							},
+						}, nil
+					}
+					return &logdog.GetResponse{}, nil
+				},
+			}
+			var capOut bytes.Buffer
+			capRun := LogGetCmd(af).CommandRun().(*buildLogRun)
+			capRun.logsClient = largeLD
+			capRun.out = &capOut
+			assert.Loosely(t, capRun.Flags.Parse([]string{standaloneURL}), should.BeNil)
+			assert.Loosely(t, capRun.Run(nil, capRun.Flags.Args(), nil), should.Equal(0))
+			assert.Loosely(t, capOut.Len() <= format.DefaultMaxOutputBytes, should.BeTrue)
+			assert.Loosely(t, capOut.String(), should.ContainSubstring("luci build log tail logdog://luci-logdog.appspot.com/myproj/swarming/logcats/7c0ffa000b584a10/+/device_logcat -n 100"))
+			assert.Loosely(t, capOut.String(), should.NotContainSubstring("-buildid 0"))
+
+			// 5. get with -o saves full standalone log, and -c limits bytes
+			tmpFile := filepath.Join(t.TempDir(), "standalone.log")
+			outRun := LogGetCmd(af).CommandRun().(*buildLogRun)
+			outRun.logsClient = largeLD
+			outRun.out = &bytes.Buffer{}
+			assert.Loosely(t, outRun.Flags.Parse([]string{"-o", tmpFile, standaloneURL}), should.BeNil)
+			assert.Loosely(t, outRun.Run(nil, outRun.Flags.Args(), nil), should.Equal(0))
+			saved, err := os.ReadFile(tmpFile)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(saved), should.Equal(12000))
+
+			var bytesOut bytes.Buffer
+			bytesRun := LogGetCmd(af).CommandRun().(*buildLogRun)
+			bytesRun.logsClient = largeLD
+			bytesRun.out = &bytesOut
+			assert.Loosely(t, bytesRun.Flags.Parse([]string{"-c", "100", standaloneURL}), should.BeNil)
+			assert.Loosely(t, bytesRun.Run(nil, bytesRun.Flags.Args(), nil), should.Equal(0))
+			assert.Loosely(t, bytesOut.String(), should.ContainSubstring(strings.Repeat("a", 100)))
+			assert.Loosely(t, bytesOut.String(), should.NotContainSubstring("output capped at 9.5 KB"))
+		})
 	})
 }
