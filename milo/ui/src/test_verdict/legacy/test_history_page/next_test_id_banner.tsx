@@ -16,13 +16,12 @@ import { Link } from '@mui/material';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import { useMemo } from 'react';
-import { Navigate, Link as RouterLink } from 'react-router';
+import { Link as RouterLink } from 'react-router';
 
 import { getTestHistoryURLWithSearchParam } from '@/common/tools/url_utils';
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import { QueryTestMetadataRequest } from '@/proto/go.chromium.org/luci/resultdb/proto/v1/resultdb.pb';
 
-import { useRedirected } from './hooks';
 import { useTestMetadata } from './utils';
 
 export interface NextTestIdBannerProps {
@@ -39,7 +38,6 @@ export function NextTestIdBanner({ project, testId }: NextTestIdBannerProps) {
   );
 
   const [searchParams] = useSyncedSearchParams();
-  const [redirected] = useRedirected();
 
   const nextTestId = data?.testId;
   const queryParam = searchParams.get('q') || '';
@@ -50,16 +48,9 @@ export function NextTestIdBanner({ project, testId }: NextTestIdBannerProps) {
     );
   }, [project, nextTestId, queryParam]);
 
-  if (!isLoading && isSuccess && newTestHistoryURL && !redirected) {
-    // Only redirect if the user was not previously redirected. This avoids redirect
-    // loops if the project misconfigures the previous_test_id field and if the user
-    // deliberately went to the old test ID page from the new one.
-    return <Navigate to={newTestHistoryURL} replace />;
-  }
-
   return (
     <>
-      {!isLoading && isSuccess && newTestHistoryURL && redirected && (
+      {!isLoading && isSuccess && newTestHistoryURL && (
         <Alert severity="warning">
           <Box sx={{ display: 'flex', gap: 1 }}>
             You are viewing this test using an old ID. Newer results may be
