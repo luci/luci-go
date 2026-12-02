@@ -132,6 +132,8 @@ func TestQuery(t *testing.T) {
 
 				expected[0].TotalVerdictCounts = &pb.TestAggregation_VerdictCounts{}
 				expected[0].MatchedVerdictCounts = &pb.TestAggregation_VerdictCounts{}
+				expected[0].StartTime = nil
+				expected[0].EndTime = nil
 				assert.Loosely(t, fetchAll(query), should.Match(expected))
 			})
 		})
@@ -478,6 +480,9 @@ func TestQuery(t *testing.T) {
 
 			t.Run("With full access", func(t *ftt.Test) {
 				query.Access.Level = permissions.FullAccess
+				// m2/c1/f1 does not match the duration filter, as its only test
+				// result has no duration.
+				expected = []*pb.TestAggregation{expected[0], expected[1], expected[2], expected[3], expected[5]}
 				assert.Loosely(t, fetchAll(query), should.Match(expected))
 			})
 			t.Run("With limited access (some upgraded to full)", func(t *ftt.Test) {

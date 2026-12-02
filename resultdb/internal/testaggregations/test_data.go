@@ -15,8 +15,11 @@
 package testaggregations
 
 import (
+	"time"
+
 	"cloud.google.com/go/spanner"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/resultdb/internal/rootinvocations"
 	"go.chromium.org/luci/resultdb/internal/testexonerationsv2"
@@ -24,6 +27,17 @@ import (
 	"go.chromium.org/luci/resultdb/internal/workunits"
 	"go.chromium.org/luci/resultdb/pbutil"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
+)
+
+// Start and end times of the test results created by CreateTestData.
+var (
+	// The start and end time of test results, unless otherwise specified.
+	baseStartTime = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	baseEndTime   = baseStartTime.Add(1000 * time.Nanosecond)
+	// The start time of the earliest test result (the first result of flaky_test).
+	earliestStartTime = baseStartTime.Add(-time.Minute)
+	// The end time of the latest test result (failed_test).
+	latestEndTime = baseStartTime.Add(time.Minute + 2*time.Second)
 )
 
 // CreateTestData creates test data used for testing test aggregations.
@@ -77,28 +91,39 @@ func CreateTestData(rootInvID rootinvocations.ID) []*spanner.Mutation {
 	shard2 := rootinvocations.ShardID{RootInvocationID: rootInvID, ShardIndex: 11}
 	baseBuilder := func() *testresultsv2.Builder {
 		return testresultsv2.NewBuilder().WithRootInvocationShardID(shard).
-			WithModuleName("m1").WithModuleScheme("junit").WithModuleVariant(pbutil.Variant("key", "value")).WithCoarseName("c1").WithFineName("f1").WithCaseName("t1").WithTags(pbutil.StringPairs("mytag", "myvalue"))
+			WithModuleName("m1").WithModuleScheme("junit").WithModuleVariant(pbutil.Variant("key", "value")).WithCoarseName("c1").WithFineName("f1").WithCaseName("t1").WithTags(pbutil.StringPairs("mytag", "myvalue")).
+			WithStartTime(baseStartTime).WithRunDurationNanos(1000)
 	}
 	baseExonerationBuilder := func() *testexonerationsv2.Builder {
 		return testexonerationsv2.NewBuilder().WithRootInvocationShardID(shard).
 			WithModuleName("m1").WithModuleScheme("junit").WithModuleVariant(pbutil.Variant("key", "value")).WithCoarseName("c1").WithFineName("f1").WithCaseName("t1")
 	}
 
+	// The skipped test has no start time, so it should not contribute to the
+	// start or end time of any aggregation.
+	skipped := baseBuilder().WithCoarseName("c2").WithCaseName("skipped_test").WithStatusV2(pb.TestResult_SKIPPED).Build()
+	skipped.StartTime = spanner.NullTime{}
+
+	// The execution errored test has a start time but no duration, so its
+	// aggregations have a start time but no end time.
+	executionErrored := baseBuilder().WithModuleName("m2").WithModuleScheme("noconfig").WithCaseName("execution_errored_test").WithStatusV2(pb.TestResult_EXECUTION_ERRORED).Build()
+	executionErrored.RunDurationNanos = spanner.NullInt64{}
+
 	// Scenario 1: Passed, Failed, Exonerated, Flaky, Skipped, Error, Precluded
 	results := []*testresultsv2.TestResultRow{
 		// Passed
 		baseBuilder().WithCaseName("passed_test").WithStatusV2(pb.TestResult_PASSED).Build(),
 		// Failed
-		baseBuilder().WithCaseName("failed_test").WithStatusV2(pb.TestResult_FAILED).Build(),
+		baseBuilder().WithCaseName("failed_test").WithStatusV2(pb.TestResult_FAILED).WithStartTime(baseStartTime.Add(time.Minute)).WithRunDurationNanos(2 * time.Second.Nanoseconds()).Build(),
 		// Exonerated
 		baseBuilder().WithFineName("f2").WithCaseName("exonerated_test").WithStatusV2(pb.TestResult_FAILED).Build(),
 		// Flaky (in another shard)
-		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr1").WithStatusV2(pb.TestResult_PASSED).Build(),
+		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr1").WithStatusV2(pb.TestResult_PASSED).WithStartTime(earliestStartTime).Build(),
 		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr2").WithStatusV2(pb.TestResult_FAILED).Build(),
 		// Skipped
-		baseBuilder().WithCoarseName("c2").WithCaseName("skipped_test").WithStatusV2(pb.TestResult_SKIPPED).Build(),
+		skipped,
 		// Execution Errored
-		baseBuilder().WithModuleName("m2").WithModuleScheme("noconfig").WithCaseName("execution_errored_test").WithStatusV2(pb.TestResult_EXECUTION_ERRORED).Build(),
+		executionErrored,
 		// Precluded
 		baseBuilder().WithModuleName("m3").WithModuleScheme("flat").WithCoarseName("").WithFineName("").WithCaseName("precluded_test").WithStatusV2(pb.TestResult_PRECLUDED).WithRealm("testdata:m3-s2").Build(),
 	}
@@ -167,6 +192,8 @@ func ExpectedRootInvocationAggregation() []*pb.TestAggregation {
 			ExecutionErroredBase: 1,
 			PrecludedBase:        1,
 		},
+		StartTime: timestamppb.New(earliestStartTime),
+		EndTime:   timestamppb.New(latestEndTime),
 		ModuleStatusCounts: &pb.TestAggregation_ModuleStatusCounts{
 			Failed:    1,
 			Flaky:     1,
@@ -194,6 +221,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:   ":m1!junit",
 			NextFinerLevel: pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Failed:      1,
@@ -208,6 +236,8 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			ModuleStatus:  pb.TestAggregation_SUCCEEDED,
 			MatchedModule: true,
+			StartTime:     timestamppb.New(earliestStartTime),
+			EndTime:       timestamppb.New(latestEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -219,6 +249,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:   ":m2!noconfig",
 			NextFinerLevel: pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				ExecutionErrored:     1,
@@ -226,6 +257,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			ModuleStatus:  pb.TestAggregation_RUNNING,
 			MatchedModule: true,
+			StartTime:     timestamppb.New(baseStartTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -237,6 +269,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:   ":m3!flat",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Precluded:     1,
@@ -244,6 +277,8 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			ModuleStatus:  pb.TestAggregation_FAILED,
 			MatchedModule: true,
+			StartTime:     timestamppb.New(baseStartTime),
+			EndTime:       timestamppb.New(baseEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -255,6 +290,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:       ":m4!junit",
 			NextFinerLevel:     pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{},
 			ModuleStatus:       pb.TestAggregation_PENDING,
@@ -270,6 +306,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:       ":m5!junit",
 			NextFinerLevel:     pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{},
 			ModuleStatus:       pb.TestAggregation_SKIPPED,
@@ -285,6 +322,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:       ":m6!junit",
 			NextFinerLevel:     pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{},
 			ModuleStatus:       pb.TestAggregation_CANCELLED,
@@ -300,6 +338,7 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 					ModuleVariantHash: pbutil.VariantHash(pbutil.Variant("key", "value")),
 				},
 			},
+			TestIdPrefix:       ":m7!junit",
 			NextFinerLevel:     pb.AggregationLevel_COARSE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{},
 			ModuleStatus:       pb.TestAggregation_FLAKY,
@@ -330,6 +369,7 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 					CoarseName:        "c1",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c1",
 			NextFinerLevel: pb.AggregationLevel_FINE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Failed:     1,
@@ -340,6 +380,8 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 				FlakyBase:  1,
 				PassedBase: 1,
 			},
+			StartTime: timestamppb.New(earliestStartTime),
+			EndTime:   timestamppb.New(latestEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -352,6 +394,7 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 					CoarseName:        "c2",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c2",
 			NextFinerLevel: pb.AggregationLevel_FINE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Skipped:     1,
@@ -369,11 +412,13 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 					CoarseName:        "c1",
 				},
 			},
+			TestIdPrefix:   ":m2!noconfig:c1",
 			NextFinerLevel: pb.AggregationLevel_FINE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				ExecutionErrored:     1,
 				ExecutionErroredBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -386,11 +431,14 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 					CoarseName:        "",
 				},
 			},
+			TestIdPrefix:   ":m3!flat:",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Precluded:     1,
 				PrecludedBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
+			EndTime:   timestamppb.New(baseEndTime),
 		},
 	}
 	SetAllVerdictsMatching(result)
@@ -418,6 +466,7 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "f1",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c1:f1",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Failed:     1,
@@ -425,6 +474,8 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 				FailedBase: 1,
 				PassedBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
+			EndTime:   timestamppb.New(latestEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -438,11 +489,14 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "f2",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c1:f2",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Exonerated: 1,
 				FailedBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
+			EndTime:   timestamppb.New(baseEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -456,11 +510,14 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "f3",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c1:f3",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Flaky:     1,
 				FlakyBase: 1,
 			},
+			StartTime: timestamppb.New(earliestStartTime),
+			EndTime:   timestamppb.New(baseEndTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -474,6 +531,7 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "f1",
 				},
 			},
+			TestIdPrefix:   ":m1!junit:c2:f1",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Skipped:     1,
@@ -492,11 +550,13 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "f1",
 				},
 			},
+			TestIdPrefix:   ":m2!noconfig:c1:f1",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				ExecutionErrored:     1,
 				ExecutionErroredBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -510,11 +570,14 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 					FineName:          "",
 				},
 			},
+			TestIdPrefix:   ":m3!flat::",
 			NextFinerLevel: pb.AggregationLevel_CASE,
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Precluded:     1,
 				PrecludedBase: 1,
 			},
+			StartTime: timestamppb.New(baseStartTime),
+			EndTime:   timestamppb.New(baseEndTime),
 		},
 	}
 	SetAllVerdictsMatching(result)

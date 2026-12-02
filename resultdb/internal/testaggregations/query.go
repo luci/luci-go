@@ -25,6 +25,7 @@ import (
 	"cloud.google.com/go/spanner"
 	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/grpc/appstatus"
@@ -119,6 +120,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 		var moduleStatus int64
 		var moduleMatches bool
 		var moduleStatusCounts moduleStatusCounts
+		var startTime, endTime *timestamppb.Timestamp
 		var totalVerdictCounts verdictCounts
 		// Counts of verdicts which match the test filter criteria.
 		var matchedVerdictCounts verdictCounts
@@ -128,6 +130,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 		switch q.Level {
 		case pb.AggregationLevel_INVOCATION:
 			columns = columnsForModuleCounts(&moduleStatusCounts)
+			columns = append(columns, &startTime, &endTime)
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
 				columns = append(columns, columnsForVerdictCounts(&totalVerdictCounts)...)
@@ -146,6 +149,8 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&uiPriority,
 				&moduleStatus,
 				&moduleMatches,
+				&startTime,
+				&endTime,
 			}
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
@@ -164,6 +169,8 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&prefix.Id.CoarseName,
 				&variant,
 				&uiPriority,
+				&startTime,
+				&endTime,
 			}
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
@@ -183,6 +190,8 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&prefix.Id.FineName,
 				&variant,
 				&uiPriority,
+				&startTime,
+				&endTime,
 			}
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
@@ -211,9 +220,12 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 
 		agg := &pb.TestAggregation{
 			Id:                   prefix,
+			TestIdPrefix:         pbutil.EncodeTestIDPrefix(prefix),
 			NextFinerLevel:       nextFinerLevel,
 			TotalVerdictCounts:   toVerdictCountsProto(totalVerdictCounts),
 			MatchedVerdictCounts: toVerdictCountsProto(matchedVerdictCounts),
+			StartTime:            startTime,
+			EndTime:              endTime,
 		}
 		if q.Level == pb.AggregationLevel_MODULE {
 			agg.MatchedModule = moduleMatches
@@ -483,6 +495,10 @@ var queryTmpl = template.Must(template.New("").Parse(`
 					ELSE {{.VerdictStatuses.Precluded}} -- Precluded
 					END) AS VerdictStatus,
 				ANY_VALUE(E.T3CaseName IS NOT NULL) AS IsExonerated,
+				-- Earliest start and latest end time of the test results. A result without
+				-- a start time or duration does not contribute to the end time.
+				MIN(TR.StartTime) AS StartTime,
+				MAX(TIMESTAMP_ADD(TR.StartTime, INTERVAL TR.RunDurationNanos NANOSECOND)) AS EndTime,
 			{{if ne .TestResultFilterClause ""}}
 				LOGICAL_OR({{.TestResultFilterClause}}) AS ContainsTestResultMatchingFilter,
 			{{else}}
@@ -517,6 +533,8 @@ var queryTmpl = template.Must(template.New("").Parse(`
 			ANY_VALUE(ModuleVariantMasked) AS ModuleVariantMasked,
 		{{end}}
 			LOGICAL_OR(ContainsTestResultMatchingFilter) AS ContainsTestResultMatchingFilter,
+			MIN(StartTime) AS StartTime,
+			MAX(EndTime) AS EndTime,
 			COUNTIF(TestMatches) AS TestsMatching,
 			COUNTIF(TestMatches AND VerdictStatus = {{.VerdictStatuses.Passed}}) AS TestsMatchingAndPassed,
 			COUNTIF(TestMatches AND VerdictStatus = {{.VerdictStatuses.Failed}} AND NOT IsExonerated) AS TestsMatchingAndFailed,
@@ -570,6 +588,8 @@ var queryTmpl = template.Must(template.New("").Parse(`
 		MAX(UIPriority) AS UIPriority,
 		-- COALESCE required as if there are no rows, LOGICAL_OR will return NULL.
 		COALESCE(LOGICAL_OR(ContainsTestResultMatchingFilter), FALSE) AS ContainsTestResultMatchingFilter,
+		MIN(StartTime) AS StartTime,
+		MAX(EndTime) AS EndTime,
 		-- Matched verdict counts, should always be returned as they can be filtered on.
 		-- COALESCE required as if there are no rows, SUM will return NULL.
 		COALESCE(SUM(TestsMatching), 0) AS TestsMatching,
@@ -682,6 +702,8 @@ var queryTmpl = template.Must(template.New("").Parse(`
 		COALESCE(M.ModuleStatus, {{.ModuleStatuses.Unspecified}}) AS ModuleStatus,
 		-- These fields are used in downstream queries for filtering.
 		COALESCE(TA.ContainsTestResultMatchingFilter, FALSE) AS ContainsTestResultMatchingFilter,
+		TA.StartTime,
+		TA.EndTime,
 		COALESCE(TA.TestsMatching, 0) AS TestsMatching,
 		-- Matched verdict counts.
 		COALESCE(TA.TestsMatchingAndPassed, 0) AS TestsMatchingAndPassed,
@@ -750,6 +772,8 @@ SELECT
 	{{.AggregateColumns}},
 	ModuleVariantMasked,
 	UIPriority,
+	StartTime,
+	EndTime,
 	TestsMatchingAndPassed,
 	TestsMatchingAndFailed,
 	TestsMatchingAndFlaky,
@@ -788,6 +812,8 @@ SELECT
 	UIPriority,
 	ModuleStatus,
 	ModuleMatches,
+	StartTime,
+	EndTime,
 	TestsMatchingAndPassed,
 	TestsMatchingAndFailed,
 	TestsMatchingAndFlaky,
@@ -827,6 +853,8 @@ SELECT
 	MA.Flaky AS ModulesFlaky,
 	MA.Succeeded AS ModulesSucceeded,
 	MA.Skipped AS ModulesSkipped,
+	TA.StartTime,
+	TA.EndTime,
 	TA.TestsMatchingAndPassed,
 	TA.TestsMatchingAndFailed,
 	TA.TestsMatchingAndFlaky,

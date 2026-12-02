@@ -791,6 +791,101 @@ func TestEncodeTestID(t *testing.T) {
 	})
 }
 
+func TestEncodeTestIDPrefix(t *testing.T) {
+	t.Parallel()
+	ftt.Run("EncodeTestIDPrefix", t, func(t *ftt.Test) {
+		id := &pb.TestIdentifier{
+			ModuleName:   "module",
+			ModuleScheme: "scheme",
+			CoarseName:   "coarse",
+			FineName:     "fine",
+		}
+		t.Run("Invocation", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{Level: pb.AggregationLevel_INVOCATION, Id: &pb.TestIdentifier{}}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.BeEmpty)
+		})
+		t.Run("Module", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{Level: pb.AggregationLevel_MODULE, Id: id}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.Equal(":module!scheme"))
+		})
+		t.Run("Coarse", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{Level: pb.AggregationLevel_COARSE, Id: id}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.Equal(":module!scheme:coarse"))
+		})
+		t.Run("Fine", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{Level: pb.AggregationLevel_FINE, Id: id}
+			encodedPrefix := EncodeTestIDPrefix(prefix)
+			assert.Loosely(t, encodedPrefix, should.Equal(":module!scheme:coarse:fine"))
+
+			// The prefix is a prefix of the flat-form test IDs under it.
+			testID := EncodeTestID(BaseTestIdentifier{
+				ModuleName:   "module",
+				ModuleScheme: "scheme",
+				CoarseName:   "coarse",
+				FineName:     "fine",
+				CaseName:     "case",
+			})
+			assert.Loosely(t, strings.HasPrefix(testID, encodedPrefix), should.BeTrue)
+		})
+		t.Run("Fine with special characters", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{
+				Level: pb.AggregationLevel_FINE,
+				Id: &pb.TestIdentifier{
+					ModuleName:   "module",
+					ModuleScheme: "scheme",
+					CoarseName:   `mytest:amazing!`,
+					FineName:     `path\to\blah.html#subreference`,
+				},
+			}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.Equal(`:module!scheme:mytest\:amazing\!:path\\to\\blah.html\#subreference`))
+		})
+		t.Run("Case", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{
+				Level: pb.AggregationLevel_CASE,
+				Id: &pb.TestIdentifier{
+					ModuleName:   "module",
+					ModuleScheme: "scheme",
+					CoarseName:   "coarse",
+					FineName:     "fine",
+					CaseName:     "case",
+				},
+			}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.Equal(":module!scheme:coarse:fine#case"))
+		})
+		t.Run("Legacy", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{
+				Level: pb.AggregationLevel_FINE,
+				Id: &pb.TestIdentifier{
+					ModuleName:   "legacy",
+					ModuleScheme: "legacy",
+				},
+			}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.BeEmpty)
+		})
+		t.Run("Legacy at module level", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{
+				Level: pb.AggregationLevel_MODULE,
+				Id: &pb.TestIdentifier{
+					ModuleName:   "legacy",
+					ModuleScheme: "legacy",
+				},
+			}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.BeEmpty)
+		})
+		t.Run("Legacy at case level", func(t *ftt.Test) {
+			prefix := &pb.TestIdentifierPrefix{
+				Level: pb.AggregationLevel_CASE,
+				Id: &pb.TestIdentifier{
+					ModuleName:   "legacy",
+					ModuleScheme: "legacy",
+					CaseName:     "case",
+				},
+			}
+			assert.Loosely(t, EncodeTestIDPrefix(prefix), should.Equal("case"))
+		})
+	})
+}
+
 func TestEncodeCaseName(t *testing.T) {
 	t.Parallel()
 	ftt.Run("EncodeCaseName", t, func(t *ftt.Test) {

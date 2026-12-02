@@ -16,6 +16,7 @@ syntax = "proto3";
 
 package luci.resultdb.v1;
 
+import "google/protobuf/timestamp.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/common.proto";
 
 option go_package = "go.chromium.org/luci/resultdb/proto/v1;resultpb";
@@ -27,6 +28,12 @@ option java_multiple_files = true;
 message TestAggregation {
   // The test identifier prefix represented by the test aggregate.
   TestIdentifierPrefix id = 1;
+
+  // The flat-form test ID prefix shared by all test results in the aggregate,
+  // e.g. ":module!scheme:coarse" for a coarse-level aggregate.
+  // Empty for invocation-level aggregates and for the "legacy" module, whose
+  // flat-form test IDs have no structured prefix.
+  string test_id_prefix = 10;
 
   // The next (finer) aggregation level to use if drilling into this aggregate,
   // based on the currently defined scheme information.
@@ -212,4 +219,17 @@ message TestAggregation {
 
   // The module status counts. Set only for invocation-level aggregations.
   ModuleStatusCounts module_status_counts = 5;
+
+  // The earliest start time of the test results in the aggregation.
+  // Unset if no test result in the aggregation has a start time.
+  // Computed over all test results in the aggregation; not affected by the
+  // filters in QueryTestAggregationsRequest.predicate.
+  google.protobuf.Timestamp start_time = 8;
+
+  // The latest end time (start time plus duration) of the test results in the
+  // aggregation.
+  // Unset if no test result in the aggregation has both a start time and a duration.
+  // Computed over all test results in the aggregation; not affected by the
+  // filters in QueryTestAggregationsRequest.predicate.
+  google.protobuf.Timestamp end_time = 9;
 }

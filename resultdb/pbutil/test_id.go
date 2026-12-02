@@ -840,6 +840,39 @@ func EncodeTestID(id BaseTestIdentifier) string {
 	return builder.String()
 }
 
+// EncodeTestIDPrefix encodes a test identifier prefix into the flat-form test
+// ID prefix shared by all test IDs under it. It uses the same encoding as
+// EncodeTestID, without a trailing delimiter. Legacy test IDs have no
+// structured prefix, so the prefix for the legacy module is empty.
+// A CASE-level prefix, including one in the legacy module, encodes to the
+// full flat-form test ID.
+func EncodeTestIDPrefix(prefix *pb.TestIdentifierPrefix) string {
+	id := prefix.Id
+	if prefix.Level == pb.AggregationLevel_INVOCATION {
+		return ""
+	}
+	if prefix.Level == pb.AggregationLevel_CASE {
+		return EncodeTestID(ExtractBaseTestIdentifier(id))
+	}
+	if id.ModuleName == LegacyModuleName && id.ModuleScheme == LegacySchemeID && id.CoarseName == "" && id.FineName == "" {
+		return ""
+	}
+	var builder strings.Builder
+	builder.WriteString(":")
+	writeEscapedTestIDComponent(&builder, id.ModuleName, false)
+	builder.WriteString("!")
+	builder.WriteString(id.ModuleScheme)
+	if prefix.Level >= pb.AggregationLevel_COARSE {
+		builder.WriteString(":")
+		writeEscapedTestIDComponent(&builder, id.CoarseName, false)
+	}
+	if prefix.Level >= pb.AggregationLevel_FINE {
+		builder.WriteString(":")
+		writeEscapedTestIDComponent(&builder, id.FineName, false)
+	}
+	return builder.String()
+}
+
 // writeEscapedTestIDComponent writes the string s to builder, escaping
 // any occurrences of the characters ':', '\', '#' and '!'.
 func writeEscapedTestIDComponent(builder *strings.Builder, s string, isCaseName bool) {
