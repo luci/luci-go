@@ -559,6 +559,80 @@ func TestQueryRootInvocationVerdicts(t *testing.T) {
 			assert.Loosely(t, errAndroid, should.ErrLike("missing ResultDB realm permission"))
 			assert.Loosely(t, errAndroid, should.ErrLike(base.AndroidAccessHint))
 		})
+
+		t.Run(`normalizes unescaped !flat::# test IDs and leading # in ContainsTestResultFilter and result matching`, func(t *ftt.Test) {
+			rawTestID := "://mod:target!flat::##Runner#test_x#attempt_0"
+			canonicalTestID := `://mod\:target!flat::#Runner\#test_x`
+			var gotFilter string
+			client := &mockAggResultDBClient{
+				queryTestVerdicts: func(ctx context.Context, in *pb.QueryTestVerdictsRequest) (*pb.QueryTestVerdictsResponse, error) {
+					gotFilter = in.Predicate.GetContainsTestResultFilter()
+					return &pb.QueryTestVerdictsResponse{
+						TestVerdicts: []*pb.TestVerdict{
+							{
+								TestId: canonicalTestID,
+								Results: []*pb.TestResult{
+									{
+										Name:     "rootInvocations/ants-i123/workUnits/wu-1/tests/t1/results/r1",
+										ResultId: "r1",
+										StatusV2: pb.TestResult_FAILED,
+									},
+								},
+							},
+						},
+					}, nil
+				},
+			}
+
+			results, _, _, err := QueryVerdictResultsAndExonerations(ctx, client, "ants-i123", rawTestID, "", false, 10)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, gotFilter, should.Equal(fmt.Sprintf("test_id = %q", canonicalTestID)))
+			assert.Loosely(t, len(results), should.Equal(1))
+			assert.Loosely(t, results[0].ResultId, should.Equal("r1"))
+		})
+
+		t.Run(`normalizes unescaped !flat::# test IDs for TestPrefixFilter when variantHash is provided`, func(t *ftt.Test) {
+			rawTestID := "://mod:target!flat::##Runner#test_x#attempt_0"
+			canonicalTestID := `://mod\:target!flat::#Runner\#test_x`
+			client := &mockAggResultDBClient{
+				queryTestVerdicts: func(ctx context.Context, in *pb.QueryTestVerdictsRequest) (*pb.QueryTestVerdictsResponse, error) {
+					assert.Loosely(t, in.OrderBy, should.BeEmpty)
+					assert.Loosely(t, in.Predicate.GetContainsTestResultFilter(), should.BeEmpty)
+					prefix := in.Predicate.GetTestPrefixFilter()
+					assert.Loosely(t, prefix, should.NotBeNil)
+					assert.Loosely(t, prefix.Level, should.Equal(pb.AggregationLevel_CASE))
+					assert.Loosely(t, prefix.Id.ModuleName, should.Equal("//mod:target"))
+					assert.Loosely(t, prefix.Id.ModuleScheme, should.Equal("flat"))
+					assert.Loosely(t, prefix.Id.ModuleVariantHash, should.Equal("b7de9035241e76cc"))
+					assert.Loosely(t, prefix.Id.CaseName, should.Equal("Runner#test_x"))
+					return &pb.QueryTestVerdictsResponse{
+						TestVerdicts: []*pb.TestVerdict{
+							{
+								TestId: canonicalTestID,
+								TestIdStructured: &pb.TestIdentifier{
+									ModuleName:        "//mod:target",
+									ModuleScheme:      "flat",
+									ModuleVariantHash: "b7de9035241e76cc",
+									CaseName:          "Runner#test_x",
+								},
+								Results: []*pb.TestResult{
+									{
+										Name:     "rootInvocations/ants-i123/workUnits/wu-1/tests/t1/results/r1",
+										ResultId: "r1",
+										StatusV2: pb.TestResult_FAILED,
+									},
+								},
+							},
+						},
+					}, nil
+				},
+			}
+
+			results, _, _, err := QueryVerdictResultsAndExonerations(ctx, client, "ants-i123", rawTestID, "b7de9035241e76cc", false, 10)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(results), should.Equal(1))
+			assert.Loosely(t, results[0].ResultId, should.Equal("r1"))
+		})
 	})
 }
 

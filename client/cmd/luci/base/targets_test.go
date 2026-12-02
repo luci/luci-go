@@ -489,3 +489,97 @@ func TestBuildIDFromInvocation(t *testing.T) {
 		assert.Loosely(t, BuildIDFromInvocation("ants-i12345678901234"), should.BeEmpty)
 	})
 }
+
+func TestNormalizeFlatTestID(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("NormalizeFlatTestID", t, func(t *ftt.Test) {
+		cases := []struct {
+			name string
+			in   string
+			want string
+		}{
+			{
+				name: "empty",
+				in:   "",
+				want: "",
+			},
+			{
+				name: "legacy test ID untouched",
+				in:   "ninja://chrome/test:browser_tests/Suite.Test",
+				want: "ninja://chrome/test:browser_tests/Suite.Test",
+			},
+			{
+				name: "already canonical flat ID untouched",
+				in:   `://wireless/android/desktop/testgen_test/system_ui\:albat_plus_tests_emulator!flat::#TestMetaRunner\#test_x`,
+				want: `://wireless/android/desktop/testgen_test/system_ui\:albat_plus_tests_emulator!flat::#TestMetaRunner\#test_x`,
+			},
+			{
+				name: "unescaped colon in module and hash in flat case_name",
+				in:   "://wireless/android/desktop/testgen_test/system_ui:albat_plus_tests_emulator!flat::#TestMetaRunner#test_x",
+				want: `://wireless/android/desktop/testgen_test/system_ui\:albat_plus_tests_emulator!flat::#TestMetaRunner\#test_x`,
+			},
+			{
+				name: "unescaped leading hash in flat case_name",
+				in:   "://mod:sub!flat::##test_x",
+				want: `://mod\:sub!flat::#test_x`,
+			},
+			{
+				name: "escaped leading hash in flat case_name",
+				in:   `://mod\:sub!flat::#\#test_x`,
+				want: `://mod\:sub!flat::#test_x`,
+			},
+			{
+				name: "summary placeholder leading hash in flat case_name",
+				in:   `://mod!flat::#\#.`,
+				want: `://mod!flat::#.`,
+			},
+			{
+				name: "synthetic attempt suffixes stripped",
+				in:   "://mod:sub!flat::#Runner#test_x#attempt_1",
+				want: `://mod\:sub!flat::#Runner\#test_x`,
+			},
+			{
+				name: "synthetic dash attempt__ suffix stripped from valid ID",
+				in:   `://mod\:sub!flat::#Runner\#test_x-attempt__0`,
+				want: `://mod\:sub!flat::#Runner\#test_x`,
+			},
+			{
+				name: "preserves escaped colon in case_name",
+				in:   `://mod:sub!flat::#Top\:Sub#Part`,
+				want: `://mod\:sub!flat::#Top\:Sub\#Part`,
+			},
+			{
+				name: "shorthand module error placeholder untouched",
+				in:   ":MyModule#.",
+				want: ":MyModule#.",
+			},
+			{
+				name: "valid non-flat structured ID with attempt suffix untouched",
+				in:   ":MyMod!junit:pkg:Cls#testFoo-attempt__0",
+				want: ":MyMod!junit:pkg:Cls#testFoo-attempt__0",
+			},
+			{
+				name: "escaped backslash before #attempt_0 preserved",
+				in:   `://mod!flat::#foo\\#attempt_0`,
+				want: `://mod!flat::#foo\\`,
+			},
+			{
+				name: "rawCase solely unescaped leading hash + attempt suffix untouched",
+				in:   "://mod:sub!flat::##attempt_0",
+				want: "://mod:sub!flat::##attempt_0",
+			},
+			{
+				name: "rawCase solely escaped leading hash + attempt suffix untouched",
+				in:   `://mod!flat::#\#attempt_0`,
+				want: `://mod!flat::#\#attempt_0`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *ftt.Test) {
+				assert.Loosely(t, NormalizeFlatTestID(tc.in), should.Equal(tc.want))
+			})
+		}
+	})
+}

@@ -544,8 +544,50 @@ func QueryVerdictResultsAndExonerationsWithMask(ctx context.Context, client rdbp
 	return queryRootInvocationVerdicts(ctx, client, invID, testID, variantHash, maxFetch)
 }
 
+var (
+	syntheticTestAttemptSuffixRegex = regexp.MustCompile(`(?i)(?:-attempt__|#attempt__?)[0-9]+$`)
+	flatModuleUnescaper             = strings.NewReplacer(`\\`, `\`, `\:`, ":", `\#`, "#", `\!`, "!")
+	flatCaseUnescaper               = strings.NewReplacer(`\\`, `\\`, `\:`, `\:`, `\#`, "#", `\!`, "!")
+)
+
+// NormalizeFlatTestID normalizes !flat::# test IDs (escaping unescaped delimiters,
+// stripping leading '#' in case_name, and stripping synthetic attempt suffixes).
+// Non-flat test IDs, already-valid !flat::# IDs without synthetic attempt
+// suffixes, and strings that cannot be normalized into a valid ResultDB test ID
+// are returned unchanged.
+func NormalizeFlatTestID(testID string) string {
+	if testID == "" || !pbutil.IsStructuredTestID(testID) {
+		return testID
+	}
+	mod, rawCase, ok := strings.Cut(testID[1:], "!flat::#")
+	if !ok {
+		return testID
+	}
+	caseName := flatCaseUnescaper.Replace(rawCase)
+	if !syntheticTestAttemptSuffixRegex.MatchString(caseName) {
+		if _, err := pbutil.ParseAndValidateTestID(testID, pbutil.QuerySideTestIDLimitCallback); err == nil {
+			return testID
+		}
+	}
+	caseName = syntheticTestAttemptSuffixRegex.ReplaceAllString(caseName, "")
+	caseName = strings.TrimLeft(caseName, "#")
+	if caseName == "" {
+		return testID
+	}
+	encoded := pbutil.EncodeTestID(pbutil.BaseTestIdentifier{
+		ModuleName:   flatModuleUnescaper.Replace(mod),
+		ModuleScheme: "flat",
+		CaseName:     caseName,
+	})
+	if _, err := pbutil.ParseAndValidateTestID(encoded, pbutil.QuerySideTestIDLimitCallback); err != nil {
+		return testID
+	}
+	return encoded
+}
+
 func queryRootInvocationVerdicts(ctx context.Context, client rdbpb.ResultDBClient, invID, testID, variantHash string, maxFetch int) ([]*rdbpb.TestResult, []*rdbpb.TestExoneration, bool, error) {
 	rootInvName := "rootInvocations/" + NormalizeInvocation(invID)
+	testID = NormalizeFlatTestID(testID)
 
 	// When both a structured testID and variantHash are known, query directly by
 	// TestPrefixFilter (AggregationLevel_CASE) and omit OrderBy: "ui_priority" so
