@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/settings"
@@ -27,40 +26,37 @@ import (
 func TestSettingsURLToHostTranslation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing settings configuration`, t, func(t *ftt.Test) {
-		c := context.Background()
+	cases := []struct {
+		name string
+		host string
+	}{
+		{
+			name: "Loaded with a URL value in ConfigServiceHost",
+			host: "https://example.com/foo/bar",
+		},
+		{
+			name: "Loaded with a host value in ConfigServiceHost",
+			host: "example.com",
+		},
+	}
 
-		memSettings := settings.MemoryStorage{}
-		c = settings.Use(c, settings.New(&memSettings))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		t.Run(`Loaded with a URL value in ConfigServiceHost`, func(t *ftt.Test) {
+			memSettings := settings.MemoryStorage{}
+			c := settings.Use(context.Background(), settings.New(&memSettings))
+
 			s := Settings{
-				ConfigServiceHost: "https://example.com/foo/bar",
+				ConfigServiceHost: tc.host,
 			}
 			assert.Loosely(t, s.SetIfChanged(c), should.BeNil)
 
-			t.Run(`Will load the setting as a host.`, func(t *ftt.Test) {
-				s, err := FetchCachedSettings(c)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match(Settings{
-					ConfigServiceHost: "example.com",
-				}))
-			})
-		})
-
-		t.Run(`Loaded with a host value in ConfigServiceHost`, func(t *ftt.Test) {
-			s := Settings{
+			got, err := FetchCachedSettings(c)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, got, should.Match(Settings{
 				ConfigServiceHost: "example.com",
-			}
-			assert.Loosely(t, s.SetIfChanged(c), should.BeNil)
-
-			t.Run(`Will load the setting as a host.`, func(t *ftt.Test) {
-				s, err := FetchCachedSettings(c)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match(Settings{
-					ConfigServiceHost: "example.com",
-				}))
-			})
+			}))
 		})
-	})
+	}
 }

@@ -24,7 +24,6 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -32,62 +31,60 @@ import (
 func TestHelpers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("DownloadConfigFromSignedURL", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("nil client", func(t *ftt.Test) {
-			content, err := DownloadConfigFromSignedURL(ctx, nil, "")
-			assert.Loosely(t, content, should.BeNil)
-			assert.Loosely(t, err, should.ErrLike("http client is nil"))
-		})
+	t.Run("nil client", func(t *testing.T) {
+		content, err := DownloadConfigFromSignedURL(ctx, nil, "")
+		assert.Loosely(t, content, should.BeNil)
+		assert.Loosely(t, err, should.ErrLike("http client is nil"))
+	})
 
-		t.Run("empty signed url", func(t *ftt.Test) {
-			content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, "")
-			assert.Loosely(t, content, should.BeNil)
-			assert.Loosely(t, err, should.ErrLike("empty signedURL"))
-		})
+	t.Run("empty signed url", func(t *testing.T) {
+		content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, "")
+		assert.Loosely(t, content, should.BeNil)
+		assert.Loosely(t, err, should.ErrLike("empty signedURL"))
+	})
 
-		t.Run("ok - compressed response", func(t *ftt.Test) {
-			fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Loosely(t, r.Header.Get("Accept-Encoding"), should.Equal("gzip"))
-				buf := &bytes.Buffer{}
-				gw := gzip.NewWriter(buf)
-				_, err := gw.Write([]byte("config content"))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, gw.Close(), should.BeNil)
-				w.Header().Set("Content-Encoding", "gzip")
-				_, err = w.Write(buf.Bytes())
-				assert.Loosely(t, err, should.BeNil)
-			}))
-			defer fakeSrv.Close()
-
-			content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
+	t.Run("ok - compressed response", func(t *testing.T) {
+		fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Loosely(t, r.Header.Get("Accept-Encoding"), should.Equal("gzip"))
+			buf := &bytes.Buffer{}
+			gw := gzip.NewWriter(buf)
+			_, err := gw.Write([]byte("config content"))
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, content, should.Match([]byte("config content")))
-		})
-
-		t.Run("ok - uncompressed response", func(t *ftt.Test) {
-			fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Loosely(t, r.Header.Get("Accept-Encoding"), should.Equal("gzip"))
-				fmt.Fprint(w, "config content")
-			}))
-			defer fakeSrv.Close()
-
-			content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
+			assert.Loosely(t, gw.Close(), should.BeNil)
+			w.Header().Set("Content-Encoding", "gzip")
+			_, err = w.Write(buf.Bytes())
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, content, should.Match([]byte("config content")))
-		})
+		}))
+		defer fakeSrv.Close()
 
-		t.Run("http error", func(t *ftt.Test) {
-			fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				fmt.Fprint(w, "internal error")
-			}))
-			defer fakeSrv.Close()
+		content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, content, should.Match([]byte("config content")))
+	})
 
-			content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
-			assert.Loosely(t, content, should.BeNil)
-			assert.Loosely(t, err, should.ErrLike(`failed to download file, got http response code: 500, body: "internal error"`))
-		})
+	t.Run("ok - uncompressed response", func(t *testing.T) {
+		fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Loosely(t, r.Header.Get("Accept-Encoding"), should.Equal("gzip"))
+			fmt.Fprint(w, "config content")
+		}))
+		defer fakeSrv.Close()
+
+		content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, content, should.Match([]byte("config content")))
+	})
+
+	t.Run("http error", func(t *testing.T) {
+		fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, "internal error")
+		}))
+		defer fakeSrv.Close()
+
+		content, err := DownloadConfigFromSignedURL(ctx, http.DefaultClient, fakeSrv.URL)
+		assert.Loosely(t, content, should.BeNil)
+		assert.Loosely(t, err, should.ErrLike(`failed to download file, got http response code: 500, body: "internal error"`))
 	})
 }

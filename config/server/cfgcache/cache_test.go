@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	configpb "go.chromium.org/luci/common/proto/config" // some "random" v1 proto
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -58,8 +57,8 @@ var testEntryCustomConfigSet = Register(&Entry{
 func TestProtoReflection(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Proto reflection magic", t, func(t *ftt.Test) {
-		t.Run("v1 protos", func(t *ftt.Test) {
+	t.Run("Proto reflection magic", func(t *testing.T) {
+		t.Run("v1 protos", func(t *testing.T) {
 			e := Entry{
 				Path: "unused",
 				Type: protov1.MessageV2((*configpb.Project)(nil)),
@@ -76,7 +75,7 @@ func TestProtoReflection(t *testing.T) {
 			assert.Loosely(t, msgV1.Id, should.Equal("zzz"))
 		})
 
-		t.Run("v2 protos", func(t *ftt.Test) {
+		t.Run("v2 protos", func(t *testing.T) {
 			e := Entry{
 				Path: "unused",
 				Type: (*durationpb.Duration)(nil),
@@ -87,23 +86,27 @@ func TestProtoReflection(t *testing.T) {
 		})
 	})
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	t.Run("With mocks", func(t *testing.T) {
 		const (
 			rev1 = "1704e5202d83e699573530524b078a03a160979f"
 			rev2 = "407a70a0258bccc412a570f069c14caa64fab3bb"
 		)
 
-		configs := map[config.Set]cfgmem.Files{
-			defaultServiceConfigSet:    {testEntry.Path: `seconds: 1`},
-			"services/another-service": {testEntryCustomConfigSet.Path: `nanos: 5`},
+		setup := func() (context.Context, testclock.TestClock, map[config.Set]cfgmem.Files) {
+			configs := map[config.Set]cfgmem.Files{
+				defaultServiceConfigSet:    {testEntry.Path: `seconds: 1`},
+				"services/another-service": {testEntryCustomConfigSet.Path: `nanos: 5`},
+			}
+
+			ctx := memory.Use(context.Background())
+			ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
+			ctx = cfgclient.Use(ctx, cfgmem.New(configs))
+			ctx = caching.WithEmptyProcessCache(ctx)
+			return ctx, tc, configs
 		}
 
-		ctx := memory.Use(context.Background())
-		ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
-		ctx = cfgclient.Use(ctx, cfgmem.New(configs))
-		ctx = caching.WithEmptyProcessCache(ctx)
-
-		t.Run("Eager update success", func(t *ftt.Test) {
+		t.Run("Eager update success", func(t *testing.T) {
+			ctx, _, _ := setup()
 			meta := config.Meta{}
 
 			pb, err := testEntry.Get(ctx, &meta)
@@ -118,13 +121,15 @@ func TestProtoReflection(t *testing.T) {
 			assert.Loosely(t, pb.(*durationpb.Duration).Nanos, should.Equal(5))
 		})
 
-		t.Run("Eager update fail", func(t *ftt.Test) {
+		t.Run("Eager update fail", func(t *testing.T) {
+			ctx, _, configs := setup()
 			configs[defaultServiceConfigSet][testEntry.Path] = `broken`
 			_, err := testEntry.Get(ctx, nil)
 			assert.Loosely(t, err, should.ErrLike("no such entity"))
 		})
 
-		t.Run("Update works", func(t *ftt.Test) {
+		t.Run("Update works", func(t *testing.T) {
+			ctx, tc, configs := setup()
 			meta := config.Meta{}
 
 			// Initial update.
@@ -180,13 +185,15 @@ func TestProtoReflection(t *testing.T) {
 			assert.Loosely(t, meta.Revision, should.Equal(rev2))
 		})
 
-		t.Run("Failing validation", func(t *ftt.Test) {
+		t.Run("Failing validation", func(t *testing.T) {
+			ctx, _, configs := setup()
 			configs[defaultServiceConfigSet][testEntry.Path] = `wat?`
 			_, err := testEntry.Update(ctx, nil)
 			assert.Loosely(t, err, should.ErrLike("validation errors"))
 		})
 
-		t.Run("Set works", func(t *ftt.Test) {
+		t.Run("Set works", func(t *testing.T) {
+			ctx, _, _ := setup()
 			err := testEntry.Set(ctx, &durationpb.Duration{Seconds: 666}, &config.Meta{
 				Revision: "123",
 			})

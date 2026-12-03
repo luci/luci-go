@@ -20,8 +20,9 @@ import (
 
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
-	"go.chromium.org/luci/config/vars"
 	"go.chromium.org/luci/server/module"
+
+	"go.chromium.org/luci/config/vars"
 )
 
 func TestRegisterVars(t *testing.T) {

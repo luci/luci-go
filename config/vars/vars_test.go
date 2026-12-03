@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -29,7 +28,7 @@ func TestVarSet(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		vs := VarSet{}
 		vs.Register("a", func(context.Context) (string, error) { return "a_val", nil })
 		vs.Register("b", func(context.Context) (string, error) { return "b_val", nil })
@@ -47,7 +46,7 @@ func TestVarSet(t *testing.T) {
 		assert.Loosely(t, out, should.Equal("a_val_b_val_a_val"))
 	})
 
-	ftt.Run("Error in the callback", t, func(t *ftt.Test) {
+	t.Run("Error in the callback", func(t *testing.T) {
 		vs := VarSet{}
 		vs.Register("a", func(context.Context) (string, error) { return "", fmt.Errorf("boom") })
 
@@ -55,7 +54,7 @@ func TestVarSet(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("boom"))
 	})
 
-	ftt.Run("Missing var", t, func(t *ftt.Test) {
+	t.Run("Missing var", func(t *testing.T) {
 		vs := VarSet{}
 		vs.Register("a", func(context.Context) (string, error) { return "a_val", nil })
 
@@ -63,7 +62,7 @@ func TestVarSet(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`no placeholder named "zzz" is registered`))
 	})
 
-	ftt.Run("Double registration", t, func(t *ftt.Test) {
+	t.Run("Double registration", func(t *testing.T) {
 		vs := VarSet{}
 		vs.Register("a", func(context.Context) (string, error) { return "a_val", nil })
 

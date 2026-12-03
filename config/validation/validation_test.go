@@ -20,7 +20,6 @@ import (
 
 	"go.chromium.org/luci/common/errors"
 	configpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,7 +27,7 @@ import (
 func TestValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("No errors", t, func(t *ftt.Test) {
+	t.Run("No errors", func(t *testing.T) {
 		c := Context{Context: context.Background()}
 
 		c.SetFile("zz")
@@ -38,7 +37,7 @@ func TestValidation(t *testing.T) {
 		assert.Loosely(t, c.Finalize(), should.BeNil)
 	})
 
-	ftt.Run("One simple error", t, func(t *ftt.Test) {
+	t.Run("One simple error", func(t *testing.T) {
 		c := Context{Context: context.Background()}
 
 		c.SetFile("file.cfg")
@@ -81,7 +80,7 @@ func TestValidation(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("One simple warning", t, func(t *ftt.Test) {
+	t.Run("One simple warning", func(t *testing.T) {
 		c := Context{Context: context.Background()}
 		assert.That(t, c.HasPendingWarnings(), should.BeFalse)
 
@@ -112,7 +111,7 @@ func TestValidation(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Regular usage", t, func(t *ftt.Test) {
+	t.Run("Regular usage", func(t *testing.T) {
 		c := Context{Context: context.Background()}
 
 		c.Errorf("top %d", 1)
