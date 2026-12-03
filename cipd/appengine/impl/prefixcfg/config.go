@@ -113,6 +113,7 @@ type Config struct {
 //   - Path is omitted (stored in the prefix.Tree structure).
 //   - AllowWritersFromRegexp entries are compiled into *regexp.Regexp.
 //   - EnableLegacyAclFallback is resolved to a bool (defaulting to true at root).
+//   - DisableLegacyAclWrite is resolved to a bool (defaulting to false at root).
 //
 // Returned *ServiceEntry values (and nested Billing protos) are shared across
 // lookups and must not be mutated by callers.
@@ -122,12 +123,17 @@ type ServiceEntry struct {
 	AllowWritersFromRegexp            []*regexp.Regexp
 	ExemptFromVerifySoftwareArtifacts bool
 	EnableLegacyAclFallback           bool
+	DisableLegacyAclWrite             bool
 
 	// hasEnableLegacyAclFallback tracks whether a prefixes.cfg entry set
 	// EnableLegacyAclFallback explicitly (e.g. to false), without making
 	// EnableLegacyAclFallback a `*bool`. Only used by the merge function in
 	// `transformServiceConfig`.
 	hasEnableLegacyAclFallback bool
+
+	// hasDisableLegacyAclWrite allows us to track if a given prefixes.cfg
+	// entry set DisableLegacyAclWrite explicitly.
+	hasDisableLegacyAclWrite bool
 }
 
 // GlobalGroups holds the resolved service-wide global ACL groups from
@@ -178,6 +184,8 @@ func protoToServiceEntry(prefix *configpb.Prefix, out *ServiceEntry) error {
 		AllowWritersFromRegexp:            allowedWriters,
 		EnableLegacyAclFallback:           prefix.GetEnableLegacyAclFallback(),
 		hasEnableLegacyAclFallback:        prefix.EnableLegacyAclFallback != nil,
+		DisableLegacyAclWrite:             prefix.GetDisableLegacyAclWrite(),
+		hasDisableLegacyAclWrite:          prefix.DisableLegacyAclWrite != nil,
 	}
 	return nil
 }
@@ -365,6 +373,9 @@ func transformServiceConfig(cfg *configpb.PrefixesConfigFile) (*serviceConfigDat
 		child.ExemptFromVerifySoftwareArtifacts = cmp.Or(child.ExemptFromVerifySoftwareArtifacts, parent.ExemptFromVerifySoftwareArtifacts)
 		if !child.hasEnableLegacyAclFallback {
 			child.EnableLegacyAclFallback = parent.EnableLegacyAclFallback
+		}
+		if !child.hasDisableLegacyAclWrite {
+			child.DisableLegacyAclWrite = parent.DisableLegacyAclWrite
 		}
 		return child
 	})

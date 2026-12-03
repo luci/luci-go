@@ -222,12 +222,21 @@ type Prefix struct {
 	// If false, ACLs will not fall back from realms to legacy READER/WRITER/OWNER
 	// checks.
 	//
-	// This also will disable the ability to set ACLs with `cipd acl-edit`.
+	// Setting this implies `disable_legacy_acl_write=true`.
 	//
 	// Defaults to true at the root prefix if unset.
 	EnableLegacyAclFallback *bool `protobuf:"varint,6,opt,name=enable_legacy_acl_fallback,json=enableLegacyAclFallback,proto3,oneof" json:"enable_legacy_acl_fallback,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// If true, disables writing legacy acls with `cipd acl-edit`.
+	//
+	// This should be set for prefixes when migrating them to realms:
+	//  1. Set this to true.
+	//  2. Snapshot current ACLs in CIPD to a `cipd.star` via the
+	//     `cipd_acl_capture` tool. Land this in the target project config.
+	//  3. Set `owning_luci_project`, if not already set.
+	//  4. Set `enable_legacy_acl_fallback = false`.
+	DisableLegacyAclWrite *bool `protobuf:"varint,7,opt,name=disable_legacy_acl_write,json=disableLegacyAclWrite,proto3,oneof" json:"disable_legacy_acl_write,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *Prefix) Reset() {
@@ -298,6 +307,13 @@ func (x *Prefix) GetExemptFromVerifySoftwareArtifacts() bool {
 func (x *Prefix) GetEnableLegacyAclFallback() bool {
 	if x != nil && x.EnableLegacyAclFallback != nil {
 		return *x.EnableLegacyAclFallback
+	}
+	return false
+}
+
+func (x *Prefix) GetDisableLegacyAclWrite() bool {
+	if x != nil && x.DisableLegacyAclWrite != nil {
+		return *x.DisableLegacyAclWrite
 	}
 	return false
 }
@@ -532,18 +548,20 @@ const file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDesc = "" +
 	"\r_reader_groupB\x10\n" +
 	"\x0e_cleaner_groupB\x12\n" +
 	"\x10_destroyer_groupB\x0f\n" +
-	"\r_writer_group\"\xf6\x03\n" +
+	"\r_writer_group\"\xd1\x04\n" +
 	"\x06Prefix\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +
 	"\x13owning_luci_project\x18\x02 \x01(\tR\x11owningLuciProject\x125\n" +
 	"\abilling\x18\x03 \x01(\v2\x1b.cipd.config.Prefix.BillingR\abilling\x129\n" +
 	"\x19allow_writers_from_regexp\x18\x04 \x03(\tR\x16allowWritersFromRegexp\x12P\n" +
 	"%exempt_from_verify_software_artifacts\x18\x05 \x01(\bR!exemptFromVerifySoftwareArtifacts\x12@\n" +
-	"\x1aenable_legacy_acl_fallback\x18\x06 \x01(\bH\x00R\x17enableLegacyAclFallback\x88\x01\x01\x1a\x82\x01\n" +
+	"\x1aenable_legacy_acl_fallback\x18\x06 \x01(\bH\x00R\x17enableLegacyAclFallback\x88\x01\x01\x12<\n" +
+	"\x18disable_legacy_acl_write\x18\a \x01(\bH\x01R\x15disableLegacyAclWrite\x88\x01\x01\x1a\x82\x01\n" +
 	"\aBilling\x12?\n" +
 	"\x1cdisable_user_project_billing\x18\x01 \x01(\bR\x19disableUserProjectBilling\x126\n" +
 	"\x18percent_of_calls_to_bill\x18\x02 \x01(\x05R\x14percentOfCallsToBillB\x1d\n" +
-	"\x1b_enable_legacy_acl_fallbackB-Z+go.chromium.org/luci/cipd/api/config/v1;apib\x06proto3"
+	"\x1b_enable_legacy_acl_fallbackB\x1b\n" +
+	"\x19_disable_legacy_acl_writeB-Z+go.chromium.org/luci/cipd/api/config/v1;apib\x06proto3"
 
 var (
 	file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDescOnce sync.Once

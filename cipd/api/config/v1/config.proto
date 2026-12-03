@@ -177,8 +177,18 @@ message Prefix {
   // If false, ACLs will not fall back from realms to legacy READER/WRITER/OWNER
   // checks.
   //
-  // This also will disable the ability to set ACLs with `cipd acl-edit`.
+  // Setting this implies `disable_legacy_acl_write=true`.
   //
   // Defaults to true at the root prefix if unset.
   optional bool enable_legacy_acl_fallback = 6;
+
+  // If true, disables writing legacy acls with `cipd acl-edit`.
+  //
+  // This should be set for prefixes when migrating them to realms:
+  //   1) Set this to true.
+  //   2) Snapshot current ACLs in CIPD to a `cipd.star` via the
+  //      `cipd_acl_capture` tool. Land this in the target project config.
+  //   3) Set `owning_luci_project`, if not already set.
+  //   4) Set `enable_legacy_acl_fallback = false`.
+  optional bool disable_legacy_acl_write = 7;
 }

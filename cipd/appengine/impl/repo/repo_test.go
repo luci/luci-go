@@ -457,7 +457,7 @@ func TestMetadataUpdating(t *testing.T) {
 				Prefix: "a/b",
 			})
 			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `prefix "a/b" has legacy ACLs disabled`)
+			assert.ErrIsLike(t, err, `prefix "a/b" has legacy ACL setting disabled`)
 			assert.Loosely(t, meta, should.BeNil)
 		})
 
