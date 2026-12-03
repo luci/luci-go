@@ -16,8 +16,8 @@ import { AvatarProps } from '@mui/material';
 import { useContext } from 'react';
 
 import { AuthStateContext } from '@/common/components/auth_state_provider';
+import { isGooglerEmail } from '@/fleet/utils/auth';
 
-const GOOGLE_CORP_EMAIL_RE = /^[a-z0-9._+-]+@google\.com$/;
 const MOMA_PHOTOS_BASE_URL = 'https://moma-teams-photos.corp.google.com/photos';
 
 export const normalizeEmail = (value?: string): string =>
@@ -43,7 +43,7 @@ const resolveGooglePhotoUrl = (
 ): string | undefined => {
   const target = normalizeEmail(email);
   const viewer = normalizeEmail(viewerEmail) || normalizeEmail(viewerIdentity);
-  if (!target || !GOOGLE_CORP_EMAIL_RE.test(viewer)) {
+  if (!target || !isGooglerEmail(viewer)) {
     return undefined;
   }
   const trimmedPicture = viewerPicture?.trim();
@@ -54,7 +54,7 @@ const resolveGooglePhotoUrl = (
   ) {
     return trimmedPicture;
   }
-  if (!GOOGLE_CORP_EMAIL_RE.test(target)) {
+  if (!isGooglerEmail(target)) {
     return undefined;
   }
   return `${MOMA_PHOTOS_BASE_URL}/${encodeURIComponent(target)}?sz=96&type=preferred&no_default_image=true&force_no_redirect=true`;

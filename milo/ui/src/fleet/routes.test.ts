@@ -90,6 +90,19 @@ describe('loadRouteForGooglersOnly', () => {
     expect(mockedQueryAuthState).not.toHaveBeenCalled();
   });
 
+  it('should call onFail for malformed emails that end with @google.com', async () => {
+    mockedObtainAuthState.mockResolvedValue({
+      identity: 'user:spoofed',
+      email: 'evil@example.com @google.com',
+    });
+    const lazyLoader = loadRouteForGooglersOnly(onSuccess, onFail, onAnonymous);
+    await expect(lazyLoader()).resolves.toEqual({ component: 'Fail' });
+
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onAnonymous).not.toHaveBeenCalled();
+  });
+
   it('should call onAnonymous on cold start without duplicate queryAuthState fetch', async () => {
     mockedGetAuthStateCache.mockResolvedValue(null);
     mockedObtainAuthState.mockResolvedValue({

@@ -35,6 +35,7 @@ import {
   SITES_SUBROUTE,
 } from './constants/paths';
 import { platformRoutes } from './routing/platform_routes';
+import { isGooglerEmail } from './utils/auth';
 
 // IMPORTANT:
 // When adding new routes, ensure that the path param does not contain PII.
@@ -94,7 +95,7 @@ export const loadRouteForGooglersOnly = (
         return onAnonymous();
       }
       anonymousReverifiedInSession = false;
-      if (authState.email?.endsWith('@google.com')) {
+      if (isGooglerEmail(authState.email)) {
         return onSuccess();
       }
       return onFail();
