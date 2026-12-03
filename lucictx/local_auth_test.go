@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,67 +25,65 @@ import (
 func TestLocalAuth(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("SwitchLocalAccount works", t, func(t *ftt.Test) {
-		c := context.Background()
+	c := context.Background()
 
-		t.Run("No local_auth at all", func(t *ftt.Test) {
-			ctx, err := SwitchLocalAccount(c, "some")
-			assert.Loosely(t, ctx, should.BeNil)
-			assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
+	t.Run("No local_auth at all", func(t *testing.T) {
+		ctx, err := SwitchLocalAccount(c, "some")
+		assert.Loosely(t, ctx, should.BeNil)
+		assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
+	})
+
+	t.Run("Noop change", func(t *testing.T) {
+		c := SetLocalAuth(c, &LocalAuth{
+			DefaultAccountId: "some",
+			Accounts: []*LocalAuthAccount{
+				{Id: "some"},
+			},
 		})
+		ctx, err := SwitchLocalAccount(c, "some")
+		assert.Loosely(t, ctx, should.Equal(c))
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		t.Run("Noop change", func(t *ftt.Test) {
-			c := SetLocalAuth(c, &LocalAuth{
-				DefaultAccountId: "some",
-				Accounts: []*LocalAuthAccount{
-					{Id: "some"},
-				},
-			})
-			ctx, err := SwitchLocalAccount(c, "some")
-			assert.Loosely(t, ctx, should.Equal(c))
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Switching into existing account", func(t *testing.T) {
+		c := SetLocalAuth(c, &LocalAuth{
+			DefaultAccountId: "one",
+			Accounts: []*LocalAuthAccount{
+				{Id: "one"},
+				{Id: "two"},
+			},
 		})
+		ctx, err := SwitchLocalAccount(c, "two")
+		assert.Loosely(t, ctx, should.NotBeNil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, GetLocalAuth(ctx).DefaultAccountId, should.Equal("two"))
+	})
 
-		t.Run("Switching into existing account", func(t *ftt.Test) {
-			c := SetLocalAuth(c, &LocalAuth{
-				DefaultAccountId: "one",
-				Accounts: []*LocalAuthAccount{
-					{Id: "one"},
-					{Id: "two"},
-				},
-			})
-			ctx, err := SwitchLocalAccount(c, "two")
-			assert.Loosely(t, ctx, should.NotBeNil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, GetLocalAuth(ctx).DefaultAccountId, should.Equal("two"))
+	t.Run("Switching into non-existing account", func(t *testing.T) {
+		c := SetLocalAuth(c, &LocalAuth{
+			DefaultAccountId: "one",
+			Accounts: []*LocalAuthAccount{
+				{Id: "one"},
+			},
 		})
+		ctx, err := SwitchLocalAccount(c, "two")
+		assert.Loosely(t, ctx, should.BeNil)
+		assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
+	})
 
-		t.Run("Switching into non-existing account", func(t *ftt.Test) {
-			c := SetLocalAuth(c, &LocalAuth{
-				DefaultAccountId: "one",
-				Accounts: []*LocalAuthAccount{
-					{Id: "one"},
-				},
-			})
-			ctx, err := SwitchLocalAccount(c, "two")
-			assert.Loosely(t, ctx, should.BeNil)
-			assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
+	t.Run("Clearing local auth", func(t *testing.T) {
+		c := SetLocalAuth(c, &LocalAuth{
+			DefaultAccountId: "one",
+			Accounts: []*LocalAuthAccount{
+				{Id: "some"},
+			},
 		})
+		c = SetLocalAuth(c, nil)
 
-		t.Run("Clearing local auth", func(t *ftt.Test) {
-			c := SetLocalAuth(c, &LocalAuth{
-				DefaultAccountId: "one",
-				Accounts: []*LocalAuthAccount{
-					{Id: "some"},
-				},
-			})
-			c = SetLocalAuth(c, nil)
+		assert.Loosely(t, GetLocalAuth(c), should.BeNil)
 
-			assert.Loosely(t, GetLocalAuth(c), should.BeNil)
-
-			ctx, err := SwitchLocalAccount(c, "some")
-			assert.Loosely(t, ctx, should.BeNil)
-			assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
-		})
+		ctx, err := SwitchLocalAccount(c, "some")
+		assert.Loosely(t, ctx, should.BeNil)
+		assert.Loosely(t, err, should.Equal(ErrNoLocalAuthAccount))
 	})
 }

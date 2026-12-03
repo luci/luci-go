@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/system/environ"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,60 +33,67 @@ func TestLiveExported(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 
-	ftt.Run("LiveExports", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*liveExport, *bool) {
+		t.Helper()
 		os.Unsetenv(EnvKey)
 
 		tf, err := os.CreateTemp(dir, "exported_test.liveExport")
+		assert.Loosely(t, err, should.BeNil)
 		tfn := tf.Name()
 		tf.Close()
-		assert.Loosely(t, err, should.BeNil)
-		defer os.Remove(tfn)
+		t.Cleanup(func() { os.Remove(tfn) })
 
 		closed := false
 		le := &liveExport{
 			path:   tfn,
 			closer: func() { closed = true },
 		}
+		return le, &closed
+	}
 
-		t.Run("Can only be closed once", func(t *ftt.Test) {
-			le.Close()
-			assert.Loosely(t, func() { le.Close() }, should.Panic)
-		})
+	t.Run("Can only be closed once", func(t *testing.T) {
+		le, _ := setup(t)
+		le.Close()
+		assert.Loosely(t, func() { le.Close() }, should.Panic)
+	})
 
-		t.Run("Calls closer when it is closed", func(t *ftt.Test) {
-			assert.Loosely(t, closed, should.BeFalse)
-			le.Close()
-			assert.Loosely(t, closed, should.BeTrue)
-		})
+	t.Run("Calls closer when it is closed", func(t *testing.T) {
+		le, closed := setup(t)
+		assert.Loosely(t, *closed, should.BeFalse)
+		le.Close()
+		assert.Loosely(t, *closed, should.BeTrue)
+	})
 
-		t.Run("Can add to command", func(t *ftt.Test) {
-			cmd := exec.Command("test", "arg")
-			cmd.Env = os.Environ()
-			le.SetInCmd(cmd)
-			assert.Loosely(t, len(cmd.Env), should.Equal(len(os.Environ())+1))
-			assert.Loosely(t, cmd.Env[len(cmd.Env)-1], should.HavePrefix(EnvKey))
-			assert.Loosely(t, cmd.Env[len(cmd.Env)-1], should.HaveSuffix(le.path))
-		})
+	t.Run("Can add to command", func(t *testing.T) {
+		le, _ := setup(t)
+		cmd := exec.Command("test", "arg")
+		cmd.Env = os.Environ()
+		le.SetInCmd(cmd)
+		assert.Loosely(t, len(cmd.Env), should.Equal(len(os.Environ())+1))
+		assert.Loosely(t, cmd.Env[len(cmd.Env)-1], should.HavePrefix(EnvKey))
+		assert.Loosely(t, cmd.Env[len(cmd.Env)-1], should.HaveSuffix(le.path))
+	})
 
-		t.Run("Can modify in command", func(t *ftt.Test) {
-			cmd := exec.Command("test", "arg")
-			cmd.Env = os.Environ()
-			cmd.Env[0] = EnvKey + "=helloworld"
-			le.SetInCmd(cmd)
-			assert.Loosely(t, len(cmd.Env), should.Equal(len(os.Environ())))
-			assert.Loosely(t, cmd.Env[0], should.HavePrefix(EnvKey))
-			assert.Loosely(t, cmd.Env[0], should.HaveSuffix(le.path))
-		})
+	t.Run("Can modify in command", func(t *testing.T) {
+		le, _ := setup(t)
+		cmd := exec.Command("test", "arg")
+		cmd.Env = os.Environ()
+		cmd.Env[0] = EnvKey + "=helloworld"
+		le.SetInCmd(cmd)
+		assert.Loosely(t, len(cmd.Env), should.Equal(len(os.Environ())))
+		assert.Loosely(t, cmd.Env[0], should.HavePrefix(EnvKey))
+		assert.Loosely(t, cmd.Env[0], should.HaveSuffix(le.path))
+	})
 
-		t.Run("Can add to environ", func(t *ftt.Test) {
-			env := environ.System()
-			_, ok := env.Lookup(EnvKey)
-			assert.Loosely(t, ok, should.BeFalse)
-			le.SetInEnviron(env)
-			val, ok := env.Lookup(EnvKey)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, val, should.Equal(le.path))
-		})
+	t.Run("Can add to environ", func(t *testing.T) {
+		le, _ := setup(t)
+		env := environ.System()
+		_, ok := env.Lookup(EnvKey)
+		assert.Loosely(t, ok, should.BeFalse)
+		le.SetInEnviron(env)
+		val, ok := env.Lookup(EnvKey)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, val, should.Equal(le.path))
 	})
 }
 
@@ -97,7 +103,7 @@ func TestNullExported(t *testing.T) {
 	n := nullExport{}
 	someEnv := []string{"SOME_STUFF=0"}
 
-	ftt.Run("SetInCmd, no LUCI_CONTEXT", t, func(t *ftt.Test) {
+	t.Run("SetInCmd, no LUCI_CONTEXT", func(t *testing.T) {
 		cmd := exec.Cmd{
 			Env: append([]string(nil), someEnv...),
 		}
@@ -105,7 +111,7 @@ func TestNullExported(t *testing.T) {
 		assert.Loosely(t, cmd.Env, should.Match(someEnv))
 	})
 
-	ftt.Run("SetInCmd, with LUCI_CONTEXT", t, func(t *ftt.Test) {
+	t.Run("SetInCmd, with LUCI_CONTEXT", func(t *testing.T) {
 		cmd := exec.Cmd{
 			Env: append([]string{"LUCI_CONTEXT=abc"}, someEnv...),
 		}
@@ -113,13 +119,13 @@ func TestNullExported(t *testing.T) {
 		assert.Loosely(t, cmd.Env, should.Match(someEnv)) // no LUCI_CONTEXT anymore
 	})
 
-	ftt.Run("SetInEnviron, no LUCI_CONTEXT", t, func(t *ftt.Test) {
+	t.Run("SetInEnviron, no LUCI_CONTEXT", func(t *testing.T) {
 		env := environ.New(someEnv)
 		n.SetInEnviron(env)
 		assert.Loosely(t, env.Sorted(), should.Match(someEnv))
 	})
 
-	ftt.Run("SetInEnviron, with LUCI_CONTEXT", t, func(t *ftt.Test) {
+	t.Run("SetInEnviron, with LUCI_CONTEXT", func(t *testing.T) {
 		env := environ.New(append([]string{"LUCI_CONTEXT=abc"}, someEnv...))
 		n.SetInEnviron(env)
 		assert.Loosely(t, env.Sorted(), should.Match(someEnv)) // no LUCI_CONTEXT anymore

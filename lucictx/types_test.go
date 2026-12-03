@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,176 +26,180 @@ import (
 func TestPredefinedTypes(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test predefined types", t, func(t *ftt.Test) {
+	t.Run("local_auth", func(t *testing.T) {
 		c := context.Background()
-		t.Run("local_auth", func(t *ftt.Test) {
-			assert.Loosely(t, GetLocalAuth(c), should.BeNil)
+		assert.Loosely(t, GetLocalAuth(c), should.BeNil)
 
-			localAuth := &LocalAuth{
-				RpcPort: 100,
-				Secret:  []byte("foo"),
-				Accounts: []*LocalAuthAccount{
-					{Id: "test", Email: "some@example.com"},
+		localAuth := &LocalAuth{
+			RpcPort: 100,
+			Secret:  []byte("foo"),
+			Accounts: []*LocalAuthAccount{
+				{Id: "test", Email: "some@example.com"},
+			},
+			DefaultAccountId: "test",
+		}
+
+		c = SetLocalAuth(c, localAuth)
+		data := getCurrent(c).sections["local_auth"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"accounts": []any{map[string]any{
+				"email": "some@example.com",
+				"id":    "test",
+			}},
+			"default_account_id": "test",
+			"secret":             "Zm9v",
+			"rpc_port":           100.0,
+		}))
+
+		assert.Loosely(t, GetLocalAuth(c), should.Match(localAuth))
+	})
+
+	t.Run("swarming", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetSwarming(c), should.BeNil)
+
+		s := &Swarming{
+			SecretBytes: []byte("foo"),
+			Task: &Task{
+				Server: "https://backend.appspot.com",
+				TaskId: "task_id",
+				BotDimensions: []string{
+					"k1:v1",
 				},
-				DefaultAccountId: "test",
-			}
+			},
+		}
+		c = SetSwarming(c, s)
+		data := getCurrent(c).sections["swarming"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"secret_bytes": "Zm9v",
+			"task": map[string]any{
+				"server":         "https://backend.appspot.com",
+				"task_id":        "task_id",
+				"bot_dimensions": []any{"k1:v1"},
+			},
+		}))
+		assert.Loosely(t, GetSwarming(c), should.Match(s))
+	})
 
-			c = SetLocalAuth(c, localAuth)
-			data := getCurrent(c).sections["local_auth"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"accounts": []any{map[string]any{
-					"email": "some@example.com",
-					"id":    "test",
-				}},
-				"default_account_id": "test",
-				"secret":             "Zm9v",
-				"rpc_port":           100.0,
-			}))
+	t.Run("resultdb", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetResultDB(c), should.BeNil)
 
-			assert.Loosely(t, GetLocalAuth(c), should.Match(localAuth))
-		})
+		resultdb := &ResultDB{
+			Hostname: "test.results.cr.dev",
+			CurrentInvocation: &ResultDBInvocation{
+				Name:        "invocations/build:1",
+				UpdateToken: "foobarbazsecretoken",
+			}}
+		c = SetResultDB(c, resultdb)
+		data := getCurrent(c).sections["resultdb"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"current_invocation": map[string]any{
+				"name":         "invocations/build:1",
+				"update_token": "foobarbazsecretoken",
+			},
+			"hostname": "test.results.cr.dev",
+		}))
 
-		t.Run("swarming", func(t *ftt.Test) {
-			assert.Loosely(t, GetSwarming(c), should.BeNil)
+		assert.Loosely(t, GetResultDB(c), should.Match(resultdb))
+	})
 
-			s := &Swarming{
-				SecretBytes: []byte("foo"),
-				Task: &Task{
-					Server: "https://backend.appspot.com",
-					TaskId: "task_id",
-					BotDimensions: []string{
-						"k1:v1",
-					},
-				},
-			}
-			c = SetSwarming(c, s)
-			data := getCurrent(c).sections["swarming"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"secret_bytes": "Zm9v",
-				"task": map[string]any{
-					"server":         "https://backend.appspot.com",
-					"task_id":        "task_id",
-					"bot_dimensions": []any{"k1:v1"},
-				},
-			}))
-			assert.Loosely(t, GetSwarming(c), should.Match(s))
-		})
+	t.Run("result_sink", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetResultSink(c), should.BeNil)
 
-		t.Run("resultdb", func(t *ftt.Test) {
-			assert.Loosely(t, GetResultDB(c), should.BeNil)
+		rs := &ResultSink{
+			Address:   "localhost:42",
+			AuthToken: "secret",
+		}
+		c = SetResultSink(c, rs)
+		data := getCurrent(c).sections["result_sink"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"address":    "localhost:42",
+			"auth_token": "secret",
+		}))
+		assert.Loosely(t, GetResultSink(c), should.Match(rs))
 
-			resultdb := &ResultDB{
-				Hostname: "test.results.cr.dev",
-				CurrentInvocation: &ResultDBInvocation{
-					Name:        "invocations/build:1",
-					UpdateToken: "foobarbazsecretoken",
-				}}
-			c = SetResultDB(c, resultdb)
-			data := getCurrent(c).sections["resultdb"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"current_invocation": map[string]any{
-					"name":         "invocations/build:1",
-					"update_token": "foobarbazsecretoken",
-				},
-				"hostname": "test.results.cr.dev",
-			}))
+		rsWithVar := &ResultSink{
+			Address:   "localhost:42",
+			AuthToken: "secret",
+			BaseVariant: map[string]string{
+				"board": "x64",
+				"os":    "Linux",
+			},
+		}
+		c = SetResultSink(c, rsWithVar)
+		data = getCurrent(c).sections["result_sink"]
+		v = nil
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"address":    "localhost:42",
+			"auth_token": "secret",
+			"base_variant": map[string]any{
+				"board": "x64",
+				"os":    "Linux",
+			},
+		}))
+		assert.Loosely(t, GetResultSink(c), should.Match(rsWithVar))
+	})
 
-			assert.Loosely(t, GetResultDB(c), should.Match(resultdb))
-		})
+	t.Run("realm", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetRealm(c), should.BeNil)
 
-		t.Run("result_sink", func(t *ftt.Test) {
-			assert.Loosely(t, GetResultSink(c), should.BeNil)
+		r := &Realm{
+			Name: "test:realm",
+		}
+		c = SetRealm(c, r)
+		data := getCurrent(c).sections["realm"]
+		assert.Loosely(t, string(*data), should.Equal(`{"name":"test:realm"}`))
+		assert.Loosely(t, GetRealm(c), should.Match(r))
+		proj, realm := CurrentRealm(c)
+		assert.Loosely(t, proj, should.Equal("test"))
+		assert.Loosely(t, realm, should.Equal("realm"))
+	})
 
-			rs := &ResultSink{
-				Address:   "localhost:42",
-				AuthToken: "secret",
-			}
-			c = SetResultSink(c, rs)
-			data := getCurrent(c).sections["result_sink"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"address":    "localhost:42",
-				"auth_token": "secret",
-			}))
-			assert.Loosely(t, GetResultSink(c), should.Match(rs))
+	t.Run("buildbucket", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetBuildbucket(c), should.BeNil)
 
-			rsWithVar := &ResultSink{
-				Address:   "localhost:42",
-				AuthToken: "secret",
-				BaseVariant: map[string]string{
-					"board": "x64",
-					"os":    "Linux",
-				},
-			}
-			c = SetResultSink(c, rsWithVar)
-			data = getCurrent(c).sections["result_sink"]
-			v = nil
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"address":    "localhost:42",
-				"auth_token": "secret",
-				"base_variant": map[string]any{
-					"board": "x64",
-					"os":    "Linux",
-				},
-			}))
-			assert.Loosely(t, GetResultSink(c), should.Match(rsWithVar))
-		})
+		b := &Buildbucket{
+			Hostname:           "hostname",
+			ScheduleBuildToken: "a token",
+		}
+		c = SetBuildbucket(c, b)
+		data := getCurrent(c).sections["buildbucket"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"hostname":             "hostname",
+			"schedule_build_token": "a token",
+		}))
+		assert.Loosely(t, GetBuildbucket(c), should.Match(b))
+	})
 
-		t.Run("realm", func(t *ftt.Test) {
-			assert.Loosely(t, GetRealm(c), should.BeNil)
+	t.Run("turboci", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, GetTurboCI(c), should.BeNil)
 
-			r := &Realm{
-				Name: "test:realm",
-			}
-			c = SetRealm(c, r)
-			data := getCurrent(c).sections["realm"]
-			assert.Loosely(t, string(*data), should.Equal(`{"name":"test:realm"}`))
-			assert.Loosely(t, GetRealm(c), should.Match(r))
-			proj, realm := CurrentRealm(c)
-			assert.Loosely(t, proj, should.Equal("test"))
-			assert.Loosely(t, realm, should.Equal("realm"))
-		})
-
-		t.Run("buildbucket", func(t *ftt.Test) {
-			assert.Loosely(t, GetBuildbucket(c), should.BeNil)
-
-			b := &Buildbucket{
-				Hostname:           "hostname",
-				ScheduleBuildToken: "a token",
-			}
-			c = SetBuildbucket(c, b)
-			data := getCurrent(c).sections["buildbucket"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"hostname":             "hostname",
-				"schedule_build_token": "a token",
-			}))
-			assert.Loosely(t, GetBuildbucket(c), should.Match(b))
-		})
-
-		t.Run("turboci", func(t *ftt.Test) {
-			assert.Loosely(t, GetTurboCI(c), should.BeNil)
-
-			tc := &TurboCI{
-				Token: "a token",
-			}
-			c = SetTurboCI(c, tc)
-			data := getCurrent(c).sections["turboci"]
-			var v any
-			assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
-			assert.Loosely(t, v, should.Match(map[string]any{
-				"token": "a token",
-			}))
-			assert.Loosely(t, GetTurboCI(c), should.Match(tc))
-		})
+		tc := &TurboCI{
+			Token: "a token",
+		}
+		c = SetTurboCI(c, tc)
+		data := getCurrent(c).sections["turboci"]
+		var v any
+		assert.Loosely(t, json.Unmarshal(*data, &v), should.BeNil)
+		assert.Loosely(t, v, should.Match(map[string]any{
+			"token": "a token",
+		}))
+		assert.Loosely(t, GetTurboCI(c), should.Match(tc))
 	})
 }

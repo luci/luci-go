@@ -18,20 +18,17 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestLUCIExe(t *testing.T) {
-	ftt.Run(`test luciexe`, t, func(t *ftt.Test) {
-		t.Run(`can set and clear in ctx`, func(t *ftt.Test) {
-			ctx := context.Background()
-			ctx = SetLUCIExe(ctx, &LUCIExe{CacheDir: "hello"})
-			assert.Loosely(t, GetLUCIExe(ctx), should.Match(&LUCIExe{CacheDir: "hello"}))
+	t.Parallel()
 
-			ctx = SetLUCIExe(ctx, nil)
-			assert.Loosely(t, GetLUCIExe(ctx), should.Match((*LUCIExe)(nil)))
-		})
-	})
+	ctx := context.Background()
+	ctx = SetLUCIExe(ctx, &LUCIExe{CacheDir: "hello"})
+	assert.Loosely(t, GetLUCIExe(ctx), should.Match(&LUCIExe{CacheDir: "hello"}))
+
+	ctx = SetLUCIExe(ctx, nil)
+	assert.Loosely(t, GetLUCIExe(ctx), should.Match((*LUCIExe)(nil)))
 }
