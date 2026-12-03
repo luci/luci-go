@@ -22,15 +22,14 @@ import (
 
 	"github.com/maruel/subcommands"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestMain(t *testing.T) {
-	ftt.Run("computeMutexPaths returns empty strings without environment variable set", t, func(t *ftt.Test) {
+	t.Run("computeMutexPaths returns empty strings without environment variable set", func(t *testing.T) {
 		env := subcommands.Env{
-			"MMUTEX_LOCK_DIR": subcommands.EnvVar{"", false},
+			"MMUTEX_LOCK_DIR": subcommands.EnvVar{Value: "", Exists: false},
 		}
 		lockFilePath, drainFilePath, err := computeMutexPaths(env)
 		assert.Loosely(t, err, should.BeNil)
@@ -38,13 +37,13 @@ func TestMain(t *testing.T) {
 		assert.Loosely(t, drainFilePath, should.BeZero)
 	})
 
-	ftt.Run("computeMutexPaths returns empty strings when lock dir doesn't exist", t, func(t *ftt.Test) {
+	t.Run("computeMutexPaths returns empty strings when lock dir doesn't exist", func(t *testing.T) {
 		tempDir, err := os.MkdirTemp("", "")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, os.Remove(tempDir), should.BeNil)
 
 		env := subcommands.Env{
-			"MMUTEX_LOCK_DIR": subcommands.EnvVar{tempDir, true},
+			"MMUTEX_LOCK_DIR": subcommands.EnvVar{Value: tempDir, Exists: true},
 		}
 		lockFilePath, drainFilePath, err := computeMutexPaths(env)
 		assert.Loosely(t, lockFilePath, should.BeZero)
@@ -52,13 +51,13 @@ func TestMain(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("computeMutexPaths returns env variable based path", t, func(t *ftt.Test) {
+	t.Run("computeMutexPaths returns env variable based path", func(t *testing.T) {
 		tempDir, err := os.MkdirTemp("", "")
 		defer os.Remove(tempDir)
 		assert.Loosely(t, err, should.BeNil)
 
 		env := subcommands.Env{
-			"MMUTEX_LOCK_DIR": subcommands.EnvVar{tempDir, true},
+			"MMUTEX_LOCK_DIR": subcommands.EnvVar{Value: tempDir, Exists: true},
 		}
 		lockFilePath, drainFilePath, err := computeMutexPaths(env)
 		assert.Loosely(t, err, should.BeNil)
@@ -66,10 +65,10 @@ func TestMain(t *testing.T) {
 		assert.Loosely(t, drainFilePath, should.Equal(filepath.Join(tempDir, "mmutex.drain")))
 	})
 
-	ftt.Run("computeMutexPaths returns error when lock dir is a relative path", t, func(t *ftt.Test) {
+	t.Run("computeMutexPaths returns error when lock dir is a relative path", func(t *testing.T) {
 		path := filepath.Join("a", "b", "c")
 		env := subcommands.Env{
-			"MMUTEX_LOCK_DIR": subcommands.EnvVar{path, true},
+			"MMUTEX_LOCK_DIR": subcommands.EnvVar{Value: path, Exists: true},
 		}
 		lockFilePath, drainFilePath, err := computeMutexPaths(env)
 		assert.Loosely(t, err, should.ErrLike(fmt.Sprintf("Lock file directory %s must be an absolute path", path)))

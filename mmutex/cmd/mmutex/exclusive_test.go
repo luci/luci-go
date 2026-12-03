@@ -23,7 +23,6 @@ import (
 
 	"github.com/maruel/subcommands"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,34 +30,25 @@ import (
 )
 
 func TestExclusive(t *testing.T) {
-	ftt.Run("RunExclusive", t, func(t *ftt.Test) {
-		lockFileDir, err := os.MkdirTemp("", "")
-		assert.Loosely(t, err, should.BeNil)
-		defer os.Remove(lockFileDir)
-		env := subcommands.Env{
-			lib.LockFileEnvVariable: subcommands.EnvVar{
-				Value:  lockFileDir,
-				Exists: true,
-			},
-		}
+	lockFileDir := t.TempDir()
+	env := subcommands.Env{
+		lib.LockFileEnvVariable: subcommands.EnvVar{
+			Value:  lockFileDir,
+			Exists: true,
+		},
+	}
 
-		t.Run("executes the command", func(t *ftt.Test) {
-			tempDir, err := os.MkdirTemp("", "")
-			assert.Loosely(t, err, should.BeNil)
-			defer os.Remove(tempDir)
+	tempDir := t.TempDir()
+	testFilePath := filepath.Join(tempDir, "test")
+	var command []string
+	if runtime.GOOS == "windows" {
+		command = createCommand([]string{"copy", "NUL", testFilePath})
+	} else {
+		command = createCommand([]string{"touch", testFilePath})
+	}
 
-			testFilePath := filepath.Join(tempDir, "test")
-			var command []string
-			if runtime.GOOS == "windows" {
-				command = createCommand([]string{"copy", "NUL", testFilePath})
-			} else {
-				command = createCommand([]string{"touch", testFilePath})
-			}
+	assert.Loosely(t, RunExclusive(context.Background(), env, command), should.BeNil)
 
-			assert.Loosely(t, RunExclusive(context.Background(), env, command), should.BeNil)
-
-			_, err = os.Stat(testFilePath)
-			assert.Loosely(t, err, should.BeNil)
-		})
-	})
+	_, err := os.Stat(testFilePath)
+	assert.Loosely(t, err, should.BeNil)
 }

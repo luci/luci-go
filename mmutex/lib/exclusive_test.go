@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -37,10 +36,9 @@ func TestExclusive(t *testing.T) {
 		}
 	}
 
-	ftt.Run("RunExclusive", t, func(t *ftt.Test) {
-		lockFileDir, err := os.MkdirTemp("", "")
-		assert.Loosely(t, err, should.BeNil)
-		defer os.Remove(lockFileDir)
+	setup := func(t *testing.T) (context.Context, subcommands.Env, string, string) {
+		t.Helper()
+		lockFileDir := t.TempDir()
 		env := subcommands.Env{
 			LockFileEnvVariable: subcommands.EnvVar{
 				Value:  lockFileDir,
@@ -49,95 +47,107 @@ func TestExclusive(t *testing.T) {
 		}
 		lockFilePath, drainFilePath, err := computeMutexPaths(env)
 		assert.Loosely(t, err, should.BeNil)
-		ctx := context.Background()
+		return context.Background(), env, lockFilePath, drainFilePath
+	}
 
-		t.Run("returns error from the command", func(t *ftt.Test) {
-			assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(errors.New("test error"))), should.ErrLike("test error"))
+	t.Run("returns error from the command", func(t *testing.T) {
+		ctx, env, _, _ := setup(t)
+		assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(errors.New("test error"))), should.ErrLike("test error"))
+	})
+
+	t.Run("times out if exclusive lock isn't released", func(t *testing.T) {
+		ctx, env, lockFilePath, _ := setup(t)
+		handle, err := fslock.Lock(lockFilePath)
+		assert.Loosely(t, err, should.BeNil)
+		defer handle.Unlock()
+
+		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(nil)), should.ErrLike("fslock: lock is held"))
+	})
+
+	t.Run("times out if shared lock isn't released", func(t *testing.T) {
+		ctx, env, lockFilePath, _ := setup(t)
+		handle, err := fslock.LockShared(lockFilePath)
+		assert.Loosely(t, err, should.BeNil)
+		defer handle.Unlock()
+
+		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(nil)), should.ErrLike("fslock: lock is held"))
+	})
+
+	t.Run("uses context parameter as basis for new context", func(t *testing.T) {
+		ctx, env, _, _ := setup(t)
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		err := RunExclusive(ctx, env, func(ctx context.Context) error {
+			return clock.Sleep(ctx, time.Millisecond).Err
 		})
+		assert.Loosely(t, err, should.ErrLike(context.Canceled))
+	})
 
-		t.Run("times out if exclusive lock isn't released", func(t *ftt.Test) {
-			handle, err := fslock.Lock(lockFilePath)
-			assert.Loosely(t, err, should.BeNil)
-			defer handle.Unlock()
+	t.Run("respects timeout", func(t *testing.T) {
+		ctx, env, lockFilePath, _ := setup(t)
+		handle, err := fslock.Lock(lockFilePath)
+		assert.Loosely(t, err, should.BeNil)
+		defer handle.Unlock()
 
-			ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
-			defer cancel()
-			assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(nil)), should.ErrLike("fslock: lock is held"))
-		})
+		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		RunExclusive(ctx, env, fnThatReturns(nil))
+		assert.Loosely(t, ctx.Err(), should.ErrLike(context.DeadlineExceeded))
+	})
 
-		t.Run("times out if shared lock isn't released", func(t *ftt.Test) {
-			handle, err := fslock.LockShared(lockFilePath)
-			assert.Loosely(t, err, should.BeNil)
-			defer handle.Unlock()
+	t.Run("creates drain file while acquiring the lock", func(t *testing.T) {
+		ctx, env, lockFilePath, drainFilePath := setup(t)
+		handle, err := fslock.LockShared(lockFilePath)
+		assert.Loosely(t, err, should.BeNil)
 
-			ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
-			defer cancel()
-			assert.Loosely(t, RunExclusive(ctx, env, fnThatReturns(nil)), should.ErrLike("fslock: lock is held"))
-		})
-
-		t.Run("uses context parameter as basis for new context", func(t *ftt.Test) {
-			ctx, cancel := context.WithCancel(ctx)
-			cancel()
-			err := RunExclusive(ctx, env, func(ctx context.Context) error {
-				return clock.Sleep(ctx, time.Millisecond).Err
-			})
-			assert.Loosely(t, err, should.ErrLike(context.Canceled))
-		})
-
-		t.Run("respects timeout", func(t *ftt.Test) {
-			handle, err := fslock.Lock(lockFilePath)
-			assert.Loosely(t, err, should.BeNil)
-			defer handle.Unlock()
-
-			ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
-			defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
 			RunExclusive(ctx, env, fnThatReturns(nil))
-			assert.Loosely(t, ctx.Err(), should.ErrLike(context.DeadlineExceeded))
-		})
+		}()
 
-		t.Run("creates drain file while acquiring the lock", func(t *ftt.Test) {
-			handle, err := fslock.LockShared(lockFilePath)
-			assert.Loosely(t, err, should.BeNil)
-			defer handle.Unlock()
+		// Sleep for a millisecond to allow time for the drain file to be created.
+		clock.Sleep(ctx, 3*time.Millisecond)
 
-			go func() {
-				RunExclusive(ctx, env, fnThatReturns(nil))
-			}()
+		_, err = os.Stat(drainFilePath)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Sleep for a millisecond to allow time for the drain file to be created.
-			clock.Sleep(ctx, 3*time.Millisecond)
+		assert.Loosely(t, handle.Unlock(), should.BeNil)
+		<-done
+	})
 
-			_, err = os.Stat(drainFilePath)
-			assert.Loosely(t, err, should.BeNil)
-		})
+	t.Run("removes drain file immediately after acquiring the lock", func(t *testing.T) {
+		ctx, env, _, drainFilePath := setup(t)
+		commandStarted := make(chan struct{})
+		commandResult := make(chan error)
+		runExclusiveErr := make(chan error)
+		go func() {
+			runExclusiveErr <- RunExclusive(ctx, env, func(ctx context.Context) error {
+				close(commandStarted)
 
-		t.Run("removes drain file immediately after acquiring the lock", func(t *ftt.Test) {
-			commandStarted := make(chan struct{})
-			commandResult := make(chan error)
-			runExclusiveErr := make(chan error)
-			go func() {
-				runExclusiveErr <- RunExclusive(ctx, env, func(ctx context.Context) error {
-					close(commandStarted)
+				// Block RunExclusive() immediately after it starts executing the command.
+				// The drain file should have been cleaned up immediately before this point.
+				return <-commandResult
+			})
+		}()
 
-					// Block RunExclusive() immediately after it starts executing the command.
-					// The drain file should have been cleaned up immediately before this point.
-					return <-commandResult
-				})
-			}()
+		// At the time when the command starts but has not yet finished executing
+		// (because it's blocked on the commandResult channel), the drain file
+		// should be removed.
+		<-commandStarted
+		_, err := os.Stat(drainFilePath)
+		assert.Loosely(t, os.IsNotExist(err), should.BeTrue)
 
-			// At the time when the command starts but has not yet finished executing
-			// (because it's blocked on the commandResult channel), the drain file
-			// should be removed.
-			<-commandStarted
-			_, err = os.Stat(drainFilePath)
-			assert.Loosely(t, os.IsNotExist(err), should.BeTrue)
+		commandResult <- nil
+		assert.Loosely(t, <-runExclusiveErr, should.BeNil)
+	})
 
-			commandResult <- nil
-			assert.Loosely(t, <-runExclusiveErr, should.BeNil)
-		})
-
-		t.Run("acts as a passthrough if lockFileDir is empty", func(t *ftt.Test) {
-			assert.Loosely(t, RunExclusive(ctx, subcommands.Env{}, fnThatReturns(nil)), should.BeNil)
-		})
+	t.Run("acts as a passthrough if lockFileDir is empty", func(t *testing.T) {
+		ctx := context.Background()
+		assert.Loosely(t, RunExclusive(ctx, subcommands.Env{}, fnThatReturns(nil)), should.BeNil)
 	})
 }
