@@ -25,6 +25,7 @@ load("@stdlib//internal/luci/rules/bucket.star", _bucket = "bucket")
 load("@stdlib//internal/luci/rules/bucket_constraints.star", _bucket_constraints = "bucket_constraints")
 load("@stdlib//internal/luci/rules/builder.star", _builder = "builder")
 load("@stdlib//internal/luci/rules/buildbucket_notification_topic.star", _buildbucket_notification_topic = "buildbucket_notification_topic")
+load("@stdlib//internal/luci/rules/cipd_prefix.star", _cipd_prefix = "cipd_prefix")
 load("@stdlib//internal/luci/rules/console_view.star", _console_view = "console_view")
 load("@stdlib//internal/luci/rules/console_view_entry.star", _console_view_entry = "console_view_entry")
 load("@stdlib//internal/luci/rules/cq.star", _cq = "cq")
@@ -100,6 +101,7 @@ luci = struct(
     buildbucket_notification_topic = _buildbucket_notification_topic,
     task_backend = _task_backend,
     dynamic_builder_template = _dynamic_builder_template,
+    cipd_prefix = _cipd_prefix,
 )
 acl = _acl
 cq = _cq_helpers

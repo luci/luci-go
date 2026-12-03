@@ -33,6 +33,7 @@ import (
 	// Dependency of some LUCI protos.
 	_ "github.com/envoyproxy/protoc-gen-validate/validate"
 	_ "go.chromium.org/luci/buildbucket/proto"
+	_ "go.chromium.org/luci/cipd/api/config/v1"
 	_ "go.chromium.org/luci/common/proto/config"
 	_ "go.chromium.org/luci/common/proto/realms"
 	_ "go.chromium.org/luci/cv/api/config/v2"
@@ -137,6 +138,7 @@ func init() {
 		[]string{
 			"go.chromium.org/luci/buildbucket/proto/common.proto",
 			"go.chromium.org/luci/buildbucket/proto/project_config.proto",
+			"go.chromium.org/luci/cipd/api/config/v1/project_config.proto",
 			"go.chromium.org/luci/common/proto/config/project_config.proto",
 			"go.chromium.org/luci/common/proto/realms/realms_config.proto",
 			"go.chromium.org/luci/cv/api/config/v2/config.proto",

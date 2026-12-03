@@ -16,6 +16,7 @@
 
 # lucitypes_descpb is proto.DescriptorSet with following files:
 #   load('@stdlib//internal/luci/proto.star', 'buildbucket_pb')
+#   load('@stdlib//internal/luci/proto.star', 'cipd_pb')
 #   load('@stdlib//internal/luci/proto.star', 'config_pb')
 #   load('@stdlib//internal/luci/proto.star', 'cq_pb')
 #   load('@stdlib//internal/luci/proto.star', 'logdog_pb')

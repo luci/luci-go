@@ -32,6 +32,7 @@ def _implementation_api(
         kinds_realm,
         kinds_custom_role,
         kinds_binding,
+        kinds_cipd_prefix = None,
 
         # Key constructors.
         keys_realms_root,
@@ -44,6 +45,7 @@ def _implementation_api(
             realm = kinds_realm,
             custom_role = kinds_custom_role,
             binding = kinds_binding,
+            cipd_prefix = kinds_cipd_prefix,
         ),
         keys = struct(
             realms_root = keys_realms_root,
@@ -59,6 +61,7 @@ _default_impl = _implementation_api(
     kinds_realm = kinds.REALM,
     kinds_custom_role = kinds.CUSTOM_ROLE,
     kinds_binding = kinds.BINDING,
+    kinds_cipd_prefix = kinds.CIPD_PREFIX,
 
     # Key constructors.
     keys_realms_root = keys.project,
@@ -83,6 +86,8 @@ def _realm(
         name,
         regexp = r"^([a-z0-9_\.\-/]{1,400}|@root|@legacy|@project)$",
     )
+    if name == "gen/cipd" or name.startswith("gen/cipd/"):
+        fail('bad "name": %r is reserved for generated CIPD realms; use luci.cipd_prefix(...) instead' % (name,))
 
     # Implicitly add '@root' to parents (unless we are defining it).
     if extends and type(extends) != "list":
@@ -301,31 +306,53 @@ def _validate_conditions(name, val):
         encoded = tuple(encoded),
     )
 
-def _generate_realms_cfg(impl):
+def _generate_realms_cfg(impl, extra_realms = None, extra_bindings = None):
     """Implementation of realms.cfg generation."""
 
     # Discover bindings not attached to any realm. They likely indicate a bug.
     for b in graph.children(impl.keys.bindings_root()):
-        if not graph.parents(b.key, impl.kinds.realm):
+        if not (
+            graph.parents(b.key, impl.kinds.realm) or
+            (impl.kinds.cipd_prefix and graph.parents(b.key, impl.kinds.cipd_prefix))
+        ):
             error("the binding %s is not added to any realm" % b, trace = b.trace)
 
+    extra_bindings = extra_bindings or {}
+    realms_list = [
+        _generate_realm(impl, r, extra_bindings.get(r.key))
+        for r in graph.children(impl.keys.realms_root(), impl.kinds.realm)
+    ]
+    if extra_realms:
+        realms_list.extend(extra_realms)
+        realms_list = sorted(realms_list, key = lambda r: r.name)
+
     return realms_pb.RealmsCfg(
-        realms = [
-            _generate_realm(impl, r)
-            for r in graph.children(impl.keys.realms_root(), impl.kinds.realm)
-        ],
+        realms = realms_list,
         custom_roles = [
             _generate_custom_role(impl, r)
             for r in graph.children(impl.keys.realms_root(), impl.kinds.custom_role)
         ],
     )
 
-def _generate_realm(impl, realm):
+def _generate_realm(impl, realm, extra_bindings = None):
     """Given a REALM node returns realms_pb.Realm."""
+    parents = graph.parents(realm.key, impl.kinds.realm)
+    binding_nodes = graph.children(realm.key, impl.kinds.binding)
+    if extra_bindings:
+        binding_nodes = binding_nodes + extra_bindings
+    return _generate_realm_pb(
+        name = realm.props.name,
+        extends = [p.props.name for p in parents if p.props.name != "@root"],
+        binding_nodes = binding_nodes,
+        enforce_in_service = realm.props.enforce_in_service,
+    )
+
+def _generate_realm_pb(name, extends, binding_nodes, enforce_in_service = None):
+    """Constructs realms_pb.Realm from name, extends, and BINDING nodes."""
 
     # (role, encoded conditions) => [(role, [realms_pb.Condition], set(str))]
     bindings = {}
-    for b in graph.children(realm.key, impl.kinds.binding):
+    for b in binding_nodes:
         for role in b.props.roles:
             principals = []
             principals.extend(["group:" + g for g in b.props.groups])
@@ -345,10 +372,9 @@ def _generate_realm(impl, realm):
     # Convert into a sorted list of (role, conditions, set of principals).
     bindings = [bindings[key] for key in sorted(bindings)]
 
-    parents = graph.parents(realm.key, impl.kinds.realm)
     return realms_pb.Realm(
-        name = realm.props.name,
-        extends = [p.props.name for p in parents if p.props.name != "@root"],
+        name = name,
+        extends = extends,
         bindings = [
             realms_pb.Binding(
                 role = role,
@@ -357,7 +383,7 @@ def _generate_realm(impl, realm):
             )
             for role, conditions, principals in bindings
         ],
-        enforce_in_service = realm.props.enforce_in_service,
+        enforce_in_service = enforce_in_service,
     )
 
 def _append_binding_pb(realms_cfg, realm, binding):
@@ -405,5 +431,6 @@ realms = struct(
 
     # The generator helpers (to run from lucicfg.generator).
     generate_realms_cfg = _generate_realms_cfg,
+    generate_realm_pb = _generate_realm_pb,
     append_binding_pb = _append_binding_pb,
 )

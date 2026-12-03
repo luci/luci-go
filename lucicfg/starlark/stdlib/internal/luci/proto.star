@@ -25,6 +25,7 @@ lucitypes_descpb.register()
 
 load("@proto//go.chromium.org/luci/buildbucket/proto/common.proto", _common_pb = "buildbucket.v2")
 load("@proto//go.chromium.org/luci/buildbucket/proto/project_config.proto", _buildbucket_pb = "buildbucket")
+load("@proto//go.chromium.org/luci/cipd/api/config/v1/project_config.proto", _cipd_pb = "cipd.config")
 load("@proto//go.chromium.org/luci/common/proto/config/project_config.proto", _config_pb = "config")
 load("@proto//go.chromium.org/luci/common/proto/realms/realms_config.proto", _realms_pb = "auth_service")
 load("@proto//go.chromium.org/luci/cv/api/config/v2/config.proto", _cq_pb = "cv.config")
@@ -38,6 +39,7 @@ load("@proto//go.chromium.org/luci/resultdb/proto/v1/predicate.proto", _predicat
 load("@proto//go.chromium.org/luci/scheduler/appengine/messages/config.proto", _scheduler_pb = "scheduler.config")
 
 buildbucket_pb = _buildbucket_pb
+cipd_pb = _cipd_pb
 common_pb = _common_pb
 config_pb = _config_pb
 cq_pb = _cq_pb

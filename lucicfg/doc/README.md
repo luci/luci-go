@@ -2894,6 +2894,38 @@ Defines a dynamic builder template for a dynamic bucket.
 
 
 
+### luci.cipd_prefix {#luci.cipd-prefix}
+
+```python
+luci.cipd_prefix(prefix = None, realm = None, bindings = None)
+```
+
+
+
+Defines configuration for a CIPD package prefix.
+
+This configuration only takes effect if this project is assigned ownership
+over this prefix in the global CIPD configuration.
+
+This can be used multiple times for the same prefix, and its effects are
+cumulative. If `realm` is not given in any invocation for the given prefix,
+the bindings will apply to the 'gen/cipd/<prefix>' realm (or 'gen/cipd' for
+the root prefix). If neither `realm` nor `bindings` is given in any
+invocation for a prefix, it is a no-op and inherits its nearest configured
+ancestor prefix.
+
+All bindings are accumulated either into the generated realm, or the
+assigned realm.
+
+#### Arguments {#luci.cipd-prefix-args}
+
+* **prefix**: the CIPD package prefix to apply to. If this is "" or "/", then this configuration effectively applies to the root package (but as always, the CIPD service will only apply this configuration to prefixes actually owned by this project).
+* **realm**: a declared realm (string name or [luci.realm(...)](#luci.realm)/[luci.bucket(...)](#luci.bucket) keyset) to associate with this prefix. It's invalid to associate more than one realm with the same prefix. If no realm is explicitly associated with this prefix (and at least one binding is present), this will generate one called `gen/cipd/<prefix>` (or `gen/cipd` for root).
+* **bindings**: CIPD-related bindings ('role/cipd.*' or 'customRole/*' roles containing only 'cipd.*' permissions and extending only 'role/cipd.*' or other CIPD-only 'customRole/*' roles).
+
+
+
+
 
 
 ## ACLs

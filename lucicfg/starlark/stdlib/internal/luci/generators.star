@@ -26,6 +26,7 @@ load("@stdlib//internal/luci/lib/realms.star", "realms")
 load(
     "@stdlib//internal/luci/proto.star",
     "buildbucket_pb",
+    "cipd_pb",
     "common_pb",
     "config_pb",
     "cq_pb",
@@ -57,7 +58,7 @@ def _legacy_acls():
 def register():
     """Registers all LUCI config generator callbacks."""
     lucicfg.generator(impl = gen_project_cfg)
-    lucicfg.generator(impl = gen_realms_cfg)
+    lucicfg.generator(impl = gen_realms_and_cipd_cfg)
     lucicfg.generator(impl = gen_logdog_cfg)
     lucicfg.generator(impl = gen_buildbucket_cfg)
     lucicfg.generator(impl = gen_scheduler_cfg)
@@ -244,25 +245,177 @@ def gen_project_cfg(ctx):
     ))
 
 ################################################################################
-## realm.cfg.
+## realm.cfg and cipd.cfg.
 
 def realms_cfg(proj):
     """Returns either `realms.cfg` or `realms-dev.cfg`."""
     return "realms-dev.cfg" if proj.props.dev else "realms.cfg"
 
-def gen_realms_cfg(ctx):
-    """Generates realms.cfg.
+def cipd_cfg(proj):
+    """Returns either `cipd.cfg` or `cipd-dev.cfg`."""
+    return "cipd-dev.cfg" if proj.props.dev else "cipd.cfg"
+
+def gen_realms_and_cipd_cfg(ctx):
+    """Generates realms.cfg (and cipd.cfg if CIPD prefixes are defined).
 
     Args:
       ctx: the generator context.
     """
     proj = get_project(required = False)
-    if proj:
+    if not proj:
+        return
+    cipd = _resolve_cipd_prefixes()
+    set_config(
+        ctx = ctx,
+        path = realms_cfg(proj),
+        cfg = realms.generate_realms_cfg(
+            realms.default_impl,
+            extra_realms = cipd.extra_realms if cipd else None,
+            extra_bindings = cipd.extra_bindings if cipd else None,
+        ),
+    )
+    if cipd:
         set_config(
             ctx = ctx,
-            path = realms_cfg(proj),
-            cfg = realms.generate_realms_cfg(realms.default_impl),
+            path = cipd_cfg(proj),
+            cfg = cipd.cipd_cfg,
         )
+
+def _resolve_cipd_prefixes():
+    """Resolves luci.cipd_prefix(...) nodes into cipd.cfg and realms.cfg data.
+
+    Returns:
+      None if no CIPD prefixes are defined, or a struct with:
+        * cipd_cfg: cipd_pb.ProjectConfigFile proto.
+        * extra_realms: list of realms_pb.Realm for generated gen/cipd/* realms.
+        * extra_bindings: dict {REALM graph.key: [BINDING graph.node]} for
+          explicitly assigned realms.
+    """
+    pfx_nodes = graph.children(keys.project(), kinds.CIPD_PREFIX)
+    if not pfx_nodes:
+        return None
+
+    # Sort by path segments so every ancestor prefix precedes its descendants
+    # (note: '-' and '.' sort before '/' in ASCII, so raw string sorting does
+    # not preserve path hierarchy).
+    pfx_nodes = sorted(
+        pfx_nodes,
+        key = lambda n: () if n.props.prefix == "" else tuple(n.props.prefix.split("/")),
+    )
+
+    # Validate custom roles in topological order (parents before children).
+    # Maps customRole name -> a reason why it's invalid for CIPD (or None if
+    # it's OK).
+    cipd_invalid_roles = {}
+    for node in reversed(graph.descendants(
+        keys.project(),
+        visitor = lambda _, children: [c for c in children if c.key.kind == kinds.CUSTOM_ROLE],
+        topology = graph.DEPTH_FIRST,
+    )):
+        if node.key.kind != kinds.CUSTOM_ROLE:
+            continue
+        bad_reason = None
+        for perm in node.props.permissions:
+            if not perm.startswith("cipd."):
+                bad_reason = "has non-cipd permission %r" % perm
+                break
+        if not bad_reason:
+            for ext in node.props.extends:
+                if ext.startswith("role/"):
+                    if not ext.startswith("role/cipd."):
+                        bad_reason = "extends non-cipd role %r" % ext
+                        break
+                elif ext.startswith("customRole/"):
+                    if cipd_invalid_roles.get(ext):
+                        bad_reason = "extends %r which %s" % (ext, cipd_invalid_roles[ext])
+                        break
+        cipd_invalid_roles[node.props.name] = bad_reason
+
+    resolved_realm = {}  # prefix str -> realm name str
+    extra_realms = []  # [realms_pb.Realm]
+    extra_bindings = {}  # {REALM graph.key: [BINDING graph.node]}
+    prefix_settings = []  # [cipd_pb.PrefixSettings]
+
+    for pfx_node in pfx_nodes:
+        prefix = pfx_node.props.prefix
+        binding_nodes = graph.children(pfx_node.key, kinds.BINDING)
+        realm_nodes = graph.children(pfx_node.key, kinds.REALM)
+        if not realm_nodes and not binding_nodes:
+            continue
+        for b in binding_nodes:
+            for role in b.props.roles:
+                if role.startswith("role/"):
+                    if not role.startswith("role/cipd."):
+                        error(
+                            "bad role %r in %s: only \"role/cipd.*\" predefined roles are allowed" % (role, pfx_node),
+                            trace = b.trace,
+                        )
+                elif role.startswith("customRole/"):
+                    bad_reason = cipd_invalid_roles.get(role)
+                    if bad_reason:
+                        error(
+                            "bad custom role %r in %s: %s" % (role, pfx_node, bad_reason),
+                            trace = b.trace,
+                        )
+
+        # Find nearest configured ancestor prefix.
+        ancestor_realm = None
+        if prefix:
+            chunks = prefix.split("/")
+            for i in range(len(chunks) - 1, -1, -1):
+                cand = "/".join(chunks[:i])
+                if cand in resolved_realm:
+                    ancestor_realm = resolved_realm[cand]
+                    break
+
+        if realm_nodes:
+            if len(realm_nodes) > 1:
+                error(
+                    "%s is associated with multiple realms: %s" % (
+                        pfx_node,
+                        ", ".join([r.props.name for r in realm_nodes]),
+                    ),
+                    trace = pfx_node.trace,
+                )
+                continue
+            realm_node = realm_nodes[0]
+            realm_name = realm_node.props.name
+            resolved_realm[prefix] = realm_name
+            if binding_nodes:
+                extra_bindings.setdefault(realm_node.key, []).extend(binding_nodes)
+        else:
+            realm_name = "gen/cipd" if prefix == "" else "gen/cipd/" + prefix
+            if len(realm_name) > 400:
+                error(
+                    "generated realm name %r for %s exceeds 400 characters" % (realm_name, pfx_node),
+                    trace = pfx_node.trace,
+                )
+            resolved_realm[prefix] = realm_name
+
+            extends = []
+            if ancestor_realm and ancestor_realm != "@root":
+                extends = [ancestor_realm]
+
+            extra_realms.append(realms.generate_realm_pb(
+                name = realm_name,
+                extends = extends,
+                binding_nodes = binding_nodes,
+            ))
+
+        if resolved_realm[prefix] != ancestor_realm:
+            prefix_settings.append(cipd_pb.PrefixSettings(
+                path = prefix or "/",
+                realm = resolved_realm[prefix],
+            ))
+
+    if not prefix_settings and not extra_realms and not extra_bindings:
+        return None
+
+    return struct(
+        cipd_cfg = cipd_pb.ProjectConfigFile(prefixes = prefix_settings),
+        extra_realms = extra_realms,
+        extra_bindings = extra_bindings,
+    )
 
 ################################################################################
 ## logdog.cfg.

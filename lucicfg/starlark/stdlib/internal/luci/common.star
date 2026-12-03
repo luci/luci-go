@@ -69,6 +69,9 @@ load("@stdlib//internal/validate.star", "validate")
 #   luci.cq_equivalent_builder -> luci.builder_ref
 #   luci.notifiable -> [luci.builder_ref]
 #   luci.notifiable -> luci.notifier_template
+#   luci.project -> [luci.cipd_prefix]
+#   luci.cipd_prefix -> luci.realm
+#   luci.cipd_prefix -> [luci.binding]
 
 def _namespaced_key(*pairs):
     """Returns a key namespaced to the current project.
@@ -176,6 +179,7 @@ kinds = struct(
     BUCKET_CONSTRAINTS = "luci.bucket_constraints",
     BUILDBUCKET_NOTIFICATION_TOPIC = "luci.buildbucket_notification_topic",
     DYNAMIC_BUILDER_TEMPLATE = "luci.dynamic_builder_template",
+    CIPD_PREFIX = "luci.cipd_prefix",
 
     # Internal nodes (declared internally as dependency of other nodes).
     BUILDER_REF = "luci.builder_ref",
@@ -199,6 +203,7 @@ keys = struct(
     executable = lambda ref: _project_scoped_key(kinds.EXECUTABLE, "executable", ref),
     buildbucket_notification_topic = lambda ref: _project_scoped_key(kinds.BUILDBUCKET_NOTIFICATION_TOPIC, "buildbucket_notification_topic", ref),
     task_backend = lambda ref: _project_scoped_key(kinds.TASK_BACKEND, "task_backend", ref),
+    cipd_prefix = lambda prefix: _namespaced_key(kinds.CIPD_PREFIX, prefix),
 
     # TODO(vadimsh): Make them accept keysets if necessary. These currently
     # require strings, not keysets. They are currently not directly used by
@@ -236,7 +241,7 @@ keys = struct(
     # They don't really represent any "external" entities, and their names don't
     # really matter, other than for error messages.
     #
-    # Note that IDs of keys whose kind stars with '_' (like '_UNIQUE' here),
+    # Note that IDs of keys whose kind starts with '_' (like '_UNIQUE' here),
     # are skipped when printing the key in error messages. Thus the meaningless
     # confusing auto-generated part of the key isn't showing up in error
     # messages.
