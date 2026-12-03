@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -130,7 +129,7 @@ const expectedThirdStar = `third.star = *ast.Namespace at third.star:2:1 {
 func TestLoader(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		l := Loader{
 			Normalize: func(parent, module string) (string, error) { return module, nil },
 			Source:    source(srcs),
@@ -152,7 +151,7 @@ func TestLoader(t *testing.T) {
 		assert.Loosely(t, s1.Def(), should.Equal(s2.Def()))       // exact same pointers
 	})
 
-	ftt.Run("Recursive deps", t, func(t *ftt.Test) {
+	t.Run("Recursive deps", func(t *testing.T) {
 		l := Loader{
 			Normalize: func(parent, module string) (string, error) { return module, nil },
 			Source: source(map[string]string{

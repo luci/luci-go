@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -36,20 +35,21 @@ func runScriptWithLoader(body string, l Loader) (logs []string, err error) {
 func TestLoaders(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("FileSystemLoader", t, func(t *ftt.Test) {
-		tmp, err := os.MkdirTemp("", "starlark")
-		assert.Loosely(t, err, should.BeNil)
-		defer os.RemoveAll(tmp)
-
-		loader := FileSystemLoader(tmp)
-
-		put := func(path, body string) {
-			path = filepath.Join(tmp, filepath.FromSlash(path))
-			assert.Loosely(t, os.MkdirAll(filepath.Dir(path), 0700), should.BeNil)
-			assert.Loosely(t, os.WriteFile(path, []byte(body), 0600), should.BeNil)
+	t.Run("FileSystemLoader", func(t *testing.T) {
+		setup := func(t *testing.T) (Loader, func(path, body string)) {
+			t.Helper()
+			tmp := t.TempDir()
+			put := func(path, body string) {
+				t.Helper()
+				path = filepath.Join(tmp, filepath.FromSlash(path))
+				assert.Loosely(t, os.MkdirAll(filepath.Dir(path), 0700), should.BeNil)
+				assert.Loosely(t, os.WriteFile(path, []byte(body), 0600), should.BeNil)
+			}
+			return FileSystemLoader(tmp), put
 		}
 
-		t.Run("Works", func(t *ftt.Test) {
+		t.Run("Works", func(t *testing.T) {
+			loader, put := setup(t)
 			put("1.star", `load("//a/b/c/2.star", _sym="sym"); sym = _sym`)
 			put("a/b/c/2.star", "print('Hi')\nsym = 1")
 
@@ -60,21 +60,23 @@ func TestLoaders(t *testing.T) {
 			}))
 		})
 
-		t.Run("Missing module", func(t *ftt.Test) {
+		t.Run("Missing module", func(t *testing.T) {
+			loader, put := setup(t)
 			put("1.star", `load("//a/b/c/2.star", "sym")`)
 
 			_, err := runScriptWithLoader(`load("@custom//1.star", "sym")`, loader)
 			assert.Loosely(t, err, should.ErrLike("cannot load //a/b/c/2.star: no such module"))
 		})
 
-		t.Run("Outside the root", func(t *ftt.Test) {
+		t.Run("Outside the root", func(t *testing.T) {
+			loader, _ := setup(t)
 			_, err := runScriptWithLoader(`load("@custom//../1.star", "sym")`, loader)
 			assert.Loosely(t, err, should.ErrLike("cannot load @custom//../1.star: outside the package root"))
 		})
 	})
 
-	ftt.Run("MemoryLoader", t, func(t *ftt.Test) {
-		t.Run("Works", func(t *ftt.Test) {
+	t.Run("MemoryLoader", func(t *testing.T) {
+		t.Run("Works", func(t *testing.T) {
 			loader := MemoryLoader(map[string]string{
 				"1.star":       `load("//a/b/c/2.star", _sym="sym"); sym = _sym`,
 				"a/b/c/2.star": "print('Hi')\nsym = 1",
@@ -87,7 +89,7 @@ func TestLoaders(t *testing.T) {
 			}))
 		})
 
-		t.Run("Missing module", func(t *ftt.Test) {
+		t.Run("Missing module", func(t *testing.T) {
 			loader := MemoryLoader(map[string]string{
 				"1.star": `load("//a/b/c/2.star", "sym")`,
 			})

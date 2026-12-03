@@ -20,7 +20,6 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -45,15 +44,17 @@ func TestToGoNative(t *testing.T) {
 		assert.Loosely(t, result, should.Match(expected), truth.LineContext())
 	}
 
-	mustFail := func(code string, expectErr string) {
+	mustFail := func(t testing.TB, code string, expectErr string) {
+		t.Helper()
+
 		out, err := runScript(code)
-		assert.Loosely(t, err, should.ErrLike(nil))
+		assert.Loosely(t, err, should.ErrLike(nil), truth.LineContext())
 		_, err = ToGoNative(out["val"])
-		assert.Loosely(t, err, should.ErrLike(expectErr))
+		assert.Loosely(t, err, should.ErrLike(expectErr), truth.LineContext())
 	}
 
-	ftt.Run("Happy cases", t, func(t *ftt.Test) {
-		t.Run("Scalar types", func(t *ftt.Test) {
+	t.Run("Happy cases", func(t *testing.T) {
+		t.Run("Scalar types", func(t *testing.T) {
 			run(t, `val = None`, nil)
 			run(t, `val = True`, true)
 			run(t, `val = 123`, int64(123))
@@ -61,12 +62,12 @@ func TestToGoNative(t *testing.T) {
 			run(t, `val = "hi"`, "hi")
 		})
 
-		t.Run("Dict", func(t *ftt.Test) {
+		t.Run("Dict", func(t *testing.T) {
 			run(t, `val = {}`, map[string]any{})
 			run(t, `val = {"a": 1, "b": 2}`, map[string]any{"a": int64(1), "b": int64(2)})
 		})
 
-		t.Run("Iterables", func(t *ftt.Test) {
+		t.Run("Iterables", func(t *testing.T) {
 			run(t, `val = []`, []any{})
 			run(t, `val = ()`, []any{})
 			run(t, `val = set()`, []any{})
@@ -75,7 +76,7 @@ func TestToGoNative(t *testing.T) {
 			run(t, `val = set([1, 2, 3])`, []any{int64(1), int64(2), int64(3)})
 		})
 
-		t.Run("Everything at once", func(t *ftt.Test) {
+		t.Run("Everything at once", func(t *testing.T) {
 			run(t, `val = {"a": None, "b": ["c", "d", ["e"]]}`, map[string]any{
 				"a": nil,
 				"b": []any{"c", "d", []any{"e"}},
@@ -83,27 +84,27 @@ func TestToGoNative(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Unhappy cases", t, func(t *ftt.Test) {
-		mustFail(`val = list`, `unsupported type builtin_function_or_method`)
-		mustFail(`val = 18446744073709551616`, `can't convert "18446744073709551616" to int64`)
-		mustFail(`val = {1: 2}`, `dict keys should be strings, got int`)
+	t.Run("Unhappy cases", func(t *testing.T) {
+		mustFail(t, `val = list`, `unsupported type builtin_function_or_method`)
+		mustFail(t, `val = 18446744073709551616`, `can't convert "18446744073709551616" to int64`)
+		mustFail(t, `val = {1: 2}`, `dict keys should be strings, got int`)
 
 		// Errors propagate when serializing containers.
-		mustFail(`val = {"a": list}`, `unsupported type builtin_function_or_method`)
-		mustFail(`val = [list]`, `unsupported type builtin_function_or_method`)
-		mustFail(`val = (list, list)`, `unsupported type builtin_function_or_method`)
-		mustFail(`val = set([list])`, `unsupported type builtin_function_or_method`)
+		mustFail(t, `val = {"a": list}`, `unsupported type builtin_function_or_method`)
+		mustFail(t, `val = [list]`, `unsupported type builtin_function_or_method`)
+		mustFail(t, `val = (list, list)`, `unsupported type builtin_function_or_method`)
+		mustFail(t, `val = set([list])`, `unsupported type builtin_function_or_method`)
 	})
 
-	ftt.Run("Detects recursive structures", t, func(t *ftt.Test) {
+	t.Run("Detects recursive structures", func(t *testing.T) {
 		const msg = "detected recursion in the data structure"
 
 		// With dict.
-		mustFail(`val = {}; val['k'] = val`, msg)
+		mustFail(t, `val = {}; val['k'] = val`, msg)
 		// With list.
-		mustFail(`val = []; val.append(val)`, msg)
+		mustFail(t, `val = []; val.append(val)`, msg)
 		// With tuple.
-		mustFail(`l = []; val = (1, l); l.append(val)`, msg)
+		mustFail(t, `l = []; val = (1, l); l.append(val)`, msg)
 
 		// And there can't be recursion involving sets, since Starlark sets require
 		// all items to be hashable, and this automatically forbids containers that

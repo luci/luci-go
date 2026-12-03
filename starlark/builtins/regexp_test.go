@@ -20,7 +20,6 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -60,11 +59,11 @@ func TestRegexp(t *testing.T) {
 		return err
 	}
 
-	ftt.Run("Success", t, func(t *ftt.Test) {
+	t.Run("Success", func(t *testing.T) {
 		assert.Loosely(t, runScript(regexpTest), should.BeNil)
 	})
 
-	ftt.Run("Fails", t, func(t *ftt.Test) {
+	t.Run("Fails", func(t *testing.T) {
 		assert.Loosely(t, runScript(`submatches('(((', '')`), should.ErrLike("error parsing regexp"))
 	})
 }

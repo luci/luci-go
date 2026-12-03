@@ -20,7 +20,6 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -43,14 +42,14 @@ func TestFail(t *testing.T) {
 		return err
 	}
 
-	ftt.Run("Works with default trace", t, func(t *ftt.Test) {
+	t.Run("Works with default trace", func(t *testing.T) {
 		err := runScript(`fail("boo")`)
 		assert.Loosely(t, err.Error(), should.Equal("boo"))
 		assert.Loosely(t, NormalizeStacktrace(err.(*Failure).Backtrace()),
 			should.ContainSubstring("main: in <toplevel>"))
 	})
 
-	ftt.Run("Works with custom trace", t, func(t *ftt.Test) {
+	t.Run("Works with custom trace", func(t *testing.T) {
 		err := runScript(`
 def capture():
 	return stacktrace()

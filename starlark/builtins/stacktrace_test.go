@@ -21,7 +21,6 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -43,7 +42,7 @@ func TestStacktrace(t *testing.T) {
 		return "", fmt.Errorf("not a string: %s", out["out"])
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		out, err := runScript(`
 def func1():
   return func2()
@@ -64,7 +63,7 @@ out = str(s)
 `))
 	})
 
-	ftt.Run("Skips frames", t, func(t *ftt.Test) {
+	t.Run("Skips frames", func(t *testing.T) {
 		out, err := runScript(`
 def func1():
   return func2()
@@ -81,7 +80,7 @@ out = str(func1())
 `))
 	})
 
-	ftt.Run("Fails if asked to skip too much", t, func(t *ftt.Test) {
+	t.Run("Fails if asked to skip too much", func(t *testing.T) {
 		_, err := runScript(`
 def func1():
   return func2()
@@ -94,12 +93,12 @@ out = str(func1())
 		assert.Loosely(t, err, should.ErrLike("stacktrace: the stack is not deep enough to skip 5 levels, has only 4 frames"))
 	})
 
-	ftt.Run("Fails on negative skip", t, func(t *ftt.Test) {
+	t.Run("Fails on negative skip", func(t *testing.T) {
 		_, err := runScript(`stacktrace(-1)`)
 		assert.Loosely(t, err, should.ErrLike("stacktrace: bad 'skip' value -1"))
 	})
 
-	ftt.Run("Fails on wrong type", t, func(t *ftt.Test) {
+	t.Run("Fails on wrong type", func(t *testing.T) {
 		_, err := runScript(`stacktrace('zzz')`)
 		assert.Loosely(t, err, should.ErrLike("stacktrace: for parameter skip: got string, want int"))
 	})
@@ -108,8 +107,7 @@ out = str(func1())
 func TestNormalizeStacktrace(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		in := `Traceback (most recent call last):
+	in := `Traceback (most recent call last):
   main:8:1: in <toplevel>
   main:3:2: in func1
   main:6:3: in func2
@@ -117,7 +115,7 @@ func TestNormalizeStacktrace(t *testing.T) {
 
   skipped line
 `
-		out := `Traceback (most recent call last):
+	out := `Traceback (most recent call last):
   main: in <toplevel>
   main: in func1
   main: in func2
@@ -125,6 +123,5 @@ func TestNormalizeStacktrace(t *testing.T) {
 
   skipped line
 `
-		assert.Loosely(t, NormalizeStacktrace(in), should.Equal(out))
-	})
+	assert.Loosely(t, NormalizeStacktrace(in), should.Equal(out))
 }

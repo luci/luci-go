@@ -22,7 +22,6 @@ import (
 
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -125,59 +124,57 @@ const expectedDumpOutput = `mod.star = module
 func TestParseModule(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		mod, err := ParseModule(&syntax.FileOptions{}, "mod.star", goodInput, func(s string) (string, error) { return s, nil })
-		assert.Loosely(t, err, should.BeNil)
-		buf := strings.Builder{}
-		dumpTree(mod, &buf, "")
-		assert.Loosely(t, buf.String(), should.Equal(expectedDumpOutput))
+	mod, err := ParseModule(&syntax.FileOptions{}, "mod.star", goodInput, func(s string) (string, error) { return s, nil })
+	assert.Loosely(t, err, should.BeNil)
+	buf := strings.Builder{}
+	dumpTree(mod, &buf, "")
+	assert.Loosely(t, buf.String(), should.Equal(expectedDumpOutput))
 
-		t.Run("Docstrings extraction", func(t *ftt.Test) {
-			assert.Loosely(t, mod.Doc(), should.Equal("Module doc string.\n\nMultiline.\n"))
-			assert.Loosely(t,
-				nodeByName(mod, "func1").Doc(), should.Equal(
-					"Doc string.\n\n  Multiline.\n  ",
-				))
-		})
+	t.Run("Docstrings extraction", func(t *testing.T) {
+		assert.Loosely(t, mod.Doc(), should.Equal("Module doc string.\n\nMultiline.\n"))
+		assert.Loosely(t,
+			nodeByName(mod, "func1").Doc(), should.Equal(
+				"Doc string.\n\n  Multiline.\n  ",
+			))
+	})
 
-		t.Run("Spans extraction", func(t *ftt.Test) {
-			l, r := nodeByName(mod, "func1").Span()
-			assert.Loosely(t, l.Filename(), should.Equal("mod.star"))
-			assert.Loosely(t, r.Filename(), should.Equal("mod.star"))
+	t.Run("Spans extraction", func(t *testing.T) {
+		l, r := nodeByName(mod, "func1").Span()
+		assert.Loosely(t, l.Filename(), should.Equal("mod.star"))
+		assert.Loosely(t, r.Filename(), should.Equal("mod.star"))
 
-			// Spans the entire function definition.
-			assert.Loosely(t, extractSpan(goodInput, l, r), should.Equal(`def func1(*, a, b, c=None, **kwargs):
+		// Spans the entire function definition.
+		assert.Loosely(t, extractSpan(goodInput, l, r), should.Equal(`def func1(*, a, b, c=None, **kwargs):
   """Doc string.
 
   Multiline.
   """
   body`))
-		})
+	})
 
-		t.Run("Comments extraction", func(t *ftt.Test) {
-			assert.Loosely(t, nodeByName(mod, "func1").Comments(), should.Equal(`Function comment.
+	t.Run("Comments extraction", func(t *testing.T) {
+		assert.Loosely(t, nodeByName(mod, "func1").Comments(), should.Equal(`Function comment.
 
   With indent.
 
 More.`))
 
-			strct := nodeByName(mod, "struct_stuff").(*Namespace)
-			assert.Loosely(t, strct.Comments(), should.Equal("Struct comment."))
+		strct := nodeByName(mod, "struct_stuff").(*Namespace)
+		assert.Loosely(t, strct.Comments(), should.Equal("Struct comment."))
 
-			// Individual struct entries are annotated with comments too.
-			assert.Loosely(t, nodeByName(strct, "key1").Comments(), should.Equal("Key comment 1."))
+		// Individual struct entries are annotated with comments too.
+		assert.Loosely(t, nodeByName(strct, "key1").Comments(), should.Equal("Key comment 1."))
 
-			// Nested structs are also annotated.
-			nested := nodeByName(strct, "nested").(*Namespace)
-			assert.Loosely(t, nested.Comments(), should.Equal("Nested namespace."))
+		// Nested structs are also annotated.
+		nested := nodeByName(strct, "nested").(*Namespace)
+		assert.Loosely(t, nested.Comments(), should.Equal("Nested namespace."))
 
-			// Keys do not pick up comments not intended for them.
-			assert.Loosely(t, nodeByName(nested, "key1").Comments(), should.BeEmpty)
+		// Keys do not pick up comments not intended for them.
+		assert.Loosely(t, nodeByName(nested, "key1").Comments(), should.BeEmpty)
 
-			// Top module comment is not extracted currently, it is relatively hard
-			// to do. We have a docstring though, so it's not a big deal.
-			assert.Loosely(t, mod.Comments(), should.BeEmpty)
-		})
+		// Top module comment is not extracted currently, it is relatively hard
+		// to do. We have a docstring though, so it's not a big deal.
+		assert.Loosely(t, mod.Comments(), should.BeEmpty)
 	})
 }
 

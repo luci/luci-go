@@ -20,7 +20,6 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -52,7 +51,5 @@ func TestStruct(t *testing.T) {
 		return err
 	}
 
-	ftt.Run("Success", t, func(t *ftt.Test) {
-		assert.Loosely(t, runScript(successTest), should.BeNil)
-	})
+	assert.Loosely(t, runScript(successTest), should.BeNil)
 }

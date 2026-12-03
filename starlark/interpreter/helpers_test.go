@@ -26,7 +26,6 @@ import (
 
 	"go.starlark.net/starlark"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/starlark/builtins"
@@ -79,8 +78,7 @@ func deindentLoader(files map[string]string) Loader {
 
 func TestDeindent(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		s := deindent(`
+	s := deindent(`
 
 		a
 			b
@@ -89,7 +87,7 @@ func TestDeindent(t *testing.T) {
 
 		e
 		`)
-		assert.Loosely(t, s, should.Match(`
+	assert.Loosely(t, s, should.Match(`
 
 a
 	b
@@ -98,7 +96,6 @@ a
 
 e
 `))
-	})
 }
 
 // intrParams are arguments for runIntr helper.

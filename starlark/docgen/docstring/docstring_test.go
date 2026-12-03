@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,8 +25,7 @@ import (
 func TestParse(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		out := Parse(`An ACL entry: assigns given role (or roles) to given individuals or groups.
+	out := Parse(`An ACL entry: assigns given role (or roles) to given individuals or groups.
 
   Specifying an empty ACL entry is allowed. It is ignored everywhere. Useful for
   things like:
@@ -59,48 +57,47 @@ func TestParse(t *testing.T) {
   Empty:
 `)
 
-		assert.Loosely(t, out.Description, should.Match(strings.Join([]string{
-			"An ACL entry: assigns given role (or roles) to given individuals or groups.",
-			"",
-			"Specifying an empty ACL entry is allowed. It is ignored everywhere. Useful for",
-			"things like:",
-			"",
-			"    luci.project(...)",
-		}, "\n")))
+	assert.Loosely(t, out.Description, should.Match(strings.Join([]string{
+		"An ACL entry: assigns given role (or roles) to given individuals or groups.",
+		"",
+		"Specifying an empty ACL entry is allowed. It is ignored everywhere. Useful for",
+		"things like:",
+		"",
+		"    luci.project(...)",
+	}, "\n")))
 
-		assert.Loosely(t, out.Fields, should.Match([]FieldsBlock{
-			{
-				Title: "Args",
-				Fields: []Field{
-					{"roles", "a single role (as acl.role) or a list of roles to assign, blah-blah multiline."},
-					{"groups", "a single group name or a list of groups to assign the role to."},
-					{"stuff", "line1 line2 line3"},
-					{"users", "a single user email or a list of emails to assign the role to."},
-					{"empty", ""},
-				},
+	assert.Loosely(t, out.Fields, should.Match([]FieldsBlock{
+		{
+			Title: "Args",
+			Fields: []Field{
+				{"roles", "a single role (as acl.role) or a list of roles to assign, blah-blah multiline."},
+				{"groups", "a single group name or a list of groups to assign the role to."},
+				{"stuff", "line1 line2 line3"},
+				{"users", "a single user email or a list of emails to assign the role to."},
+				{"empty", ""},
 			},
-		}))
+		},
+	}))
 
-		assert.Loosely(t, out.Remarks, should.Match([]RemarkBlock{
-			{"Returns", "acl.entry struct, consider it opaque.\nMultiline."},
-			{"Note", "blah-blah."},
-			{"Empty", ""},
-		}))
-	})
+	assert.Loosely(t, out.Remarks, should.Match([]RemarkBlock{
+		{"Returns", "acl.entry struct, consider it opaque.\nMultiline."},
+		{"Note", "blah-blah."},
+		{"Empty", ""},
+	}))
 }
 
 func TestNormalizedLines(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		assert.Loosely(t, normalizedLines("  \n\n\t\t\n  "), should.HaveLength(0))
 	})
 
-	ftt.Run("One line and some space", t, func(t *ftt.Test) {
+	t.Run("One line and some space", func(t *testing.T) {
 		assert.Loosely(t, normalizedLines("  \n\n  Blah   \n\t\t\n  \n"), should.Match([]string{"Blah"}))
 	})
 
-	ftt.Run("Deindents", t, func(t *ftt.Test) {
+	t.Run("Deindents", func(t *testing.T) {
 		assert.Loosely(t, normalizedLines(`First paragraph,
 		perhaps multiline.
 
@@ -126,35 +123,36 @@ func TestNormalizedLines(t *testing.T) {
 func TestDeindent(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Space only", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			deindent([]string{"  ", " \t\t  \t", ""}),
-			should.Match(
-				[]string{"", "", ""},
-			))
-	})
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "Space only",
+			in:   []string{"  ", " \t\t  \t", ""},
+			want: []string{"", "", ""},
+		},
+		{
+			name: "Nothing to deindent",
+			in:   []string{"  ", "a  ", "b", "  "},
+			want: []string{"", "a  ", "b", ""},
+		},
+		{
+			name: "Deindention works",
+			in:   []string{"   ", "", "  a", "  b", "    c"},
+			want: []string{"", "", "a", "b", "  c"},
+		},
+		{
+			name: "Works with tabs too",
+			in:   []string{"\t\t", "", "\ta", "\tb", "\t\tc"},
+			want: []string{"", "", "a", "b", "\tc"},
+		},
+	}
 
-	ftt.Run("Nothing to deindent", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			deindent([]string{"  ", "a  ", "b", "  "}),
-			should.Match(
-				[]string{"", "a  ", "b", ""},
-			))
-	})
-
-	ftt.Run("Deindention works", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			deindent([]string{"   ", "", "  a", "  b", "    c"}),
-			should.Match(
-				[]string{"", "", "a", "b", "  c"},
-			))
-	})
-
-	ftt.Run("Works with tabs too", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			deindent([]string{"\t\t", "", "\ta", "\tb", "\t\tc"}),
-			should.Match(
-				[]string{"", "", "a", "b", "\tc"},
-			))
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Loosely(t, deindent(tc.in), should.Match(tc.want))
+		})
+	}
 }
