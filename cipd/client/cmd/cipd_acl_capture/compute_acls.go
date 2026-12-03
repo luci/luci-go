@@ -16,7 +16,7 @@ package main
 
 import "iter"
 
-// computeACLs walks `rawACLs` (disjoint roots and their descendants, sorted by
+// computeACLs walks `rawACLs` (roots and their descendants, sorted by
 // [comparePrefixes]), trimming bindings already granted by an ancestor and
 // yielding the minimal set of prefix ACLs needed for realms.
 //
@@ -30,16 +30,14 @@ func computeACLs(rawACLs []*prefixACLs) iter.Seq[*prefixACLs] {
 				stack = stack[:len(stack)-1]
 			}
 
-			isRoot := len(stack) == 0
 			// Remove all ancestors' bindings from `acl`, since they will be implied
 			// via realm extensions.
 			for _, anc := range stack {
 				acl.trimAncestorACLs(anc)
 			}
 
-			if isRoot || !acl.empty() {
-				// Push and yield. We always push the root, and we only need to push
-				// `acl` if it wasn't fully trimmed away in our loop above.
+			if !acl.empty() {
+				// Push and yield only if `acl` has remaining bindings.
 				stack = append(stack, acl)
 				if !yield(acl) {
 					return

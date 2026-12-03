@@ -75,6 +75,7 @@ def source_file_filter(input_api):
     r'.+.mock\.go$',
     r'.+_mux\.go$',
     r'.+_string\.go$',
+    r'cipd/client/cmd/cipd_acl_capture/testdata/.*\.star$',  # test files
     r'lucicfg/testdata/.*\.star', # test files
     r'.+gae\.py$',  # symlinks from outside
     r'common/api/internal/gensupport/.*', # third party

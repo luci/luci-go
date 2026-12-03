@@ -31,9 +31,9 @@ import (
 // fetchACLs reads all legacy ACLs directly from Datastore under `roots`.
 //
 // Returns a slice sorted by [comparePrefixes] containing each root (with all
-// ancestor ACLs folded in) and every descendant prefix under `roots` that has
-// metadata attached.
-func fetchACLs(ctx context.Context, roots []string) ([]*prefixACLs, error) {
+// ancestor ACLs folded in) and every non-excluded descendant prefix under
+// `roots` that has metadata attached.
+func fetchACLs(ctx context.Context, roots []captureRoot) ([]*prefixACLs, error) {
 	storage := metadata.GetStorage()
 	perRoot := make([][]*prefixACLs, len(roots))
 
@@ -42,13 +42,16 @@ func fetchACLs(ctx context.Context, roots []string) ([]*prefixACLs, error) {
 	for i, root := range roots {
 		eg.Go(func() error {
 			start := time.Now()
-			ctx := logging.SetField(ctx, "root", root)
-			logging.Infof(egCtx, "Fetching legacy ACLs...")
+			ctx := logging.SetField(egCtx, "root", root.prefix)
+			logging.Infof(ctx, "Fetching legacy ACLs...")
 			var out []*prefixACLs
-			err := storage.VisitMetadata(egCtx, root, func(pfx string, mds []*repopb.PrefixMetadata) (bool, error) {
+			err := storage.VisitMetadata(ctx, root.prefix, func(pfx string, mds []*repopb.PrefixMetadata) (bool, error) {
+				if root.isExcluded(pfx) {
+					return false, nil
+				}
 				ctx := logging.SetField(ctx, "pfx", pfx)
 				acls := newPrefixACLs(pfx)
-				if pfx == root {
+				if pfx == root.prefix {
 					// Fold root and all ancestor ACLs above it into `root`.
 					for _, md := range mds {
 						acls.addMetadata(ctx, md)
@@ -60,10 +63,10 @@ func fetchACLs(ctx context.Context, roots []string) ([]*prefixACLs, error) {
 				return true, nil
 			})
 			if err != nil {
-				return errors.Fmt("visiting metadata for %q: %w", root, err)
+				return errors.Fmt("visiting metadata for %q: %w", root.prefix, err)
 			}
 			perRoot[i] = out
-			logging.Infof(egCtx, "Fetched %d prefix(es) under %q in %s", len(out), root, time.Since(start).Round(time.Millisecond))
+			logging.Infof(ctx, "Fetched %d prefix(es) under %q in %s", len(out), root.prefix, time.Since(start).Round(time.Millisecond))
 			return nil
 		})
 	}
