@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -29,62 +28,66 @@ import (
 func TestValidateConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateConfig", t, func(t *ftt.Test) {
-		var cfg = TestConfig()
+	validateCfg := func(cfg *configpb.Config) error {
+		c := validation.Context{Context: context.Background()}
+		validateConfig(&c, cfg)
+		return c.Finalize()
+	}
 
-		validateCfg := func(cfg *configpb.Config) error {
-			c := validation.Context{Context: context.Background()}
-			validateConfig(&c, cfg)
-			return c.Finalize()
-		}
+	t.Run("accept valid config", func(t *testing.T) {
+		cfg := TestConfig()
+		assert.Loosely(t, validateCfg(cfg), should.BeNil)
+	})
 
-		t.Run("accept valid config", func(t *ftt.Test) {
-			assert.Loosely(t, validateCfg(cfg), should.BeNil)
-		})
+	t.Run("reject invalid tree name", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[0].Name = "Invalid tree"
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees / [0] / name): expected format"))
+	})
 
-		t.Run("reject invalid tree name", func(t *ftt.Test) {
-			cfg.Trees[0].Name = "Invalid tree"
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees / [0] / name): expected format"))
-		})
+	t.Run("reject invalid project", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[0].Projects = []string{"Invalid project"}
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees / [0] / projects / [0]): expected format"))
+	})
 
-		t.Run("reject invalid project", func(t *ftt.Test) {
-			cfg.Trees[0].Projects = []string{"Invalid project"}
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees / [0] / projects / [0]): expected format"))
-		})
+	t.Run("reject non-default acls with empty projects", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[0].Projects = []string{}
+		cfg.Trees[0].UseDefaultAcls = false
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees / [0] / use_default_acls): projects must not be empty when use_default_acls is not set"))
+	})
 
-		t.Run("reject non-default acls with empty projects", func(t *ftt.Test) {
-			cfg.Trees[0].Projects = []string{}
-			cfg.Trees[0].UseDefaultAcls = false
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees / [0] / use_default_acls): projects must not be empty when use_default_acls is not set"))
-		})
+	t.Run("reject default acls with non-empty subrealm", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[0].UseDefaultAcls = true
+		cfg.Trees[0].Subrealm = "subrealm"
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees / [0] / subrealm): should be empty when use_default_acls is set"))
+	})
 
-		t.Run("reject default acls with non-empty subrealm", func(t *ftt.Test) {
-			cfg.Trees[0].UseDefaultAcls = true
-			cfg.Trees[0].Subrealm = "subrealm"
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees / [0] / subrealm): should be empty when use_default_acls is set"))
-		})
+	t.Run("reject invalid subrealms", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[0].UseDefaultAcls = false
+		cfg.Trees[0].Subrealm = "subRealm"
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees / [0] / subrealm): bad project-scoped realm name"))
+	})
 
-		t.Run("reject invalid subrealms", func(t *ftt.Test) {
-			cfg.Trees[0].UseDefaultAcls = false
-			cfg.Trees[0].Subrealm = "subRealm"
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees / [0] / subrealm): bad project-scoped realm name"))
-		})
+	t.Run("reject multiple trees with same name", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[1].Name = "chromium"
+		err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("(trees): tree name \"chromium\" is reused at indices [0 1]"))
+	})
 
-		t.Run("reject multiple trees with same name", func(t *ftt.Test) {
-			cfg.Trees[1].Name = "chromium"
-			err := validateCfg(cfg)
-			assert.That(t, err, should.ErrLike("(trees): tree name \"chromium\" is reused at indices [0 1]"))
-		})
-
-		t.Run("accept project in multiple trees", func(t *ftt.Test) {
-			cfg.Trees[1].Projects = []string{"chromium"}
-			err := validateCfg(cfg)
-			assert.Loosely(t, err, should.BeNil)
-		})
+	t.Run("accept project in multiple trees", func(t *testing.T) {
+		cfg := TestConfig()
+		cfg.Trees[1].Projects = []string{"chromium"}
+		err := validateCfg(cfg)
+		assert.Loosely(t, err, should.BeNil)
 	})
 }

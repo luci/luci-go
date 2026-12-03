@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -29,25 +28,29 @@ import (
 func TestGetTreeConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetTreeConfig", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		testConfig := TestConfig()
 		err := SetConfig(ctx, testConfig)
 		assert.Loosely(t, err, should.BeNil)
+		return ctx
+	}
 
-		t.Run("returns existing config", func(t *ftt.Test) {
-			treeCfg, err := GetTreeConfig(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, treeCfg, should.Match(&configpb.Tree{
-				Name:           "chromium",
-				Projects:       []string{"chromium"},
-				UseDefaultAcls: true,
-			}))
-		})
+	t.Run("returns existing config", func(t *testing.T) {
+		ctx := setup(t)
+		treeCfg, err := GetTreeConfig(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, treeCfg, should.Match(&configpb.Tree{
+			Name:           "chromium",
+			Projects:       []string{"chromium"},
+			UseDefaultAcls: true,
+		}))
+	})
 
-		t.Run("errors for non-existing config", func(t *ftt.Test) {
-			_, err := GetTreeConfig(ctx, "some-non-existing-tree")
-			assert.Loosely(t, err, should.ErrLikeError(ErrNotFoundTreeConfig))
-		})
+	t.Run("errors for non-existing config", func(t *testing.T) {
+		ctx := setup(t)
+		_, err := GetTreeConfig(ctx, "some-non-existing-tree")
+		assert.Loosely(t, err, should.ErrLikeError(ErrNotFoundTreeConfig))
 	})
 }

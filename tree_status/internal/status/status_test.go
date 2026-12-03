@@ -21,7 +21,6 @@ import (
 
 	"cloud.google.com/go/spanner"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -31,79 +30,77 @@ import (
 )
 
 func TestValidation(t *testing.T) {
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
-			err := Validate(NewStatusBuilder().Build())
+	t.Run("valid", func(t *testing.T) {
+		err := Validate(NewStatusBuilder().Build())
+		assert.Loosely(t, err, should.BeNil)
+	})
+	t.Run("tree_name", func(t *testing.T) {
+		t.Run("must be specified", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithTreeName("").Build())
+			assert.Loosely(t, err, should.ErrLike("tree: must be specified"))
+		})
+		t.Run("must match format", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithTreeName("INVALID").Build())
+			assert.Loosely(t, err, should.ErrLike("tree: expected format"))
+		})
+	})
+	t.Run("id", func(t *testing.T) {
+		t.Run("must be specified", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithStatusID("").Build())
+			assert.Loosely(t, err, should.ErrLike("id: must be specified"))
+		})
+		t.Run("must match format", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithStatusID("INVALID").Build())
+			assert.Loosely(t, err, should.ErrLike("id: expected format"))
+		})
+	})
+	t.Run("general_state", func(t *testing.T) {
+		t.Run("must be specified", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_GENERAL_STATE_UNSPECIFIED).Build())
+			assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
+		})
+		t.Run("must be a valid enum value", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState(100)).Build())
+			assert.Loosely(t, err, should.ErrLike("general_state: invalid enum value"))
+		})
+	})
+	t.Run("message", func(t *testing.T) {
+		t.Run("must be specified", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithMessage("").Build())
+			assert.Loosely(t, err, should.ErrLike("message: must be specified"))
+		})
+		t.Run("must not exceed length", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithMessage(strings.Repeat("a", 1025)).Build())
+			assert.Loosely(t, err, should.ErrLike("message: longer than 1024 bytes"))
+		})
+		t.Run("invalid utf-8 string", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithMessage("\xbd").Build())
+			assert.Loosely(t, err, should.ErrLike("message: not a valid utf8 string"))
+		})
+		// TODO: unicode tests
+	})
+	t.Run("closing builder name", func(t *testing.T) {
+		t.Run("ignored if status is not closed", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithClosingBuilderName("some name").Build())
 			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("tree_name", func(t *ftt.Test) {
-			t.Run("must be specified", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithTreeName("").Build())
-				assert.Loosely(t, err, should.ErrLike("tree: must be specified"))
-			})
-			t.Run("must match format", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithTreeName("INVALID").Build())
-				assert.Loosely(t, err, should.ErrLike("tree: expected format"))
-			})
+		t.Run("must match format", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("some name").Build())
+			assert.Loosely(t, err, should.ErrLike("closing_builder_name: expected format"))
 		})
-		t.Run("id", func(t *ftt.Test) {
-			t.Run("must be specified", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithStatusID("").Build())
-				assert.Loosely(t, err, should.ErrLike("id: must be specified"))
-			})
-			t.Run("must match format", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithStatusID("INVALID").Build())
-				assert.Loosely(t, err, should.ErrLike("id: expected format"))
-			})
+		t.Run("empty closing builder is OK", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("").Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("general_state", func(t *ftt.Test) {
-			t.Run("must be specified", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_GENERAL_STATE_UNSPECIFIED).Build())
-				assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
-			})
-			t.Run("must be a valid enum value", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState(100)).Build())
-				assert.Loosely(t, err, should.ErrLike("general_state: invalid enum value"))
-			})
-		})
-		t.Run("message", func(t *ftt.Test) {
-			t.Run("must be specified", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithMessage("").Build())
-				assert.Loosely(t, err, should.ErrLike("message: must be specified"))
-			})
-			t.Run("must not exceed length", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithMessage(strings.Repeat("a", 1025)).Build())
-				assert.Loosely(t, err, should.ErrLike("message: longer than 1024 bytes"))
-			})
-			t.Run("invalid utf-8 string", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithMessage("\xbd").Build())
-				assert.Loosely(t, err, should.ErrLike("message: not a valid utf8 string"))
-			})
-			// TODO: unicode tests
-		})
-		t.Run("closing builder name", func(t *ftt.Test) {
-			t.Run("ignored if status is not closed", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithClosingBuilderName("some name").Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("must match format", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("some name").Build())
-				assert.Loosely(t, err, should.ErrLike("closing_builder_name: expected format"))
-			})
-			t.Run("empty closing builder is OK", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("").Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("valid", func(t *ftt.Test) {
-				err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("projects/chromium-m100/buckets/ci.shadow/builders/Linux 123").Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("valid", func(t *testing.T) {
+			err := Validate(NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("projects/chromium-m100/buckets/ci.shadow/builders/Linux 123").Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
 	})
 }
 
 func TestStatusTable(t *testing.T) {
-	ftt.Run("Create", t, func(t *ftt.Test) {
+	t.Run("Create", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		status := NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("projects/chromium-m100/buckets/ci.shadow/builders/Linux 123").Build()
 
@@ -118,8 +115,8 @@ func TestStatusTable(t *testing.T) {
 		assert.Loosely(t, fetched, should.Match(status))
 	})
 
-	ftt.Run("Read", t, func(t *ftt.Test) {
-		t.Run("Single", func(t *ftt.Test) {
+	t.Run("Read", func(t *testing.T) {
+		t.Run("Single", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			status := NewStatusBuilder().CreateInDB(ctx)
 
@@ -129,7 +126,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, fetched, should.Match(status))
 		})
 
-		t.Run("With closing builder", func(t *ftt.Test) {
+		t.Run("With closing builder", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			status := NewStatusBuilder().WithGeneralStatus(pb.GeneralState_CLOSED).WithClosingBuilderName("projects/chromium-m100/buckets/ci.shadow/builders/Linux 123").CreateInDB(ctx)
 
@@ -139,7 +136,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, fetched, should.Match(status))
 		})
 
-		t.Run("NotPresent", func(t *ftt.Test) {
+		t.Run("NotPresent", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			_ = NewStatusBuilder().CreateInDB(ctx)
 
@@ -149,8 +146,8 @@ func TestStatusTable(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ReadLatest", t, func(t *ftt.Test) {
-		t.Run("Exists", func(t *ftt.Test) {
+	t.Run("ReadLatest", func(t *testing.T) {
+		t.Run("Exists", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			_ = NewStatusBuilder().WithMessage("older").CreateInDB(ctx)
 			expected := NewStatusBuilder().WithMessage("newer").CreateInDB(ctx)
@@ -161,7 +158,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, fetched, should.Match(expected))
 		})
 
-		t.Run("NotPresent", func(t *ftt.Test) {
+		t.Run("NotPresent", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 
 			_, err := ReadLatest(span.Single(ctx), "chromium")
@@ -170,7 +167,7 @@ func TestStatusTable(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Delete", t, func(t *ftt.Test) {
+	t.Run("Delete", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		status := NewStatusBuilder().CreateInDB(ctx)
 
@@ -189,8 +186,8 @@ func TestStatusTable(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(NotExistsErr))
 	})
 
-	ftt.Run("List", t, func(t *ftt.Test) {
-		t.Run("Empty", func(t *ftt.Test) {
+	t.Run("List", func(t *testing.T) {
+		t.Run("Empty", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 
 			actual, hasNextPage, err := List(span.Single(ctx), "chromium", nil)
@@ -200,7 +197,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, hasNextPage, should.BeFalse)
 		})
 
-		t.Run("Single page", func(t *ftt.Test) {
+		t.Run("Single page", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			older := NewStatusBuilder().WithMessage("older").CreateInDB(ctx)
 			newer := NewStatusBuilder().WithMessage("newer").CreateInDB(ctx)
@@ -213,7 +210,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, hasNextPage, should.BeFalse)
 		})
 
-		t.Run("Paginated", func(t *ftt.Test) {
+		t.Run("Paginated", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			older := NewStatusBuilder().WithMessage("older").CreateInDB(ctx)
 			newer := NewStatusBuilder().WithMessage("newer").CreateInDB(ctx)
@@ -230,15 +227,15 @@ func TestStatusTable(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ListAfter", t, func(t *ftt.Test) {
-		t.Run("Empty", func(t *ftt.Test) {
+	t.Run("ListAfter", func(t *testing.T) {
+		t.Run("Empty", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			results, err := ListAfter(span.Single(ctx), time.Unix(1000, 0))
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, results, should.HaveLength(0))
 		})
 
-		t.Run("Have data", func(t *ftt.Test) {
+		t.Run("Have data", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			NewStatusBuilder().WithMessage("mes1").WithCreateTime(time.Unix(300, 0).UTC()).CreateInDB(ctx)
 			mes2 := NewStatusBuilder().WithMessage("mes2").WithCreateTime(time.Unix(500, 0).UTC()).CreateInDB(ctx)

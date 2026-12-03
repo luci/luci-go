@@ -25,7 +25,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -41,11 +40,13 @@ import (
 	"go.chromium.org/luci/tree_status/internal/status"
 	"go.chromium.org/luci/tree_status/internal/testutil"
 	"go.chromium.org/luci/tree_status/perms"
+	configpb "go.chromium.org/luci/tree_status/proto/config"
 	pb "go.chromium.org/luci/tree_status/proto/v1"
 )
 
 func TestStatus(t *testing.T) {
-	ftt.Run("With a Status server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *configpb.Config) {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 
@@ -63,912 +64,963 @@ func TestStatus(t *testing.T) {
 		}
 		ctx = auth.WithState(ctx, authState)
 		ctx = secrets.Use(ctx, &testsecrets.Store{})
+		return ctx, testConfig
+	}
 
-		server := NewTreeStatusServer()
-		t.Run("GetStatus", func(t *ftt.Test) {
-			t.Run("Default ACLs anonymous rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+	server := NewTreeStatusServer()
+	t.Run("GetStatus", func(t *testing.T) {
+		t.Run("Default ACLs anonymous rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
 
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Default ACLs no read access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Default ACLs no read access rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().SetInContext(ctx)
 
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-access\""))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Realm-based ACLs no read access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().SetInContext(ctx)
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-access\""))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Realm-based ACLs no read access rejected", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			ctx = perms.FakeAuth().SetInContext(ctx)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
 
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-
-			t.Run("Read latest when no status updates returns fallback", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status.Name, should.Equal("trees/chromium/status/fallback"))
-				assert.Loosely(t, status.GeneralState, should.Equal(pb.GeneralState_OPEN))
-				assert.Loosely(t, status.Message, should.Equal("Tree is open (fallback due to no status updates in past 140 days)"))
-			})
-			t.Run("Default ACLs read latest", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-				NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "latest",
-					CreateUser:   "someone@example.com",
-					CreateTime:   timestamppb.New(latest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read latest", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").WithAuditAccess().SetInContext(ctx)
-				NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "latest",
-					CreateUser:   "someone@example.com",
-					CreateTime:   timestamppb.New(latest.CreateTime),
-				}))
-			})
-
-			t.Run("Default ACLs read latest with no audit access hides username", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
-				NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "latest",
-					CreateTime:   timestamppb.New(latest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read latest with PermGetStatusLimited access hides username", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
-				NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "latest",
-					CreateTime:   timestamppb.New(latest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read latest without audit access access hides username", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
-				NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/latest",
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "latest",
-					CreateTime:   timestamppb.New(latest.CreateTime),
-				}))
-			})
-
-			t.Run("Default ACLs read by name", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "earliest",
-					CreateUser:   "someone@example.com",
-					CreateTime:   timestamppb.New(earliest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read by name", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").WithAuditAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "earliest",
-					CreateUser:   "someone@example.com",
-					CreateTime:   timestamppb.New(earliest.CreateTime),
-				}))
-			})
-
-			t.Run("Default ACLs read by name with no audit access hides username", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "earliest",
-					CreateTime:   timestamppb.New(earliest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read by name with PermGetStatusLimited permission hides username", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "earliest",
-					CreateTime:   timestamppb.New(earliest.CreateTime),
-				}))
-			})
-
-			t.Run("Realm-based ACLs read by name with no audit access hides username", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-				}
-				status, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, status, should.Match(&pb.Status{
-					Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "earliest",
-					CreateTime:   timestamppb.New(earliest.CreateTime),
-				}))
-			})
-
-			t.Run("Read of invalid id", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/INVALID",
-				}
-				_, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("name: expected format"))
-			})
-			t.Run("Read of non existing valid id", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
-
-				request := &pb.GetStatusRequest{
-					Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
-				}
-				_, err := server.GetStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("status value was not found"))
-			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
+			assert.Loosely(t, status, should.BeNil)
 		})
 
-		t.Run("Create", func(t *ftt.Test) {
-			t.Run("Default ACLs anonymous rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+		t.Run("Read latest when no status updates returns fallback", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.CreateStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Default ACLs no access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status.Name, should.Equal("trees/chromium/status/fallback"))
+			assert.Loosely(t, status.GeneralState, should.Equal(pb.GeneralState_OPEN))
+			assert.Loosely(t, status.Message, should.Equal("Tree is open (fallback due to no status updates in past 140 days)"))
+		})
+		t.Run("Default ACLs read latest", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
+			NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.CreateStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Default ACLs no write access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "latest",
+				CreateUser:   "someone@example.com",
+				CreateTime:   timestamppb.New(latest.CreateTime),
+			}))
+		})
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.CreateStatus(ctx, request)
+		t.Run("Realm-based ACLs read latest", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Realm-based ACLs no write access rejected", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").WithAuditAccess().SetInContext(ctx)
+			NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
 
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.CreateStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "latest",
+				CreateUser:   "someone@example.com",
+				CreateTime:   timestamppb.New(latest.CreateTime),
+			}))
+		})
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Default ACLs successful create", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+		t.Run("Default ACLs read latest with no audit access hides username", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+			NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_CLOSED,
-						Message:            "closed",
-						ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual, should.Match(&pb.Status{
-					Name:               actual.Name,
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "latest",
+				CreateTime:   timestamppb.New(latest.CreateTime),
+			}))
+		})
+
+		t.Run("Realm-based ACLs read latest with PermGetStatusLimited access hides username", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
+			NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "latest",
+				CreateTime:   timestamppb.New(latest.CreateTime),
+			}))
+		})
+
+		t.Run("Realm-based ACLs read latest without audit access access hides username", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
+			NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/latest",
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", latest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "latest",
+				CreateTime:   timestamppb.New(latest.CreateTime),
+			}))
+		})
+
+		t.Run("Default ACLs read by name", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "earliest",
+				CreateUser:   "someone@example.com",
+				CreateTime:   timestamppb.New(earliest.CreateTime),
+			}))
+		})
+
+		t.Run("Realm-based ACLs read by name", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").WithAuditAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "earliest",
+				CreateUser:   "someone@example.com",
+				CreateTime:   timestamppb.New(earliest.CreateTime),
+			}))
+		})
+
+		t.Run("Default ACLs read by name with no audit access hides username", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "earliest",
+				CreateTime:   timestamppb.New(earliest.CreateTime),
+			}))
+		})
+
+		t.Run("Realm-based ACLs read by name with PermGetStatusLimited permission hides username", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "earliest",
+				CreateTime:   timestamppb.New(earliest.CreateTime),
+			}))
+		})
+
+		t.Run("Realm-based ACLs read by name with no audit access hides username", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermGetStatus, "chromium:@project").WithPermissionInRealm(perms.PermGetStatusLimited, "chromium:@project").SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+			}
+			status, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, status, should.Match(&pb.Status{
+				Name:         fmt.Sprintf("trees/chromium/status/%s", earliest.StatusID),
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "earliest",
+				CreateTime:   timestamppb.New(earliest.CreateTime),
+			}))
+		})
+
+		t.Run("Read of invalid id", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/INVALID",
+			}
+			_, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("name: expected format"))
+		})
+		t.Run("Read of non existing valid id", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+
+			request := &pb.GetStatusRequest{
+				Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
+			}
+			_, err := server.GetStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("status value was not found"))
+		})
+	})
+
+	t.Run("Create", func(t *testing.T) {
+		t.Run("Default ACLs anonymous rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Default ACLs no access rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Default ACLs no write access rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Realm-based ACLs no write access rejected", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Default ACLs successful create", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
 					GeneralState:       pb.GeneralState_CLOSED,
 					Message:            "closed",
-					CreateUser:         "someone@example.com",
-					CreateTime:         actual.CreateTime,
 					ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-				}))
-				assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
-				assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				// Check it was actually written to the DB.
-				s, err := status.ReadLatest(span.Single(ctx), "chromium")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match(&status.Status{
-					TreeName:           "chromium",
-					StatusID:           strings.Split(actual.Name, "/")[3],
-					GeneralStatus:      pb.GeneralState_CLOSED,
-					Message:            "closed",
-					CreateUser:         "someone@example.com",
-					CreateTime:         actual.CreateTime.AsTime(),
-					ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-				}))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual, should.Match(&pb.Status{
+				Name:               actual.Name,
+				GeneralState:       pb.GeneralState_CLOSED,
+				Message:            "closed",
+				CreateUser:         "someone@example.com",
+				CreateTime:         actual.CreateTime,
+				ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
+			}))
+			assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
+			assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
 
-			t.Run("Realm-based ACLs successful create", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
+			// Check it was actually written to the DB.
+			s, err := status.ReadLatest(span.Single(ctx), "chromium")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, s, should.Match(&status.Status{
+				TreeName:           "chromium",
+				StatusID:           strings.Split(actual.Name, "/")[3],
+				GeneralStatus:      pb.GeneralState_CLOSED,
+				Message:            "closed",
+				CreateUser:         "someone@example.com",
+				CreateTime:         actual.CreateTime.AsTime(),
+				ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
+			}))
+		})
 
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermCreateStatus, "chromium:@project").SetInContext(ctx)
+		t.Run("Realm-based ACLs successful create", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
 
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_CLOSED,
-						Message:            "closed",
-						ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermCreateStatus, "chromium:@project").SetInContext(ctx)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual, should.Match(&pb.Status{
-					Name:               actual.Name,
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
 					GeneralState:       pb.GeneralState_CLOSED,
 					Message:            "closed",
-					CreateUser:         "someone@example.com",
-					CreateTime:         actual.CreateTime,
 					ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-				}))
-				assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
-				assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				// Check it was actually written to the DB.
-				s, err := status.ReadLatest(span.Single(ctx), "chromium")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match(&status.Status{
-					TreeName:           "chromium",
-					StatusID:           strings.Split(actual.Name, "/")[3],
-					GeneralStatus:      pb.GeneralState_CLOSED,
-					Message:            "closed",
-					CreateUser:         "someone@example.com",
-					CreateTime:         actual.CreateTime.AsTime(),
-					ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
-				}))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual, should.Match(&pb.Status{
+				Name:               actual.Name,
+				GeneralState:       pb.GeneralState_CLOSED,
+				Message:            "closed",
+				CreateUser:         "someone@example.com",
+				CreateTime:         actual.CreateTime,
+				ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
+			}))
+			assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
+			assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
 
-			t.Run("Cross-project closing builder name rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_CLOSED,
-						Message:            "closed by hostile project",
-						ClosingBuilderName: "projects/hostile-x/buckets/ci/builders/always-fail",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`closing_builder_name: project "hostile-x" is not authorized to close tree "chromium"`))
-				assert.Loosely(t, actual, should.BeNil)
-
-				_, err = status.ReadLatest(span.Single(ctx), "chromium")
-				assert.Loosely(t, err, should.ErrLike(status.NotExistsErr))
-			})
-
-			t.Run("Authorized secondary project closing builder name accepted", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/v8/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_CLOSED,
-						Message:            "closed by v8-internal",
-						ClosingBuilderName: "projects/v8-internal/buckets/ci/builders/linux",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual.ClosingBuilderName, should.Equal("projects/v8-internal/buckets/ci/builders/linux"))
-			})
-
-			t.Run("Default ACLs tree with empty projects list rejects closing builder name", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = true
-				testConfig.Trees[0].Projects = nil
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_CLOSED,
-						Message:            "closed on projectless default-ACL tree",
-						ClosingBuilderName: "projects/chromium/buckets/ci/builders/linux",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`closing_builder_name: project "chromium" is not authorized to close tree "chromium"`))
-				assert.Loosely(t, actual, should.BeNil)
-
-				_, err = status.ReadLatest(span.Single(ctx), "chromium")
-				assert.Loosely(t, err, should.ErrLike(status.NotExistsErr))
-			})
-
-			t.Run("Closing builder name ignored if status is not closed", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState:       pb.GeneralState_OPEN,
-						Message:            "open",
-						ClosingBuilderName: "projects/chromium-m100/buckets/ci.shadow/builders/Linux 123",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual, should.Match(&pb.Status{
-					Name:         actual.Name,
-					GeneralState: pb.GeneralState_OPEN,
-					Message:      "open",
-					CreateUser:   "someone@example.com",
-					CreateTime:   actual.CreateTime,
-				}))
-				assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
-				assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
-
-				// Check it was actually written to the DB.
-				s, err := status.ReadLatest(span.Single(ctx), "chromium")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match(&status.Status{
-					TreeName:      "chromium",
-					StatusID:      strings.Split(actual.Name, "/")[3],
-					GeneralStatus: pb.GeneralState_OPEN,
-					Message:       "open",
-					CreateUser:    "someone@example.com",
-					CreateTime:    actual.CreateTime.AsTime(),
-				}))
-			})
-			t.Run("Invalid parent", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "chromium",
-					Status: &pb.Status{
-						GeneralState: pb.GeneralState_CLOSED,
-						Message:      "closed",
-					},
-				}
-				_, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("expected format: ^trees/"))
-			})
-			t.Run("Name ignored", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						Name:         "incorrect_format_name",
-						GeneralState: pb.GeneralState_CLOSED,
-						Message:      "closed",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
-			})
-			t.Run("Empty status", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				_, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
-			})
-			t.Run("Empty general_state", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						Message: "closed",
-					},
-				}
-				_, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
-			})
-			t.Run("Empty message", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState: pb.GeneralState_CLOSED,
-					},
-				}
-				_, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("message: must be specified"))
-			})
-			t.Run("User ignored", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState: pb.GeneralState_CLOSED,
-						Message:      "closed",
-						CreateUser:   "someoneelse@somewhere.com",
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual.CreateUser, should.Equal("someone@example.com"))
-			})
-			t.Run("Time ignored", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-
-				request := &pb.CreateStatusRequest{
-					Parent: "trees/chromium/status",
-					Status: &pb.Status{
-						GeneralState: pb.GeneralState_CLOSED,
-						Message:      "closed",
-						CreateTime:   timestamppb.New(time.Time{}),
-					},
-				}
-				actual, err := server.CreateStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
-			})
+			// Check it was actually written to the DB.
+			s, err := status.ReadLatest(span.Single(ctx), "chromium")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, s, should.Match(&status.Status{
+				TreeName:           "chromium",
+				StatusID:           strings.Split(actual.Name, "/")[3],
+				GeneralStatus:      pb.GeneralState_CLOSED,
+				Message:            "closed",
+				CreateUser:         "someone@example.com",
+				CreateTime:         actual.CreateTime.AsTime(),
+				ClosingBuilderName: "projects/chromium/buckets/ci.shadow/builders/Linux 123",
+			}))
 		})
 
-		t.Run("List", func(t *ftt.Test) {
-			t.Run("Default ACLs anonymous rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+		t.Run("Cross-project closing builder name rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.ListStatus(ctx, request)
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState:       pb.GeneralState_CLOSED,
+					Message:            "closed by hostile project",
+					ClosingBuilderName: "projects/hostile-x/buckets/ci/builders/always-fail",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Default ACLs no read access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike(`closing_builder_name: project "hostile-x" is not authorized to close tree "chromium"`))
+			assert.Loosely(t, actual, should.BeNil)
 
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-access\""))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Realm-based ACLs no read access rejected", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().SetInContext(ctx)
-
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				status, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-
-			t.Run("List with no values", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response.NextPageToken, should.BeEmpty)
-				assert.Loosely(t, response.Status, should.BeEmpty)
-			})
-			t.Run("List with one page", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.ListStatusRequest{
-					Parent:   "trees/chromium/status",
-					PageSize: 2,
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response.NextPageToken, should.BeEmpty)
-				assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
-					Status: []*pb.Status{
-						toStatusProto(latest, true),
-						toStatusProto(earliest, true),
-					},
-				}))
-			})
-			t.Run("List with two pages", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.ListStatusRequest{
-					Parent:   "trees/chromium/status",
-					PageSize: 1,
-				}
-				response1, err := server.ListStatus(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
-				request.PageToken = response1.NextPageToken
-				response2, err := server.ListStatus(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
-
-				assert.Loosely(t, response1.NextPageToken, should.NotBeEmpty)
-				assert.Loosely(t, response2.NextPageToken, should.BeEmpty)
-				assert.Loosely(t, response1.Status[0], should.Match(toStatusProto(latest, true)))
-				assert.Loosely(t, response2.Status[0], should.Match(toStatusProto(earliest, true)))
-			})
-
-			t.Run("Realm-based ACLs list", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").WithPermissionInRealm(perms.PermListStatus, "chromium:@project").WithAuditAccess().SetInContext(ctx)
-				earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
-				latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
-
-				request := &pb.ListStatusRequest{
-					Parent:   "trees/chromium/status",
-					PageSize: 2,
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response.NextPageToken, should.BeEmpty)
-				assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
-					Status: []*pb.Status{
-						toStatusProto(latest, true),
-						toStatusProto(earliest, true),
-					},
-				}))
-			})
-
-			t.Run("Default ACLs list with no audit access hides usernames", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
-				expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
-				expected.CreateUser = ""
-
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
-					Status: []*pb.Status{expected},
-				}))
-			})
-
-			t.Run("Realm-based ACLs list with PermListStatusLimited hides usernames", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").SetInContext(ctx)
-				expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
-				expected.CreateUser = ""
-
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
-					Status: []*pb.Status{expected},
-				}))
-			})
-
-			t.Run("Realm-based ACLs list with no audit access hides usernames", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
-
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").WithPermissionInRealm(perms.PermListStatus, "chromium:@project").SetInContext(ctx)
-				expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
-				expected.CreateUser = ""
-
-				request := &pb.ListStatusRequest{
-					Parent: "trees/chromium/status",
-				}
-				response, err := server.ListStatus(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
-					Status: []*pb.Status{expected},
-				}))
-			})
+			_, err = status.ReadLatest(span.Single(ctx), "chromium")
+			assert.Loosely(t, err, should.ErrLike(status.NotExistsErr))
 		})
 
-		t.Run("DeleteStatus", func(t *ftt.Test) {
-			t.Run("Default ACLs anonymous rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+		t.Run("Authorized secondary project closing builder name accepted", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				request := &pb.DeleteStatusRequest{
-					Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
-				}
-				_, err := server.DeleteStatus(ctx, request)
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/v8/status",
+				Status: &pb.Status{
+					GeneralState:       pb.GeneralState_CLOSED,
+					Message:            "closed by v8-internal",
+					ClosingBuilderName: "projects/v8-internal/buckets/ci/builders/linux",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-			})
-			t.Run("Default ACLs no access rejected", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual.ClosingBuilderName, should.Equal("projects/v8-internal/buckets/ci/builders/linux"))
+		})
 
-				request := &pb.DeleteStatusRequest{
-					Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
-				}
-				_, err := server.DeleteStatus(ctx, request)
+		t.Run("Default ACLs tree with empty projects list rejects closing builder name", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = true
+			testConfig.Trees[0].Projects = nil
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
-			})
-			t.Run("Realm-based ACLs no write access rejected", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				ctx = perms.FakeAuth().SetInContext(ctx)
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState:       pb.GeneralState_CLOSED,
+					Message:            "closed on projectless default-ACL tree",
+					ClosingBuilderName: "projects/chromium/buckets/ci/builders/linux",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				request := &pb.DeleteStatusRequest{
-					Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
-				}
-				_, err = server.DeleteStatus(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike(`closing_builder_name: project "chromium" is not authorized to close tree "chromium"`))
+			assert.Loosely(t, actual, should.BeNil)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
-			})
-			t.Run("Delete of invalid name", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+			_, err = status.ReadLatest(span.Single(ctx), "chromium")
+			assert.Loosely(t, err, should.ErrLike(status.NotExistsErr))
+		})
 
-				request := &pb.DeleteStatusRequest{
-					Name: "trees/chromium/status/INVALID",
-				}
-				_, err := server.DeleteStatus(ctx, request)
+		t.Run("Closing builder name ignored if status is not closed", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("name: expected format"))
-			})
-			t.Run("Delete of non-existing ID", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState:       pb.GeneralState_OPEN,
+					Message:            "open",
+					ClosingBuilderName: "projects/chromium-m100/buckets/ci.shadow/builders/Linux 123",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				request := &pb.DeleteStatusRequest{
-					Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1235",
-				}
-				_, err := server.DeleteStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual, should.Match(&pb.Status{
+				Name:         actual.Name,
+				GeneralState: pb.GeneralState_OPEN,
+				Message:      "open",
+				CreateUser:   "someone@example.com",
+				CreateTime:   actual.CreateTime,
+			}))
+			assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
+			assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("status value was not found"))
-			})
-			t.Run("Default ACLs successful delete", func(t *ftt.Test) {
-				ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
-				s := NewStatusBuilder().CreateInDB(ctx)
+			// Check it was actually written to the DB.
+			s, err := status.ReadLatest(span.Single(ctx), "chromium")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, s, should.Match(&status.Status{
+				TreeName:      "chromium",
+				StatusID:      strings.Split(actual.Name, "/")[3],
+				GeneralStatus: pb.GeneralState_OPEN,
+				Message:       "open",
+				CreateUser:    "someone@example.com",
+				CreateTime:    actual.CreateTime.AsTime(),
+			}))
+		})
+		t.Run("Invalid parent", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				request := &pb.DeleteStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", s.StatusID),
-				}
-				_, err := server.DeleteStatus(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
+			request := &pb.CreateStatusRequest{
+				Parent: "chromium",
+				Status: &pb.Status{
+					GeneralState: pb.GeneralState_CLOSED,
+					Message:      "closed",
+				},
+			}
+			_, err := server.CreateStatus(ctx, request)
 
-				// Verify it is gone.
-				_, err = status.Read(span.Single(ctx), "chromium", s.StatusID)
-				assert.Loosely(t, err, should.Equal(status.NotExistsErr))
-			})
-			t.Run("Realm-based ACLs successful delete", func(t *ftt.Test) {
-				testConfig.Trees[0].UseDefaultAcls = false
-				err := config.SetConfig(ctx, testConfig)
-				assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("expected format: ^trees/"))
+		})
+		t.Run("Name ignored", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermCreateStatus, "chromium:@project").SetInContext(ctx)
-				s := NewStatusBuilder().CreateInDB(ctx)
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					Name:         "incorrect_format_name",
+					GeneralState: pb.GeneralState_CLOSED,
+					Message:      "closed",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
 
-				request := &pb.DeleteStatusRequest{
-					Name: fmt.Sprintf("trees/chromium/status/%s", s.StatusID),
-				}
-				_, err = server.DeleteStatus(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual.Name, should.ContainSubstring("trees/chromium/status/"))
+		})
+		t.Run("Empty status", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
 
-				// Verify it is gone.
-				_, err = status.Read(span.Single(ctx), "chromium", s.StatusID)
-				assert.Loosely(t, err, should.Equal(status.NotExistsErr))
-			})
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			_, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
+		})
+		t.Run("Empty general_state", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					Message: "closed",
+				},
+			}
+			_, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("general_state: must be specified"))
+		})
+		t.Run("Empty message", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState: pb.GeneralState_CLOSED,
+				},
+			}
+			_, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("message: must be specified"))
+		})
+		t.Run("User ignored", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState: pb.GeneralState_CLOSED,
+					Message:      "closed",
+					CreateUser:   "someoneelse@somewhere.com",
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual.CreateUser, should.Equal("someone@example.com"))
+		})
+		t.Run("Time ignored", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.CreateStatusRequest{
+				Parent: "trees/chromium/status",
+				Status: &pb.Status{
+					GeneralState: pb.GeneralState_CLOSED,
+					Message:      "closed",
+					CreateTime:   timestamppb.New(time.Time{}),
+				},
+			}
+			actual, err := server.CreateStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, time.Since(actual.CreateTime.AsTime()), should.BeLessThan(time.Minute))
+		})
+	})
+
+	t.Run("List", func(t *testing.T) {
+		t.Run("Default ACLs anonymous rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Default ACLs no read access rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-access\""))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Realm-based ACLs no read access rejected", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			status, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+
+		t.Run("List with no values", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response.NextPageToken, should.BeEmpty)
+			assert.Loosely(t, response.Status, should.BeEmpty)
+		})
+		t.Run("List with one page", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent:   "trees/chromium/status",
+				PageSize: 2,
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response.NextPageToken, should.BeEmpty)
+			assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
+				Status: []*pb.Status{
+					toStatusProto(latest, true),
+					toStatusProto(earliest, true),
+				},
+			}))
+		})
+		t.Run("List with two pages", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithAuditAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent:   "trees/chromium/status",
+				PageSize: 1,
+			}
+			response1, err := server.ListStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			request.PageToken = response1.NextPageToken
+			response2, err := server.ListStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+
+			assert.Loosely(t, response1.NextPageToken, should.NotBeEmpty)
+			assert.Loosely(t, response2.NextPageToken, should.BeEmpty)
+			assert.Loosely(t, response1.Status[0], should.Match(toStatusProto(latest, true)))
+			assert.Loosely(t, response2.Status[0], should.Match(toStatusProto(earliest, true)))
+		})
+
+		t.Run("Realm-based ACLs list", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").WithPermissionInRealm(perms.PermListStatus, "chromium:@project").WithAuditAccess().SetInContext(ctx)
+			earliest := NewStatusBuilder().WithMessage("earliest").CreateInDB(ctx)
+			latest := NewStatusBuilder().WithMessage("latest").CreateInDB(ctx)
+
+			request := &pb.ListStatusRequest{
+				Parent:   "trees/chromium/status",
+				PageSize: 2,
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response.NextPageToken, should.BeEmpty)
+			assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
+				Status: []*pb.Status{
+					toStatusProto(latest, true),
+					toStatusProto(earliest, true),
+				},
+			}))
+		})
+
+		t.Run("Default ACLs list with no audit access hides usernames", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().SetInContext(ctx)
+			expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
+			expected.CreateUser = ""
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
+				Status: []*pb.Status{expected},
+			}))
+		})
+
+		t.Run("Realm-based ACLs list with PermListStatusLimited hides usernames", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").SetInContext(ctx)
+			expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
+			expected.CreateUser = ""
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
+				Status: []*pb.Status{expected},
+			}))
+		})
+
+		t.Run("Realm-based ACLs list with no audit access hides usernames", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermListStatusLimited, "chromium:@project").WithPermissionInRealm(perms.PermListStatus, "chromium:@project").SetInContext(ctx)
+			expected := toStatusProto(NewStatusBuilder().CreateInDB(ctx), true)
+			expected.CreateUser = ""
+
+			request := &pb.ListStatusRequest{
+				Parent: "trees/chromium/status",
+			}
+			response, err := server.ListStatus(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.ListStatusResponse{
+				Status: []*pb.Status{expected},
+			}))
+		})
+	})
+
+	t.Run("DeleteStatus", func(t *testing.T) {
+		t.Run("Default ACLs anonymous rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().Anonymous().SetInContext(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
+			}
+			_, err := server.DeleteStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+		})
+		t.Run("Default ACLs no access rejected", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
+			}
+			_, err := server.DeleteStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user is not a member of group \"luci-tree-status-writers\""))
+		})
+		t.Run("Realm-based ACLs no write access rejected", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().SetInContext(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1234",
+			}
+			_, err = server.DeleteStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user does not have permission to perform this action"))
+		})
+		t.Run("Delete of invalid name", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: "trees/chromium/status/INVALID",
+			}
+			_, err := server.DeleteStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("name: expected format"))
+		})
+		t.Run("Delete of non-existing ID", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: "trees/chromium/status/abcd1234abcd1234abcd1234abcd1235",
+			}
+			_, err := server.DeleteStatus(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("status value was not found"))
+		})
+		t.Run("Default ACLs successful delete", func(t *testing.T) {
+			ctx, _ := setup(t)
+			ctx = perms.FakeAuth().WithReadAccess().WithWriteAccess().SetInContext(ctx)
+			s := NewStatusBuilder().CreateInDB(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", s.StatusID),
+			}
+			_, err := server.DeleteStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+
+			// Verify it is gone.
+			_, err = status.Read(span.Single(ctx), "chromium", s.StatusID)
+			assert.Loosely(t, err, should.Equal(status.NotExistsErr))
+		})
+		t.Run("Realm-based ACLs successful delete", func(t *testing.T) {
+			ctx, testConfig := setup(t)
+			testConfig.Trees[0].UseDefaultAcls = false
+			err := config.SetConfig(ctx, testConfig)
+			assert.Loosely(t, err, should.BeNil)
+
+			ctx = perms.FakeAuth().WithPermissionInRealm(perms.PermCreateStatus, "chromium:@project").SetInContext(ctx)
+			s := NewStatusBuilder().CreateInDB(ctx)
+
+			request := &pb.DeleteStatusRequest{
+				Name: fmt.Sprintf("trees/chromium/status/%s", s.StatusID),
+			}
+			_, err = server.DeleteStatus(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+
+			// Verify it is gone.
+			_, err = status.Read(span.Single(ctx), "chromium", s.StatusID)
+			assert.Loosely(t, err, should.Equal(status.NotExistsErr))
 		})
 	})
 }
