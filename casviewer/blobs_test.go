@@ -27,7 +27,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil"
@@ -40,12 +39,11 @@ func TestBlobs(t *testing.T) {
 	ctx := context.Background()
 	ctx = templates.Use(ctx, getTemplateBundle("test-version-1"), nil)
 
-	w := httptest.NewRecorder()
+	t.Run("renderTree", func(t *testing.T) {
+		t.Run("Not Found", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			cl := fakeClient(ctx, t)
 
-	ftt.Run("renderTree", t, func(t *ftt.Test) {
-		cl := fakeClient(ctx, t)
-
-		t.Run("Not Found", func(t *ftt.Test) {
 			// This blob doesn't exist on CAS.
 			bd := digest.NewFromBlob([]byte{1})
 
@@ -55,7 +53,10 @@ func TestBlobs(t *testing.T) {
 			assert.Loosely(t, w.Body.String(), should.BeEmpty)
 		})
 
-		t.Run("Must be Directory", func(t *ftt.Test) {
+		t.Run("Must be Directory", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			cl := fakeClient(ctx, t)
+
 			// This blob exists on CAS, but isn't a Directory.
 			bd, err := cl.WriteBlob(context.Background(), []byte{1})
 			assert.Loosely(t, err, should.BeNil)
@@ -66,7 +67,10 @@ func TestBlobs(t *testing.T) {
 			assert.Loosely(t, w.Body.String(), should.BeEmpty)
 		})
 
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			cl := fakeClient(ctx, t)
+
 			// Upload a directory node.
 			d := &repb.Directory{
 				Directories: []*repb.DirectoryNode{
@@ -99,10 +103,11 @@ func TestBlobs(t *testing.T) {
 		})
 	})
 
-	ftt.Run("returnBlob", t, func(t *ftt.Test) {
-		cl := fakeClient(ctx, t)
+	t.Run("returnBlob", func(t *testing.T) {
+		t.Run("Not Found", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			cl := fakeClient(ctx, t)
 
-		t.Run("Not Found", func(t *ftt.Test) {
 			// This blob doesn't exist on CAS.
 			bd := digest.NewFromBlob([]byte{1})
 
@@ -112,7 +117,10 @@ func TestBlobs(t *testing.T) {
 			assert.Loosely(t, w.Body.String(), should.BeEmpty)
 		})
 
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			cl := fakeClient(ctx, t)
+
 			// Upload a blob.
 			b := []byte{1}
 			bd, err := cl.WriteBlob(context.Background(), b)

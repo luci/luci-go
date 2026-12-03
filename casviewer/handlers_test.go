@@ -26,7 +26,6 @@ import (
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -43,8 +42,8 @@ func TestHandlers(t *testing.T) {
 	ctx := context.Background()
 
 	// Basic template rendering tests.
-	ftt.Run("Templates", t, func(t *ftt.Test) {
-		ctx = auth.WithState(ctx, fakeAuthState())
+	t.Run("Templates", func(t *testing.T) {
+		ctx := auth.WithState(ctx, fakeAuthState())
 		c := &router.Context{
 			Request: (&http.Request{}).WithContext(ctx),
 		}
@@ -57,7 +56,7 @@ func TestHandlers(t *testing.T) {
 		})
 	})
 
-	ftt.Run("InstallHandlers", t, func(t *ftt.Test) {
+	t.Run("InstallHandlers", func(t *testing.T) {
 		// Install handlers with fake auth state.
 		r := router.New()
 		r.Use(router.NewMiddlewareChain(func(c *router.Context, next router.Handler) {
@@ -102,7 +101,7 @@ func TestHandlers(t *testing.T) {
 		// Invalid digest size.
 		rInvalidDigest := fmt.Sprintf("/%s/blobs/12345/a", testInstance)
 
-		t.Run("rootHanlder", func(t *ftt.Test) {
+		t.Run("rootHanlder", func(t *testing.T) {
 			resp, err := http.Get(srv.URL)
 			assert.Loosely(t, err, should.BeNil)
 			defer resp.Body.Close()
@@ -112,7 +111,7 @@ func TestHandlers(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 		})
 
-		t.Run("treeHandler", func(t *ftt.Test) {
+		t.Run("treeHandler", func(t *testing.T) {
 			// Not found.
 			resp, err := http.Get(srv.URL + rUnknown + "/tree")
 			assert.Loosely(t, err, should.BeNil)
@@ -138,7 +137,7 @@ func TestHandlers(t *testing.T) {
 			assert.Loosely(t, resp.StatusCode, should.Equal(http.StatusOK))
 		})
 
-		t.Run("getHandler", func(t *ftt.Test) {
+		t.Run("getHandler", func(t *testing.T) {
 			// Not found.
 			resp, err := http.Get(srv.URL + rUnknown)
 			assert.Loosely(t, err, should.BeNil)
@@ -158,7 +157,7 @@ func TestHandlers(t *testing.T) {
 			assert.Loosely(t, resp.StatusCode, should.Equal(http.StatusOK))
 		})
 
-		t.Run("checkPermission", func(t *ftt.Test) {
+		t.Run("checkPermission", func(t *testing.T) {
 			resp, err := http.Get(
 				srv.URL + "/projects/test-proj-no-perm/instances/default_instance/blobs/12345/6/tree")
 			assert.Loosely(t, err, should.BeNil)
