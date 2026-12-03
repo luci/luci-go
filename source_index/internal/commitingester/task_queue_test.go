@@ -19,8 +19,8 @@ import (
 	"math/rand"
 	"testing"
 
+	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,7 +36,22 @@ import (
 )
 
 func TestProcessCommitIngestionTask(t *testing.T) {
-	ftt.Run(`ProcessCommitIngestionTask`, t, func(t *ftt.Test) {
+	const (
+		host       = "chromium.googlesource.com"
+		repository = "chromium/src"
+	)
+
+	type testEnv struct {
+		ctx                  context.Context
+		commits              []*git.Commit
+		fakeGitilesClient    *gitilespb.Fake
+		inputTask            *taskspb.IngestCommits
+		expectedSavedCommits []commit.Commit
+		getOutputTasks       func() []*taskspb.IngestCommits
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 
@@ -64,9 +79,6 @@ func TestProcessCommitIngestionTask(t *testing.T) {
 			return fakeGitilesClient, nil
 		})
 
-		host := "chromium.googlesource.com"
-		repository := "chromium/src"
-
 		inputTask := &taskspb.IngestCommits{
 			Host:       host,
 			Repository: repository,
@@ -83,111 +95,115 @@ func TestProcessCommitIngestionTask(t *testing.T) {
 			expectedSavedCommits = append(expectedSavedCommits, commit.NewFromGitCommit(gitCommit))
 		}
 
-		t.Run("with normal queue", func(t *ftt.Test) {
+		getOutputTasks := func() []*taskspb.IngestCommits {
+			actualTasks := make([]*taskspb.IngestCommits, 0, len(skdr.Tasks().Payloads()))
+			for _, payload := range skdr.Tasks().Payloads() {
+				actualTasks = append(actualTasks, payload.(*taskspb.IngestCommits))
+			}
+			return actualTasks
+		}
+
+		return &testEnv{
+			ctx:                  ctx,
+			commits:              commits,
+			fakeGitilesClient:    fakeGitilesClient,
+			inputTask:            inputTask,
+			expectedSavedCommits: expectedSavedCommits,
+			getOutputTasks:       getOutputTasks,
+		}
+	}
+
+	t.Run("with normal queue", func(t *testing.T) {
+		t.Run(`with next page`, func(t *testing.T) {
+			env := setup(t)
+			env.fakeGitilesClient.SetRepository(repository, nil, env.commits)
 			expectedTasks := []*taskspb.IngestCommits{
 				{
 					Host:       host,
 					Repository: repository,
-					Commitish:  commits[0].Id,
-					PageToken:  commits[firstTaskPageSize-1].Id,
+					Commitish:  env.commits[0].Id,
+					PageToken:  env.commits[firstTaskPageSize-1].Id,
 					TaskIndex:  1,
 				},
 			}
-			getOutputTasks := func() []*taskspb.IngestCommits {
-				actualTasks := make([]*taskspb.IngestCommits, 0, len(skdr.Tasks().Payloads()))
-				for _, payload := range skdr.Tasks().Payloads() {
-					actualTasks = append(actualTasks, payload.(*taskspb.IngestCommits))
-				}
 
-				return actualTasks
-			}
+			err := processCommitIngestionTask(env.ctx, env.inputTask)
 
-			t.Run(`with next page`, func(t *ftt.Test) {
-				fakeGitilesClient.SetRepository(repository, nil, commits)
-
-				err := processCommitIngestionTask(ctx, inputTask)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, commit.MustReadAllForTesting(span.Single(ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
-				assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-			})
-
-			t.Run(`without next page`, func(t *ftt.Test) {
-				commits = commits[:(firstTaskPageSize * 0.8)]
-				commits[len(commits)-1].Parents = nil
-				fakeGitilesClient.SetRepository(repository, nil, commits)
-				expectedSavedCommits = expectedSavedCommits[:(firstTaskPageSize * 0.8)]
-				expectedTasks = []*taskspb.IngestCommits{}
-
-				err := processCommitIngestionTask(ctx, inputTask)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, commit.MustReadAllForTesting(span.Single(ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
-				assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-			})
-
-			t.Run(`with already ingested first commit`, func(t *ftt.Test) {
-				firstGitCommit, err := commit.NewGitCommit(host, repository, commits[0])
-				assert.Loosely(t, err, should.BeNil)
-				alreadySavedCommit := commit.NewFromGitCommit(firstGitCommit)
-				commit.MustSetForTesting(ctx, alreadySavedCommit)
-				fakeGitilesClient.SetRepository(repository, nil, commits)
-				expectedSavedCommits = []commit.Commit{alreadySavedCommit}
-				expectedTasks = []*taskspb.IngestCommits{}
-
-				err = processCommitIngestionTask(ctx, inputTask)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, commit.MustReadAllForTesting(span.Single(ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
-				assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-			})
-
-			t.Run(`with already ingested last commit`, func(t *ftt.Test) {
-				lastGitCommit, err := commit.NewGitCommit(host, repository, commits[firstTaskPageSize-1])
-				assert.Loosely(t, err, should.BeNil)
-				alreadySavedCommit := commit.NewFromGitCommit(lastGitCommit)
-				commit.MustSetForTesting(ctx, alreadySavedCommit)
-				fakeGitilesClient.SetRepository(repository, nil, commits)
-				expectedTasks = []*taskspb.IngestCommits{}
-
-				err = processCommitIngestionTask(ctx, inputTask)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, commit.MustReadAllForTesting(span.Single(ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
-				assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, commit.MustReadAllForTesting(span.Single(env.ctx)), commit.ShouldMatchCommits(env.expectedSavedCommits))
+			assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
 		})
 
-		t.Run("with backfill queue", func(t *ftt.Test) {
+		t.Run(`without next page`, func(t *testing.T) {
+			env := setup(t)
+			env.commits = env.commits[:(firstTaskPageSize * 0.8)]
+			env.commits[len(env.commits)-1].Parents = nil
+			env.fakeGitilesClient.SetRepository(repository, nil, env.commits)
+			env.expectedSavedCommits = env.expectedSavedCommits[:(firstTaskPageSize * 0.8)]
+			expectedTasks := []*taskspb.IngestCommits{}
+
+			err := processCommitIngestionTask(env.ctx, env.inputTask)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, commit.MustReadAllForTesting(span.Single(env.ctx)), commit.ShouldMatchCommits(env.expectedSavedCommits))
+			assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
+		})
+
+		t.Run(`with already ingested first commit`, func(t *testing.T) {
+			env := setup(t)
+			firstGitCommit, err := commit.NewGitCommit(host, repository, env.commits[0])
+			assert.Loosely(t, err, should.BeNil)
+			alreadySavedCommit := commit.NewFromGitCommit(firstGitCommit)
+			commit.MustSetForTesting(env.ctx, alreadySavedCommit)
+			env.fakeGitilesClient.SetRepository(repository, nil, env.commits)
+			expectedSavedCommits := []commit.Commit{alreadySavedCommit}
+			expectedTasks := []*taskspb.IngestCommits{}
+
+			err = processCommitIngestionTask(env.ctx, env.inputTask)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, commit.MustReadAllForTesting(span.Single(env.ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
+			assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
+		})
+
+		t.Run(`with already ingested last commit`, func(t *testing.T) {
+			env := setup(t)
+			lastGitCommit, err := commit.NewGitCommit(host, repository, env.commits[firstTaskPageSize-1])
+			assert.Loosely(t, err, should.BeNil)
+			alreadySavedCommit := commit.NewFromGitCommit(lastGitCommit)
+			commit.MustSetForTesting(env.ctx, alreadySavedCommit)
+			env.fakeGitilesClient.SetRepository(repository, nil, env.commits)
+			expectedTasks := []*taskspb.IngestCommits{}
+
+			err = processCommitIngestionTask(env.ctx, env.inputTask)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, commit.MustReadAllForTesting(span.Single(env.ctx)), commit.ShouldMatchCommits(env.expectedSavedCommits))
+			assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
+		})
+	})
+
+	t.Run("with backfill queue", func(t *testing.T) {
+		t.Run(`with next page`, func(t *testing.T) {
+			env := setup(t)
+			env.fakeGitilesClient.SetRepository(repository, nil, env.commits)
+			env.inputTask.Backfill = true
 			expectedTasks := []*taskspb.IngestCommits{
 				{
 					Host:       host,
 					Repository: repository,
-					Commitish:  commits[0].Id,
-					PageToken:  commits[firstTaskPageSize-1].Id,
+					Commitish:  env.commits[0].Id,
+					PageToken:  env.commits[firstTaskPageSize-1].Id,
 					TaskIndex:  1,
 					Backfill:   true,
 				},
 			}
-			getOutputTasks := func() []*taskspb.IngestCommits {
-				actualTasks := make([]*taskspb.IngestCommits, 0, len(skdr.Tasks().Payloads()))
-				for _, payload := range skdr.Tasks().Payloads() {
-					actualTasks = append(actualTasks, payload.(*taskspb.IngestCommits))
-				}
 
-				return actualTasks
-			}
+			err := processCommitIngestionTask(env.ctx, env.inputTask)
 
-			t.Run(`with next page`, func(t *ftt.Test) {
-				fakeGitilesClient.SetRepository(repository, nil, commits)
-				inputTask.Backfill = true
-
-				err := processCommitIngestionTask(ctx, inputTask)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, commit.MustReadAllForTesting(span.Single(ctx)), commit.ShouldMatchCommits(expectedSavedCommits))
-				assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, commit.MustReadAllForTesting(span.Single(env.ctx)), commit.ShouldMatchCommits(env.expectedSavedCommits))
+			assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
 		})
 	})
 }

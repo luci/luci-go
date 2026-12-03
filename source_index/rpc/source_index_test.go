@@ -22,8 +22,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -39,7 +39,23 @@ import (
 )
 
 func TestSourceIndexServer(t *testing.T) {
-	ftt.Run(`TestSourceIndexServer`, t, func(t *ftt.Test) {
+	const (
+		host                   = "chromium.googlesource.com"
+		publicRepository       = "chromium/src"
+		unindexedRepository    = "chromium/unindexed"
+		confidentialRepository = "chromium/confidential"
+	)
+
+	type testEnv struct {
+		ctx             context.Context
+		publicCommits   []*git.Commit
+		s               *pb.DecoratedSourceIndex
+		queryRepository string
+		queryPosition   int64
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 		ctx = memory.Use(ctx)
@@ -67,11 +83,6 @@ func TestSourceIndexServer(t *testing.T) {
 		confidentialCommits[2].Message = "title\n\nCr-Commit-Position: refs/heads/main@{#3}\n"
 		confidentialCommits[3].Message = "title\n\nCr-Commit-Position: refs/heads/main@{#4}\n"
 		confidentialCommits[4].Message = "title\n\nCr-Commit-Position: refs/heads/main@{#5}\n"
-
-		host := "chromium.googlesource.com"
-		publicRepository := "chromium/src"
-		unindexedRepository := "chromium/unindexed"
-		confidentialRepository := "chromium/confidential"
 
 		fakeGitilesClient := &gitilespb.Fake{}
 		// Confidential commits are not returned from Gitiles.
@@ -101,117 +112,128 @@ func TestSourceIndexServer(t *testing.T) {
 		}
 		commit.MustSetForTesting(ctx, indexedCommits...)
 
-		err = config.SetTestConfig(ctx, config.TestCfg)
-		assert.Loosely(t, err, should.BeNil)
-
 		s := &pb.DecoratedSourceIndex{
 			Service:  &sourceIndexServer{},
 			Postlude: gRPCifyAndLogPostlude,
 		}
 
-		queryRepository := publicRepository
-		var queryPosition int64 = 2
+		return &testEnv{
+			ctx:             ctx,
+			publicCommits:   publicCommits,
+			s:               s,
+			queryRepository: publicRepository,
+			queryPosition:   2,
+		}
+	}
 
-		t.Run(`QueryCommitHash`, func(t *ftt.Test) {
-			t.Run(`with a matching commit`, func(t *ftt.Test) {
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           host,
-					Repository:     queryRepository,
-					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
-				})
+	t.Run(`QueryCommitHash`, func(t *testing.T) {
+		t.Run(`with a matching commit`, func(t *testing.T) {
+			env := setup(t)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, res.GetHash(), should.Equal(strings.ToLower(publicCommits[1].Id)))
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           host,
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
 			})
 
-			t.Run(`with invalid argument`, func(t *ftt.Test) {
-				queryRepository = "not-a-repo/"
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, res.GetHash(), should.Equal(strings.ToLower(env.publicCommits[1].Id)))
+		})
 
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           host,
-					Repository:     queryRepository,
+		t.Run(`with invalid argument`, func(t *testing.T) {
+			env := setup(t)
+			env.queryRepository = "not-a-repo/"
+
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           host,
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
+			})
+
+			assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLikeString("invalid QueryCommitHashRequest"))
+			assert.Loosely(t, res, should.BeNil)
+		})
+
+		t.Run(`with invalid host`, func(t *testing.T) {
+			env := setup(t)
+			for _, badHost := range []string{"notgooglesource.com", "attacker-googlesource.com"} {
+				res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+					Host:           badHost,
+					Repository:     env.queryRepository,
 					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
+					PositionNumber: env.queryPosition,
 				})
 
 				assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
 				assert.That(t, err, should.ErrLikeString("invalid QueryCommitHashRequest"))
 				assert.Loosely(t, res, should.BeNil)
+			}
+		})
+
+		t.Run(`with unauthorized repository`, func(t *testing.T) {
+			env := setup(t)
+			env.queryRepository = confidentialRepository
+
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           host,
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
 			})
 
-			t.Run(`with invalid host`, func(t *ftt.Test) {
-				for _, badHost := range []string{"notgooglesource.com", "attacker-googlesource.com"} {
-					res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-						Host:           badHost,
-						Repository:     queryRepository,
-						PositionRef:    "refs/heads/main",
-						PositionNumber: queryPosition,
-					})
+			assert.That(t, grpcutil.Code(err), should.Equal(codes.NotFound))
+			assert.That(t, err, should.ErrLikeString("cannot access repository"))
+			assert.Loosely(t, res, should.BeNil)
+		})
 
-					assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
-					assert.That(t, err, should.ErrLikeString("invalid QueryCommitHashRequest"))
-					assert.Loosely(t, res, should.BeNil)
-				}
+		t.Run(`host not indexed`, func(t *testing.T) {
+			env := setup(t)
+
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           "unindexed.googlesource.com",
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
 			})
 
-			t.Run(`with unauthorized repository`, func(t *ftt.Test) {
-				queryRepository = confidentialRepository
+			assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLikeString("is not configured to be indexed"))
+			assert.Loosely(t, res, should.BeNil)
+		})
 
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           host,
-					Repository:     queryRepository,
-					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
-				})
+		t.Run(`repository not indexed`, func(t *testing.T) {
+			env := setup(t)
+			env.queryRepository = unindexedRepository
 
-				assert.That(t, grpcutil.Code(err), should.Equal(codes.NotFound))
-				assert.That(t, err, should.ErrLikeString("cannot access repository"))
-				assert.Loosely(t, res, should.BeNil)
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           host,
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
 			})
 
-			t.Run(`host not indexed`, func(t *ftt.Test) {
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           "unindexed.googlesource.com",
-					Repository:     queryRepository,
-					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
-				})
+			assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLikeString("is not configured to be indexed"))
+			assert.Loosely(t, res, should.BeNil)
+		})
 
-				assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLikeString("is not configured to be indexed"))
-				assert.Loosely(t, res, should.BeNil)
+		t.Run(`no matching commit`, func(t *testing.T) {
+			env := setup(t)
+			env.queryPosition = 12
+
+			res, err := env.s.QueryCommitHash(env.ctx, &pb.QueryCommitHashRequest{
+				Host:           host,
+				Repository:     env.queryRepository,
+				PositionRef:    "refs/heads/main",
+				PositionNumber: env.queryPosition,
 			})
 
-			t.Run(`repository not indexed`, func(t *ftt.Test) {
-				queryRepository = unindexedRepository
-
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           host,
-					Repository:     queryRepository,
-					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
-				})
-
-				assert.That(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLikeString("is not configured to be indexed"))
-				assert.Loosely(t, res, should.BeNil)
-			})
-
-			t.Run(`no matching commit`, func(t *ftt.Test) {
-				queryPosition = 12
-
-				res, err := s.QueryCommitHash(ctx, &pb.QueryCommitHashRequest{
-					Host:           host,
-					Repository:     queryRepository,
-					PositionRef:    "refs/heads/main",
-					PositionNumber: queryPosition,
-				})
-
-				assert.That(t, grpcutil.Code(err), should.Equal(codes.NotFound))
-				assert.That(t, err, should.ErrLikeString("commit not found"))
-				assert.Loosely(t, res, should.BeNil)
-			})
+			assert.That(t, grpcutil.Code(err), should.Equal(codes.NotFound))
+			assert.That(t, err, should.ErrLikeString("commit not found"))
+			assert.Loosely(t, res, should.BeNil)
 		})
 	})
 }

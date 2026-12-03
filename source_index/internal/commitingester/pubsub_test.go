@@ -15,10 +15,10 @@
 package commitingester
 
 import (
+	"context"
 	"testing"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,7 +30,16 @@ import (
 )
 
 func TestProcessSourceRepoEvent(t *testing.T) {
-	ftt.Run(`ProcessSourceRepoEvent`, t, func(t *ftt.Test) {
+	type testEnv struct {
+		ctx            context.Context
+		gitilesHost    string
+		event          *gerritpb.SourceRepoEvent
+		expectedTasks  map[string]*taskspb.IngestCommits
+		getOutputTasks func() map[string]*taskspb.IngestCommits
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 
@@ -92,36 +101,47 @@ func TestProcessSourceRepoEvent(t *testing.T) {
 				t := payload.(*taskspb.IngestCommits)
 				actualTasks[t.Commitish] = t
 			}
-
 			return actualTasks
 		}
 
-		t.Run(`With repo that should be ingested`, func(t *ftt.Test) {
-			_, err := processSourceRepoEvent(ctx, gitilesHost, event)
+		return &testEnv{
+			ctx:            ctx,
+			gitilesHost:    gitilesHost,
+			event:          event,
+			expectedTasks:  expectedTasks,
+			getOutputTasks: getOutputTasks,
+		}
+	}
 
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+	t.Run(`With repo that should be ingested`, func(t *testing.T) {
+		env := setup(t)
 
-		t.Run(`With repo that should not be ingested`, func(t *ftt.Test) {
-			event.Name = "projects/chromium-gerrit/repos/another-repo"
-			event.Url = "https://source.developers.google.com/p/chromium-gerrit/r/another-repo"
-			expectedTasks = make(map[string]*taskspb.IngestCommits)
+		_, err := processSourceRepoEvent(env.ctx, env.gitilesHost, env.event)
 
-			_, err := processSourceRepoEvent(ctx, gitilesHost, event)
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(env.expectedTasks))
+	})
 
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+	t.Run(`With repo that should not be ingested`, func(t *testing.T) {
+		env := setup(t)
+		env.event.Name = "projects/chromium-gerrit/repos/another-repo"
+		env.event.Url = "https://source.developers.google.com/p/chromium-gerrit/r/another-repo"
+		expectedTasks := make(map[string]*taskspb.IngestCommits)
 
-		t.Run(`With host that is not configured`, func(t *ftt.Test) {
-			gitilesHost = "another-host.googlesource.com"
-			expectedTasks = make(map[string]*taskspb.IngestCommits)
+		_, err := processSourceRepoEvent(env.ctx, env.gitilesHost, env.event)
 
-			_, err := processSourceRepoEvent(ctx, gitilesHost, event)
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
+	})
 
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+	t.Run(`With host that is not configured`, func(t *testing.T) {
+		env := setup(t)
+		env.gitilesHost = "another-host.googlesource.com"
+		expectedTasks := make(map[string]*taskspb.IngestCommits)
+
+		_, err := processSourceRepoEvent(env.ctx, env.gitilesHost, env.event)
+
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
 	})
 }

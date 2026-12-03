@@ -15,9 +15,9 @@
 package commit
 
 import (
+	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -26,71 +26,73 @@ import (
 )
 
 func TestKey(t *testing.T) {
-	ftt.Run("Key", t, func(t *ftt.Test) {
-		t.Run("NewKey", func(t *ftt.Test) {
-			host := "chromium.googlesource.com"
-			repository := "chromium/src"
-			commitHash := "b66c0785db818311bf0ea486779f3326ba3ddf11"
+	t.Run("NewKey", func(t *testing.T) {
+		const (
+			host       = "chromium.googlesource.com"
+			repository = "chromium/src"
+			commitHash = "b66c0785db818311bf0ea486779f3326ba3ddf11"
+		)
 
-			t.Run("valid", func(t *ftt.Test) {
-				key, err := NewKey(host, repository, commitHash)
+		t.Run("valid", func(t *testing.T) {
+			key, err := NewKey(host, repository, commitHash)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, key, ShouldMatchKey(Key{
-					host:       host,
-					repository: repository,
-					commitHash: commitHash,
-				}))
-			})
-
-			t.Run("invalid host", func(t *ftt.Test) {
-				for _, badHost := range []string{
-					"chromium.invalidsource.com",
-					"notgooglesource.com",
-					"attacker-googlesource.com",
-				} {
-					key, err := NewKey(badHost, repository, commitHash)
-
-					assert.That(t, err, should.ErrLike("invalid host"))
-					assert.That(t, key, ShouldMatchKey(Key{}))
-				}
-			})
-
-			t.Run("invalid repository", func(t *ftt.Test) {
-				repository = "chromium/"
-
-				key, err := NewKey(host, repository, commitHash)
-
-				assert.That(t, err, should.ErrLike("invalid repository"))
-				assert.That(t, key, ShouldMatchKey(Key{}))
-			})
-
-			t.Run("invalid commit hash", func(t *ftt.Test) {
-				commitHash = "not-a-hash"
-
-				key, err := NewKey(host, repository, commitHash)
-
-				assert.That(t, err, should.ErrLike("invalid commit hash"))
-				assert.That(t, key, ShouldMatchKey(Key{}))
-			})
-
-			t.Run("mixed case commit hash", func(t *ftt.Test) {
-				commitHash = "B66c0785Db818311bf0ea486779F3326ba3ddf11"
-
-				key, err := NewKey(host, repository, commitHash)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, key, ShouldMatchKey(Key{
-					host:       host,
-					repository: repository,
-					commitHash: "b66c0785db818311bf0ea486779f3326ba3ddf11",
-				}))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, key, ShouldMatchKey(Key{
+				host:       host,
+				repository: repository,
+				commitHash: commitHash,
+			}))
 		})
 
-		t.Run("spanner", func(t *ftt.Test) {
-			ctx := testutil.SpannerTestContext(t)
+		t.Run("invalid host", func(t *testing.T) {
+			for _, badHost := range []string{
+				"chromium.invalidsource.com",
+				"notgooglesource.com",
+				"attacker-googlesource.com",
+			} {
+				key, err := NewKey(badHost, repository, commitHash)
 
+				assert.That(t, err, should.ErrLike("invalid host"))
+				assert.That(t, key, ShouldMatchKey(Key{}))
+			}
+		})
+
+		t.Run("invalid repository", func(t *testing.T) {
+			repository := "chromium/"
+
+			key, err := NewKey(host, repository, commitHash)
+
+			assert.That(t, err, should.ErrLike("invalid repository"))
+			assert.That(t, key, ShouldMatchKey(Key{}))
+		})
+
+		t.Run("invalid commit hash", func(t *testing.T) {
+			commitHash := "not-a-hash"
+
+			key, err := NewKey(host, repository, commitHash)
+
+			assert.That(t, err, should.ErrLike("invalid commit hash"))
+			assert.That(t, key, ShouldMatchKey(Key{}))
+		})
+
+		t.Run("mixed case commit hash", func(t *testing.T) {
+			commitHash := "B66c0785Db818311bf0ea486779F3326ba3ddf11"
+
+			key, err := NewKey(host, repository, commitHash)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, key, ShouldMatchKey(Key{
+				host:       host,
+				repository: repository,
+				commitHash: "b66c0785db818311bf0ea486779f3326ba3ddf11",
+			}))
+		})
+	})
+
+	t.Run("spanner", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Key, Commit) {
+			t.Helper()
+			ctx := testutil.SpannerTestContext(t)
 			key := Key{
 				host:       "chromium.googlesource.com",
 				repository: "chromium/src",
@@ -103,26 +105,29 @@ func TestKey(t *testing.T) {
 					Number: 10,
 				},
 			}
+			return ctx, key, commit
+		}
 
-			t.Run("Exits", func(t *ftt.Test) {
-				t.Run("existing commit", func(t *ftt.Test) {
-					MustSetForTesting(ctx, commit)
+		t.Run("Exits", func(t *testing.T) {
+			t.Run("existing commit", func(t *testing.T) {
+				ctx, key, commit := setup(t)
+				MustSetForTesting(ctx, commit)
 
-					exists, err := Exists(span.Single(ctx), key)
+				exists, err := Exists(span.Single(ctx), key)
 
-					assert.Loosely(t, err, should.BeNil)
-					assert.That(t, exists, should.BeTrue)
-				})
+				assert.Loosely(t, err, should.BeNil)
+				assert.That(t, exists, should.BeTrue)
+			})
 
-				t.Run("non-existing commit", func(t *ftt.Test) {
-					commit.key.commitHash = "94f4b5c7c0bacc03caf215987a068db54b88af20"
-					MustSetForTesting(ctx, commit)
+			t.Run("non-existing commit", func(t *testing.T) {
+				ctx, key, commit := setup(t)
+				commit.key.commitHash = "94f4b5c7c0bacc03caf215987a068db54b88af20"
+				MustSetForTesting(ctx, commit)
 
-					exists, err := Exists(span.Single(ctx), key)
+				exists, err := Exists(span.Single(ctx), key)
 
-					assert.Loosely(t, err, should.BeNil)
-					assert.That(t, exists, should.BeFalse)
-				})
+				assert.Loosely(t, err, should.BeNil)
+				assert.That(t, exists, should.BeFalse)
 			})
 		})
 	})

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -28,9 +27,9 @@ import (
 )
 
 func TestCommit(t *testing.T) {
-	ftt.Run("Commit", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, Key, Commit) {
+		t.Helper()
 		ctx := testutil.SpannerTestContext(t)
-
 		key := Key{
 			host:       "chromium.googlesource.com",
 			repository: "chromium/src",
@@ -43,101 +42,110 @@ func TestCommit(t *testing.T) {
 				Number: 10,
 			},
 		}
+		return ctx, key, commit
+	}
 
-		t.Run("Save", func(t *ftt.Test) {
-			saveCommit := func() error {
-				_, err := span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
-					span.BufferWrite(ctx, commit.Save())
-					return nil
-				})
-				return err
-			}
-
-			t.Run("with position", func(t *ftt.Test) {
-				err := saveCommit()
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, MustReadAllForTesting(span.Single(ctx)), ShouldMatchCommits(([]Commit{commit})))
+	t.Run("Save", func(t *testing.T) {
+		saveCommit := func(ctx context.Context, commit Commit) error {
+			_, err := span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
+				span.BufferWrite(ctx, commit.Save())
+				return nil
 			})
+			return err
+		}
 
-			t.Run("without position", func(t *ftt.Test) {
-				commit.position = nil
+		t.Run("with position", func(t *testing.T) {
+			ctx, _, commit := setup(t)
 
-				err := saveCommit()
+			err := saveCommit(ctx, commit)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, MustReadAllForTesting(span.Single(ctx)), ShouldMatchCommits(([]Commit{commit})))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, MustReadAllForTesting(span.Single(ctx)), ShouldMatchCommits(([]Commit{commit})))
 		})
 
-		t.Run("ReadByKey", func(t *ftt.Test) {
-			t.Run("with position", func(t *ftt.Test) {
-				MustSetForTesting(ctx, commit)
+		t.Run("without position", func(t *testing.T) {
+			ctx, _, commit := setup(t)
+			commit.position = nil
 
-				readCommit, err := ReadByKey(span.Single(ctx), key)
+			err := saveCommit(ctx, commit)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, MustReadAllForTesting(span.Single(ctx)), ShouldMatchCommits(([]Commit{commit})))
+		})
+	})
 
-			t.Run("without position", func(t *ftt.Test) {
-				commit.position = nil
-				MustSetForTesting(ctx, commit)
+	t.Run("ReadByKey", func(t *testing.T) {
+		t.Run("with position", func(t *testing.T) {
+			ctx, key, commit := setup(t)
+			MustSetForTesting(ctx, commit)
 
-				readCommit, err := ReadByKey(span.Single(ctx), key)
+			readCommit, err := ReadByKey(span.Single(ctx), key)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
 		})
 
-		t.Run("ReadByPosition", func(t *ftt.Test) {
-			t.Run("with a matching commit", func(t *ftt.Test) {
-				MustSetForTesting(ctx, commit)
+		t.Run("without position", func(t *testing.T) {
+			ctx, key, commit := setup(t)
+			commit.position = nil
+			MustSetForTesting(ctx, commit)
 
-				readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
-					Host:       commit.key.host,
-					Repository: commit.key.repository,
-					Position:   *commit.position,
-				})
+			readCommit, err := ReadByKey(span.Single(ctx), key)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
+		})
+	})
+
+	t.Run("ReadByPosition", func(t *testing.T) {
+		t.Run("with a matching commit", func(t *testing.T) {
+			ctx, _, commit := setup(t)
+			MustSetForTesting(ctx, commit)
+
+			readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
+				Host:       commit.key.host,
+				Repository: commit.key.repository,
+				Position:   *commit.position,
 			})
 
-			t.Run("with no matching commits", func(t *ftt.Test) {
-				MustSetForTesting(ctx, commit)
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, readCommit, ShouldMatchCommitsIn(commit))
+		})
 
-				readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
-					Host:       commit.key.host,
-					Repository: commit.key.repository,
-					Position: Position{
-						Ref:    commit.position.Ref,
-						Number: commit.position.Number + 1,
-					},
-				})
+		t.Run("with no matching commits", func(t *testing.T) {
+			ctx, _, commit := setup(t)
+			MustSetForTesting(ctx, commit)
 
-				assert.That(t, err, should.ErrLikeError(spanutil.ErrNotExists))
-				assert.That(t, readCommit, ShouldMatchCommitsIn(Commit{}))
+			readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
+				Host:       commit.key.host,
+				Repository: commit.key.repository,
+				Position: Position{
+					Ref:    commit.position.Ref,
+					Number: commit.position.Number + 1,
+				},
 			})
 
-			t.Run("with multiple matching commits", func(t *ftt.Test) {
-				commitWithTheSamePosition := commit
-				commitWithTheSamePosition.key.commitHash = "861fa1f90448586c6c1a7556e49d0933da741060"
-				MustSetForTesting(ctx, commit, commitWithTheSamePosition)
+			assert.That(t, err, should.ErrLikeError(spanutil.ErrNotExists))
+			assert.That(t, readCommit, ShouldMatchCommitsIn(Commit{}))
+		})
 
-				readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
-					Host:       commit.key.host,
-					Repository: commit.key.repository,
-					Position: Position{
-						Ref:    commit.position.Ref,
-						Number: commit.position.Number,
-					},
-				})
+		t.Run("with multiple matching commits", func(t *testing.T) {
+			ctx, _, commit := setup(t)
+			commitWithTheSamePosition := commit
+			commitWithTheSamePosition.key.commitHash = "861fa1f90448586c6c1a7556e49d0933da741060"
+			MustSetForTesting(ctx, commit, commitWithTheSamePosition)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.That(t, readCommit, ShouldMatchCommitsIn(commit, commitWithTheSamePosition))
+			readCommit, err := ReadByPosition(span.Single(ctx), ReadByPositionOpts{
+				Host:       commit.key.host,
+				Repository: commit.key.repository,
+				Position: Position{
+					Ref:    commit.position.Ref,
+					Number: commit.position.Number,
+				},
 			})
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, readCommit, ShouldMatchCommitsIn(commit, commitWithTheSamePosition))
 		})
 	})
 }

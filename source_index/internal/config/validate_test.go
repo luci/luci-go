@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -29,8 +28,8 @@ import (
 func TestValidateConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateConfig", t, func(t *ftt.Test) {
-		var cfg = &configpb.Config{
+	newValidCfg := func() *configpb.Config {
+		return &configpb.Config{
 			Hosts: []*configpb.Config_Host{
 				{
 					Host: "chromium.googlesource.com",
@@ -60,57 +59,62 @@ func TestValidateConfig(t *testing.T) {
 				},
 			},
 		}
+	}
 
-		validateCfg := func(cfg *configpb.Config) error {
-			c := validation.Context{Context: context.Background()}
-			validateConfig(&c, cfg)
-			return c.Finalize()
+	validateCfg := func(cfg *configpb.Config) error {
+		c := validation.Context{Context: context.Background()}
+		validateConfig(&c, cfg)
+		return c.Finalize()
+	}
+
+	t.Run("accept valid config", func(t *testing.T) {
+		cfg := newValidCfg()
+		assert.Loosely(t, validateCfg(cfg), should.BeNil)
+	})
+
+	t.Run("reject invalid gitiles host", func(t *testing.T) {
+		for _, badHost := range []string{
+			"chromium.not-googlesource.com",
+			"notgooglesource.com",
+			"attacker-googlesource.com",
+		} {
+			cfg := newValidCfg()
+			cfg.Hosts[1].Host = badHost
+
+			err := validateCfg(cfg)
+
+			assert.That(t, err, should.ErrLike("hosts #2 / host"))
+			assert.That(t, err, should.ErrLike("is not a valid Gitiles host"))
 		}
+	})
 
-		t.Run("accept valid config", func(t *ftt.Test) {
-			assert.Loosely(t, validateCfg(cfg), should.BeNil)
-		})
+	t.Run("reject invalid repo", func(t *testing.T) {
+		cfg := newValidCfg()
+		cfg.Hosts[0].Repositories[0].Name = "not-a-valid-repo/"
 
-		t.Run("reject invalid gitiles host", func(t *ftt.Test) {
-			for _, badHost := range []string{
-				"chromium.not-googlesource.com",
-				"notgooglesource.com",
-				"attacker-googlesource.com",
-			} {
-				cfg.Hosts[1].Host = badHost
+		err := validateCfg(cfg)
 
-				err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / name"))
+		assert.That(t, err, should.ErrLike("does not match pattern"))
+	})
 
-				assert.That(t, err, should.ErrLike("hosts #2 / host"))
-				assert.That(t, err, should.ErrLike("is not a valid Gitiles host"))
-			}
-		})
+	t.Run("reject invalid regex", func(t *testing.T) {
+		cfg := newValidCfg()
+		cfg.Hosts[0].Repositories[0].IncludeRefRegexes[1] = "^main($"
 
-		t.Run("reject invalid repo", func(t *ftt.Test) {
-			cfg.Hosts[0].Repositories[0].Name = "not-a-valid-repo/"
+		err := validateCfg(cfg)
 
-			err := validateCfg(cfg)
+		assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / include_ref_regexes #2"))
+		assert.That(t, err, should.ErrLike("error parsing regexp"))
+	})
 
-			assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / name"))
-			assert.That(t, err, should.ErrLike("does not match pattern"))
-		})
+	t.Run("reject empty regex", func(t *testing.T) {
+		cfg := newValidCfg()
+		cfg.Hosts[0].Repositories[0].IncludeRefRegexes[1] = ""
 
-		t.Run("reject invalid regex", func(t *ftt.Test) {
-			cfg.Hosts[0].Repositories[0].IncludeRefRegexes[1] = "^main($"
+		err := validateCfg(cfg)
 
-			err := validateCfg(cfg)
-
-			assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / include_ref_regexes #2"))
-			assert.That(t, err, should.ErrLike("error parsing regexp"))
-		})
-
-		t.Run("reject empty regex", func(t *ftt.Test) {
-			cfg.Hosts[0].Repositories[0].IncludeRefRegexes[1] = ""
-
-			err := validateCfg(cfg)
-
-			assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / include_ref_regexes #2"))
-			assert.That(t, err, should.ErrLike("regex should not be empty"))
-		})
+		assert.That(t, err, should.ErrLike("hosts #1 / repositories #1 / include_ref_regexes #2"))
+		assert.That(t, err, should.ErrLike("regex should not be empty"))
 	})
 }

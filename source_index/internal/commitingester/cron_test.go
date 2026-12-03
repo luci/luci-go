@@ -21,8 +21,8 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
+	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,7 +36,24 @@ import (
 )
 
 func TestSyncCommitsHandler(t *testing.T) {
-	ftt.Run(`SyncCommitsHandler`, t, func(t *ftt.Test) {
+	type taskKey struct {
+		host      string
+		repo      string
+		commitish string
+	}
+
+	type testEnv struct {
+		ctx                       context.Context
+		commits                   []*git.Commit
+		refs                      map[string]string
+		fakeChromiumGitilesClient *gitilespb.Fake
+		fakeWebRTCGitilesClient   *gitilespb.Fake
+		expectedTasks             map[taskKey]*taskspb.IngestCommits
+		getOutputTasks            func() map[taskKey]*taskspb.IngestCommits
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 
@@ -72,11 +89,6 @@ func TestSyncCommitsHandler(t *testing.T) {
 			}
 		})
 
-		type taskKey struct {
-			host      string
-			repo      string
-			commitish string
-		}
 		expectedTasks := map[taskKey]*taskspb.IngestCommits{
 			{host: "chromium.googlesource.com", repo: "chromium/src", commitish: "refs/branch-heads/release-101"}: {
 				Host:       "chromium.googlesource.com",
@@ -134,56 +146,68 @@ func TestSyncCommitsHandler(t *testing.T) {
 				t := payload.(*taskspb.IngestCommits)
 				actualTasks[taskKey{host: t.Host, repo: t.Repository, commitish: t.Commitish}] = t
 			}
-
 			return actualTasks
 		}
 
-		t.Run(`e2e`, func(t *ftt.Test) {
-			fakeChromiumGitilesClient.SetRepository("chromium/src", refs, commits)
-			fakeChromiumGitilesClient.SetRepository("chromiumos/manifest", refs, commits)
-			fakeChromiumGitilesClient.SetRepository("v8/v8", refs, commits)
-			fakeWebRTCGitilesClient.SetRepository("src", refs, commits)
+		return &testEnv{
+			ctx:                       ctx,
+			commits:                   commits,
+			refs:                      refs,
+			fakeChromiumGitilesClient: fakeChromiumGitilesClient,
+			fakeWebRTCGitilesClient:   fakeWebRTCGitilesClient,
+			expectedTasks:             expectedTasks,
+			getOutputTasks:            getOutputTasks,
+		}
+	}
 
-			err := syncCommitsHandler(ctx)
+	t.Run(`e2e`, func(t *testing.T) {
+		env := setup(t)
+		env.fakeChromiumGitilesClient.SetRepository("chromium/src", env.refs, env.commits)
+		env.fakeChromiumGitilesClient.SetRepository("chromiumos/manifest", env.refs, env.commits)
+		env.fakeChromiumGitilesClient.SetRepository("v8/v8", env.refs, env.commits)
+		env.fakeWebRTCGitilesClient.SetRepository("src", env.refs, env.commits)
 
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+		err := syncCommitsHandler(env.ctx)
 
-		t.Run(`when there are RPC failures`, func(t *ftt.Test) {
-			fakeChromiumGitilesClient.SetRepository("chromium/src", refs, commits)
-			fakeChromiumGitilesClient.SetRepository("v8/v8", refs, commits)
-			delete(expectedTasks, taskKey{host: "chromium.googlesource.com", repo: "chromiumos/manifest", commitish: "refs/heads/staging-snapshot"})
-			delete(expectedTasks, taskKey{host: "webrtc.googlesource.com", repo: "src", commitish: "refs/heads/main"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(env.expectedTasks))
+	})
 
-			err := syncCommitsHandler(ctx)
+	t.Run(`when there are RPC failures`, func(t *testing.T) {
+		env := setup(t)
+		env.fakeChromiumGitilesClient.SetRepository("chromium/src", env.refs, env.commits)
+		env.fakeChromiumGitilesClient.SetRepository("v8/v8", env.refs, env.commits)
+		delete(env.expectedTasks, taskKey{host: "chromium.googlesource.com", repo: "chromiumos/manifest", commitish: "refs/heads/staging-snapshot"})
+		delete(env.expectedTasks, taskKey{host: "webrtc.googlesource.com", repo: "src", commitish: "refs/heads/main"})
 
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+		err := syncCommitsHandler(env.ctx)
 
-		t.Run(`when there are many tasks to be scheduled`, func(t *ftt.Test) {
-			assert.That(t, len(commits), should.BeGreaterThan(2000))
-			refs = make(map[string]string, len(commits))
-			expectedTasks = make(map[taskKey]*taskspb.IngestCommits, len(commits))
-			for i, commit := range commits {
-				ref := fmt.Sprintf("refs/branch-heads/release-%d", i)
-				refs[ref] = commit.Id
-				expectedTasks[taskKey{host: "chromium.googlesource.com", repo: "chromium/src", commitish: ref}] = &taskspb.IngestCommits{
-					Host:       "chromium.googlesource.com",
-					Repository: "chromium/src",
-					Commitish:  ref,
-					PageToken:  "",
-					TaskIndex:  0,
-					Backfill:   true,
-				}
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(env.expectedTasks))
+	})
+
+	t.Run(`when there are many tasks to be scheduled`, func(t *testing.T) {
+		env := setup(t)
+		assert.That(t, len(env.commits), should.BeGreaterThan(2000))
+		refs := make(map[string]string, len(env.commits))
+		expectedTasks := make(map[taskKey]*taskspb.IngestCommits, len(env.commits))
+		for i, commit := range env.commits {
+			ref := fmt.Sprintf("refs/branch-heads/release-%d", i)
+			refs[ref] = commit.Id
+			expectedTasks[taskKey{host: "chromium.googlesource.com", repo: "chromium/src", commitish: ref}] = &taskspb.IngestCommits{
+				Host:       "chromium.googlesource.com",
+				Repository: "chromium/src",
+				Commitish:  ref,
+				PageToken:  "",
+				TaskIndex:  0,
+				Backfill:   true,
 			}
-			fakeChromiumGitilesClient.SetRepository("chromium/src", refs, commits)
+		}
+		env.fakeChromiumGitilesClient.SetRepository("chromium/src", refs, env.commits)
 
-			err := syncCommitsHandler(ctx)
+		err := syncCommitsHandler(env.ctx)
 
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.That(t, getOutputTasks(), should.Match(expectedTasks))
-		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.That(t, env.getOutputTasks(), should.Match(expectedTasks))
 	})
 }
