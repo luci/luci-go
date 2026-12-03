@@ -19,7 +19,6 @@ import (
 	"errors"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -41,132 +40,141 @@ func (m *mockLLMClient) GenerateContent(ctx context.Context, prompt string) (str
 
 func TestExecutePrompt(t *testing.T) {
 	t.Parallel()
-	ftt.Run("ExecutePrompt", t, func(t *ftt.Test) {
-		t.Run("Success", func(t *ftt.Test) {
-			mockClient := &mockLLMClient{
-				responseText: "AI generated response",
-			}
-			server := &PromptServer{LlmClient: mockClient}
 
-			req := &pb.ExecutePromptRequest{
-				Name: "promptTemplates/compile_failure",
-				PromptParams: map[string]string{
-					"failure":   "compilation error in main.cpp",
-					"blamelist": "commit abc123, commit def456",
-				},
-			}
+	t.Run("Success", func(t *testing.T) {
+		mockClient := &mockLLMClient{
+			responseText: "AI generated response",
+		}
+		server := &PromptServer{LlmClient: mockClient}
 
-			resp, err := server.ExecutePrompt(context.Background(), req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp.PromptOutput, should.Equal("AI generated response"))
-		})
+		req := &pb.ExecutePromptRequest{
+			Name: "promptTemplates/compile_failure",
+			PromptParams: map[string]string{
+				"failure":   "compilation error in main.cpp",
+				"blamelist": "commit abc123, commit def456",
+			},
+		}
 
-		t.Run("Invalid prompt name format", func(t *ftt.Test) {
-			mockClient := &mockLLMClient{}
-			server := &PromptServer{LlmClient: mockClient}
+		resp, err := server.ExecutePrompt(context.Background(), req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.PromptOutput, should.Equal("AI generated response"))
+	})
 
-			req := &pb.ExecutePromptRequest{
-				Name: "invalid/format/name",
-			}
+	t.Run("Invalid prompt name format", func(t *testing.T) {
+		mockClient := &mockLLMClient{}
+		server := &PromptServer{LlmClient: mockClient}
 
-			resp, err := server.ExecutePrompt(context.Background(), req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, resp, should.BeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid prompt template name format"))
-		})
+		req := &pb.ExecutePromptRequest{
+			Name: "invalid/format/name",
+		}
 
-		t.Run("Template file not found", func(t *ftt.Test) {
-			mockClient := &mockLLMClient{}
-			server := &PromptServer{LlmClient: mockClient}
+		resp, err := server.ExecutePrompt(context.Background(), req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, resp, should.BeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("invalid prompt template name format"))
+	})
 
-			req := &pb.ExecutePromptRequest{
-				Name: "promptTemplates/nonexistent",
-			}
+	t.Run("Template file not found", func(t *testing.T) {
+		mockClient := &mockLLMClient{}
+		server := &PromptServer{LlmClient: mockClient}
 
-			resp, err := server.ExecutePrompt(context.Background(), req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, resp, should.BeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("failed to load prompt template"))
-		})
+		req := &pb.ExecutePromptRequest{
+			Name: "promptTemplates/nonexistent",
+		}
 
-		t.Run("LLM client error", func(t *ftt.Test) {
-			mockClient := &mockLLMClient{
-				err: errors.New("mock LLM client error"),
-			}
-			server := &PromptServer{LlmClient: mockClient}
+		resp, err := server.ExecutePrompt(context.Background(), req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, resp, should.BeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("failed to load prompt template"))
+	})
 
-			req := &pb.ExecutePromptRequest{
-				Name: "promptTemplates/compile_failure",
-				PromptParams: map[string]string{
-					"failure":   "compilation error",
-					"blamelist": "commit abc123",
-				},
-			}
+	t.Run("LLM client error", func(t *testing.T) {
+		mockClient := &mockLLMClient{
+			err: errors.New("mock LLM client error"),
+		}
+		server := &PromptServer{LlmClient: mockClient}
 
-			resp, err := server.ExecutePrompt(context.Background(), req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, resp, should.BeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("failed to generate content"))
-		})
+		req := &pb.ExecutePromptRequest{
+			Name: "promptTemplates/compile_failure",
+			PromptParams: map[string]string{
+				"failure":   "compilation error",
+				"blamelist": "commit abc123",
+			},
+		}
+
+		resp, err := server.ExecutePrompt(context.Background(), req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, resp, should.BeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("failed to generate content"))
 	})
 }
 
 func TestProcessTemplate(t *testing.T) {
 	t.Parallel()
-	ftt.Run("processTemplate", t, func(t *ftt.Test) {
-		server := &PromptServer{}
 
-		t.Run("Success", func(t *ftt.Test) {
-			template := "Hello {{.Name}}, error: {{.Error}}"
-			params := map[string]string{
+	server := &PromptServer{}
+	cases := []struct {
+		name     string
+		template string
+		params   map[string]string
+		want     string
+		wantErr  string
+	}{
+		{
+			name:     "Success",
+			template: "Hello {{.Name}}, error: {{.Error}}",
+			params: map[string]string{
 				"Name":  "John",
 				"Error": "build failed",
-			}
-
-			result, err := server.processTemplate(template, params)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, result, should.Equal("Hello John, error: build failed"))
-		})
-
-		t.Run("Invalid template syntax", func(t *ftt.Test) {
-			template := "Hello {{.Name"
-			params := map[string]string{"Name": "John"}
-
-			result, err := server.processTemplate(template, params)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, result, should.BeEmpty)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("failed to parse template"))
-		})
-
-		t.Run("Missing parameter - should succeed with empty value", func(t *ftt.Test) {
-			template := "Hello {{.Name}}, error: {{.MissingParam}}"
-			params := map[string]string{"Name": "John"}
-
-			result, err := server.processTemplate(template, params)
+			},
+			want: "Hello John, error: build failed",
+		},
+		{
+			name:     "Invalid template syntax",
+			template: "Hello {{.Name",
+			params:   map[string]string{"Name": "John"},
+			wantErr:  "failed to parse template",
+		},
+		{
 			// Go templates don't fail on missing keys by default, they just use zero value
+			name:     "Missing parameter - should succeed with empty value",
+			template: "Hello {{.Name}}, error: {{.MissingParam}}",
+			params:   map[string]string{"Name": "John"},
+			want:     "Hello John, error: <no value>",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := server.processTemplate(tc.template, tc.params)
+			if tc.wantErr != "" {
+				assert.Loosely(t, err, should.NotBeNil)
+				assert.Loosely(t, result, should.BeEmpty)
+				assert.Loosely(t, err.Error(), should.ContainSubstring(tc.wantErr))
+				return
+			}
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, result, should.Equal("Hello John, error: <no value>"))
+			assert.Loosely(t, result, should.Equal(tc.want))
 		})
-	})
+	}
 }
 
 func TestGetPromptTemplate(t *testing.T) {
 	t.Parallel()
-	ftt.Run("GetPromptTemplate", t, func(t *ftt.Test) {
-		t.Run("Success with existing template", func(t *ftt.Test) {
-			// Test with the actual compile_failure.md file
-			content, err := GetPromptTemplate("compile_failure")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, content, should.ContainSubstring("Software engineer"))
-			assert.Loosely(t, content, should.ContainSubstring("{{.failure}}"))
-			assert.Loosely(t, content, should.ContainSubstring("{{.blamelist}}"))
-		})
 
-		t.Run("File not found", func(t *ftt.Test) {
-			content, err := GetPromptTemplate("nonexistent")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, content, should.BeEmpty)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("template file not found"))
-		})
+	t.Run("Success with existing template", func(t *testing.T) {
+		// Test with the actual compile_failure.md file
+		content, err := GetPromptTemplate("compile_failure")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, content, should.ContainSubstring("Software engineer"))
+		assert.Loosely(t, content, should.ContainSubstring("{{.failure}}"))
+		assert.Loosely(t, content, should.ContainSubstring("{{.blamelist}}"))
+	})
+
+	t.Run("File not found", func(t *testing.T) {
+		content, err := GetPromptTemplate("nonexistent")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, content, should.BeEmpty)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("template file not found"))
 	})
 }
