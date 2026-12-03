@@ -32,6 +32,9 @@ func (t testKind) String() string {
 //
 // This fully implements `testing.TB` and directly exposes the underlying
 // `*testing.T` to be compatible with testing libraries which need it.
+//
+// Deprecated: Do not use ftt in new tests. Use standard library `*testing.T`
+// with `t.Run` and/or table-driven tests instead.
 type Test struct {
 	// Regular *testing.T which belongs to the currently-running test.
 	//
@@ -204,12 +207,17 @@ func (t *Test) suiteImpl(name string, cb func(*Test), parallel testKind) {
 
 // Parallel runs `cb` as a parallel sub-test which executes all functions from
 // TestRoot to this callsite, followed by `cb`.
+//
+// Deprecated: Do not use ftt in new tests. Use standard library `t.Run` with
+// `t.Parallel()` instead.
 func (t *Test) Parallel(name string, cb func(*Test)) {
 	t.suiteImpl(name, cb, true)
 }
 
 // Run runs `cb` as a serial sub-test which executes all functions from
 // TestRoot to this callsite, followed by `cb`.
+//
+// Deprecated: Do not use ftt in new tests. Use standard library `t.Run` instead.
 func (t *Test) Run(name string, cb func(*Test)) {
 	t.suiteImpl(name, cb, false)
 }

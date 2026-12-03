@@ -12,24 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package check contains two functions, which allow you to make fluent truth
-// comparisons which t.Fail a test.
+// Package check contains helper functions for making non-fatal fluent truth
+// comparisons which call t.Fail() on failure.
 //
-// This is the preferred form for tests which need to check many conditions
-// without necessarially failing the entire test on the first failed condition.
+// This is the preferred form for assertions that do not need to halt the test
+// on failure, allowing subsequent checks to still run and report all failures
+// at once.
 //
 // Example:
 //
+//	check.NoErr(t, err)
 //	check.That(t, 10, should.Equal(20))
 //	check.Loosely(t, myCustomInt(10), should.Equal(20))
 //
-// The functions in check return a boolean value, and can be used to gate
-// additional checks or asserts:
+// The functions in check return a boolean value (`true` if the check passed),
+// and can be used to gate dependent checks or assertions:
 //
-//	if check.That(t, 10, should.Equal(20)) {
-//	  // additional logic/conditions/subtests if 10 == 20
+//	if check.Loosely(t, got, should.NotBeNil) {
+//	  check.That(t, got.Field, should.Equal("expected"))
 //	}
 //
-// This package has a sibling package `assert` which instead does t.FailNow,
-// causing tests to immediately halt on the first error.
+// This package has a sibling package `assert` which instead calls t.FailNow(),
+// causing tests to immediately halt on the first failure.
+//
+// See [go.chromium.org/luci/common/testing/truth] for idiomatic usage guidance.
 package check

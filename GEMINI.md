@@ -59,14 +59,45 @@ Go code is formatted using `gofmt`.
 Code is linted using `golangci-lint` and `staticcheck`.
 
 ### Testing
-Tests are written using the standard Go testing framework. Test
-files are named with the `_test.go` suffix. Tests use the the
-`go.chromium.org/luci/common/testing/ftt` library (see
-`common/testing/ftt/doc.go`) for nesting test cases and the `assert` library
-from `go.chromium.org/luci/common/testing/truth/assert` for assertions.
+Tests are written using the standard Go testing framework (`*testing.T`), and
+test files are named with the `_test.go` suffix.
 
-See `resultdb/internal/services/recorder/create_root_invocation_test.go` for
-an example how these libraries are typically used.
+- **Do not use `ftt` (`go.chromium.org/luci/common/testing/ftt`) in new tests.**
+  `ftt` is deprecated and being removed from the repo. When writing new tests or
+  rewriting existing tests, prefer table-driven tests and/or standard library
+  `t.Run`.
+- **Use `truth` (`go.chromium.org/luci/common/testing/truth`) for assertions.**
+  Import `truth/assert`, `truth/check`, and `truth/should`, and use them
+  idiomatically (see `common/testing/truth/report.go` and
+  `common/testing/truth/example_test.go` for details and examples):
+  - Prefer `assert.NoErr(t, err)` / `check.NoErr(t, err)` over
+    `assert.Loosely(t, err, should.BeNil)` (and `assert.ErrIsLike` /
+    `check.ErrIsLike` for expected errors).
+  - Prefer `assert.That` / `check.That` over `assert.Loosely` / `check.Loosely`
+    whenever the actual value and comparison naturally share the same type
+    without casts or explicit type arguments. Reserve `Loosely` for differing
+    types (e.g. `uint8` vs untyped `int` literal) or `comparison.Func[any]`
+    comparisons (`should.BeNil`, `should.NotBeNil`, `should.BeEmpty`,
+    `should.HaveLength`, `should.ContainKey`).
+  - Prefer `should.Match` / `should.NotMatch` over the deprecated
+    `should.Resemble` / `should.NotResemble`. `should.Resemble` automatically
+    explores all unexported fields of compared types, which can be problematic;
+    `should.Match` requires `cmp.Option`s to be registered ahead of time via
+    `go.chromium.org/luci/common/testing/registry.RegisterCmpOption` (e.g. in
+    `init()` or `TestMain`), or passed directly to `should.Match` in rare
+    one-off cases. Use `should.Equal` for primitive/comparable types.
+  - Prefer `check.*` over `assert.*` when a failure does not require halting the
+    test; `check.*` logs the failure, lets subsequent checks run, and returns
+    `true` if the check passed (useful for gating dependent checks).
+  - Pass `truth.LineContext()` to assertions inside `t.Helper()` functions so
+    failures report both the caller's line and the failing assertion's line.
+  - Pass `truth.Explain(...)` to opaque boolean assertions (such as
+    `check.That(t, someFunc(x), should.BeTrue, truth.Explain("x=%v", x))`) to
+    provide debugging context.
+  - Write custom typed `comparison.Func[T]` helpers (`shouldSomething`) when
+    helpful to improve type checking with `That` and produce clearer failure
+    output; reuse existing library comparisons where available (e.g.
+    `go.chromium.org/luci/grpc/grpcutil/testing/grpccode.ShouldBe`).
 
 ### API Surface
 
@@ -180,8 +211,11 @@ When modifying the API surface, the following style guide applies:
     common/repeated test setup. The ideal test case changes only the properties
     the test is trying to exercise and asserts the expected response.
 
-  - A contemperanous (but not perfect) example of how the above can be achieved
-    is: `resultdb/internal/services/recorder/create_root_invocation_test.go`.
+  - A contemporaneous (but not perfect) example of how the RPC coverage above
+    can be achieved is
+    `resultdb/internal/services/recorder/create_root_invocation_test.go` (note:
+    it still uses legacy `ftt` and `assert.Loosely`; follow the `Testing`
+    section above for new or rewritten tests).
 
 ## 4. Build and Test
 

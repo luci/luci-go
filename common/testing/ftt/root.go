@@ -64,12 +64,18 @@ func topLevel(name string, t *testing.T, cb func(*Test), parallel testKind) {
 
 // Parallel starts a new testing suite rooted in `cb` which will run in parallel
 // with other sibling Parallel statements within the same test function.
+//
+// Deprecated: Do not use ftt in new tests. Use standard library `t.Run` with
+// `t.Parallel()` and/or table-driven tests instead.
 func Parallel(name string, t *testing.T, cb func(*Test)) {
 	topLevel(name, t, cb, true)
 }
 
 // Run starts a new testing suite rooted in `cb` which will run
 // immediately, blocking until `cb` completes.
+//
+// Deprecated: Do not use ftt in new tests. Use standard library `t.Run` and/or
+// table-driven tests instead.
 func Run(name string, t *testing.T, cb func(*Test)) {
 	topLevel(name, t, cb, false)
 }

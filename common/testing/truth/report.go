@@ -80,11 +80,10 @@
 // they returned encoded JSON instead of a plain string message, but this was
 // even more surprising and dissatisfying.
 //
-// For goconvey assertions, you also had to also use the controversial "Convey"
-// suite syntax (see the sister library `ftt` adjacent to `truth`, which
-// implements the test layout/format without the "BDD style" flavoring).
-// This `assert` library has no such restriction and works directly with
-// anything implementing testing.TB.
+// For goconvey assertions, you also had to use the controversial "Convey"
+// suite syntax. This `truth` library has no such restriction and works directly
+// with anything implementing testing.TB (prefer standard library `t.Run` and
+// table-driven tests; the transitional `ftt` package is deprecated).
 //
 // This library is a way for us to provide high quality assertion replacements
 // for the So assertions of goconvey.
@@ -109,27 +108,97 @@
 //	)
 //
 //	func TestSomething(t *testing.T) {
-//	   // This check will fail, but doesn't immediately stop the test.
-//	   check.That(t, 100, should.Equal(200))
+//	   // Verify no error occurred; halts the test on failure.
+//	   val, err := someFunction()
+//	   assert.NoErr(t, err)
 //
-//	   // Checks that `someFunction` returns an `int` with the value `100`.
-//	   // The type of someFunction() is enforced at compile time.
-//	   assert.That(t, someFunction(), should.Equal(100))
+//	   // Non-fatal check: logs failure without stopping the test.
+//	   // The type of `val` is checked against `int` at compile time.
+//	   check.That(t, val, should.Equal(100))
 //
-//	   // Checks that `someFunction` returns some value lossesly assignable to
-//	   // `int8` which equals 100.
-//	   assert.Loosely(t, someOtherFunction(), should.Equal[int8](100))
+//	   // Use Loosely only when actual and expected have different types that can
+//	   // be losslessly converted (e.g. comparing a `uint8` against an `int` literal).
+//	   check.Loosely(t, someUint8Function(), should.Equal(100))
 //
-//	   // Checks that `someFunction` returns some value assignable to
-//	   // `*someStruct` which is populated in the same way.
+//	   // Checks that `someFunctionReturningStruct` returns a `*someStruct`
+//	   // matching the expected value.
 //	   //
 //	   // NOTE: should.Match correctly handles comparisons between protobufs
-//	   // and types containing protobufs, by default, using the excellent
-//	   // `github.com/google/go-cmp/cmp` library under the hood for comparisons.
+//	   // and types containing protobufs, by default, using the
+//	   // `github.com/google/go-cmp/cmp` library under the hood.
 //	   assert.That(t, someFunctionReturningStruct(), should.Match(&someStruct{
 //	     ...
 //	   }))
 //	}
+//
+// # Idiomatic Usage
+//
+// Follow these guidelines to get the most value out of `truth` (see the
+// package examples in example_test.go for runnable demonstrations).
+//
+// Prefer assert.NoErr / check.NoErr for nil-error checks:
+// Write `assert.NoErr(t, err)` instead of `assert.Loosely(t, err, should.BeNil)`
+// (or `assert.That(t, err, should.ErrLike(nil))`). `NoErr` enforces that `err`
+// is an `error` and renders structured error details (`errors.ParseTree`,
+// `errtag`/`stacktag`) on failure. Likewise, prefer `assert.ErrIsLike` /
+// `check.ErrIsLike` (or `should.ErrLike`) when asserting expected errors.
+//
+// Prefer `That` over `Loosely` when types match naturally:
+// Use `assert.That` or `check.That` whenever the actual value and the
+// comparison naturally share the same type without adding casts or explicit
+// type arguments (e.g. `check.That(t, got, should.Equal("ok"))`). Reserve
+// `assert.Loosely` / `check.Loosely` for cases where types legitimately differ
+// and lossless conversion avoids noisy casts (e.g. comparing a `uint8` or named
+// integer type to an untyped literal like `should.Equal(8)`), or when using
+// `comparison.Func[any]` comparisons such as `should.BeNil`, `should.NotBeNil`,
+// `should.BeEmpty`, `should.HaveLength`, or `should.ContainKey`.
+//
+// Prefer `should.Match` over `should.Resemble` for deep comparisons:
+// `should.Resemble` and `should.NotResemble` are deprecated because they
+// automatically add `cmp.AllowUnexported` for all reachable struct types,
+// recursively inspecting unexported fields (which can break on internal state,
+// mutexes, or opaque library types). Prefer `should.Match` / `should.NotMatch`
+// instead: register needed `cmp.Option`s ahead of time via
+// `go.chromium.org/luci/common/testing/registry.RegisterCmpOption` (e.g. in
+// `TestMain` or `init`), implement `Equal(T) bool` methods on your types, or
+// (rarely) pass `cmp.Option`s directly to `should.Match`. For primitive and
+// comparable types, prefer `should.Equal` / `should.NotEqual`.
+//
+// Prefer `check` over `assert` when the test can continue:
+// Use `assert.That` / `assert.Loosely` / `assert.NoErr` when a failure makes
+// the rest of the test invalid (such as a setup error or a nil pointer that
+// would panic on dereference). For independent assertions, use `check.That` /
+// `check.Loosely` / `check.NoErr` so the test logs the failure and continues,
+// reporting all failures in a single run. Every `check` function returns `true`
+// when it passes, so it can gate dependent checks:
+//
+//	if check.Loosely(t, got, should.NotBeNil) {
+//		check.That(t, got.Name, should.Equal("expected"))
+//		check.That(t, got.Count, should.Equal(3))
+//	}
+//
+// Use [LineContext] inside test helpers:
+// When writing a helper function marked with `t.Helper()`, Go's `testing`
+// package reports only the caller's line number. Pass [LineContext]() to
+// assertions inside the helper so failure output reports both the caller's line
+// and the exact failing assertion inside the helper:
+//
+//	check.That(t, got.Field, should.Equal(want.Field), truth.LineContext())
+//
+// Use [Explain] on opaque boolean assertions:
+// Assertions like `check.That(t, isValid(x), should.BeTrue)` only report that
+// the result was `false`. Pass [Explain] to attach the inputs or loop context
+// needed to debug a failure:
+//
+//	check.That(t, isValid(x), should.BeTrue, truth.Explain("x=%q", x))
+//
+// Write custom `comparison.Func[T]` assertions (`shouldSomething`):
+// Defining package- or test-local [comparison.Func] helpers (such as
+// `shouldHaveStatus(...)` or `shouldContainEntry(...)`) is encouraged. Typed
+// comparisons produce focused failure output and work with compile-time type
+// checking in `assert.That` / `check.That`. Check existing libraries first (for
+// example, `go.chromium.org/luci/grpc/grpcutil/testing/grpccode.ShouldBe`). See
+// [comparison] for details on writing custom comparisons.
 package truth
 
 import (

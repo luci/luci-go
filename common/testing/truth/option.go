@@ -19,13 +19,14 @@ import (
 )
 
 // Option is an interface to allow test authors to modify the behavior of
-// {assert,check}.{That,Loosely} invocations.
+// {assert,check}.{That,Loosely,NoErr,ErrIsLike} invocations.
 //
 // A nil Option has no effect.
 //
 // Known Options:
-//   - truth.LineContext
-//   - truth.SummaryModifier
+//   - [LineContext]
+//   - [ModifySummary]
+//   - [Explain]
 type Option interface {
 	truthOption()
 }

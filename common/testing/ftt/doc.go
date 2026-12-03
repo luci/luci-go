@@ -12,9 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package ftt (aka "from the top") replicates the test exectution order
-// semantics of `github.com/smartystreets/goconvey/convey` while fixing some
-// notable issues:
+// Package ftt (aka "from the top") replicates the test execution order
+// semantics of `github.com/smartystreets/goconvey/convey`.
+//
+// Deprecated: Do not use ftt in new tests. Prefer standard library `*testing.T`
+// with table-driven tests and/or `t.Run`, paired with
+// `go.chromium.org/luci/common/testing/truth` for assertions. This package will
+// be removed once existing tests are migrated.
+//
+// Compared to goconvey, ftt fixed some notable issues:
 //
 //   - Required, explicit, testing context (No more dependency on
 //     the very-magical https://github.com/jtolio/gls)

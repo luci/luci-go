@@ -16,6 +16,10 @@
 // classic. If you use it, you get a familiar syntax but no parallelism or
 // compile-time errors from less permissive type signatures.
 //
+// Deprecated: Do not use facade (or ftt) in new tests. Use standard library
+// `*testing.T` with `t.Run` and `go.chromium.org/luci/common/testing/truth`
+// directly.
+//
 // New code shouldn't use it.
 //
 // Arguably, old code shouldn't use it either.

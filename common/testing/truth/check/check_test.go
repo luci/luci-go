@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"testing"
 
+	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/check"
 	"go.chromium.org/luci/common/testing/truth/internal/testtools"
@@ -76,17 +77,23 @@ func TestCheck(t *testing.T) {
 		t.Run(`NoErr`, func(t *testing.T) {
 			et := testtools.NewExpectFailure(t)
 
-			assert.That(t, check.NoErr(et, errors.New("morp")), should.BeFalse)
+			assert.That(t, check.NoErr(et, errors.New("morp"), truth.Explain("during setup")), should.BeFalse)
 
-			et.Check("check.That should.ErrLikeError(nil) FAILED")
+			et.Check(
+				"check.That should.ErrLikeError(nil) FAILED",
+				"Explanation: during setup",
+			)
 		})
 
 		t.Run(`ErrIsLike string`, func(t *testing.T) {
 			et := testtools.NewExpectFailure(t)
 
-			assert.That(t, check.ErrIsLike(et, errors.New("morp"), "dorp"), should.BeFalse)
+			assert.That(t, check.ErrIsLike(et, errors.New("morp"), "dorp", truth.Explain("case %d", 1)), should.BeFalse)
 
-			et.Check("check.That should.ErrLikeString FAILED")
+			et.Check(
+				"check.That should.ErrLikeString FAILED",
+				"Explanation: case 1",
+			)
 		})
 
 		t.Run(`ErrIsLike error`, func(t *testing.T) {

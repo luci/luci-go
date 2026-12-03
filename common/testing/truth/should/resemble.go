@@ -141,13 +141,14 @@ func extractAllowUnexportedFromLocked(typ reflect.Type) []cmp.Option {
 // goconvey's ShouldResemble check.
 //
 // Deprecated: Use should.Match instead, which does not automatically
-// add AllowUnexported(expected). should.Match also allows specifying your own
-// auxilliary cmp.Options globally and locally, for more advanced interaction
-// with cmp.Diff.
+// explore all unexported fields of compared types via cmp.AllowUnexported.
+// should.Match requires cmp.Options to be registered ahead of time via
+// go.chromium.org/luci/common/testing/registry.RegisterCmpOption (or supplied
+// directly to should.Match in rare one-off cases).
 //
 // Semblance is computed with "github.com/google/go-cmp/cmp", and this
 // function automatically adds the following cmp.Options to match behavior of
-// coconvey:
+// goconvey:
 //   - "google.golang.org/protobuf/testing/protocmp".Transform()
 //   - A direct comparison of protoreflect.Descriptor types. These are
 //     documented as being comparable with `==`, but by default `cmp` will
@@ -167,13 +168,14 @@ func Resemble[T any](expected T) comparison.Func[T] {
 // compatibility with goconvey's ShouldNotResemble check.
 //
 // Deprecated: Use should.NotMatch instead, which does not automatically
-// add AllowUnexported(expected). should.NotMatch also allows specifying your
-// own/ auxilliary cmp.Options globally and locally, for more advanced
-// interaction with cmp.Diff.
+// explore all unexported fields of compared types via cmp.AllowUnexported.
+// should.NotMatch requires cmp.Options to be registered ahead of time via
+// go.chromium.org/luci/common/testing/registry.RegisterCmpOption (or supplied
+// directly to should.NotMatch in rare one-off cases).
 //
 // Semblance is computed with "github.com/google/go-cmp/cmp", and this
 // function automatically adds the following cmp.Options to match behavior of
-// coconvey:
+// goconvey:
 //   - "google.golang.org/protobuf/testing/protocmp".Transform()
 //   - A direct comparison of protoreflect.Descriptor types. These are
 //     documented as being comparable with `==`, but by default `cmp` will

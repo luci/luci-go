@@ -47,7 +47,10 @@ func That[T any](t truth.TestingTB, actual T, compare comparison.Func[T], opts .
 // If this results in a failure.Summary, it will be reported with truth.Report,
 // and the test will be failed with t.Fail().
 //
-// Example: `check.Loosely(t, 10, should.Equal(20))`
+// Prefer [That] whenever `actual` and `compare` naturally share the same type
+// without casts or explicit type arguments.
+//
+// Example: `check.Loosely(t, uint8(10), should.Equal(20))`
 //
 // Returns `true` iff `compare.CastCompare(actual)` returned no failure (i.e. nil)
 func Loosely[T any](t truth.TestingTB, actual any, compare comparison.Func[T], opts ...truth.Option) (ok bool) {
@@ -66,13 +69,13 @@ func Loosely[T any](t truth.TestingTB, actual any, compare comparison.Func[T], o
 //
 // This is identical to:
 //
-//	check.That(t, err, should.ErrLike(nil))
+//	check.That(t, err, should.ErrLike(nil), opts...)
 //
 // See [should.ErrLike].
-func NoErr(t testing.TB, err error) bool {
+func NoErr(t testing.TB, err error, opts ...truth.Option) bool {
 	if err != nil {
 		t.Helper()
-		return /*check*/ That(t, err, should.ErrLike(nil))
+		return /*check*/ That(t, err, should.ErrLike(nil), opts...)
 	}
 	return true
 }
@@ -82,10 +85,10 @@ func NoErr(t testing.TB, err error) bool {
 //
 // This is identical to:
 //
-//	check.That(t, err, should.ErrLike(target))
+//	check.That(t, err, should.ErrLike(target), opts...)
 //
 // See [should.ErrLike].
-func ErrIsLike(t testing.TB, err error, target any) bool {
+func ErrIsLike(t testing.TB, err error, target any, opts ...truth.Option) bool {
 	t.Helper()
-	return /*check*/ That(t, err, should.ErrLike(target))
+	return /*check*/ That(t, err, should.ErrLike(target), opts...)
 }

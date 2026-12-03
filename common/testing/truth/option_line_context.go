@@ -42,8 +42,8 @@ import (
 //
 //	    // We add LineContext to these comparisons so that if they fail, we
 //	    // will see the file:line within this helper function.
-//	    check.That(t, actual.field1, should.Equal(expected.field1).LineContext())
-//	    check.That(t, actual.field2, should.Equal(expected.field2).LineContext())
+//	    check.That(t, actual.field1, should.Equal(expected.field1), truth.LineContext())
+//	    check.That(t, actual.field2, should.Equal(expected.field2), truth.LineContext())
 //	  }
 //	  // ...
 //	  myHelper(a, expected)
@@ -52,7 +52,7 @@ import (
 // In this example, the test will output something like:
 //
 //	--- FAIL: FakeTestName (0.00s)
-//	    example_test.go:XX: Check should.Equal[int] FAILED
+//	    example_test.go:XX: check.That should.Equal[int] FAILED
 //	       (at example_test.go:YY)
 //	       Actual: 10
 //	       Expected: 20

@@ -25,11 +25,9 @@ import (
 // That will compare `actual` using `compare(actual)`.
 //
 // If this results in a failure.Summary, it will be reported with truth.Report,
-// and the test will be failed with t.Fail().
+// and the test will be halted with t.FailNow().
 //
 // Example: `assert.That(t, 10, should.Equal(20))`
-//
-// Returns `true` iff `compare(actual)` returned no failure (i.e. nil)
 func That[T any](t truth.TestingTB, actual T, compare comparison.Func[T], opts ...truth.Option) {
 	if summary := truth.ApplyAllOptions(compare(actual), opts); summary != nil {
 		t.Helper()
@@ -41,11 +39,12 @@ func That[T any](t truth.TestingTB, actual T, compare comparison.Func[T], opts .
 // Loosely will compare `actual` using `compare.CastCompare(actual)`.
 //
 // If this results in a failure.Summary, it will be reported with truth.Report,
-// and the test will be failed with t.Fail().
+// and the test will be halted with t.FailNow().
 //
-// Example: `assert.Loosely(t, 10, should.Equal(20))`
+// Prefer [That] whenever `actual` and `compare` naturally share the same type
+// without casts or explicit type arguments.
 //
-// Returns `true` iff `compare.CastCompare(actual)` returned no failure (i.e. nil)
+// Example: `assert.Loosely(t, uint8(10), should.Equal(20))`
 func Loosely[T any](t truth.TestingTB, actual any, compare comparison.Func[T], opts ...truth.Option) {
 	if summary := truth.ApplyAllOptions(compare.CastCompare(actual), opts); summary != nil {
 		t.Helper()

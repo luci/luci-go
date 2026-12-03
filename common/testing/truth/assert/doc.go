@@ -12,18 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package assert contains two functions, which allow you to make fluent truth
-// comparisons which t.FailNow a test.
+// Package assert contains helper functions for making fatal fluent truth
+// comparisons which call t.FailNow() on failure.
 //
 // Example:
 //
+//	assert.NoErr(t, err)
 //	assert.That(t, 10, should.Equal(20))
 //	assert.Loosely(t, myCustomInt(10), should.Equal(20))
 //
-// In the example above, the test case would halt immediately after the first
-// `assert.That`, because 10 does not equal 20, and `assert.That` will call
-// t.FailNow().
+// In the example above, the test case halts immediately on the first failing
+// assertion, because `assert` functions call t.FailNow().
 //
-// This package has a sibling package `check` which instead does t.Fail,
+// This package has a sibling package `check` which instead calls t.Fail(),
 // allowing tests to make multiple checks without halting.
+//
+// See [go.chromium.org/luci/common/testing/truth] for idiomatic usage guidance.
 package assert
