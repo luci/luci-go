@@ -21,6 +21,13 @@ export const TOKEN_EXPIRY_BUFFER_MS = 120_000;
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client' as const;
 const DEFAULT_TTL_SEC = 3600;
 
+export class GoogleOAuthPopupBlockedError extends Error {
+  constructor(message = 'Sign-in pop-up was blocked.') {
+    super(message);
+    this.name = 'GoogleOAuthPopupBlockedError';
+  }
+}
+
 // Subset of the official @types/google.accounts token client types.
 interface GisTokenResponse {
   readonly access_token?: string;
@@ -109,11 +116,11 @@ function promptForToken(clientId: string): Promise<string> {
           resolve(resp.access_token);
         },
         error_callback: (err) => {
-          const msg =
+          reject(
             err?.type === 'popup_failed_to_open'
-              ? 'Sign-in pop-up was blocked.'
-              : 'Google sign-in was cancelled.';
-          reject(new Error(msg));
+              ? new GoogleOAuthPopupBlockedError()
+              : new Error('Google sign-in was cancelled.'),
+          );
         },
       })
       .requestAccessToken();
@@ -139,11 +146,39 @@ export function requestFleetGoogleAccessToken(
       new Error('Google sign-in is not configured for this environment.'),
     );
   }
-  const p: Promise<string> = preloadGoogleGisScript()
-    .then(() => promptForToken(clientId))
-    .finally(() => {
-      if (inFlightTokenPromise === p) inFlightTokenPromise = null;
-    });
+  const p: Promise<string> = (
+    getGisOAuth2()
+      ? promptForToken(clientId)
+      : preloadGoogleGisScript().then(() => promptForToken(clientId))
+  ).finally(() => {
+    if (inFlightTokenPromise === p) inFlightTokenPromise = null;
+  });
   inFlightTokenPromise = p;
   return p;
+}
+
+/**
+ * Calls a Google API with the user's Drive token, refreshing the token once if
+ * Google returns 401.
+ */
+export async function fetchWithFleetGoogleOAuth(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const send = async (forceRefresh: boolean) => {
+    const headers = new Headers(init.headers);
+    const token = await requestFleetGoogleAccessToken({ forceRefresh });
+    headers.set('Authorization', `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
+  let res = await send(false);
+  if (res.status === 401) res = await send(true);
+  if (res.ok) return res;
+
+  const body = (await res.json().catch(() => null)) as {
+    error?: { message?: string };
+  } | null;
+  throw new Error(
+    `Google API request failed: ${body?.error?.message || `HTTP ${res.status}`}`,
+  );
 }

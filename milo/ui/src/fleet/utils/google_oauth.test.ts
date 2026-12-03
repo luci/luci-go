@@ -14,6 +14,8 @@
 
 import {
   DRIVE_FILE_OAUTH_SCOPE,
+  fetchWithFleetGoogleOAuth,
+  GoogleOAuthPopupBlockedError,
   preloadGoogleGisScript,
   requestFleetGoogleAccessToken,
   resetFleetGoogleOAuthCacheForTesting,
@@ -156,11 +158,58 @@ describe('google_oauth', () => {
 
   it('rejects when the user closes or blocks the sign-in pop-up', async () => {
     installGis((cfg) => cfg.error_callback?.({ type: 'popup_failed_to_open' }));
-    await expect(requestFleetGoogleAccessToken()).rejects.toThrow(/blocked/);
+    await expect(requestFleetGoogleAccessToken()).rejects.toThrow(
+      GoogleOAuthPopupBlockedError,
+    );
 
     installGis((cfg) => cfg.callback({ error: 'access_denied' }));
     await expect(requestFleetGoogleAccessToken()).rejects.toThrow(
       'access_denied',
     );
+  });
+
+  it('requests a token synchronously when GIS is already preloaded', async () => {
+    let promptedSynchronously = false;
+    installGis((cfg) => {
+      promptedSynchronously = true;
+      cfg.callback({ access_token: 'sync-tok' });
+    });
+
+    const tokenPromise = requestFleetGoogleAccessToken();
+    expect(promptedSynchronously).toBe(true);
+    await expect(tokenPromise).resolves.toBe('sync-tok');
+  });
+
+  it('retries a 401 once with a fresh token without changing caller headers', async () => {
+    let seq = 0;
+    installGis((cfg) => cfg.callback({ access_token: `tok-${++seq}` }));
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+    const callerHeaders = new Headers({ 'X-Custom': '1' });
+
+    const res = await fetchWithFleetGoogleOAuth('https://example.test/api', {
+      headers: callerHeaders,
+    });
+
+    expect(res.ok).toBe(true);
+    const retryHeaders = fetchSpy.mock.calls[1][1]?.headers as Headers;
+    expect(retryHeaders.get('Authorization')).toBe('Bearer tok-2');
+    expect(retryHeaders.get('X-Custom')).toBe('1');
+    expect(callerHeaders.has('Authorization')).toBe(false);
+  });
+
+  it('throws the Google API error message for other failures', async () => {
+    installGis((cfg) => cfg.callback({ access_token: 'tok' }));
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: { message: 'Access denied by policy' } }),
+    } as Response);
+
+    await expect(
+      fetchWithFleetGoogleOAuth('https://example.test/api'),
+    ).rejects.toThrow('Google API request failed: Access denied by policy');
   });
 });
