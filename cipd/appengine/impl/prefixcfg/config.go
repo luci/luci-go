@@ -45,8 +45,8 @@ var serviceConfig = &cfgcache.ServicePipeline[*configpb.PrefixesConfigFile, *ser
 	ID:                 "cipd-prefixes",
 	Store:              &dsstore.Store[*configpb.PrefixesConfigFile]{},
 	Files:              []cfgcache.File{prefixesCfgFile},
-	TransformVersion:   1,
-	ToMemoryMinVersion: 1,
+	TransformVersion:   2,
+	ToMemoryMinVersion: 2,
 	ToMemoryMaxVersion: 2,
 	Transform: func(c *validation.Context, snap *cfgcache.Snapshot) (*configpb.PrefixesConfigFile, error) {
 		msg := prefixesCfgFile.Get(snap)
