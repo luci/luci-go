@@ -17,7 +17,6 @@ package model
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,66 +29,64 @@ type serviceMap map[string]map[string]int32
 func TestIntendedMatchesReported(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GAE", t, func(t *ftt.Test) {
-		type testCase struct {
-			intended serviceMap
-			reported serviceMap
-		}
-		check := func(tc testCase) bool {
-			return appengineIntendedMatchesReported(stateProto(true, tc.intended), stateProto(false, tc.reported))
-		}
+	type testCase struct {
+		intended serviceMap
+		reported serviceMap
+	}
+	check := func(tc testCase) bool {
+		return appengineIntendedMatchesReported(stateProto(true, tc.intended), stateProto(false, tc.reported))
+	}
 
-		assert.Loosely(t, check(testCase{}), should.BeTrue)
+	assert.Loosely(t, check(testCase{}), should.BeTrue)
 
-		// Ignored extra services and versions.
-		assert.Loosely(t, check(testCase{
-			intended: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800},
-				"svc2": {"ver1": 1000},
-			},
-			reported: serviceMap{
-				"svc1":    {"ver1": 200, "ver2": 800, "ignored": 0},
-				"svc2":    {"ver1": 1000, "ignored": 0},
-				"ignored": {"ver1": 1000},
-			},
-		}), should.BeTrue)
+	// Ignored extra services and versions.
+	assert.Loosely(t, check(testCase{
+		intended: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800},
+			"svc2": {"ver1": 1000},
+		},
+		reported: serviceMap{
+			"svc1":    {"ver1": 200, "ver2": 800, "ignored": 0},
+			"svc2":    {"ver1": 1000, "ignored": 0},
+			"ignored": {"ver1": 1000},
+		},
+	}), should.BeTrue)
 
-		// Moving traffic.
-		assert.Loosely(t, check(testCase{
-			intended: serviceMap{
-				"svc1": {"ver1": 800, "ver2": 200},
-				"svc2": {"ver1": 1000},
-			},
-			reported: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800},
-				"svc2": {"ver1": 1000},
-			},
-		}), should.BeFalse)
+	// Moving traffic.
+	assert.Loosely(t, check(testCase{
+		intended: serviceMap{
+			"svc1": {"ver1": 800, "ver2": 200},
+			"svc2": {"ver1": 1000},
+		},
+		reported: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800},
+			"svc2": {"ver1": 1000},
+		},
+	}), should.BeFalse)
 
-		// Deploying new version.
-		assert.Loosely(t, check(testCase{
-			intended: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800},
-				"svc2": {"ver2": 1000},
-			},
-			reported: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800},
-				"svc2": {"ver1": 1000},
-			},
-		}), should.BeFalse)
+	// Deploying new version.
+	assert.Loosely(t, check(testCase{
+		intended: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800},
+			"svc2": {"ver2": 1000},
+		},
+		reported: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800},
+			"svc2": {"ver1": 1000},
+		},
+	}), should.BeFalse)
 
-		// Deploying new version, but not shifting any traffic to it.
-		assert.Loosely(t, check(testCase{
-			intended: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800, "ver3": 0},
-				"svc2": {"ver1": 1000},
-			},
-			reported: serviceMap{
-				"svc1": {"ver1": 200, "ver2": 800},
-				"svc2": {"ver1": 1000},
-			},
-		}), should.BeFalse)
-	})
+	// Deploying new version, but not shifting any traffic to it.
+	assert.Loosely(t, check(testCase{
+		intended: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800, "ver3": 0},
+			"svc2": {"ver1": 1000},
+		},
+		reported: serviceMap{
+			"svc1": {"ver1": 200, "ver2": 800},
+			"svc2": {"ver1": 1000},
+		},
+	}), should.BeFalse)
 }
 
 func serviceProto(name string, intended bool, versions map[string]int32) *modelpb.AppengineState_Service {

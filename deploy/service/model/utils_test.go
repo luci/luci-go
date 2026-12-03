@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,43 +29,49 @@ import (
 func TestFetchAssets(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With entities", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
-		datastore.Put(ctx, []*Asset{
+		assert.Loosely(t, datastore.Put(ctx, []*Asset{
 			{ID: "1", Asset: &modelpb.Asset{Id: "1"}},
 			{ID: "3", Asset: &modelpb.Asset{Id: "3"}},
 			{ID: "5", Asset: &modelpb.Asset{Id: "5"}},
-		})
+		}), should.BeNil)
+		return ctx
+	}
 
-		t.Run("shouldExist = false", func(t *ftt.Test) {
-			assets, err := fetchAssets(ctx, []string{"1", "2", "3", "4", "5"}, false)
+	t.Run("shouldExist = false", func(t *testing.T) {
+		ctx := setup(t)
+		assets, err := fetchAssets(ctx, []string{"1", "2", "3", "4", "5"}, false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, assets, should.HaveLength(5))
+		for assetID, ent := range assets {
+			assert.Loosely(t, ent.ID, should.Equal(assetID))
+			assert.Loosely(t, ent.Asset.Id, should.Equal(assetID))
+		}
+	})
+
+	t.Run("shouldExist = true", func(t *testing.T) {
+		ctx := setup(t)
+		_, err := fetchAssets(ctx, []string{"1", "2", "3", "4", "5"}, true)
+		assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: 2, 4"))
+	})
+
+	t.Run("One missing", func(t *testing.T) {
+		t.Run("shouldExist = false", func(t *testing.T) {
+			ctx := setup(t)
+			assets, err := fetchAssets(ctx, []string{"missing"}, false)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, assets, should.HaveLength(5))
-			for assetID, ent := range assets {
-				assert.Loosely(t, ent.ID, should.Equal(assetID))
-				assert.Loosely(t, ent.Asset.Id, should.Equal(assetID))
-			}
+			assert.Loosely(t, assets, should.HaveLength(1))
+			assert.Loosely(t, assets["missing"].ID, should.Equal("missing"))
+			assert.Loosely(t, assets["missing"].Asset.Id, should.Equal("missing"))
 		})
 
-		t.Run("shouldExist = true", func(t *ftt.Test) {
-			_, err := fetchAssets(ctx, []string{"1", "2", "3", "4", "5"}, true)
-			assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: 2, 4"))
-		})
-
-		t.Run("One missing", func(t *ftt.Test) {
-			t.Run("shouldExist = false", func(t *ftt.Test) {
-				assets, err := fetchAssets(ctx, []string{"missing"}, false)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, assets, should.HaveLength(1))
-				assert.Loosely(t, assets["missing"].ID, should.Equal("missing"))
-				assert.Loosely(t, assets["missing"].Asset.Id, should.Equal("missing"))
-			})
-
-			t.Run("shouldExist = true", func(t *ftt.Test) {
-				_, err := fetchAssets(ctx, []string{"missing"}, true)
-				assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: missing"))
-			})
+		t.Run("shouldExist = true", func(t *testing.T) {
+			ctx := setup(t)
+			_, err := fetchAssets(ctx, []string{"missing"}, true)
+			assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: missing"))
 		})
 	})
 }

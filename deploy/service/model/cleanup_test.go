@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -31,41 +30,37 @@ import (
 func TestCleanupOldEntities(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		now := testclock.TestRecentTimeUTC.Round(time.Millisecond)
-		ctx, _ := testclock.UseTime(context.Background(), now)
-		ctx = memory.Use(ctx)
+	now := testclock.TestRecentTimeUTC.Round(time.Millisecond)
+	ctx, _ := testclock.UseTime(context.Background(), now)
+	ctx = memory.Use(ctx)
 
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	datastore.GetTestable(ctx).AutoIndex(true)
+	datastore.GetTestable(ctx).Consistent(true)
 
-		t.Run("Cleanup works", func(t *ftt.Test) {
-			oldActuation := &Actuation{
-				ID:      "old-actuation",
-				Created: clock.Now(ctx).Add(-retentionPeriod - time.Hour).UTC(),
-			}
-			newActuation := &Actuation{
-				ID:      "new-actuation",
-				Created: clock.Now(ctx).Add(-retentionPeriod + time.Hour).UTC(),
-			}
-			oldEntry := &AssetHistory{
-				ID:      1,
-				Parent:  datastore.NewKey(ctx, "Asset", "old-asset", 0, nil),
-				Created: clock.Now(ctx).Add(-retentionPeriod - time.Hour).UTC(),
-			}
-			newEntry := &AssetHistory{
-				ID:      1,
-				Parent:  datastore.NewKey(ctx, "Asset", "new-asset", 0, nil),
-				Created: clock.Now(ctx).Add(-retentionPeriod + time.Hour).UTC(),
-			}
-			assert.Loosely(t, datastore.Put(ctx, oldActuation, newActuation, oldEntry, newEntry), should.BeNil)
+	oldActuation := &Actuation{
+		ID:      "old-actuation",
+		Created: clock.Now(ctx).Add(-retentionPeriod - time.Hour).UTC(),
+	}
+	newActuation := &Actuation{
+		ID:      "new-actuation",
+		Created: clock.Now(ctx).Add(-retentionPeriod + time.Hour).UTC(),
+	}
+	oldEntry := &AssetHistory{
+		ID:      1,
+		Parent:  datastore.NewKey(ctx, "Asset", "old-asset", 0, nil),
+		Created: clock.Now(ctx).Add(-retentionPeriod - time.Hour).UTC(),
+	}
+	newEntry := &AssetHistory{
+		ID:      1,
+		Parent:  datastore.NewKey(ctx, "Asset", "new-asset", 0, nil),
+		Created: clock.Now(ctx).Add(-retentionPeriod + time.Hour).UTC(),
+	}
+	assert.Loosely(t, datastore.Put(ctx, oldActuation, newActuation, oldEntry, newEntry), should.BeNil)
 
-			assert.Loosely(t, CleanupOldEntities(ctx), should.BeNil)
+	assert.Loosely(t, CleanupOldEntities(ctx), should.BeNil)
 
-			assert.Loosely(t, datastore.Get(ctx, oldActuation), should.Equal(datastore.ErrNoSuchEntity))
-			assert.Loosely(t, datastore.Get(ctx, newActuation), should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, oldEntry), should.Equal(datastore.ErrNoSuchEntity))
-			assert.Loosely(t, datastore.Get(ctx, newEntry), should.BeNil)
-		})
-	})
+	assert.Loosely(t, datastore.Get(ctx, oldActuation), should.Equal(datastore.ErrNoSuchEntity))
+	assert.Loosely(t, datastore.Get(ctx, newActuation), should.BeNil)
+	assert.Loosely(t, datastore.Get(ctx, oldEntry), should.Equal(datastore.ErrNoSuchEntity))
+	assert.Loosely(t, datastore.Get(ctx, newEntry), should.BeNil)
 }

@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -37,23 +36,28 @@ import (
 func TestActuationEndOp(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		now := testclock.TestRecentTimeUTC.Round(time.Millisecond)
+	now := testclock.TestRecentTimeUTC.Round(time.Millisecond)
+	setupCtx := func() context.Context {
 		ctx, _ := testclock.UseTime(context.Background(), now)
-		ctx = memory.Use(ctx)
+		return memory.Use(ctx)
+	}
 
-		t.Run("Missing assets", func(t *ftt.Test) {
-			_, err := NewActuationEndOp(ctx, &Actuation{
-				Decisions: &modelpb.ActuationDecisions{
-					Decisions: map[string]*modelpb.ActuationDecision{
-						"apps/missing": {Decision: modelpb.ActuationDecision_ACTUATE_STALE},
-					},
+	t.Run("Missing assets", func(t *testing.T) {
+		ctx := setupCtx()
+		_, err := NewActuationEndOp(ctx, &Actuation{
+			Decisions: &modelpb.ActuationDecisions{
+				Decisions: map[string]*modelpb.ActuationDecision{
+					"apps/missing": {Decision: modelpb.ActuationDecision_ACTUATE_STALE},
 				},
-			})
-			assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: apps/missing"))
+			},
 		})
+		assert.Loosely(t, err, should.ErrLike("assets entities unexpectedly missing: apps/missing"))
+	})
 
-		t.Run("Works", func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *ActuationEndOp) {
+			t.Helper()
+			ctx := setupCtx()
 			assets := []*Asset{
 				{
 					ID: "apps/app1",
@@ -140,218 +144,221 @@ func TestActuationEndOp(t *testing.T) {
 				},
 			})
 			assert.Loosely(t, err, should.BeNil)
+			return ctx, op
+		}
 
-			t.Run("Success", func(t *ftt.Test) {
-				op.UpdateActuationStatus(ctx, nil, "new-log-url")
-				op.HandleActuatedState(ctx, "apps/app1", &rpcpb.ActuatedAsset{
-					State: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("new actuated", 0),
-						},
+		t.Run("Success", func(t *testing.T) {
+			ctx, op := setup(t)
+			op.UpdateActuationStatus(ctx, nil, "new-log-url")
+			op.HandleActuatedState(ctx, "apps/app1", &rpcpb.ActuatedAsset{
+				State: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("new actuated", 0),
 					},
-				})
-				op.HandleActuatedState(ctx, "apps/app2", &rpcpb.ActuatedAsset{
-					State: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("new actuated", 0),
-						},
+				},
+			})
+			op.HandleActuatedState(ctx, "apps/app2", &rpcpb.ActuatedAsset{
+				State: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("new actuated", 0),
 					},
-				})
-
-				assert.Loosely(t, op.Apply(ctx), should.BeNil)
-
-				// Updated Actuation entity.
-				storedActuation := &Actuation{ID: "actuation-id"}
-				assert.Loosely(t, datastore.Get(ctx, storedActuation), should.BeNil)
-				assert.Loosely(t, storedActuation.Actuation, should.Match(&modelpb.Actuation{
-					Id:         "actuation-id",
-					State:      modelpb.Actuation_SUCCEEDED,
-					Deployment: mockedDeployment,
-					Actuator:   mockedActuator,
-					Finished:   timestamppb.New(now),
-					LogUrl:     "new-log-url",
-				}))
-				assert.Loosely(t, storedActuation.State, should.Equal(modelpb.Actuation_SUCCEEDED))
-
-				// Updated the asset assigned to this actuation.
-				assets, err := fetchAssets(ctx, []string{"apps/app1", "apps/app2"}, true)
-				assert.Loosely(t, err, should.BeNil)
-
-				assert.Loosely(t, assets["apps/app1"].Asset, should.Match(&modelpb.Asset{
-					Id:                   "apps/app1",
-					LastActuation:        storedActuation.Actuation,
-					LastActuateActuation: storedActuation.Actuation,
-					IntendedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("intended", 0),
-						},
-					},
-					ReportedState: &modelpb.AssetState{
-						Timestamp:  timestamppb.New(now),
-						Deployment: storedActuation.Actuation.Deployment,
-						Actuator:   storedActuation.Actuation.Actuator,
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("new actuated", 0),
-						},
-					},
-					ActuatedState: &modelpb.AssetState{
-						Timestamp:  timestamppb.New(now),
-						Deployment: storedActuation.Actuation.Deployment,
-						Actuator:   storedActuation.Actuation.Actuator,
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("new actuated", 0),
-						},
-					},
-					AppliedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("intended", 0),
-						},
-					},
-				}))
-				assert.Loosely(t, assets["apps/app1"].LastHistoryID, should.Equal(124))
-				assert.Loosely(t, assets["apps/app1"].HistoryEntry, should.Match(&modelpb.AssetHistory{
-					AssetId:   "apps/app1",
-					HistoryId: 124,
-					Actuation: storedActuation.Actuation,
-					PostActuationState: &modelpb.AssetState{
-						Timestamp:  timestamppb.New(now),
-						Deployment: storedActuation.Actuation.Deployment,
-						Actuator:   storedActuation.Actuation.Actuator,
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("new actuated", 0),
-						},
-					},
-					PriorConsecutiveFailures: 111,
-				}))
-				assert.Loosely(t, assets["apps/app1"].ConsecutiveFailures, should.BeZero)
-
-				// Created the history entity.
-				rec := AssetHistory{ID: 124, Parent: datastore.KeyForObj(ctx, assets["apps/app1"])}
-				assert.Loosely(t, datastore.Get(ctx, &rec), should.BeNil)
-				assert.Loosely(t, rec.Entry, should.Match(assets["apps/app1"].HistoryEntry))
-
-				// Wasn't touched.
-				assert.Loosely(t, assets["apps/app2"].Asset, should.Match(&modelpb.Asset{
-					Id: "apps/app2",
-					IntendedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("intended", 0),
-						},
-					},
-					LastActuation: &modelpb.Actuation{
-						Id: "another-actuation",
-					},
-					LastActuateActuation: &modelpb.Actuation{
-						Id: "another-actuation",
-					},
-				}))
-				assert.Loosely(t, assets["apps/app2"].LastHistoryID, should.Equal(123))
-				assert.Loosely(t, assets["apps/app2"].HistoryEntry, should.Match(&modelpb.AssetHistory{
-					AssetId:   "apps/app2",
-					HistoryId: 123,
-					Actuation: &modelpb.Actuation{
-						Id: "phony-to-be-untouched",
-					},
-				}))
-				assert.Loosely(t, assets["apps/app2"].ConsecutiveFailures, should.Equal(222))
+				},
 			})
 
-			t.Run("Failed", func(t *ftt.Test) {
-				op.UpdateActuationStatus(ctx, &statuspb.Status{
-					Code:    int32(codes.FailedPrecondition),
-					Message: "actuation boom",
-				}, "")
-				op.HandleActuatedState(ctx, "apps/app1", &rpcpb.ActuatedAsset{
-					State: &modelpb.AssetState{
-						Status: &statuspb.Status{
-							Code:    int32(codes.InvalidArgument),
-							Message: "status boom",
-						},
-					},
-				})
-				op.HandleActuatedState(ctx, "apps/app2", &rpcpb.ActuatedAsset{
-					State: &modelpb.AssetState{
-						Status: &statuspb.Status{
-							Code:    int32(codes.InvalidArgument),
-							Message: "status boom",
-						},
-					},
-				})
+			assert.Loosely(t, op.Apply(ctx), should.BeNil)
 
-				assert.Loosely(t, op.Apply(ctx), should.BeNil)
+			// Updated Actuation entity.
+			storedActuation := &Actuation{ID: "actuation-id"}
+			assert.Loosely(t, datastore.Get(ctx, storedActuation), should.BeNil)
+			assert.Loosely(t, storedActuation.Actuation, should.Match(&modelpb.Actuation{
+				Id:         "actuation-id",
+				State:      modelpb.Actuation_SUCCEEDED,
+				Deployment: mockedDeployment,
+				Actuator:   mockedActuator,
+				Finished:   timestamppb.New(now),
+				LogUrl:     "new-log-url",
+			}))
+			assert.Loosely(t, storedActuation.State, should.Equal(modelpb.Actuation_SUCCEEDED))
 
-				// Updated Actuation entity.
-				storedActuation := &Actuation{ID: "actuation-id"}
-				assert.Loosely(t, datastore.Get(ctx, storedActuation), should.BeNil)
-				assert.Loosely(t, storedActuation.Actuation, should.Match(&modelpb.Actuation{
-					Id:    "actuation-id",
-					State: modelpb.Actuation_FAILED,
+			// Updated the asset assigned to this actuation.
+			assets, err := fetchAssets(ctx, []string{"apps/app1", "apps/app2"}, true)
+			assert.Loosely(t, err, should.BeNil)
+
+			assert.Loosely(t, assets["apps/app1"].Asset, should.Match(&modelpb.Asset{
+				Id:                   "apps/app1",
+				LastActuation:        storedActuation.Actuation,
+				LastActuateActuation: storedActuation.Actuation,
+				IntendedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("intended", 0),
+					},
+				},
+				ReportedState: &modelpb.AssetState{
+					Timestamp:  timestamppb.New(now),
+					Deployment: storedActuation.Actuation.Deployment,
+					Actuator:   storedActuation.Actuation.Actuator,
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("new actuated", 0),
+					},
+				},
+				ActuatedState: &modelpb.AssetState{
+					Timestamp:  timestamppb.New(now),
+					Deployment: storedActuation.Actuation.Deployment,
+					Actuator:   storedActuation.Actuation.Actuator,
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("new actuated", 0),
+					},
+				},
+				AppliedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("intended", 0),
+					},
+				},
+			}))
+			assert.Loosely(t, assets["apps/app1"].LastHistoryID, should.Equal(124))
+			assert.Loosely(t, assets["apps/app1"].HistoryEntry, should.Match(&modelpb.AssetHistory{
+				AssetId:   "apps/app1",
+				HistoryId: 124,
+				Actuation: storedActuation.Actuation,
+				PostActuationState: &modelpb.AssetState{
+					Timestamp:  timestamppb.New(now),
+					Deployment: storedActuation.Actuation.Deployment,
+					Actuator:   storedActuation.Actuation.Actuator,
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("new actuated", 0),
+					},
+				},
+				PriorConsecutiveFailures: 111,
+			}))
+			assert.Loosely(t, assets["apps/app1"].ConsecutiveFailures, should.BeZero)
+
+			// Created the history entity.
+			rec := AssetHistory{ID: 124, Parent: datastore.KeyForObj(ctx, assets["apps/app1"])}
+			assert.Loosely(t, datastore.Get(ctx, &rec), should.BeNil)
+			assert.Loosely(t, rec.Entry, should.Match(assets["apps/app1"].HistoryEntry))
+
+			// Wasn't touched.
+			assert.Loosely(t, assets["apps/app2"].Asset, should.Match(&modelpb.Asset{
+				Id: "apps/app2",
+				IntendedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("intended", 0),
+					},
+				},
+				LastActuation: &modelpb.Actuation{
+					Id: "another-actuation",
+				},
+				LastActuateActuation: &modelpb.Actuation{
+					Id: "another-actuation",
+				},
+			}))
+			assert.Loosely(t, assets["apps/app2"].LastHistoryID, should.Equal(123))
+			assert.Loosely(t, assets["apps/app2"].HistoryEntry, should.Match(&modelpb.AssetHistory{
+				AssetId:   "apps/app2",
+				HistoryId: 123,
+				Actuation: &modelpb.Actuation{
+					Id: "phony-to-be-untouched",
+				},
+			}))
+			assert.Loosely(t, assets["apps/app2"].ConsecutiveFailures, should.Equal(222))
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			ctx, op := setup(t)
+			op.UpdateActuationStatus(ctx, &statuspb.Status{
+				Code:    int32(codes.FailedPrecondition),
+				Message: "actuation boom",
+			}, "")
+			op.HandleActuatedState(ctx, "apps/app1", &rpcpb.ActuatedAsset{
+				State: &modelpb.AssetState{
 					Status: &statuspb.Status{
-						Code:    int32(codes.FailedPrecondition),
-						Message: "actuation boom",
-					},
-					Deployment: mockedDeployment,
-					Actuator:   mockedActuator,
-					Finished:   timestamppb.New(now),
-					LogUrl:     "old-log-url",
-				}))
-				assert.Loosely(t, storedActuation.State, should.Equal(modelpb.Actuation_FAILED))
-
-				// Updated the asset assigned to this actuation.
-				assets, err := fetchAssets(ctx, []string{"apps/app1", "apps/app2"}, true)
-				assert.Loosely(t, err, should.BeNil)
-
-				assert.Loosely(t, assets["apps/app1"].Asset, should.Match(&modelpb.Asset{
-					Id:                   "apps/app1",
-					LastActuation:        storedActuation.Actuation,
-					LastActuateActuation: storedActuation.Actuation,
-					IntendedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("intended", 0),
-						},
-					},
-					ReportedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("old reported", 0),
-						},
-					},
-					ActuatedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("old actuated", 0),
-						},
-					},
-					PostActuationStatus: &statuspb.Status{
 						Code:    int32(codes.InvalidArgument),
 						Message: "status boom",
 					},
-				}))
-
-				// Stored the historical record with correct PriorConsecutiveFailures
-				// counter.
-				assert.Loosely(t, assets["apps/app1"].ConsecutiveFailures, should.Equal(112))
-				assert.Loosely(t, assets["apps/app1"].LastHistoryID, should.Equal(124))
-				assert.Loosely(t, assets["apps/app1"].HistoryEntry.PriorConsecutiveFailures, should.Equal(111))
-				rec := AssetHistory{ID: 124, Parent: datastore.KeyForObj(ctx, assets["apps/app1"])}
-				assert.Loosely(t, datastore.Get(ctx, &rec), should.BeNil)
-				assert.Loosely(t, rec.Entry, should.Match(assets["apps/app1"].HistoryEntry))
-
-				// Wasn't touched.
-				assert.Loosely(t, assets["apps/app2"].Asset, should.Match(&modelpb.Asset{
-					Id: "apps/app2",
-					IntendedState: &modelpb.AssetState{
-						State: &modelpb.AssetState_Appengine{
-							Appengine: mockedReportedState("intended", 0),
-						},
-					},
-					LastActuation: &modelpb.Actuation{
-						Id: "another-actuation",
-					},
-					LastActuateActuation: &modelpb.Actuation{
-						Id: "another-actuation",
-					},
-				}))
-				assert.Loosely(t, assets["apps/app2"].ConsecutiveFailures, should.Equal(222))
+				},
 			})
+			op.HandleActuatedState(ctx, "apps/app2", &rpcpb.ActuatedAsset{
+				State: &modelpb.AssetState{
+					Status: &statuspb.Status{
+						Code:    int32(codes.InvalidArgument),
+						Message: "status boom",
+					},
+				},
+			})
+
+			assert.Loosely(t, op.Apply(ctx), should.BeNil)
+
+			// Updated Actuation entity.
+			storedActuation := &Actuation{ID: "actuation-id"}
+			assert.Loosely(t, datastore.Get(ctx, storedActuation), should.BeNil)
+			assert.Loosely(t, storedActuation.Actuation, should.Match(&modelpb.Actuation{
+				Id:    "actuation-id",
+				State: modelpb.Actuation_FAILED,
+				Status: &statuspb.Status{
+					Code:    int32(codes.FailedPrecondition),
+					Message: "actuation boom",
+				},
+				Deployment: mockedDeployment,
+				Actuator:   mockedActuator,
+				Finished:   timestamppb.New(now),
+				LogUrl:     "old-log-url",
+			}))
+			assert.Loosely(t, storedActuation.State, should.Equal(modelpb.Actuation_FAILED))
+
+			// Updated the asset assigned to this actuation.
+			assets, err := fetchAssets(ctx, []string{"apps/app1", "apps/app2"}, true)
+			assert.Loosely(t, err, should.BeNil)
+
+			assert.Loosely(t, assets["apps/app1"].Asset, should.Match(&modelpb.Asset{
+				Id:                   "apps/app1",
+				LastActuation:        storedActuation.Actuation,
+				LastActuateActuation: storedActuation.Actuation,
+				IntendedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("intended", 0),
+					},
+				},
+				ReportedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("old reported", 0),
+					},
+				},
+				ActuatedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("old actuated", 0),
+					},
+				},
+				PostActuationStatus: &statuspb.Status{
+					Code:    int32(codes.InvalidArgument),
+					Message: "status boom",
+				},
+			}))
+
+			// Stored the historical record with correct PriorConsecutiveFailures
+			// counter.
+			assert.Loosely(t, assets["apps/app1"].ConsecutiveFailures, should.Equal(112))
+			assert.Loosely(t, assets["apps/app1"].LastHistoryID, should.Equal(124))
+			assert.Loosely(t, assets["apps/app1"].HistoryEntry.PriorConsecutiveFailures, should.Equal(111))
+			rec := AssetHistory{ID: 124, Parent: datastore.KeyForObj(ctx, assets["apps/app1"])}
+			assert.Loosely(t, datastore.Get(ctx, &rec), should.BeNil)
+			assert.Loosely(t, rec.Entry, should.Match(assets["apps/app1"].HistoryEntry))
+
+			// Wasn't touched.
+			assert.Loosely(t, assets["apps/app2"].Asset, should.Match(&modelpb.Asset{
+				Id: "apps/app2",
+				IntendedState: &modelpb.AssetState{
+					State: &modelpb.AssetState_Appengine{
+						Appengine: mockedReportedState("intended", 0),
+					},
+				},
+				LastActuation: &modelpb.Actuation{
+					Id: "another-actuation",
+				},
+				LastActuateActuation: &modelpb.Actuation{
+					Id: "another-actuation",
+				},
+			}))
+			assert.Loosely(t, assets["apps/app2"].ConsecutiveFailures, should.Equal(222))
 		})
 	})
 }
