@@ -23,14 +23,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestBQSchemaUpdater(t *testing.T) {
 	ctx := context.Background()
-	ftt.Run("Update", t, func(t *ftt.Test) {
+	t.Run("Update", func(t *testing.T) {
 		ts := localTableStore{}
 		datasetID := "test_dataset"
 		tableID := "test_table"
@@ -66,7 +65,7 @@ func TestBQSchemaUpdater(t *testing.T) {
 			assert.Loosely(t, got, should.Match(want))
 		}
 	})
-	ftt.Run("Schema", t, func(t *ftt.Test) {
+	t.Run("Schema", func(t *testing.T) {
 		descBytes, err := os.ReadFile("testdata/event.desc")
 		assert.Loosely(t, err, should.BeNil)
 		var desc descriptorpb.FileDescriptorSet
