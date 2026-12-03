@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -36,7 +35,8 @@ import (
 )
 
 func TestTeams(t *testing.T) {
-	ftt.Run("With a Teams server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, pb.TeamsServer) {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 
@@ -49,79 +49,86 @@ func TestTeams(t *testing.T) {
 		ctx = auth.WithState(ctx, authState)
 		ctx = secrets.Use(ctx, &testsecrets.Store{})
 
-		server := NewTeamsServer()
-		t.Run("Get", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
+		return ctx, NewTeamsServer()
+	}
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/1234567890abcdef1234567890abcdef",
-				}
-				status, err := server.Get(ctx, request)
+	t.Run("Get", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Users without app access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().setInContext(ctx)
+			request := &pb.GetTeamRequest{
+				Name: "teams/1234567890abcdef1234567890abcdef",
+			}
+			status, err := server.Get(ctx, request)
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/1234567890abcdef1234567890abcdef",
-				}
-				status, err := server.Get(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Users without app access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("not a member of luci-teams-access"))
-				assert.Loosely(t, status, should.BeNil)
-			})
-			t.Run("Read team that exists", func(t *ftt.Test) {
-				ctx = fakeAuth().withAppAccess().setInContext(ctx)
+			request := &pb.GetTeamRequest{
+				Name: "teams/1234567890abcdef1234567890abcdef",
+			}
+			status, err := server.Get(ctx, request)
 
-				tb, err := teams.NewTeamBuilder().WithID("1234567890abcdef1234567890abcdef").CreateInDB(ctx)
-				assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("not a member of luci-teams-access"))
+			assert.Loosely(t, status, should.BeNil)
+		})
+		t.Run("Read team that exists", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withAppAccess().setInContext(ctx)
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/1234567890abcdef1234567890abcdef",
-				}
-				team, err := server.Get(ctx, request)
+			tb, err := teams.NewTeamBuilder().WithID("1234567890abcdef1234567890abcdef").CreateInDB(ctx)
+			assert.Loosely(t, err, should.BeNil)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, team.Name, should.Equal("teams/1234567890abcdef1234567890abcdef"))
-				assert.Loosely(t, team.CreateTime.AsTime(), should.Match(tb.CreateTime))
-			})
-			t.Run("Read own team", func(t *ftt.Test) {
-				ctx = fakeAuth().withAppAccess().setInContext(ctx)
+			request := &pb.GetTeamRequest{
+				Name: "teams/1234567890abcdef1234567890abcdef",
+			}
+			team, err := server.Get(ctx, request)
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/my",
-				}
-				_, err := server.Get(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, team.Name, should.Equal("teams/1234567890abcdef1234567890abcdef"))
+			assert.Loosely(t, team.CreateTime.AsTime(), should.Match(tb.CreateTime))
+		})
+		t.Run("Read own team", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withAppAccess().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Unimplemented))
-			})
-			t.Run("Read of invalid id", func(t *ftt.Test) {
-				ctx = fakeAuth().withAppAccess().setInContext(ctx)
+			request := &pb.GetTeamRequest{
+				Name: "teams/my",
+			}
+			_, err := server.Get(ctx, request)
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/INVALID",
-				}
-				_, err := server.Get(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.Unimplemented))
+		})
+		t.Run("Read of invalid id", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withAppAccess().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("name: expected format"))
-			})
-			t.Run("Read of non existing valid id", func(t *ftt.Test) {
-				ctx = fakeAuth().withAppAccess().setInContext(ctx)
+			request := &pb.GetTeamRequest{
+				Name: "teams/INVALID",
+			}
+			_, err := server.Get(ctx, request)
 
-				request := &pb.GetTeamRequest{
-					Name: "teams/abcd1234abcd1234abcd1234abcd1234",
-				}
-				_, err := server.Get(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("name: expected format"))
+		})
+		t.Run("Read of non existing valid id", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withAppAccess().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("team was not found"))
-			})
+			request := &pb.GetTeamRequest{
+				Name: "teams/abcd1234abcd1234abcd1234abcd1234",
+			}
+			_, err := server.Get(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("team was not found"))
 		})
 	})
 }

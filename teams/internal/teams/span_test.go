@@ -19,7 +19,6 @@ import (
 
 	"cloud.google.com/go/spanner"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -28,26 +27,24 @@ import (
 )
 
 func TestValidation(t *testing.T) {
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
-			err := Validate(NewTeamBuilder().Build())
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("valid", func(t *testing.T) {
+		err := Validate(NewTeamBuilder().Build())
+		assert.Loosely(t, err, should.BeNil)
+	})
+	t.Run("id", func(t *testing.T) {
+		t.Run("must be specified", func(t *testing.T) {
+			err := Validate(NewTeamBuilder().WithID("").Build())
+			assert.Loosely(t, err, should.ErrLike("id: must be specified"))
 		})
-		t.Run("id", func(t *ftt.Test) {
-			t.Run("must be specified", func(t *ftt.Test) {
-				err := Validate(NewTeamBuilder().WithID("").Build())
-				assert.Loosely(t, err, should.ErrLike("id: must be specified"))
-			})
-			t.Run("must match format", func(t *ftt.Test) {
-				err := Validate(NewTeamBuilder().WithID("INVALID").Build())
-				assert.Loosely(t, err, should.ErrLike("id: expected format"))
-			})
+		t.Run("must match format", func(t *testing.T) {
+			err := Validate(NewTeamBuilder().WithID("INVALID").Build())
+			assert.Loosely(t, err, should.ErrLike("id: expected format"))
 		})
 	})
 }
 
 func TestStatusTable(t *testing.T) {
-	ftt.Run("Create", t, func(t *ftt.Test) {
+	t.Run("Create", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		team := NewTeamBuilder().Build()
 
@@ -62,8 +59,8 @@ func TestStatusTable(t *testing.T) {
 		assert.Loosely(t, fetched, should.Match(team))
 	})
 
-	ftt.Run("Read", t, func(t *ftt.Test) {
-		t.Run("Single", func(t *ftt.Test) {
+	t.Run("Read", func(t *testing.T) {
+		t.Run("Single", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			team, err := NewTeamBuilder().CreateInDB(ctx)
 			assert.Loosely(t, err, should.BeNil)
@@ -74,7 +71,7 @@ func TestStatusTable(t *testing.T) {
 			assert.Loosely(t, fetched, should.Match(team))
 		})
 
-		t.Run("Not exists", func(t *ftt.Test) {
+		t.Run("Not exists", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 
 			_, err := Read(span.Single(ctx), "123456")
