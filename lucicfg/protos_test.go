@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"go.chromium.org/luci/common/proto/textpb"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/starlark/starlarkproto"
@@ -96,7 +95,7 @@ func TestProtos(t *testing.T) {
 
 	// Note: testMessage() is used by other tests. This test verifies it works
 	// at all.
-	ftt.Run("testMessage works", t, func(t *ftt.Test) {
+	t.Run("testMessage works", func(t *testing.T) {
 		i, err := testMessage(123, 0).Attr("i")
 		assert.Loosely(t, err, should.BeNil)
 		asInt, err := starlark.AsInt32(i)
@@ -104,20 +103,20 @@ func TestProtos(t *testing.T) {
 		assert.Loosely(t, asInt, should.Equal(123))
 	})
 
-	ftt.Run("testMessageProto works", t, func(t *ftt.Test) {
+	t.Run("testMessageProto works", func(t *testing.T) {
 		msg := testMessageProto("i: 456")
 		blob, err := textpb.Marshal(msg)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, string(blob), should.Equal("i: 456\n"))
 	})
 
-	ftt.Run("Doc URL works", t, func(t *ftt.Test) {
+	t.Run("Doc URL works", func(t *testing.T) {
 		name, doc := protoMessageDoc(testMessage(123, 0))
 		assert.Loosely(t, name, should.Equal("Msg"))
 		assert.Loosely(t, doc, should.Equal("https://example.com/proto-doc")) // see misc/support/test.proto
 	})
 
-	ftt.Run("SemanticProtoEqual: true", t, func(t *ftt.Test) {
+	t.Run("SemanticProtoEqual: true", func(t *testing.T) {
 		msg1 := testMessageProto(`
 			i: 123
 			nested: {
@@ -147,7 +146,7 @@ func TestProtos(t *testing.T) {
 		assert.Loosely(t, internal.SemanticProtoEqual(msg1, msg2), should.BeTrue)
 	})
 
-	ftt.Run("SemanticProtoEqual: false", t, func(t *ftt.Test) {
+	t.Run("SemanticProtoEqual: false", func(t *testing.T) {
 		msg1 := testMessageProto(`
 			i: 123
 			nested: {

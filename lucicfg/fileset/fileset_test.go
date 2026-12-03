@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,93 +26,100 @@ import (
 func TestScanDirectory(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With a bunch of files", t, func(t *ftt.Test) {
-		tmp := t.TempDir()
+	tmp := t.TempDir()
 
-		touch := func(p string) {
-			p = filepath.Join(tmp, filepath.FromSlash(p))
-			assert.NoErr(t, os.MkdirAll(filepath.Dir(p), 0700))
-			assert.NoErr(t, os.WriteFile(p, nil, 0600))
-		}
+	touch := func(p string) {
+		p = filepath.Join(tmp, filepath.FromSlash(p))
+		assert.NoErr(t, os.MkdirAll(filepath.Dir(p), 0700))
+		assert.NoErr(t, os.WriteFile(p, nil, 0600))
+	}
 
-		files := []string{
-			"a-dev.cfg",
-			"a.cfg",
-			"sub/a-dev.cfg",
-			"sub/a.cfg",
-		}
-		for _, f := range files {
-			touch(f)
-		}
+	for _, f := range []string{
+		"a-dev.cfg",
+		"a.cfg",
+		"sub/a-dev.cfg",
+		"sub/a.cfg",
+	} {
+		touch(f)
+	}
 
-		t.Run("Works", func(t *ftt.Test) {
-			set, err := New([]string{"*.cfg", "sub/*", "!**/*-dev.cfg"})
-			assert.NoErr(t, err)
-			files, err := ScanDirectory(tmp, set)
-			assert.NoErr(t, err)
-			assert.That(t, files, should.Match([]string{"a.cfg", "sub/a.cfg"}))
-		})
-
-		t.Run("No negative", func(t *ftt.Test) {
-			set, err := New([]string{"**/*.cfg"})
-			assert.NoErr(t, err)
-			files, err := ScanDirectory(tmp, set)
-			assert.NoErr(t, err)
-			assert.That(t, files, should.Match([]string{
+	cases := []struct {
+		name     string
+		dir      string
+		patterns []string
+		want     []string
+		wantErr  string
+	}{
+		{
+			name:     "Works",
+			dir:      tmp,
+			patterns: []string{"*.cfg", "sub/*", "!**/*-dev.cfg"},
+			want:     []string{"a.cfg", "sub/a.cfg"},
+		},
+		{
+			name:     "No negative",
+			dir:      tmp,
+			patterns: []string{"**/*.cfg"},
+			want: []string{
 				"a-dev.cfg",
 				"a.cfg",
 				"sub/a-dev.cfg",
 				"sub/a.cfg",
-			}))
-		})
-
-		t.Run("No positive", func(t *ftt.Test) {
-			set, err := New([]string{"!**/*.cfg"})
-			assert.NoErr(t, err)
-			files, err := ScanDirectory(tmp, set)
-			assert.NoErr(t, err)
-			assert.Loosely(t, files, should.BeEmpty)
-		})
-
-		t.Run("Implied **/*", func(t *ftt.Test) {
-			set, err := New([]string{"!**/*-dev.cfg"})
-			assert.NoErr(t, err)
-			files, err := ScanDirectory(tmp, set)
-			assert.NoErr(t, err)
-			assert.That(t, files, should.Match([]string{
+			},
+		},
+		{
+			name:     "No positive",
+			dir:      tmp,
+			patterns: []string{"!**/*.cfg"},
+		},
+		{
+			name:     "Implied **/*",
+			dir:      tmp,
+			patterns: []string{"!**/*-dev.cfg"},
+			want: []string{
 				"a.cfg",
 				"sub/a.cfg",
-			}))
-		})
+			},
+		},
+		{
+			name:     "Missing directory",
+			dir:      filepath.Join(tmp, "missing"),
+			patterns: []string{"*.cfg"},
+		},
+		{
+			name:     "Empty patterns",
+			dir:      tmp,
+			patterns: nil,
+		},
+		{
+			name:     "Bad positive pattern",
+			dir:      tmp,
+			patterns: []string{"["},
+			wantErr:  `bad pattern "["`,
+		},
+		{
+			name:     "Bad negative pattern",
+			dir:      tmp,
+			patterns: []string{"*", "!["},
+			wantErr:  `bad pattern "["`,
+		},
+	}
 
-		t.Run("Missing directory", func(t *ftt.Test) {
-			set, err := New([]string{"*.cfg"})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			set, err := New(tc.patterns)
 			assert.NoErr(t, err)
-			files, err := ScanDirectory(filepath.Join(tmp, "missing"), set)
+			files, err := ScanDirectory(tc.dir, set)
+			if tc.wantErr != "" {
+				assert.That(t, err, should.ErrLike(tc.wantErr))
+				return
+			}
 			assert.NoErr(t, err)
-			assert.Loosely(t, files, should.BeEmpty)
+			if len(tc.want) == 0 {
+				assert.Loosely(t, files, should.BeEmpty)
+			} else {
+				assert.That(t, files, should.Match(tc.want))
+			}
 		})
-
-		t.Run("Empty patterns", func(t *ftt.Test) {
-			set, err := New(nil)
-			assert.NoErr(t, err)
-			files, err := ScanDirectory(tmp, set)
-			assert.NoErr(t, err)
-			assert.Loosely(t, files, should.BeEmpty)
-		})
-
-		t.Run("Bad positive pattern", func(t *ftt.Test) {
-			set, err := New([]string{"["})
-			assert.NoErr(t, err)
-			_, err = ScanDirectory(tmp, set)
-			assert.That(t, err, should.ErrLike(`bad pattern "["`))
-		})
-
-		t.Run("Bad negative pattern", func(t *ftt.Test) {
-			set, err := New([]string{"*", "!["})
-			assert.NoErr(t, err)
-			_, err = ScanDirectory(tmp, set)
-			assert.That(t, err, should.ErrLike(`bad pattern "["`))
-		})
-	})
+	}
 }

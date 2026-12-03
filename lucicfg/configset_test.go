@@ -33,7 +33,6 @@ import (
 
 	"go.chromium.org/luci/common/proto"
 	"go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	configpb "go.chromium.org/luci/config_service/proto"
@@ -44,7 +43,7 @@ func TestConfigSet(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("With temp dir", t, func(t *ftt.Test) {
+	t.Run("Reading", func(t *testing.T) {
 		tmp := t.TempDir()
 		path := func(p ...string) string {
 			return filepath.Join(append([]string{tmp}, p...)...)
@@ -54,32 +53,30 @@ func TestConfigSet(t *testing.T) {
 		assert.Loosely(t, os.WriteFile(path("a.cfg"), []byte("a\n"), 0600), should.BeNil)
 		assert.Loosely(t, os.WriteFile(path("subdir", "b.cfg"), []byte("b\n"), 0600), should.BeNil)
 
-		t.Run("Reading", func(t *ftt.Test) {
-			t.Run("Success", func(t *ftt.Test) {
-				cfg, err := ReadConfigSet(tmp, "set name")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, cfg, should.Match(ConfigSet{
-					Name: "set name",
-					Data: map[string][]byte{
-						"a.cfg":        []byte("a\n"),
-						"subdir/b.cfg": []byte("b\n"),
-					},
-				}))
+		t.Run("Success", func(t *testing.T) {
+			cfg, err := ReadConfigSet(tmp, "set name")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, cfg, should.Match(ConfigSet{
+				Name: "set name",
+				Data: map[string][]byte{
+					"a.cfg":        []byte("a\n"),
+					"subdir/b.cfg": []byte("b\n"),
+				},
+			}))
 
-				assert.Loosely(t, cfg.Files(), should.Match([]string{
-					"a.cfg",
-					"subdir/b.cfg",
-				}))
-			})
+			assert.Loosely(t, cfg.Files(), should.Match([]string{
+				"a.cfg",
+				"subdir/b.cfg",
+			}))
+		})
 
-			t.Run("Missing dir", func(t *ftt.Test) {
-				_, err := ReadConfigSet(path("unknown"), "zzz")
-				assert.Loosely(t, err, should.NotBeNil)
-			})
+		t.Run("Missing dir", func(t *testing.T) {
+			_, err := ReadConfigSet(path("unknown"), "zzz")
+			assert.Loosely(t, err, should.NotBeNil)
 		})
 	})
 
-	ftt.Run("Validation", t, func(t *ftt.Test) {
+	t.Run("Validation", func(t *testing.T) {
 		const configSetName = "config set name"
 
 		errorMsg := &config.ValidationResult_Message{
@@ -107,7 +104,7 @@ func TestConfigSet(t *testing.T) {
 		assert.Loosely(t, validator.cs, should.Match(cfgSet))
 	})
 
-	ftt.Run("RPC error", t, func(t *ftt.Test) {
+	t.Run("RPC error", func(t *testing.T) {
 		validator := testValidator{
 			err: fmt.Errorf("BOOM"),
 		}
@@ -130,7 +127,7 @@ func TestConfigSet(t *testing.T) {
 		assert.Loosely(t, res.Failed, should.BeTrue)
 	})
 
-	ftt.Run("Overall error check", t, func(t *ftt.Test) {
+	t.Run("Overall error check", func(t *testing.T) {
 		result := func(level ...config.ValidationResult_Severity) *ValidationResult {
 			res := &ValidationResult{}
 			for _, l := range level {
@@ -158,36 +155,118 @@ func TestConfigSet(t *testing.T) {
 func TestRemoteValidator(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Remote Validator", t, func(c *ftt.Test) {
+	validationMsgs := []*config.ValidationResult_Message{
+		{
+			Path:     "foo.cfg",
+			Severity: config.ValidationResult_ERROR,
+			Text:     "bad config syntax",
+		},
+	}
+
+	setup := func(t *testing.T) (context.Context, *configpb.MockConfigsClient, *remoteValidator, ConfigSet) {
+		t.Helper()
 		ctx := context.Background()
 		ctrl := gomock.NewController(t)
 		mockClient := configpb.NewMockConfigsClient(ctrl)
-
 		validator := &remoteValidator{
 			cfgClient: mockClient,
 		}
-
 		cs := ConfigSet{
 			Name: "example-proj",
 			Data: map[string][]byte{
 				"foo.cfg": []byte("This is the config content"),
 			},
 		}
-		validationMsgs := []*config.ValidationResult_Message{
-			{
-				Path:     "foo.cfg",
-				Severity: config.ValidationResult_ERROR,
-				Text:     "bad config syntax",
-			},
-		}
+		return ctx, mockClient, validator, cs
+	}
 
-		c.Run("empty config set", func(c *ftt.Test) {
-			cs.Data = nil
-			res, err := validator.Validate(ctx, cs)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, res, should.BeEmpty)
+	t.Run("empty config set", func(t *testing.T) {
+		ctx, _, validator, cs := setup(t)
+		cs.Data = nil
+		res, err := validator.Validate(ctx, cs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.BeEmpty)
+	})
+	t.Run("successfully validated", func(t *testing.T) {
+		ctx, mockClient, validator, cs := setup(t)
+		mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
+			ConfigSet: cs.Name,
+			FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
+				{
+					Path:   "foo.cfg",
+					Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
+				},
+			},
+		})).Return(&config.ValidationResult{
+			Messages: validationMsgs,
+		}, nil)
+		res, err := validator.Validate(ctx, cs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(validationMsgs))
+	})
+	t.Run("unvalidatable files", func(t *testing.T) {
+		ctx, mockClient, validator, cs := setup(t)
+		cs.Data["unvalidatable.cfg"] = []byte("some content")
+		st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
+			UnvalidatableFiles: []string{"unvalidatable.cfg"},
 		})
-		c.Run("successfully validated", func(c *ftt.Test) {
+		assert.Loosely(t, err, should.BeNil)
+		mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
+			ConfigSet: cs.Name,
+			FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
+				{
+					Path:   "foo.cfg",
+					Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
+				},
+				{
+					Path:   "unvalidatable.cfg",
+					Sha256: "290f493c44f5d63d06b374d0a5abd292fae38b92cab2fae5efefe1b0e9347f56",
+				},
+			},
+		})).Return(nil, st.Err())
+		// Retry after stripping out `unvalidatable.cfg`
+		mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
+			ConfigSet: cs.Name,
+			FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
+				{
+					Path:   "foo.cfg",
+					Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
+				},
+			},
+		})).Return(&config.ValidationResult{
+			Messages: validationMsgs,
+		}, nil)
+		res, err := validator.Validate(ctx, cs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(validationMsgs))
+	})
+	t.Run("upload files", func(t *testing.T) {
+		t.Run("succeed", func(t *testing.T) {
+			ctx, mockClient, validator, cs := setup(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Loosely(t, r.Method, should.Equal(http.MethodPut))
+				assert.Loosely(t, r.Header.Get("Content-Encoding"), should.Equal("gzip"))
+				assert.Loosely(t, r.Header.Get("x-goog-content-length-range"), should.Equal("0,10240"))
+				compressed, err := io.ReadAll(r.Body)
+				assert.Loosely(t, err, should.BeNil)
+				reader, err := gzip.NewReader(bytes.NewBuffer(compressed))
+				assert.Loosely(t, err, should.BeNil)
+				config, err := io.ReadAll(reader)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, string(config), should.Equal("This is the config content"))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer ts.Close()
+			st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
+				UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
+					{
+						Path:          "foo.cfg",
+						SignedUrl:     ts.URL,
+						MaxConfigSize: 10240,
+					},
+				},
+			})
+			assert.Loosely(t, err, should.BeNil)
 			mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
 				ConfigSet: cs.Name,
 				FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
@@ -196,33 +275,54 @@ func TestRemoteValidator(t *testing.T) {
 						Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
 					},
 				},
-			})).Return(&config.ValidationResult{
-				Messages: validationMsgs,
-			}, nil)
+			})).Return(nil, st.Err()).
+				Return(&config.ValidationResult{
+					Messages: validationMsgs,
+				}, nil)
 			res, err := validator.Validate(ctx, cs)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, res, should.Match(validationMsgs))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(validationMsgs))
 		})
-		c.Run("unvalidatable files", func(c *ftt.Test) {
-			cs.Data["unvalidatable.cfg"] = []byte("some content")
+
+		t.Run("no file unvalidatable", func(t *testing.T) {
+			ctx, mockClient, validator, cs := setup(t)
+			cs.Data = map[string][]byte{
+				"unvalidatable.cfg": []byte("some content"),
+			}
 			st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
 				UnvalidatableFiles: []string{"unvalidatable.cfg"},
 			})
-			assert.Loosely(c, err, should.BeNil)
+			assert.Loosely(t, err, should.BeNil)
 			mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
 				ConfigSet: cs.Name,
 				FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
-					{
-						Path:   "foo.cfg",
-						Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
-					},
 					{
 						Path:   "unvalidatable.cfg",
 						Sha256: "290f493c44f5d63d06b374d0a5abd292fae38b92cab2fae5efefe1b0e9347f56",
 					},
 				},
 			})).Return(nil, st.Err())
-			// Retry after stripping out `unvalidatable.cfg`
+			res, err := validator.Validate(ctx, cs)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.BeEmpty)
+		})
+		t.Run("failed", func(t *testing.T) {
+			ctx, mockClient, validator, cs := setup(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(w, "config is too large")
+			}))
+			defer ts.Close()
+			st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
+				UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
+					{
+						Path:          "foo.cfg",
+						SignedUrl:     ts.URL,
+						MaxConfigSize: 10240,
+					},
+				},
+			})
+			assert.Loosely(t, err, should.BeNil)
 			mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
 				ConfigSet: cs.Name,
 				FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
@@ -231,121 +331,26 @@ func TestRemoteValidator(t *testing.T) {
 						Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
 					},
 				},
-			})).Return(&config.ValidationResult{
-				Messages: validationMsgs,
-			}, nil)
+			})).Return(nil, st.Err())
 			res, err := validator.Validate(ctx, cs)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, res, should.Match(validationMsgs))
+			assert.Loosely(t, err, should.ErrLike("failed to upload file"))
+			assert.Loosely(t, res, should.BeEmpty)
 		})
-		c.Run("upload files", func(c *ftt.Test) {
-			c.Run("succeed", func(c *ftt.Test) {
-				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					assert.Loosely(c, r.Method, should.Equal(http.MethodPut))
-					assert.Loosely(c, r.Header.Get("Content-Encoding"), should.Equal("gzip"))
-					assert.Loosely(c, r.Header.Get("x-goog-content-length-range"), should.Equal("0,10240"))
-					compressed, err := io.ReadAll(r.Body)
-					assert.Loosely(c, err, should.BeNil)
-					reader, err := gzip.NewReader(bytes.NewBuffer(compressed))
-					assert.Loosely(c, err, should.BeNil)
-					config, err := io.ReadAll(reader)
-					assert.Loosely(c, err, should.BeNil)
-					assert.Loosely(c, string(config), should.Equal("This is the config content"))
-					w.WriteHeader(http.StatusOK)
-				}))
-				defer ts.Close()
-				st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
-					UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
-						{
-							Path:          "foo.cfg",
-							SignedUrl:     ts.URL,
-							MaxConfigSize: 10240,
-						},
-					},
-				})
-				assert.Loosely(c, err, should.BeNil)
-				mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
-					ConfigSet: cs.Name,
-					FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
-						{
-							Path:   "foo.cfg",
-							Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
-						},
-					},
-				})).Return(nil, st.Err()).
-					Return(&config.ValidationResult{
-						Messages: validationMsgs,
-					}, nil)
-				res, err := validator.Validate(ctx, cs)
-				assert.Loosely(c, err, should.BeNil)
-				assert.Loosely(c, res, should.Match(validationMsgs))
-			})
-
-			c.Run("no file unvalidatable", func(c *ftt.Test) {
-				cs.Data = map[string][]byte{
-					"unvalidatable.cfg": []byte("some content"),
-				}
-				st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
-					UnvalidatableFiles: []string{"unvalidatable.cfg"},
-				})
-				assert.Loosely(c, err, should.BeNil)
-				mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
-					ConfigSet: cs.Name,
-					FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
-						{
-							Path:   "unvalidatable.cfg",
-							Sha256: "290f493c44f5d63d06b374d0a5abd292fae38b92cab2fae5efefe1b0e9347f56",
-						},
-					},
-				})).Return(nil, st.Err())
-				res, err := validator.Validate(ctx, cs)
-				assert.Loosely(c, err, should.BeNil)
-				assert.Loosely(c, res, should.BeEmpty)
-			})
-			c.Run("failed", func(c *ftt.Test) {
-				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.WriteHeader(http.StatusBadRequest)
-					fmt.Fprintf(w, "config is too large")
-				}))
-				defer ts.Close()
-				st, err := status.New(codes.InvalidArgument, "invalid validate config request").WithDetails(&configpb.BadValidationRequestFixInfo{
-					UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
-						{
-							Path:          "foo.cfg",
-							SignedUrl:     ts.URL,
-							MaxConfigSize: 10240,
-						},
-					},
-				})
-				assert.Loosely(c, err, should.BeNil)
-				mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
-					ConfigSet: cs.Name,
-					FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
-						{
-							Path:   "foo.cfg",
-							Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
-						},
-					},
-				})).Return(nil, st.Err())
-				res, err := validator.Validate(ctx, cs)
-				assert.Loosely(c, err, should.ErrLike("failed to upload file"))
-				assert.Loosely(c, res, should.BeEmpty)
-			})
-		})
-		c.Run("failed to call LUCI Config", func(c *ftt.Test) {
-			mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
-				ConfigSet: cs.Name,
-				FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
-					{
-						Path:   "foo.cfg",
-						Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
-					},
+	})
+	t.Run("failed to call LUCI Config", func(t *testing.T) {
+		ctx, mockClient, validator, cs := setup(t)
+		mockClient.EXPECT().ValidateConfigs(gomock.Any(), proto.MatcherEqual(&configpb.ValidateConfigsRequest{
+			ConfigSet: cs.Name,
+			FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
+				{
+					Path:   "foo.cfg",
+					Sha256: "fd243f0466e35bcc9146b012415e11c88627a2a7c31a7fb121c5a8e99401e417",
 				},
-			})).Return(nil, status.Error(codes.InvalidArgument, "invalid validate config request"))
-			res, err := validator.Validate(ctx, cs)
-			assert.Loosely(c, err, should.ErrLike("failed to call LUCI Config"))
-			assert.Loosely(c, res, should.BeEmpty)
-		})
+			},
+		})).Return(nil, status.Error(codes.InvalidArgument, "invalid validate config request"))
+		res, err := validator.Validate(ctx, cs)
+		assert.Loosely(t, err, should.ErrLike("failed to call LUCI Config"))
+		assert.Loosely(t, res, should.BeEmpty)
 	})
 }
 

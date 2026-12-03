@@ -21,7 +21,6 @@ import (
 
 	"go.starlark.net/starlark"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -29,10 +28,10 @@ import (
 func TestMeta(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Starlark setters", t, func(t *ftt.Test) {
-		m := Meta{}
+	t.Run("Starlark setters", func(t *testing.T) {
+		t.Run("Success", func(t *testing.T) {
+			m := Meta{}
 
-		t.Run("Success", func(t *ftt.Test) {
 			// String.
 			assert.Loosely(t, m.setField("config_service_host", starlark.String("boo")), should.BeNil)
 			assert.Loosely(t, m.ConfigServiceHost, should.Equal("boo"))
@@ -55,7 +54,8 @@ func TestMeta(t *testing.T) {
 			}))
 		})
 
-		t.Run("Errors", func(t *ftt.Test) {
+		t.Run("Errors", func(t *testing.T) {
+			m := Meta{}
 			assert.Loosely(t, m.setField("unknown", starlark.None), should.ErrLike(`set_meta: no such meta key "unknown"`))
 			assert.Loosely(t, m.setField("config_service_host", starlark.None), should.ErrLike(`set_meta: got NoneType, expecting string`))
 			assert.Loosely(t, m.setField("fail_on_warnings", starlark.None), should.ErrLike(`set_meta: got NoneType, expecting bool`))
@@ -64,7 +64,7 @@ func TestMeta(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Flag setters", t, func(t *ftt.Test) {
+	t.Run("Flag setters", func(t *testing.T) {
 		fs := flag.FlagSet{}
 		m := Meta{}
 
@@ -87,7 +87,7 @@ func TestMeta(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Merging", t, func(t *ftt.Test) {
+	t.Run("Merging", func(t *testing.T) {
 		l := Meta{
 			ConfigServiceHost: "l1",
 			FailOnWarnings:    true,

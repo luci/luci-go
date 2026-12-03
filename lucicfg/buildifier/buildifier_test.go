@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -36,13 +35,13 @@ func TestNormalizeLintChecks(t *testing.T) {
 		return d
 	}
 
-	ftt.Run("Default", t, func(t *ftt.Test) {
+	t.Run("Default", func(t *testing.T) {
 		s, err := normalizeLintChecks(nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, s.ToSortedSlice(), should.Match(defaultChecks().ToSortedSlice()))
 	})
 
-	ftt.Run("Add some", t, func(t *ftt.Test) {
+	t.Run("Add some", func(t *testing.T) {
 		s, err := normalizeLintChecks([]string{
 			"+some1",
 			"+some2",
@@ -52,7 +51,7 @@ func TestNormalizeLintChecks(t *testing.T) {
 		assert.Loosely(t, diff(s, defaultChecks()), should.Match([]string{"some2"}))
 	})
 
-	ftt.Run("Remove some", t, func(t *ftt.Test) {
+	t.Run("Remove some", func(t *testing.T) {
 		s, err := normalizeLintChecks([]string{
 			"-module-docstring",
 		})
