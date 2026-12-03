@@ -37,7 +37,7 @@ const DefaultUVVersion = "version:3@0.10.9.prebuilt"
 const (
 	DefaultCPython38Version  = "version:3@3.8.10.chromium.35"
 	DefaultCPython311Version = "version:3@3.11.9.chromium.39"
-	DefaultCPython314Version = "version:3@3.14.10.chromium.4"
+	DefaultCPython314Version = "version:3@3.14.10.chromium.5"
 )
 
 // pep440Regex is a prefix-only PEP 440 regular expression.
