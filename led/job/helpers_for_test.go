@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/buildbucket"
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -30,7 +29,7 @@ import (
 
 type testCase struct {
 	name string
-	fn   func(*ftt.Test, *Definition)
+	fn   func(*testing.T, *Definition)
 
 	// These control if the test is disabled for one of the test types.
 	skipBB bool
@@ -96,8 +95,8 @@ func testSWJob(sliceExps ...time.Duration) *Definition {
 	return ret
 }
 
-// runCases runs some 'edit' tests for the given operation name (e.g. a method
-// of the Editor interface).
+// runCases runs some 'edit' tests for an operation (e.g. a method of the
+// Editor interface).
 //
 // This will invoke every function in `tests` with an empty Buildbucket
 // or Swarming Definition (so, every function in `tests` is called exactly
@@ -105,49 +104,48 @@ func testSWJob(sliceExps ...time.Duration) *Definition {
 //
 // If a given test function would like to add type-specific verification, it
 // should switch on the type of the Definition.
-func runCases(t *testing.T, opName string, tests []testCase) {
-	ftt.Run(opName, t, func(t *ftt.Test) {
-		t.Run(`bb`, func(t *ftt.Test) {
-			for _, tc := range tests {
-				t.Run(tc.name, func(t *ftt.Test) {
-					if tc.skipBB {
-						t.Skip("skipBB")
-					}
-					tc.fn(t, testBBJob(tc.v2Build))
-				})
-			}
-		})
-		t.Run(`sw (empty)`, func(t *ftt.Test) {
-			for _, tc := range tests {
-				t.Run(tc.name, func(t *ftt.Test) {
-					if tc.skipSW {
-						t.Skip("skipSW")
-					}
-					if tc.skipSWEmpty {
-						t.Skip("skipSWEmpty")
-					}
-					tc.fn(t, testSWJob())
-				})
-			}
-		})
-		t.Run(`sw (slices)`, func(t *ftt.Test) {
-			for _, tc := range tests {
-				t.Run(tc.name, func(t *ftt.Test) {
-					if tc.skipSW {
-						t.Skip("skipSW")
-					}
-					if tc.skipSWSlices {
-						t.Skip("skipSWSlices")
-					}
-					// Make a swarming job which expires in 600 seconds.
-					tc.fn(t, testSWJob(
-						swSlice1Exp,
-						swSlice2Exp-swSlice1Exp,
-						swSlice3Exp-swSlice2Exp,
-					))
-				})
-			}
-		})
+func runCases(t *testing.T, tests []testCase) {
+	t.Helper()
+	t.Run(`bb`, func(t *testing.T) {
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if tc.skipBB {
+					t.Skip("skipBB")
+				}
+				tc.fn(t, testBBJob(tc.v2Build))
+			})
+		}
+	})
+	t.Run(`sw (empty)`, func(t *testing.T) {
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if tc.skipSW {
+					t.Skip("skipSW")
+				}
+				if tc.skipSWEmpty {
+					t.Skip("skipSWEmpty")
+				}
+				tc.fn(t, testSWJob())
+			})
+		}
+	})
+	t.Run(`sw (slices)`, func(t *testing.T) {
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				if tc.skipSW {
+					t.Skip("skipSW")
+				}
+				if tc.skipSWSlices {
+					t.Skip("skipSWSlices")
+				}
+				// Make a swarming job which expires in 600 seconds.
+				tc.fn(t, testSWJob(
+					swSlice1Exp,
+					swSlice2Exp-swSlice1Exp,
+					swSlice3Exp-swSlice2Exp,
+				))
+			})
+		}
 	})
 }
 

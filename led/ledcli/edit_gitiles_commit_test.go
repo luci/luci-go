@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -100,18 +99,16 @@ func TestParseGitilesURL(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`parseGitilesURL`, t, func(t *ftt.Test) {
-		for _, tc := range cases {
-			t.Run(fmt.Sprintf("%q", tc.url), func(t *ftt.Test) {
-				commit, err := parseGitilesURL(tc.url, tc.ref)
-				if tc.err != "" {
-					assert.Loosely(t, commit, should.BeNil)
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				} else {
-					assert.Loosely(t, commit, should.Match(tc.commit))
-					assert.Loosely(t, err, should.BeNil)
-				}
-			})
-		}
-	})
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%q", tc.url), func(t *testing.T) {
+			commit, err := parseGitilesURL(tc.url, tc.ref)
+			if tc.err != "" {
+				assert.Loosely(t, commit, should.BeNil)
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			} else {
+				assert.Loosely(t, commit, should.Match(tc.commit))
+				assert.Loosely(t, err, should.BeNil)
+			}
+		})
+	}
 }

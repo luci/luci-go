@@ -19,7 +19,6 @@ import (
 
 	"go.chromium.org/luci/buildbucket"
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	swarmingpb "go.chromium.org/luci/swarming/proto/api_v2"
@@ -28,10 +27,10 @@ import (
 func TestClearCurrentIsolated(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `ClearCurrentIsolated`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "basic with rbe-cas input",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				if jd.GetSwarming() != nil {
 					jd.GetSwarming().CasUserPayload = &swarmingpb.CASReference{
 						CasInstance: "instance",
@@ -72,10 +71,10 @@ func TestClearCurrentIsolated(t *testing.T) {
 func TestEnv(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Env`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "empty",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Env(nil)
 				})
@@ -88,7 +87,7 @@ func TestEnv(t *testing.T) {
 		{
 			name:        "new",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Env(map[string]string{
 						"KEY": "VALUE",
@@ -106,7 +105,7 @@ func TestEnv(t *testing.T) {
 		{
 			name:        "add",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Env(map[string]string{
 						"KEY": "VALUE",
@@ -130,7 +129,7 @@ func TestEnv(t *testing.T) {
 		{
 			name:        "del",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Env(map[string]string{
 						"KEY": "VALUE",
@@ -155,10 +154,10 @@ func TestEnv(t *testing.T) {
 func TestPriority(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Priority`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "negative",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				assert.Loosely(t, jd.Edit(func(je Editor) {
 					je.Priority(-1)
 				}), should.ErrLike("negative Priority"))
@@ -167,7 +166,7 @@ func TestPriority(t *testing.T) {
 
 		{
 			name: "set",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Priority(100)
 				})
@@ -177,7 +176,7 @@ func TestPriority(t *testing.T) {
 
 		{
 			name: "reset",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Priority(100)
 				})
@@ -191,7 +190,7 @@ func TestPriority(t *testing.T) {
 		{
 			name:   "backend with nil config",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				jd.GetBuildbucket().BbagentArgs = &bbpb.BBAgentArgs{
 					Build: &bbpb.Build{
 						Infra: &bbpb.BuildInfra{
@@ -211,10 +210,10 @@ func TestPriority(t *testing.T) {
 func TestSwarmingHostname(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `SwarmingHostname`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "empty",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				assert.Loosely(t, jd.Edit(func(je Editor) {
 					je.SwarmingHostname("")
 				}), should.ErrLike("empty SwarmingHostname"))
@@ -223,7 +222,7 @@ func TestSwarmingHostname(t *testing.T) {
 
 		{
 			name: "set",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.SwarmingHostname("example.com")
 				})
@@ -233,7 +232,7 @@ func TestSwarmingHostname(t *testing.T) {
 
 		{
 			name: "reset",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.SwarmingHostname("example.com")
 				})
@@ -249,10 +248,10 @@ func TestSwarmingHostname(t *testing.T) {
 func TestTaskName(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `TaskName`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "set",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				if jd.GetBuildbucket() == nil && jd.GetSwarming().GetTask() == nil {
 					assert.Loosely(t, jd.Info().TaskName(), should.BeBlank)
 				} else {
@@ -276,10 +275,10 @@ func TestTaskName(t *testing.T) {
 func TestPrefixPathEnv(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `PrefixPathEnv`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "empty",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.PrefixPathEnv(nil)
 				})
@@ -292,7 +291,7 @@ func TestPrefixPathEnv(t *testing.T) {
 		{
 			name:        "add",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.PrefixPathEnv([]string{"some/path", "other/path"})
 				})
@@ -307,7 +306,7 @@ func TestPrefixPathEnv(t *testing.T) {
 		{
 			name:        "remove",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.PrefixPathEnv([]string{"some/path", "other/path", "third"})
 				})
@@ -327,10 +326,10 @@ func TestPrefixPathEnv(t *testing.T) {
 func TestTags(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Tags`, []testCase{
+	runCases(t, []testCase{
 		{
 			name: "empty",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Tags(nil)
 				})
@@ -340,7 +339,7 @@ func TestTags(t *testing.T) {
 
 		{
 			name: "add",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.Tags([]string{"other:value", "key:value"})
 				})
@@ -355,11 +354,11 @@ func TestTags(t *testing.T) {
 func TestExperimental(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Experimental`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "full",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				assert.Loosely(t, jd.HighLevelInfo().Experimental(), should.BeFalse)
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.Experimental(true)
@@ -380,11 +379,11 @@ func TestExperimental(t *testing.T) {
 func TestExperiments(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Experiments`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "full",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				assert.Loosely(t, jd.HighLevelInfo().Experiments(), should.HaveLength(0))
 
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
@@ -417,11 +416,11 @@ func TestExperiments(t *testing.T) {
 func TestProperties(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `Properties`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "nil",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.Properties(nil, false)
 				})
@@ -434,7 +433,7 @@ func TestProperties(t *testing.T) {
 		{
 			name:   "add",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.Properties(map[string]string{
 						"key":    `"value"`,
@@ -454,7 +453,7 @@ func TestProperties(t *testing.T) {
 		{
 			name:   "add (auto)",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.Properties(map[string]string{
 						"json":    `{"thingy": "kerplop"}`,
@@ -474,7 +473,7 @@ func TestProperties(t *testing.T) {
 		{
 			name:   "delete",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.Properties(map[string]string{
 						"key": `"value"`,
@@ -505,11 +504,11 @@ func TestGerritChange(t *testing.T) {
 		}
 	}
 
-	runCases(t, `GerritChange`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "nil",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.AddGerritChange(nil)
 					je.RemoveGerritChange(nil)
@@ -521,7 +520,7 @@ func TestGerritChange(t *testing.T) {
 		{
 			name:   "new",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.AddGerritChange(mkChange("project"))
 				})
@@ -534,7 +533,7 @@ func TestGerritChange(t *testing.T) {
 		{
 			name:   "clear",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.AddGerritChange(mkChange("project"))
 				})
@@ -551,7 +550,7 @@ func TestGerritChange(t *testing.T) {
 		{
 			name:   "dupe",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.AddGerritChange(mkChange("project"))
 					je.AddGerritChange(mkChange("project"))
@@ -565,7 +564,7 @@ func TestGerritChange(t *testing.T) {
 		{
 			name:   "remove",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				bb := jd.GetBuildbucket()
 				bb.EnsureBasics()
 				bb.BbagentArgs.Build.Input.GerritChanges = []*bbpb.GerritChange{
@@ -592,7 +591,7 @@ func TestGerritChange(t *testing.T) {
 		{
 			name:   "remove (noop)",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.AddGerritChange(mkChange("a"))
 
@@ -609,11 +608,11 @@ func TestGerritChange(t *testing.T) {
 func TestGitilesCommit(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `GitilesChange`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "nil",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.GitilesCommit(nil)
 				})
@@ -624,7 +623,7 @@ func TestGitilesCommit(t *testing.T) {
 		{
 			name:   "add",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.GitilesCommit(&bbpb.GitilesCommit{Id: "deadbeef"})
 				})
@@ -637,7 +636,7 @@ func TestGitilesCommit(t *testing.T) {
 		{
 			name:   "del",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.GitilesCommit(&bbpb.GitilesCommit{Id: "deadbeef"})
 				})
@@ -653,11 +652,11 @@ func TestGitilesCommit(t *testing.T) {
 func TestTaskPayload(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, `TaskPayload`, []testCase{
+	runCases(t, []testCase{
 		{
 			name:   "empty",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.TaskPayloadSource("", "")
 					je.TaskPayloadPath("")
@@ -675,7 +674,7 @@ func TestTaskPayload(t *testing.T) {
 		{
 			name:   "isolate",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.TaskPayloadSource("", "")
 					je.TaskPayloadPath("some/path")
@@ -691,7 +690,7 @@ func TestTaskPayload(t *testing.T) {
 		{
 			name:   "cipd",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.TaskPayloadSource("pkgname", "latest")
 					je.TaskPayloadPath("some/path")
@@ -707,7 +706,7 @@ func TestTaskPayload(t *testing.T) {
 		{
 			name:   "cipd latest",
 			skipSW: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustHLEdit(t, jd, func(je HighLevelEditor) {
 					je.TaskPayloadSource("pkgname", "")
 					je.TaskPayloadPath("some/path")

@@ -17,7 +17,6 @@ package job
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,10 +24,10 @@ import (
 func TestEditCIPDPkgs(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, "EditCIPDPkgs", []testCase{
+	runCases(t, []testCase{
 		{
 			name: "nil",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.CIPDPkgs(nil)
 				})
@@ -40,7 +39,7 @@ func TestEditCIPDPkgs(t *testing.T) {
 
 		{
 			name: "add",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.CIPDPkgs(CIPDPkgs{
 						"subdir:some/pkg":       "version",
@@ -68,7 +67,7 @@ func TestEditCIPDPkgs(t *testing.T) {
 
 		{
 			name: "delete",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.CIPDPkgs(CIPDPkgs{
 						"subdir:some/pkg":       "version",
@@ -99,7 +98,7 @@ func TestEditCIPDPkgs(t *testing.T) {
 
 		{
 			name: "edit v2 build",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				if b := jd.GetBuildbucket(); b != nil && b.BbagentDownloadCIPDPkgs() {
 					err := jd.Edit(func(je Editor) {
 						je.CIPDPkgs(CIPDPkgs{

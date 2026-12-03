@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/cryptorand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -81,17 +80,13 @@ func readTestFixture(t testing.TB, fixtureBaseName string) *swarmingpb.NewTaskRe
 func TestExportRaw(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`export raw swarming task with rbe-cas input`, t, func(t *ftt.Test) {
-		req := readTestFixture(t, "raw_cas")
-		assert.Loosely(t, req, should.NotBeNil)
-	})
+	req := readTestFixture(t, "raw_cas")
+	assert.Loosely(t, req, should.NotBeNil)
 }
 
 func TestExportBBagent(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`export bbagent task with rbe-cas input`, t, func(t *ftt.Test) {
-		req := readTestFixture(t, "bbagent_cas")
-		assert.Loosely(t, req, should.NotBeNil)
-	})
+	req := readTestFixture(t, "bbagent_cas")
+	assert.Loosely(t, req, should.NotBeNil)
 }

@@ -20,7 +20,6 @@ import (
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -122,23 +121,21 @@ func TestParseCLURL(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`parseCrChangeListURL`, t, func(t *ftt.Test) {
-		for _, tc := range cases {
-			t.Run(fmt.Sprintf("%q", tc.url), func(t *ftt.Test) {
-				cl, err := parseCrChangeListURL(tc.url, func(string, int64) (string, int64, error) {
-					if tc.resolvePatchset != 0 {
-						return "project", tc.resolvePatchset, nil
-					}
-					return "", 0, errors.New("TEST: resolvePatchset not set")
-				})
-				if tc.err != "" {
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-					assert.Loosely(t, cl, should.BeNil)
-				} else {
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, cl, should.Match(tc.cl))
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%q", tc.url), func(t *testing.T) {
+			cl, err := parseCrChangeListURL(tc.url, func(string, int64) (string, int64, error) {
+				if tc.resolvePatchset != 0 {
+					return "project", tc.resolvePatchset, nil
 				}
+				return "", 0, errors.New("TEST: resolvePatchset not set")
 			})
-		}
-	})
+			if tc.err != "" {
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+				assert.Loosely(t, cl, should.BeNil)
+			} else {
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, cl, should.Match(tc.cl))
+			}
+		})
+	}
 }

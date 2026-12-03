@@ -26,7 +26,6 @@ import (
 	"github.com/golang/protobuf/jsonpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -80,7 +79,7 @@ func readTestFixture(t testing.TB, fixtureBaseName string) *job.Definition {
 func TestCreateSwarmRaw(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`consume non-buildbucket swarming task with RBE-CAS prop`, t, func(t *ftt.Test) {
+	t.Run(`consume non-buildbucket swarming task with RBE-CAS prop`, func(t *testing.T) {
 		jd := readTestFixture(t, "raw_cas")
 
 		assert.Loosely(t, jd.GetSwarming(), should.NotBeNil)
@@ -88,14 +87,15 @@ func TestCreateSwarmRaw(t *testing.T) {
 		assert.Loosely(t, jd.Info().TaskName(), should.Equal("led: test_name"))
 	})
 
-	ftt.Run(`consume non-buildbucket swarming task with resultdb enabling`, t, func(t *ftt.Test) {
-		jd := readTestFixture(t, "raw_cas")
-		t.Run(`realm unset`, func(t *ftt.Test) {
+	t.Run(`consume non-buildbucket swarming task with resultdb enabling`, func(t *testing.T) {
+		t.Run(`realm unset`, func(t *testing.T) {
+			jd := readTestFixture(t, "raw_cas")
 			assert.Loosely(t, jd.FlattenToSwarming(context.Background(), "username", "parent_task_id", job.NoKitchenSupport(), "on"), should.ErrLike(
 				"ResultDB cannot be enabled on raw swarming tasks if the realm field is unset"))
 			assert.Loosely(t, jd.GetSwarming().GetTask().GetResultdb().GetEnable(), should.BeFalse)
 		})
-		t.Run(`realm set`, func(t *ftt.Test) {
+		t.Run(`realm set`, func(t *testing.T) {
+			jd := readTestFixture(t, "raw_cas")
 			jd.GetSwarming().GetTask().Realm = "some:realm"
 			assert.Loosely(t, jd.FlattenToSwarming(context.Background(), "username", "parent_task_id", job.NoKitchenSupport(), "on"), should.BeNil)
 			assert.Loosely(t, jd.GetSwarming().GetTask().GetResultdb().GetEnable(), should.BeTrue)
@@ -106,15 +106,14 @@ func TestCreateSwarmRaw(t *testing.T) {
 func TestFromBuild(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`backend build with nil config`, t, func(t *ftt.Test) {
-		b := &bbpb.Build{
-			Input: &bbpb.Build_Input{},
-			Infra: &bbpb.BuildInfra{
-				Buildbucket: &bbpb.BuildInfra_Buildbucket{},
-				Backend:     &bbpb.BuildInfra_Backend{},
-			},
-		}
-		jd := FromBuild(b, "cr-buildbucket.appspot.com", "test_name", 10, nil)
-		assert.Loosely(t, jd.Info().Priority(), should.Equal(int32(20)))
-	})
+	// backend build with nil config
+	b := &bbpb.Build{
+		Input: &bbpb.Build_Input{},
+		Infra: &bbpb.BuildInfra{
+			Buildbucket: &bbpb.BuildInfra_Buildbucket{},
+			Backend:     &bbpb.BuildInfra_Backend{},
+		},
+	}
+	jd := FromBuild(b, "cr-buildbucket.appspot.com", "test_name", 10, nil)
+	assert.Loosely(t, jd.Info().Priority(), should.Equal(int32(20)))
 }

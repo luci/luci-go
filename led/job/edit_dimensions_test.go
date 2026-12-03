@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -130,28 +129,26 @@ func TestMakeDimensionEditCommands(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`MakeDimensionEditCommands`, t, func(t *ftt.Test) {
-		for _, tc := range testCases {
-			t.Run(tc.name, func(t *ftt.Test) {
-				dec, err := MakeDimensionEditCommands(tc.cmds)
-				if tc.err == "" {
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dec, should.Match(tc.expect))
-				} else {
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				}
-			})
-		}
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec, err := MakeDimensionEditCommands(tc.cmds)
+			if tc.err == "" {
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, dec, should.Match(tc.expect))
+			} else {
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			}
+		})
+	}
 }
 
 func TestSetDimensions(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, "SetDimensions", []testCase{
+	runCases(t, []testCase{
 		{
 			name: "nil",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				MustEdit(t, jd, func(je Editor) {
 					je.SetDimensions(nil)
 				})
@@ -162,7 +159,7 @@ func TestSetDimensions(t *testing.T) {
 		{
 			name:        "add",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				baselineDims(t, jd)
 
 				assert.Loosely(t, mustGetDimensions(t, jd).String(), should.Match(ExpiringDimensions{
@@ -239,7 +236,7 @@ func TestSetDimensions(t *testing.T) {
 		{
 			name:        "replace",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				baselineDims(t, jd)
 
 				MustEdit(t, jd, func(je Editor) {
@@ -261,7 +258,7 @@ func TestSetDimensions(t *testing.T) {
 		{
 			name:        "delete",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				baselineDims(t, jd)
 
 				MustEdit(t, jd, func(je Editor) {
@@ -276,7 +273,7 @@ func TestSetDimensions(t *testing.T) {
 			name:        "bad expiration",
 			skipSWEmpty: true,
 			skipBB:      true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				err := jd.Edit(func(je Editor) {
 					je.SetDimensions(ExpiringDimensions{
 						"key": []ExpiringValue{
@@ -305,10 +302,10 @@ func editDims(t testing.TB, jd *Definition, cmds ...string) {
 func TestEditDimensions(t *testing.T) {
 	t.Parallel()
 
-	runCases(t, "EditDimensions", []testCase{
+	runCases(t, []testCase{
 		{
 			name: "nil (empty)",
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				editDims(t, jd) // no edit commands
 				assert.Loosely(t, mustGetDimensions(t, jd), should.Match(ExpiringDimensions{}))
 			},
@@ -317,7 +314,7 @@ func TestEditDimensions(t *testing.T) {
 		{
 			name:        "nil (existing)",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				base := baselineDims(t, jd)
 				assert.Loosely(t, mustGetDimensions(t, jd), should.Match(base))
 
@@ -330,7 +327,7 @@ func TestEditDimensions(t *testing.T) {
 		{
 			name:        "add",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				editDims(t, jd,
 					fmt.Sprintf("key+=value@%d", swSlice1ExpSecs),
 					fmt.Sprintf("key+=other_value@%d", swSlice3ExpSecs),
@@ -413,7 +410,7 @@ func TestEditDimensions(t *testing.T) {
 		{
 			name:        "remove",
 			skipSWEmpty: true,
-			fn: func(t *ftt.Test, jd *Definition) {
+			fn: func(t *testing.T, jd *Definition) {
 				editDims(t, jd,
 					fmt.Sprintf("key+=value@%d", swSlice1ExpSecs),
 					fmt.Sprintf("key+=other_value@%d", swSlice3ExpSecs),
