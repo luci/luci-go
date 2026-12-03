@@ -63,6 +63,10 @@ func updateTestMetadata(ctx context.Context, invID invocations.ID) error {
 	if inv.State != pb.Invocation_FINALIZED {
 		return errors.Fmt("Invocation is not finalized %s", invID)
 	}
+	if !inv.IsExportRoot {
+		logging.Infof(ctx, "Skipping metadata ingestion for invocation %s, invocation is not an export root.", inv.Name)
+		return nil
+	}
 	if inv.SourceSpec == nil {
 		logging.Infof(ctx, "Skipping metadata ingestion for invocation %s, sourceSpec not available.", inv.Name)
 		return nil
@@ -88,7 +92,7 @@ func updateTestMetadata(ctx context.Context, invID invocations.ID) error {
 		return errors.Fmt("find descendants invocation %s: %w", invID, err)
 	}
 
-	updator := newUpdator(source, invIDs, time.Now())
+	updator := newUpdator(inv.Realm, source, invIDs, time.Now())
 	return updator.run(ctx)
 }
 

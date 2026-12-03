@@ -82,8 +82,43 @@ func TestUpdateTestMetadata(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		testInvocationID := invocations.ID("inv1")
 
+		t.Run(`Invocation is not an export root`, func(t *ftt.Test) {
+			sources := &pb.Sources{
+				BaseSources: &pb.Sources_GitilesCommit{
+					GitilesCommit: &pb.GitilesCommit{
+						Host:       "testHost",
+						Project:    "testProject",
+						Ref:        "testRef",
+						CommitHash: "testCommitHash",
+						Position:   2,
+					},
+				},
+			}
+			testutil.MustApply(ctx, t, insert.Invocation(testInvocationID, pb.Invocation_FINALIZED, map[string]any{
+				"Realm":        "testproject:testrealm",
+				"IsExportRoot": false,
+				"Sources":      spanutil.Compressed(pbutil.MustMarshal(sources)),
+			}))
+			testutil.MustApply(ctx, t, insert.TestResultMessages(t, []*pb.TestResult{
+				{
+					Name:         pbutil.LegacyTestResultName(string(testInvocationID), "testID", "0"),
+					TestMetadata: fakeFullTestMetadata("testname"),
+				},
+			})...)
+
+			err := updateTestMetadata(ctx, testInvocationID)
+			assert.Loosely(t, err, should.BeNil)
+
+			sourceRef := pbutil.SourceRefFromSources(sources)
+			key := spanner.Key{"testproject", "testID", pbutil.SourceRefHash(sourceRef), "testrealm"}
+			var testID string
+			testutil.MustNotFindRow(ctx, t, "TestMetadata", key, map[string]any{"TestId": &testID})
+		})
+
 		t.Run(`Invocation has no sourceSpec`, func(t *ftt.Test) {
-			testutil.MustApply(ctx, t, insert.Invocation(testInvocationID, pb.Invocation_FINALIZED, nil))
+			testutil.MustApply(ctx, t, insert.Invocation(testInvocationID, pb.Invocation_FINALIZED, map[string]any{
+				"IsExportRoot": true,
+			}))
 
 			err := updateTestMetadata(ctx, testInvocationID)
 			assert.Loosely(t, err, should.BeNil)
@@ -91,6 +126,7 @@ func TestUpdateTestMetadata(t *testing.T) {
 
 		t.Run(`Invocation has dirty sources`, func(t *ftt.Test) {
 			testutil.MustApply(ctx, t, insert.Invocation(testInvocationID, pb.Invocation_FINALIZED, map[string]any{
+				"IsExportRoot": true,
 				"Sources": spanutil.Compressed(pbutil.MustMarshal(&pb.Sources{
 					IsDirty: true,
 				})),
@@ -102,6 +138,7 @@ func TestUpdateTestMetadata(t *testing.T) {
 
 		t.Run(`Invocation has sources inherited`, func(t *ftt.Test) {
 			testutil.MustApply(ctx, t, insert.Invocation(testInvocationID, pb.Invocation_FINALIZED, map[string]any{
+				"IsExportRoot":   true,
 				"InheritSources": true,
 			}))
 
@@ -327,17 +364,31 @@ func TestUpdateTestMetadata(t *testing.T) {
 			verifyDBTestMetadata(ctx, existingTestMetadata)
 		})
 
-		t.Run(`Save test metadata for new tests from different invocations`, func(t *ftt.Test) {
+		t.Run(`Save test metadata for new tests from different invocations uses root realm`, func(t *ftt.Test) {
 			testInvocationID := invocations.ID("inv1")
 			includedInvocationID := invocations.ID("includedinv")
+			crossProjectInvID := invocations.ID("crossprojectinv")
+			nestedExportRootID := invocations.ID("nestedroot")
 			testutil.MustApply(ctx, t,
 				testutil.CombineMutations(
 					insert.InvocationWithInclusions(testInvocationID, pb.Invocation_FINALIZED, map[string]any{
-						"Realm":   "testproject:testrealm",
-						"Sources": spanutil.Compressed(pbutil.MustMarshal(invSources(2)))}, includedInvocationID),
+						"Realm":        "testproject:testrealm",
+						"IsExportRoot": true,
+						"Sources":      spanutil.Compressed(pbutil.MustMarshal(invSources(2))),
+					}, includedInvocationID, crossProjectInvID, nestedExportRootID),
 					insert.InvocationWithInclusions(includedInvocationID, pb.Invocation_FINALIZED, map[string]any{
 						"Realm":          "testproject:otherRealm",
-						"InheritSources": true}),
+						"InheritSources": true,
+					}),
+					insert.InvocationWithInclusions(crossProjectInvID, pb.Invocation_FINALIZED, map[string]any{
+						"Realm":          "otherproject:otherRealm",
+						"InheritSources": true,
+					}),
+					insert.InvocationWithInclusions(nestedExportRootID, pb.Invocation_FINALIZED, map[string]any{
+						"Realm":          "testproject:testrealm",
+						"IsExportRoot":   true,
+						"InheritSources": true,
+					}),
 				)...)
 			testutil.MustApply(ctx, t, insert.TestResultMessages(t, []*pb.TestResult{
 				{
@@ -347,20 +398,44 @@ func TestUpdateTestMetadata(t *testing.T) {
 				{
 					Name:         pbutil.LegacyTestResultName(string(includedInvocationID), "includedTestID", "1"),
 					TestMetadata: &pb.TestMetadata{Name: "includedtestname"},
-				}})...)
+				},
+				{
+					Name:         pbutil.LegacyTestResultName(string(crossProjectInvID), "crossProjectTestID", "1"),
+					TestMetadata: &pb.TestMetadata{Name: "crossprojecttestname"},
+				},
+				{
+					Name:         pbutil.LegacyTestResultName(string(nestedExportRootID), "nestedRootTestID", "1"),
+					TestMetadata: &pb.TestMetadata{Name: "nestedroottestname"},
+				},
+			})...)
 
 			err := updateTestMetadata(ctx, testInvocationID)
 			assert.Loosely(t, err, should.BeNil)
 			expected1 := baseTestMetadata
 			expected1.TestMetadata = &pb.TestMetadata{Name: "testname"}
 			expected1.Position = 2
+			// Metadata from same-project and cross-project non-export-root
+			// descendants is stored under the export root's realm
+			// ("testproject:testrealm"), never the descendant's project or subrealm.
 			expected2 := baseTestMetadata
 			expected2.TestID = "includedTestID"
-			expected2.SubRealm = "otherRealm"
+			expected2.SubRealm = "testrealm"
 			expected2.TestMetadata = &pb.TestMetadata{Name: "includedtestname"}
 			expected2.Position = 2
+			expected3 := baseTestMetadata
+			expected3.TestID = "crossProjectTestID"
+			expected3.SubRealm = "testrealm"
+			expected3.TestMetadata = &pb.TestMetadata{Name: "crossprojecttestname"}
+			expected3.Position = 2
 			verifyDBTestMetadata(ctx, expected1)
 			verifyDBTestMetadata(ctx, expected2)
+			verifyDBTestMetadata(ctx, expected3)
+
+			var dummy string
+			// Ensure nothing was written under the descendant's subrealm, the other project, or nested export root.
+			testutil.MustNotFindRow(ctx, t, "TestMetadata", spanner.Key{"testproject", "includedTestID", baseTestMetadata.RefHash, "otherRealm"}, map[string]any{"TestId": &dummy})
+			testutil.MustNotFindRow(ctx, t, "TestMetadata", spanner.Key{"otherproject", "crossProjectTestID", baseTestMetadata.RefHash, "otherRealm"}, map[string]any{"TestId": &dummy})
+			testutil.MustNotFindRow(ctx, t, "TestMetadata", spanner.Key{"testproject", "nestedRootTestID", baseTestMetadata.RefHash, "testrealm"}, map[string]any{"TestId": &dummy})
 		})
 	})
 }
@@ -369,8 +444,9 @@ func insertInvocationWithTestResults(ctx context.Context, t testing.TB, invID st
 	t.Helper()
 	testutil.MustApply(ctx, t,
 		insert.Invocation(invocations.ID(invID), pb.Invocation_FINALIZED, map[string]any{
-			"Realm":   "testproject:testrealm",
-			"Sources": spanutil.Compressed(pbutil.MustMarshal(sources))}))
+			"Realm":        "testproject:testrealm",
+			"IsExportRoot": true,
+			"Sources":      spanutil.Compressed(pbutil.MustMarshal(sources))}))
 	testutil.MustApply(ctx, t, insert.TestResultMessages(t, testResults)...)
 }
 

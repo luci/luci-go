@@ -88,6 +88,41 @@ func TestFindInheritSourcesDescendants(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, invs, should.Match(invocations.NewIDSet("a", "b", "c")))
 		})
+
+		t.Run(`Includes cross-project descendants and excludes nested export roots`, func(t *ftt.Test) {
+			testutil.MustApply(ctx, t, testutil.CombineMutations(
+				insert.InvocationWithInclusions("a", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":        "projA:ci",
+					"IsExportRoot": true,
+					"Sources":      sources,
+				}, "same_proj_other_realm", "other_proj", "nested_root"),
+				insert.InvocationWithInclusions("same_proj_other_realm", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":          "projA:try",
+					"InheritSources": true,
+				}),
+				insert.InvocationWithInclusions("other_proj", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":          "projB:ci",
+					"InheritSources": true,
+				}, "other_proj_child"),
+				insert.InvocationWithInclusions("other_proj_child", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":          "projA:ci",
+					"InheritSources": true,
+				}),
+				insert.InvocationWithInclusions("nested_root", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":          "projA:ci",
+					"IsExportRoot":   true,
+					"InheritSources": true,
+				}, "nested_root_child"),
+				insert.InvocationWithInclusions("nested_root_child", pb.Invocation_FINALIZING, map[string]any{
+					"Realm":          "projA:ci",
+					"InheritSources": true,
+				}),
+			)...)
+
+			invs, err := FindInheritSourcesDescendants(ctx, "a")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, invs, should.Match(invocations.NewIDSet("a", "same_proj_other_realm", "other_proj", "other_proj_child")))
+		})
 	})
 }
 

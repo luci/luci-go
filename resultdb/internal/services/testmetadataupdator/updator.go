@@ -49,13 +49,14 @@ type testID string
 
 // testMetadataUpdator updates TestMetadata rows with test results in a set of invocations.
 type testMetadataUpdator struct {
+	realm   string
 	sources *pb.Sources
 	invIDs  invocations.IDSet
 	start   time.Time // Used to determine if a test metadata is expired.
 }
 
-func newUpdator(sources *pb.Sources, invIDs invocations.IDSet, start time.Time) *testMetadataUpdator {
-	return &testMetadataUpdator{sources: sources, invIDs: invIDs, start: start}
+func newUpdator(realm string, sources *pb.Sources, invIDs invocations.IDSet, start time.Time) *testMetadataUpdator {
+	return &testMetadataUpdator{realm: realm, sources: sources, invIDs: invIDs, start: start}
 }
 
 func (u *testMetadataUpdator) run(ctx context.Context) error {
@@ -74,11 +75,13 @@ func (u *testMetadataUpdator) run(ctx context.Context) error {
 		})
 
 		eg.Go(func() error {
-			var realm string
-			if err := invocations.ReadColumns(span.Single(ctx), invID, map[string]any{"Realm": &realm}); err != nil {
-				return errors.Fmt("read realm, invocation %s: %w", invID, err)
-			}
-			if err := u.batchCreateOrUpdateTestMetadata(ctx, realm, batchC); err != nil {
+			// Always attribute ingested test metadata to the export root's realm
+			// rather than the descendant invocation's realm. Note that if a more
+			// broadly readable export root includes a restricted child invocation,
+			// the child's test metadata is indexed under the root's realm; this is
+			// safe because including the child already requires
+			// resultdb.invocations.include (read permission) on the child's realm.
+			if err := u.batchCreateOrUpdateTestMetadata(ctx, batchC); err != nil {
 				return errors.Fmt("create or update test metadata, invocation %s: %w", invID, err)
 			}
 			return nil
@@ -136,17 +139,17 @@ func (u *testMetadataUpdator) queryTestResultMetadata(ctx context.Context, invID
 	return nil
 }
 
-func (u *testMetadataUpdator) batchCreateOrUpdateTestMetadata(ctx context.Context, realm string, batchC <-chan map[testID]*pb.TestMetadata) error {
+func (u *testMetadataUpdator) batchCreateOrUpdateTestMetadata(ctx context.Context, batchC <-chan map[testID]*pb.TestMetadata) error {
 	for testResults := range batchC {
-		if err := u.updateOrCreateRows(ctx, realm, testResults); err != nil {
+		if err := u.updateOrCreateRows(ctx, testResults); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (u *testMetadataUpdator) updateOrCreateRows(ctx context.Context, realm string, testMetadata map[testID]*pb.TestMetadata) error {
-	project, subRealm := realms.Split(realm)
+func (u *testMetadataUpdator) updateOrCreateRows(ctx context.Context, testMetadata map[testID]*pb.TestMetadata) error {
+	project, subRealm := realms.Split(u.realm)
 	testIDs := make([]string, 0, len(testMetadata))
 	for k := range testMetadata {
 		testIDs = append(testIDs, string(k))

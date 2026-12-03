@@ -30,8 +30,9 @@ import (
 	"go.chromium.org/luci/resultdb/internal/spanutil"
 )
 
-// FindInheritSourcesDescendants finds and return all invocations (including the root)
-// which inherit commit source information from the root.
+// FindInheritSourcesDescendants finds and returns all non-export-root
+// descendant invocations (plus the starting invocation itself) which inherit
+// commit source information from invID.
 func FindInheritSourcesDescendants(ctx context.Context, invID invocations.ID) (invocations.IDSet, error) {
 	ctx, cancel := span.ReadOnlyTransaction(ctx)
 	defer cancel()
@@ -66,7 +67,7 @@ func FindInheritSourcesDescendants(ctx context.Context, invID invocations.ID) (i
 			defer sem.Release(1)
 
 			st := spanner.NewStatement(`
-				SELECT included.InvocationId
+				SELECT included.InvocationId, included.IsExportRoot
 				FROM IncludedInvocations incl
 				JOIN Invocations included on incl.IncludedInvocationId = included.InvocationId
 				WHERE incl.InvocationId = @invID AND included.InheritSources
@@ -75,8 +76,13 @@ func FindInheritSourcesDescendants(ctx context.Context, invID invocations.ID) (i
 			var b spanutil.Buffer
 			return span.Query(ctx, st).Do(func(row *spanner.Row) error {
 				var includedID invocations.ID
-				if err := b.FromSpanner(row, &includedID); err != nil {
+				var isExportRoot spanner.NullBool
+				if err := b.FromSpanner(row, &includedID, &isExportRoot); err != nil {
 					return err
+				}
+				if isExportRoot.Valid && isExportRoot.Bool {
+					// Do not traverse into nested export roots.
+					return nil
 				}
 				visit(includedID)
 				return nil
