@@ -24,7 +24,6 @@ import (
 	"go.chromium.org/luci/auth/internal"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/exec/execmock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -35,7 +34,8 @@ func TestCredentialHelper(t *testing.T) {
 	testTime := time.Date(2044, time.February, 3, 4, 5, 0, 0, time.UTC)
 	testExpiry := testTime.Add(30 * time.Minute)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *credHelperTokenProvider) {
+		t.Helper()
 		ctx, _ := testclock.UseTime(context.Background(), testTime)
 		ctx = execmock.Init(ctx)
 
@@ -47,72 +47,79 @@ func TestCredentialHelper(t *testing.T) {
 			},
 			handler: reclientHandler,
 		}
+		return ctx, p
+	}
 
-		t.Run("CacheKey", func(t *ftt.Test) {
-			k, err := p.CacheKey(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, k, should.Match(&internal.CacheKey{
-				Key: "credhelper/reclient/8bd2e226ad4305619e083e5ebd43017d635ec2ca3e9d006dbbd22849f91f7ea5",
-			}))
+	t.Run("CacheKey", func(t *testing.T) {
+		ctx, p := setup(t)
+		k, err := p.CacheKey(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, k, should.Match(&internal.CacheKey{
+			Key: "credhelper/reclient/8bd2e226ad4305619e083e5ebd43017d635ec2ca3e9d006dbbd22849f91f7ea5",
+		}))
+	})
+
+	t.Run("MemoryCacheOnly", func(t *testing.T) {
+		_, p := setup(t)
+		p.cfg.CacheTokensOnDisk = true
+		assert.That(t, p.MemoryCacheOnly(), should.BeFalse)
+
+		p.cfg.CacheTokensOnDisk = false
+		assert.That(t, p.MemoryCacheOnly(), should.BeTrue)
+	})
+
+	t.Run("OK", func(t *testing.T) {
+		ctx, p := setup(t)
+		uses := execmock.Simple.Mock(ctx, execmock.SimpleInput{
+			Stdout: fmt.Sprintf(`{
+				"headers": {
+					"Authorization": "Bearer auth-token"
+				},
+				"token":"auth-token",
+				"expiry": %q
+			}`, testExpiry.Format(time.UnixDate)),
 		})
 
-		t.Run("MemoryCacheOnly", func(t *ftt.Test) {
-			p.cfg.CacheTokensOnDisk = true
-			assert.That(t, p.MemoryCacheOnly(), should.BeFalse)
+		tok, err := p.MintToken(ctx, nil)
+		assert.NoErr(t, err)
+		assert.That(t, tok.AccessToken, should.Equal("auth-token"))
+		assert.That(t, tok.Expiry, should.Match(testExpiry))
 
-			p.cfg.CacheTokensOnDisk = false
-			assert.That(t, p.MemoryCacheOnly(), should.BeTrue)
+		calls := uses.Snapshot()
+		assert.That(t, calls[0].Args[1:], should.Match([]string{"--some-arg=1"}))
+	})
+
+	t.Run("Exec fail", func(t *testing.T) {
+		ctx, p := setup(t)
+		execmock.Simple.Mock(ctx, execmock.SimpleInput{
+			ExitCode: 2,
 		})
+		_, err := p.MintToken(ctx, nil)
+		assert.That(t, err, should.ErrLike("running the credential helper: exit status 2"))
+	})
 
-		t.Run("OK", func(t *ftt.Test) {
-			uses := execmock.Simple.Mock(ctx, execmock.SimpleInput{
-				Stdout: fmt.Sprintf(`{
-					"headers": {
-						"Authorization": "Bearer auth-token"
-					},
-					"token":"auth-token",
-					"expiry": %q
-				}`, testExpiry.Format(time.UnixDate)),
-			})
-
-			tok, err := p.MintToken(ctx, nil)
-			assert.NoErr(t, err)
-			assert.That(t, tok.AccessToken, should.Equal("auth-token"))
-			assert.That(t, tok.Expiry, should.Match(testExpiry))
-
-			calls := uses.Snapshot()
-			assert.That(t, calls[0].Args[1:], should.Match([]string{"--some-arg=1"}))
+	t.Run("Bad stdout", func(t *testing.T) {
+		ctx, p := setup(t)
+		execmock.Simple.Mock(ctx, execmock.SimpleInput{
+			Stdout: "not JSON",
 		})
+		_, err := p.MintToken(ctx, nil)
+		assert.That(t, err, should.ErrLike("parsing the credential helper output: not a valid JSON output format"))
+	})
 
-		t.Run("Exec fail", func(t *ftt.Test) {
-			execmock.Simple.Mock(ctx, execmock.SimpleInput{
-				ExitCode: 2,
-			})
-			_, err := p.MintToken(ctx, nil)
-			assert.That(t, err, should.ErrLike("running the credential helper: exit status 2"))
+	t.Run("Expired token", func(t *testing.T) {
+		ctx, p := setup(t)
+		execmock.Simple.Mock(ctx, execmock.SimpleInput{
+			Stdout: fmt.Sprintf(`{
+				"headers": {
+					"Authorization": "Bearer auth-token"
+				},
+				"token":"auth-token",
+				"expiry": %q
+			}`, testTime.Add(-time.Second).Format(time.UnixDate)),
 		})
-
-		t.Run("Bad stdout", func(t *ftt.Test) {
-			execmock.Simple.Mock(ctx, execmock.SimpleInput{
-				Stdout: "not JSON",
-			})
-			_, err := p.MintToken(ctx, nil)
-			assert.That(t, err, should.ErrLike("parsing the credential helper output: not a valid JSON output format"))
-		})
-
-		t.Run("Expired token", func(t *ftt.Test) {
-			execmock.Simple.Mock(ctx, execmock.SimpleInput{
-				Stdout: fmt.Sprintf(`{
-					"headers": {
-						"Authorization": "Bearer auth-token"
-					},
-					"token":"auth-token",
-					"expiry": %q
-				}`, testTime.Add(-time.Second).Format(time.UnixDate)),
-			})
-			_, err := p.MintToken(ctx, nil)
-			assert.That(t, err, should.ErrLike("the credential helper returned expired token (it expired 1s ago)"))
-		})
+		_, err := p.MintToken(ctx, nil)
+		assert.That(t, err, should.ErrLike("the credential helper returned expired token (it expired 1s ago)"))
 	})
 }
 

@@ -24,7 +24,6 @@ import (
 	"golang.org/x/oauth2"
 
 	"go.chromium.org/luci/common/clock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -32,11 +31,11 @@ import (
 func TestMemoryTokenCache(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("MemoryTokenCache works", t, func(t *ftt.Test) {
+	t.Run("MemoryTokenCache works", func(t *testing.T) {
 		testCacheSemantics(context.Background(), &MemoryTokenCache{}, t)
 	})
 
-	ftt.Run("MemoryTokenCache works (parallel)", t, func(t *ftt.Test) {
+	t.Run("MemoryTokenCache works (parallel)", func(t *testing.T) {
 		testCacheInParallel(context.Background(), &MemoryTokenCache{}, t)
 	})
 }

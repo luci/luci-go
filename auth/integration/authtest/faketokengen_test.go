@@ -23,7 +23,6 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/integration/localauth"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/lucictx"
@@ -32,14 +31,15 @@ import (
 func TestFakeTokenGenerator(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *FakeTokenGenerator) {
+		t.Helper()
 		ctx, _ := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 
-		gen := FakeTokenGenerator{KeepRecord: true}
+		gen := &FakeTokenGenerator{KeepRecord: true}
 
 		srv := localauth.Server{
 			TokenGenerators: map[string]localauth.TokenGenerator{
-				"authtest": &gen,
+				"authtest": gen,
 			},
 			DefaultAccountID: "authtest",
 		}
@@ -47,56 +47,59 @@ func TestFakeTokenGenerator(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		t.Cleanup(func() { srv.Stop(ctx) })
 		ctx = lucictx.SetLocalAuth(ctx, la)
+		return ctx, gen
+	}
 
-		t.Run("Access tokens", func(t *ftt.Test) {
-			for idx, scope := range []string{"A", "B"} {
-				auth := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
-					Scopes: []string{scope, "zzz"},
-				})
+	t.Run("Access tokens", func(t *testing.T) {
+		ctx, gen := setup(t)
+		for idx, scope := range []string{"A", "B"} {
+			auth := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
+				Scopes: []string{scope, "zzz"},
+			})
 
-				email, err := auth.GetEmail()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, email, should.Equal(DefaultFakeEmail))
+			email, err := auth.GetEmail()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, email, should.Equal(DefaultFakeEmail))
 
-				tok, err := auth.GetAccessToken(time.Minute)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, tok.AccessToken, should.Equal(fmt.Sprintf("fake_token_%d", idx)))
+			tok, err := auth.GetAccessToken(time.Minute)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, tok.AccessToken, should.Equal(fmt.Sprintf("fake_token_%d", idx)))
 
-				// Expiry is rounded to integer number of seconds, since that's the
-				// granularity of OAuth token expiration. Compare int unix timestamps to
-				// account for that.
-				assert.Loosely(t, tok.Expiry.Unix(), should.Equal(
-					testclock.TestRecentTimeUTC.Add(DefaultFakeLifetime).Unix()))
-			}
+			// Expiry is rounded to integer number of seconds, since that's the
+			// granularity of OAuth token expiration. Compare int unix timestamps to
+			// account for that.
+			assert.Loosely(t, tok.Expiry.Unix(), should.Equal(
+				testclock.TestRecentTimeUTC.Add(DefaultFakeLifetime).Unix()))
+		}
 
-			assert.Loosely(t, gen.TokenScopes("fake_token_0"), should.Match([]string{"A", "zzz"}))
-			assert.Loosely(t, gen.TokenScopes("fake_token_1"), should.Match([]string{"B", "zzz"}))
-		})
+		assert.Loosely(t, gen.TokenScopes("fake_token_0"), should.Match([]string{"A", "zzz"}))
+		assert.Loosely(t, gen.TokenScopes("fake_token_1"), should.Match([]string{"B", "zzz"}))
+	})
 
-		t.Run("ID tokens", func(t *ftt.Test) {
-			for idx, aud := range []string{"A", "B"} {
-				auth := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
-					UseIDTokens: true,
-					Audience:    aud,
-				})
+	t.Run("ID tokens", func(t *testing.T) {
+		ctx, gen := setup(t)
+		for idx, aud := range []string{"A", "B"} {
+			auth := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
+				UseIDTokens: true,
+				Audience:    aud,
+			})
 
-				email, err := auth.GetEmail()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, email, should.Equal(DefaultFakeEmail))
+			email, err := auth.GetEmail()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, email, should.Equal(DefaultFakeEmail))
 
-				tok, err := auth.GetAccessToken(time.Minute)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, tok.AccessToken, should.Equal(fmt.Sprintf("fake_token_%d", idx)))
+			tok, err := auth.GetAccessToken(time.Minute)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, tok.AccessToken, should.Equal(fmt.Sprintf("fake_token_%d", idx)))
 
-				// Expiry is rounded to integer number of seconds, since that's the
-				// granularity of OAuth token expiration. Compare int unix timestamps to
-				// account for that.
-				assert.Loosely(t, tok.Expiry.Unix(), should.Equal(
-					testclock.TestRecentTimeUTC.Add(DefaultFakeLifetime).Unix()))
-			}
+			// Expiry is rounded to integer number of seconds, since that's the
+			// granularity of OAuth token expiration. Compare int unix timestamps to
+			// account for that.
+			assert.Loosely(t, tok.Expiry.Unix(), should.Equal(
+				testclock.TestRecentTimeUTC.Add(DefaultFakeLifetime).Unix()))
+		}
 
-			assert.Loosely(t, gen.TokenScopes("fake_token_0"), should.Match([]string{"audience:A"}))
-			assert.Loosely(t, gen.TokenScopes("fake_token_1"), should.Match([]string{"audience:B"}))
-		})
+		assert.Loosely(t, gen.TokenScopes("fake_token_0"), should.Match([]string{"audience:A"}))
+		assert.Loosely(t, gen.TokenScopes("fake_token_1"), should.Match([]string{"audience:B"}))
 	})
 }

@@ -17,13 +17,12 @@ package identity
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestIdentity(t *testing.T) {
-	ftt.Run("MakeIdentity works", t, func(t *ftt.Test) {
+	t.Run("MakeIdentity works", func(t *testing.T) {
 		id, err := MakeIdentity("anonymous:anonymous")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, id, should.Equal(Identity("anonymous:anonymous")))
@@ -35,7 +34,7 @@ func TestIdentity(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Validate works", t, func(t *ftt.Test) {
+	t.Run("Validate works", func(t *testing.T) {
 		assert.Loosely(t, Identity("user:abc@example.com").Validate(), should.BeNil)
 		assert.Loosely(t, Identity("user:").Validate(), should.NotBeNil)
 		assert.Loosely(t, Identity(":abc").Validate(), should.NotBeNil)
@@ -43,23 +42,23 @@ func TestIdentity(t *testing.T) {
 		assert.Loosely(t, Identity("user:abc").Validate(), should.NotBeNil)
 	})
 
-	ftt.Run("Kind works", t, func(t *ftt.Test) {
+	t.Run("Kind works", func(t *testing.T) {
 		assert.Loosely(t, Identity("user:abc@example.com").Kind(), should.Equal(User))
 		assert.Loosely(t, Identity("???").Kind(), should.Equal(Anonymous))
 	})
 
-	ftt.Run("Value works", t, func(t *ftt.Test) {
+	t.Run("Value works", func(t *testing.T) {
 		assert.Loosely(t, Identity("service:abc").Value(), should.Equal("abc"))
 		assert.Loosely(t, Identity("???").Value(), should.Equal("anonymous"))
 	})
 
-	ftt.Run("Email works", t, func(t *ftt.Test) {
+	t.Run("Email works", func(t *testing.T) {
 		assert.Loosely(t, Identity("user:abc@example.com").Email(), should.Equal("abc@example.com"))
 		assert.Loosely(t, Identity("service:abc").Email(), should.BeEmpty)
 		assert.Loosely(t, Identity("???").Email(), should.BeEmpty)
 	})
 
-	ftt.Run("AsNormalized works", t, func(t *ftt.Test) {
+	t.Run("AsNormalized works", func(t *testing.T) {
 		assert.Loosely(t,
 			string(Identity("user:Abc@Example.COM").AsNormalized()),
 			should.Equal(normalize("user:Abc@Example.COM")))
@@ -75,13 +74,13 @@ func TestIdentity(t *testing.T) {
 }
 
 func TestNormalizedIdentity(t *testing.T) {
-	ftt.Run("Equivalent User NormalizedIdentities match", t, func(t *ftt.Test) {
+	t.Run("Equivalent User NormalizedIdentities match", func(t *testing.T) {
 		lowerNID := Identity("user:abc@example.com").AsNormalized()
 		mixedNID := Identity("user:AbC@eXaMpLe.CoM").AsNormalized()
 		assert.Loosely(t, lowerNID, should.Equal(mixedNID))
 	})
 
-	ftt.Run("Non-User NormalizedIdentities are distinct", t, func(t *ftt.Test) {
+	t.Run("Non-User NormalizedIdentities are distinct", func(t *testing.T) {
 		lowerNID := Identity("service:test-service").AsNormalized()
 		mixedNID := Identity("service:Test-Service").AsNormalized()
 		assert.Loosely(t, lowerNID, should.NotEqual(mixedNID))

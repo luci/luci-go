@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,12 +33,12 @@ import (
 func TestCacheKey(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ToMapKey empty", t, func(t *ftt.Test) {
+	t.Run("ToMapKey empty", func(t *testing.T) {
 		k := CacheKey{}
 		assert.Loosely(t, k.ToMapKey(), should.Equal("\x00"))
 	})
 
-	ftt.Run("ToMapKey works", t, func(t *ftt.Test) {
+	t.Run("ToMapKey works", func(t *testing.T) {
 		k := CacheKey{
 			Key:    "a",
 			Scopes: []string{"x", "y", "z"},
@@ -47,7 +46,7 @@ func TestCacheKey(t *testing.T) {
 		assert.Loosely(t, k.ToMapKey(), should.Equal("a\x00x\x00y\x00z\x00"))
 	})
 
-	ftt.Run("EqualCacheKeys works", t, func(t *ftt.Test) {
+	t.Run("EqualCacheKeys works", func(t *testing.T) {
 		assert.Loosely(t, equalCacheKeys(nil, nil), should.BeTrue)
 		assert.Loosely(t, equalCacheKeys(&CacheKey{}, nil), should.BeFalse)
 		assert.Loosely(t, equalCacheKeys(nil, &CacheKey{}), should.BeFalse)
@@ -101,11 +100,16 @@ func TestCacheKey(t *testing.T) {
 func TestTokenHelpers(t *testing.T) {
 	t.Parallel()
 
-	ctx := mathrand.Set(context.Background(), rand.New(rand.NewSource(123)))
-	ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeLocal)
-	exp := testclock.TestRecentTimeLocal.Add(time.Hour)
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, time.Time) {
+		t.Helper()
+		ctx := mathrand.Set(context.Background(), rand.New(rand.NewSource(123)))
+		ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeLocal)
+		exp := testclock.TestRecentTimeLocal.Add(time.Hour)
+		return ctx, tc, exp
+	}
 
-	ftt.Run("TokenExpiresIn works", t, func(t *ftt.Test) {
+	t.Run("TokenExpiresIn works", func(t *testing.T) {
+		ctx, tc, exp := setup(t)
 		// Invalid tokens.
 		assert.Loosely(t, TokenExpiresIn(ctx, nil, time.Minute), should.BeTrue)
 		assert.Loosely(t, TokenExpiresIn(ctx, &Token{
@@ -137,7 +141,8 @@ func TestTokenHelpers(t *testing.T) {
 		}, time.Minute), should.BeTrue)
 	})
 
-	ftt.Run("TokenExpiresInRnd works", t, func(t *ftt.Test) {
+	t.Run("TokenExpiresInRnd works", func(t *testing.T) {
+		ctx, tc, exp := setup(t)
 		// Invalid tokens.
 		assert.Loosely(t, TokenExpiresInRnd(ctx, nil, time.Minute), should.BeTrue)
 		assert.Loosely(t, TokenExpiresInRnd(ctx, &Token{
@@ -205,21 +210,19 @@ func TestTokenHelpers(t *testing.T) {
 }
 
 func TestIsBadKeyError(t *testing.T) {
-	ftt.Run("Correctly sniffs out bad key error", t, func(t *ftt.Test) {
-		brokenKeyJSON := `{
-			"type": "service_account",
-			"project_id": "blah",
-			"private_key_id": "zzzzzzzzzzzzzzzzzz",
-			"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhBROKENq\nEpldRN3tNnLoLNy6\n-----END PRIVATE KEY-----\n",
-			"client_email": "blah@blah.iam.gserviceaccount.com",
-			"auth_uri": "https://accounts.google.com/o/oauth2/auth",
-			"token_uri": "https://accounts.google.com/o/oauth2/token",
-			"auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs"
-		}`
-		cfg, err := google.JWTConfigFromJSON([]byte(brokenKeyJSON), "scope")
-		assert.Loosely(t, err, should.BeNil)
-		_, err = cfg.TokenSource(context.Background()).Token()
-		assert.Loosely(t, err, should.NotBeNil)
-		assert.Loosely(t, isBadKeyError(err), should.BeTrue)
-	})
+	brokenKeyJSON := `{
+		"type": "service_account",
+		"project_id": "blah",
+		"private_key_id": "zzzzzzzzzzzzzzzzzz",
+		"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhBROKENq\nEpldRN3tNnLoLNy6\n-----END PRIVATE KEY-----\n",
+		"client_email": "blah@blah.iam.gserviceaccount.com",
+		"auth_uri": "https://accounts.google.com/o/oauth2/auth",
+		"token_uri": "https://accounts.google.com/o/oauth2/token",
+		"auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs"
+	}`
+	cfg, err := google.JWTConfigFromJSON([]byte(brokenKeyJSON), "scope")
+	assert.Loosely(t, err, should.BeNil)
+	_, err = cfg.TokenSource(context.Background()).Token()
+	assert.Loosely(t, err, should.NotBeNil)
+	assert.Loosely(t, isBadKeyError(err), should.BeTrue)
 }

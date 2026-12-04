@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,12 +33,14 @@ import (
 func TestDiskTokenCache(t *testing.T) {
 	t.Parallel()
 
-	tmp := t.TempDir()
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, string) {
+		t.Helper()
+		ctx, tc := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC.Local())
+		return ctx, tc, t.TempDir()
+	}
 
-	ctx := context.Background()
-	ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeUTC.Local())
-
-	ftt.Run("DiskTokenCache works", t, func(t *ftt.Test) {
+	t.Run("DiskTokenCache works", func(t *testing.T) {
+		ctx, _, tmp := setup(t)
 		// testCacheSemantics is in proc_cache_test.go.
 		testCacheSemantics(ctx, &DiskTokenCache{
 			Context:    ctx,
@@ -47,7 +48,8 @@ func TestDiskTokenCache(t *testing.T) {
 		}, t)
 	})
 
-	ftt.Run("Retains unknown cacheFileEntry fields", t, func(t *ftt.Test) {
+	t.Run("Retains unknown cacheFileEntry fields", func(t *testing.T) {
+		ctx, _, tmp := setup(t)
 		cacheFile := filepath.Join(tmp, "tokens.json")
 		testData := `
 		{
@@ -114,7 +116,8 @@ func TestDiskTokenCache(t *testing.T) {
 }`))
 	})
 
-	ftt.Run("Merges creds.json and tokens.json", t, func(t *ftt.Test) {
+	t.Run("Merges creds.json and tokens.json", func(t *testing.T) {
+		ctx, _, tmp := setup(t)
 		oldCacheFile := filepath.Join(tmp, "creds.json")
 		oldCacheFileData := `
 		{
@@ -285,7 +288,7 @@ func TestDiskTokenCache(t *testing.T) {
 	// that all 15 attempts (see testCacheInParallel) will hit "Access is denied"
 	// error. This can be "fixed" by increasing number of attempts or sleeping
 	// more between attempts. Both increase test runtime.
-	ftt.Run("DiskTokenCache works (parallel)", t, func(t *ftt.Test) {
+	t.Run("DiskTokenCache works (parallel)", func(t *testing.T) {
 		t.Skip("flaky on Windows")
 		// testCacheInParallel is in proc_cache_test.go.
 		//
@@ -294,11 +297,12 @@ func TestDiskTokenCache(t *testing.T) {
 		ctx := context.Background()
 		testCacheInParallel(ctx, &DiskTokenCache{
 			Context:    ctx,
-			SecretsDir: tmp,
+			SecretsDir: t.TempDir(),
 		}, t)
 	})
 
-	ftt.Run("Cleans up old tokens", t, func(t *ftt.Test) {
+	t.Run("Cleans up old tokens", func(t *testing.T) {
+		ctx, tc, tmp := setup(t)
 		cache := &DiskTokenCache{
 			Context:    ctx,
 			SecretsDir: tmp,
@@ -346,7 +350,8 @@ func TestDiskTokenCache(t *testing.T) {
 		assert.Loosely(t, tok, should.BeNil)
 	})
 
-	ftt.Run("metadata round trip", t, func(t *ftt.Test) {
+	t.Run("metadata round trip", func(t *testing.T) {
+		ctx, _, tmp := setup(t)
 		cache := &DiskTokenCache{
 			Context:    ctx,
 			SecretsDir: tmp,

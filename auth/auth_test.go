@@ -41,7 +41,6 @@ import (
 	"go.chromium.org/luci/common/logging/memlogger"
 	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/common/system/environ"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/lucictx"
@@ -60,7 +59,7 @@ func init() {
 func TestTransportFactory(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("InteractiveLogin + interactive provider: invokes Login", t, func(t *ftt.Test) {
+	t.Run("InteractiveLogin + interactive provider: invokes Login", func(t *testing.T) {
 		provider := &fakeTokenProvider{
 			interactive: true,
 		}
@@ -78,7 +77,7 @@ func TestTransportFactory(t *testing.T) {
 		assert.Loosely(t, provider.mintTokenCalled, should.BeTrue)
 	})
 
-	ftt.Run("SilentLogin + interactive provider: ErrLoginRequired", t, func(t *ftt.Test) {
+	t.Run("SilentLogin + interactive provider: ErrLoginRequired", func(t *testing.T) {
 		auth, _ := newAuth(SilentLogin, &fakeTokenProvider{
 			interactive: true,
 		}, nil, "")
@@ -86,7 +85,7 @@ func TestTransportFactory(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrLoginRequired))
 	})
 
-	ftt.Run("OptionalLogin + interactive provider: Fallback to non-auth", t, func(t *ftt.Test) {
+	t.Run("OptionalLogin + interactive provider: Fallback to non-auth", func(t *testing.T) {
 		auth, _ := newAuth(OptionalLogin, &fakeTokenProvider{
 			interactive: true,
 		}, nil, "")
@@ -95,7 +94,7 @@ func TestTransportFactory(t *testing.T) {
 		assert.Loosely(t, transport == http.DefaultTransport, should.BeTrue)
 	})
 
-	ftt.Run("Always uses authenticating transport for non-interactive provider", t, func(t *ftt.Test) {
+	t.Run("Always uses authenticating transport for non-interactive provider", func(t *testing.T) {
 		modes := []LoginMode{InteractiveLogin, SilentLogin, OptionalLogin}
 		for _, mode := range modes {
 			auth, _ := newAuth(mode, &fakeTokenProvider{}, nil, "")
@@ -110,7 +109,7 @@ func TestTransportFactory(t *testing.T) {
 func TestRefreshToken(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test non-interactive auth (no cache)", t, func(t *ftt.Test) {
+	t.Run("Test non-interactive auth (no cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: false,
 			tokenToMint: &internal.Token{
@@ -137,7 +136,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("freshly-minted@example.com"))
 	})
 
-	ftt.Run("Test non-interactive auth (with non-expired cache)", t, func(t *ftt.Test) {
+	t.Run("Test non-interactive auth (with non-expired cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: false,
 		}
@@ -163,7 +162,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("cached-email@example.com"))
 	})
 
-	ftt.Run("Test non-interactive auth (with expired cache)", t, func(t *ftt.Test) {
+	t.Run("Test non-interactive auth (with expired cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: false,
 			tokenToRefresh: &internal.Token{
@@ -193,7 +192,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("new-email@example.com"))
 	})
 
-	ftt.Run("Test interactive auth (no cache)", t, func(t *ftt.Test) {
+	t.Run("Test interactive auth (no cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: true,
 			tokenToMint: &internal.Token{
@@ -241,7 +240,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("freshly-minted@example.com"))
 	})
 
-	ftt.Run("Test interactive auth (with non-expired cache)", t, func(t *ftt.Test) {
+	t.Run("Test interactive auth (with non-expired cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: true,
 		}
@@ -273,7 +272,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("cached-email@example.com"))
 	})
 
-	ftt.Run("Test interactive auth (with expired cache)", t, func(t *ftt.Test) {
+	t.Run("Test interactive auth (with expired cache)", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive: true,
 			tokenToRefresh: &internal.Token{
@@ -310,7 +309,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, email, should.Equal("refreshed-email@example.com"))
 	})
 
-	ftt.Run("Test revoked refresh_token", t, func(t *ftt.Test) {
+	t.Run("Test revoked refresh_token", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive:  true,
 			revokedToken: true,
@@ -343,7 +342,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrLoginRequired))
 	})
 
-	ftt.Run("Test revoked credentials", t, func(t *ftt.Test) {
+	t.Run("Test revoked credentials", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive:  false,
 			revokedCreds: true,
@@ -370,7 +369,7 @@ func TestRefreshToken(t *testing.T) {
 			"failed to refresh auth token: invalid or unavailable service account credentials"))
 	})
 
-	ftt.Run("Test transient errors when refreshing, success", t, func(t *ftt.Test) {
+	t.Run("Test transient errors when refreshing, success", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive:            false,
 			transientRefreshErrors: 5,
@@ -398,7 +397,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, tokenProvider.transientRefreshErrors, should.BeZero)
 	})
 
-	ftt.Run("Test transient errors when refreshing, timeout", t, func(t *ftt.Test) {
+	t.Run("Test transient errors when refreshing, timeout", func(t *testing.T) {
 		tokenProvider := &fakeTokenProvider{
 			interactive:            false,
 			transientRefreshErrors: 5000, // never succeeds
@@ -425,7 +424,7 @@ func TestRefreshToken(t *testing.T) {
 		assert.Loosely(t, 5000-tokenProvider.transientRefreshErrors, should.Equal(15))
 	})
 
-	ftt.Run("Test token provider not really refreshing the token", t, func(t *ftt.Test) {
+	t.Run("Test token provider not really refreshing the token", func(t *testing.T) {
 		almostExpiredTok := &internal.Token{
 			Token: oauth2.Token{
 				AccessToken: "cached",
@@ -453,155 +452,151 @@ func TestRefreshToken(t *testing.T) {
 func TestActorMode(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test non-interactive auth (no cache)", t, func(t *ftt.Test) {
-		baseProvider := &fakeTokenProvider{
-			interactive: false,
-			tokenToMint: &internal.Token{
-				Token: oauth2.Token{
-					AccessToken: "minted-base",
-					Expiry:      now.Add(time.Hour),
-				},
-				Email: "must-be-ignored@example.com",
+	baseProvider := &fakeTokenProvider{
+		interactive: false,
+		tokenToMint: &internal.Token{
+			Token: oauth2.Token{
+				AccessToken: "minted-base",
+				Expiry:      now.Add(time.Hour),
 			},
-			tokenToRefresh: &internal.Token{
-				Token: oauth2.Token{
-					AccessToken: "refreshed-base",
-					Expiry:      now.Add(2 * time.Hour),
-				},
-				Email: "must-be-ignored@example.com",
+			Email: "must-be-ignored@example.com",
+		},
+		tokenToRefresh: &internal.Token{
+			Token: oauth2.Token{
+				AccessToken: "refreshed-base",
+				Expiry:      now.Add(2 * time.Hour),
 			},
-		}
-		iamProvider := &fakeTokenProvider{
-			interactive: false,
-			tokenToMint: &internal.Token{
-				Token: oauth2.Token{
-					AccessToken: "minted-iam",
-					Expiry:      now.Add(30 * time.Minute),
-				},
-				Email: "minted-iam@example.com",
+			Email: "must-be-ignored@example.com",
+		},
+	}
+	iamProvider := &fakeTokenProvider{
+		interactive: false,
+		tokenToMint: &internal.Token{
+			Token: oauth2.Token{
+				AccessToken: "minted-iam",
+				Expiry:      now.Add(30 * time.Minute),
 			},
-			tokenToRefresh: &internal.Token{
-				Token: oauth2.Token{
-					AccessToken: "refreshed-iam",
-					Expiry:      now.Add(2 * time.Hour),
-				},
-				Email: "refreshed-iam@example.com",
+			Email: "minted-iam@example.com",
+		},
+		tokenToRefresh: &internal.Token{
+			Token: oauth2.Token{
+				AccessToken: "refreshed-iam",
+				Expiry:      now.Add(2 * time.Hour),
 			},
-		}
-		auth, ctx := newAuth(SilentLogin, baseProvider, iamProvider, "as-actor")
-		assert.Loosely(t, auth.CheckLoginRequired(), should.BeNil)
+			Email: "refreshed-iam@example.com",
+		},
+	}
+	auth, ctx := newAuth(SilentLogin, baseProvider, iamProvider, "as-actor")
+	assert.Loosely(t, auth.CheckLoginRequired(), should.BeNil)
 
-		// No token yet, it is is lazily loaded below.
-		tok, err := auth.currentToken()
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tok, should.BeNil)
+	// No token yet, it is is lazily loaded below.
+	tok, err := auth.currentToken()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok, should.BeNil)
 
-		// The token is minted on the first request. It is IAM-derived token.
-		oauthTok, err := auth.GetAccessToken(time.Minute)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, oauthTok.AccessToken, should.Equal("minted-iam"))
+	// The token is minted on the first request. It is IAM-derived token.
+	oauthTok, err := auth.GetAccessToken(time.Minute)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, oauthTok.AccessToken, should.Equal("minted-iam"))
 
-		// The email also matches the IAM token.
-		email, err := auth.GetEmail()
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, email, should.Equal("minted-iam@example.com"))
+	// The email also matches the IAM token.
+	email, err := auth.GetEmail()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, email, should.Equal("minted-iam@example.com"))
 
-		// The correct base token was minted as well and used by IAM call.
-		assert.Loosely(t, iamProvider.baseTokenInMint.AccessToken, should.Equal("minted-base"))
-		iamProvider.baseTokenInMint = nil
+	// The correct base token was minted as well and used by IAM call.
+	assert.Loosely(t, iamProvider.baseTokenInMint.AccessToken, should.Equal("minted-base"))
+	iamProvider.baseTokenInMint = nil
 
-		// After 40 min the IAM-generated token expires, but base is still ok.
-		clock.Get(ctx).(testclock.TestClock).Add(40 * time.Minute)
+	// After 40 min the IAM-generated token expires, but base is still ok.
+	clock.Get(ctx).(testclock.TestClock).Add(40 * time.Minute)
 
-		// Getting a refreshed IAM token.
-		oauthTok, err = auth.GetAccessToken(time.Minute)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, oauthTok.AccessToken, should.Equal("refreshed-iam"))
+	// Getting a refreshed IAM token.
+	oauthTok, err = auth.GetAccessToken(time.Minute)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, oauthTok.AccessToken, should.Equal("refreshed-iam"))
 
-		// The email also matches the IAM token.
-		email, err = auth.GetEmail()
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, email, should.Equal("refreshed-iam@example.com"))
+	// The email also matches the IAM token.
+	email, err = auth.GetEmail()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, email, should.Equal("refreshed-iam@example.com"))
 
-		// Using existing base token (still valid).
-		assert.Loosely(t, iamProvider.baseTokenInRefresh.AccessToken, should.Equal("minted-base"))
-		iamProvider.baseTokenInRefresh = nil
-	})
+	// Using existing base token (still valid).
+	assert.Loosely(t, iamProvider.baseTokenInRefresh.AccessToken, should.Equal("minted-base"))
+	iamProvider.baseTokenInRefresh = nil
 }
 
 func TestTransport(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test transport works", t, func(c *ftt.Test) {
-		calls := 0
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			calls++
-			switch r.URL.Path {
-			case "/1":
-				assert.Loosely(c, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
-			case "/2":
-				assert.Loosely(c, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
-			case "/3":
-				assert.Loosely(c, r.Header.Get("Authorization"), should.Equal("Bearer refreshed"))
-			default:
-				assert.Loosely(c, r.URL.Path, should.BeZero) // just fail in some helpful way
-			}
-			w.WriteHeader(200)
-		}))
-		defer ts.Close()
-
-		tokenProvider := &fakeTokenProvider{
-			interactive: false,
-			tokenToMint: &internal.Token{
-				Token: oauth2.Token{AccessToken: "minted", Expiry: now.Add(time.Hour)},
-			},
-			tokenToRefresh: &internal.Token{
-				Token: oauth2.Token{AccessToken: "refreshed", Expiry: now.Add(2 * time.Hour)},
-			},
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/1":
+			assert.Loosely(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
+		case "/2":
+			assert.Loosely(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
+		case "/3":
+			assert.Loosely(t, r.Header.Get("Authorization"), should.Equal("Bearer refreshed"))
+		default:
+			assert.Loosely(t, r.URL.Path, should.BeZero) // just fail in some helpful way
 		}
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
 
-		auth, ctx := newAuth(SilentLogin, tokenProvider, nil, "")
-		client, err := auth.Client()
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, client, should.NotBeNil)
+	tokenProvider := &fakeTokenProvider{
+		interactive: false,
+		tokenToMint: &internal.Token{
+			Token: oauth2.Token{AccessToken: "minted", Expiry: now.Add(time.Hour)},
+		},
+		tokenToRefresh: &internal.Token{
+			Token: oauth2.Token{AccessToken: "refreshed", Expiry: now.Add(2 * time.Hour)},
+		},
+	}
 
-		// Initial call will mint new token.
-		resp, err := client.Get(ts.URL + "/1")
-		assert.Loosely(c, err, should.BeNil)
-		io.ReadAll(resp.Body)
-		defer resp.Body.Close()
+	auth, ctx := newAuth(SilentLogin, tokenProvider, nil, "")
+	client, err := auth.Client()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, client, should.NotBeNil)
 
-		// Minted token is now cached.
-		tok, err := auth.currentToken()
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, tok.AccessToken, should.Equal("minted"))
+	// Initial call will mint new token.
+	resp, err := client.Get(ts.URL + "/1")
+	assert.Loosely(t, err, should.BeNil)
+	io.ReadAll(resp.Body)
+	defer resp.Body.Close()
 
-		cacheKey, _ := tokenProvider.CacheKey(ctx)
-		cached, err := auth.opts.testingCache.GetToken(cacheKey)
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, cached.AccessToken, should.Equal("minted"))
+	// Minted token is now cached.
+	tok, err := auth.currentToken()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok.AccessToken, should.Equal("minted"))
 
-		// 40 minutes later it is still OK to use.
-		clock.Get(ctx).(testclock.TestClock).Add(40 * time.Minute)
-		resp, err = client.Get(ts.URL + "/2")
-		assert.Loosely(c, err, should.BeNil)
-		io.ReadAll(resp.Body)
-		defer resp.Body.Close()
+	cacheKey, _ := tokenProvider.CacheKey(ctx)
+	cached, err := auth.opts.testingCache.GetToken(cacheKey)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, cached.AccessToken, should.Equal("minted"))
 
-		// 30 min later (70 min since the start) it is expired and refreshed.
-		clock.Get(ctx).(testclock.TestClock).Add(30 * time.Minute)
-		resp, err = client.Get(ts.URL + "/3")
-		assert.Loosely(c, err, should.BeNil)
-		io.ReadAll(resp.Body)
-		defer resp.Body.Close()
+	// 40 minutes later it is still OK to use.
+	clock.Get(ctx).(testclock.TestClock).Add(40 * time.Minute)
+	resp, err = client.Get(ts.URL + "/2")
+	assert.Loosely(t, err, should.BeNil)
+	io.ReadAll(resp.Body)
+	defer resp.Body.Close()
 
-		tok, err = auth.currentToken()
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, tok.AccessToken, should.Equal("refreshed"))
+	// 30 min later (70 min since the start) it is expired and refreshed.
+	clock.Get(ctx).(testclock.TestClock).Add(30 * time.Minute)
+	resp, err = client.Get(ts.URL + "/3")
+	assert.Loosely(t, err, should.BeNil)
+	io.ReadAll(resp.Body)
+	defer resp.Body.Close()
 
-		// All calls are actually made.
-		assert.Loosely(c, calls, should.Equal(3))
-	})
+	tok, err = auth.currentToken()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok.AccessToken, should.Equal("refreshed"))
+
+	// All calls are actually made.
+	assert.Loosely(t, calls, should.Equal(3))
 }
 
 func TestRequiresWarmupProvider(t *testing.T) {
@@ -643,69 +638,67 @@ func TestRequiresWarmupProvider(t *testing.T) {
 func TestOptionalLogin(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test optional login works", t, func(c *ftt.Test) {
-		// This test simulates following scenario for OptionalLogin mode:
-		//   1. There's existing cached access token.
-		//   2. At some point it expires.
-		//   3. Refresh fails with ErrBadRefreshToken (refresh token is revoked).
-		//   4. Authenticator switches to anonymous calls.
-		calls := 0
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			calls++
-			switch r.URL.Path {
-			case "/1":
-				assert.Loosely(c, r.Header.Get("Authorization"), should.Equal("Bearer cached"))
-			case "/2":
-				assert.Loosely(c, r.Header.Get("Authorization"), should.BeEmpty)
-			default:
-				assert.Loosely(c, r.URL.Path, should.BeZero) // just fail in some helpful way
-			}
-			w.WriteHeader(200)
-		}))
-		defer ts.Close()
-
-		tokenProvider := &fakeTokenProvider{
-			interactive:  true,
-			revokedToken: true,
+	// This test simulates following scenario for OptionalLogin mode:
+	//   1. There's existing cached access token.
+	//   2. At some point it expires.
+	//   3. Refresh fails with ErrBadRefreshToken (refresh token is revoked).
+	//   4. Authenticator switches to anonymous calls.
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/1":
+			assert.Loosely(t, r.Header.Get("Authorization"), should.Equal("Bearer cached"))
+		case "/2":
+			assert.Loosely(t, r.Header.Get("Authorization"), should.BeEmpty)
+		default:
+			assert.Loosely(t, r.URL.Path, should.BeZero) // just fail in some helpful way
 		}
-		auth, ctx := newAuth(OptionalLogin, tokenProvider, nil, "")
-		cacheToken(auth, tokenProvider, &internal.Token{
-			Token: oauth2.Token{
-				AccessToken: "cached",
-				Expiry:      now.Add(time.Hour),
-			},
-		})
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
 
-		client, err := auth.Client()
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, client, should.NotBeNil)
-
-		// Initial call uses existing cached token.
-		resp, err := client.Get(ts.URL + "/1")
-		assert.Loosely(c, err, should.BeNil)
-		io.ReadAll(resp.Body)
-		defer resp.Body.Close()
-
-		// It expires at ~60 minutes, refresh fails, authenticator switches to
-		// anonymous access.
-		clock.Get(ctx).(testclock.TestClock).Add(65 * time.Minute)
-		resp, err = client.Get(ts.URL + "/2")
-		assert.Loosely(c, err, should.BeNil)
-		io.ReadAll(resp.Body)
-		defer resp.Body.Close()
-
-		// Bad token is removed from the cache.
-		tok, err := auth.currentToken()
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, tok, should.BeNil)
-		cacheKey, _ := tokenProvider.CacheKey(ctx)
-		cached, err := auth.opts.testingCache.GetToken(cacheKey)
-		assert.Loosely(c, cached, should.BeNil)
-		assert.Loosely(c, err, should.BeNil)
-
-		// All calls are actually made.
-		assert.Loosely(c, calls, should.Equal(2))
+	tokenProvider := &fakeTokenProvider{
+		interactive:  true,
+		revokedToken: true,
+	}
+	auth, ctx := newAuth(OptionalLogin, tokenProvider, nil, "")
+	cacheToken(auth, tokenProvider, &internal.Token{
+		Token: oauth2.Token{
+			AccessToken: "cached",
+			Expiry:      now.Add(time.Hour),
+		},
 	})
+
+	client, err := auth.Client()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, client, should.NotBeNil)
+
+	// Initial call uses existing cached token.
+	resp, err := client.Get(ts.URL + "/1")
+	assert.Loosely(t, err, should.BeNil)
+	io.ReadAll(resp.Body)
+	defer resp.Body.Close()
+
+	// It expires at ~60 minutes, refresh fails, authenticator switches to
+	// anonymous access.
+	clock.Get(ctx).(testclock.TestClock).Add(65 * time.Minute)
+	resp, err = client.Get(ts.URL + "/2")
+	assert.Loosely(t, err, should.BeNil)
+	io.ReadAll(resp.Body)
+	defer resp.Body.Close()
+
+	// Bad token is removed from the cache.
+	tok, err := auth.currentToken()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok, should.BeNil)
+	cacheKey, _ := tokenProvider.CacheKey(ctx)
+	cached, err := auth.opts.testingCache.GetToken(cacheKey)
+	assert.Loosely(t, cached, should.BeNil)
+	assert.Loosely(t, err, should.BeNil)
+
+	// All calls are actually made.
+	assert.Loosely(t, calls, should.Equal(2))
 }
 
 func TestGetEmail(t *testing.T) {
@@ -832,28 +825,26 @@ func TestNormalizeScopes(t *testing.T) {
 		assert.Loosely(t, &a[0], should.Equal(&b[0]))
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.Loosely(t, normalizeScopes(nil), should.BeNil)
+	assert.Loosely(t, normalizeScopes(nil), should.BeNil)
 
-		// Doesn't copy already normalized slices.
-		slice := []string{"a"}
-		checkExactSameSlice(slice, normalizeScopes(slice))
-		slice = []string{"a", "b"}
-		checkExactSameSlice(slice, normalizeScopes(slice))
-		slice = []string{"a", "b", "c"}
-		checkExactSameSlice(slice, normalizeScopes(slice))
+	// Doesn't copy already normalized slices.
+	slice := []string{"a"}
+	checkExactSameSlice(slice, normalizeScopes(slice))
+	slice = []string{"a", "b"}
+	checkExactSameSlice(slice, normalizeScopes(slice))
+	slice = []string{"a", "b", "c"}
+	checkExactSameSlice(slice, normalizeScopes(slice))
 
-		// Removes dups and sorts.
-		assert.Loosely(t, normalizeScopes([]string{"b", "a"}), should.Match([]string{"a", "b"}))
-		assert.Loosely(t, normalizeScopes([]string{"a", "a"}), should.Match([]string{"a"}))
-		assert.Loosely(t, normalizeScopes([]string{"a", "b", "a"}), should.Match([]string{"a", "b"}))
-	})
+	// Removes dups and sorts.
+	assert.Loosely(t, normalizeScopes([]string{"b", "a"}), should.Match([]string{"a", "b"}))
+	assert.Loosely(t, normalizeScopes([]string{"a", "a"}), should.Match([]string{"a"}))
+	assert.Loosely(t, normalizeScopes([]string{"a", "b", "a"}), should.Match([]string{"a", "b"}))
 }
 
 func TestMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test pack and unpack", t, func(t *ftt.Test) {
+	t.Run("Test pack and unpack", func(t *testing.T) {
 		provider := &fakeTokenProvider{
 			interactive: false,
 		}
@@ -874,7 +865,7 @@ func TestMetadata(t *testing.T) {
 		assert.That(t, got, should.Equal("teri"))
 	})
 
-	ftt.Run("Test survives refresh", t, func(t *ftt.Test) {
+	t.Run("Test survives refresh", func(t *testing.T) {
 		provider := &fakeTokenProvider{
 			interactive: false,
 			tokenToRefresh: &internal.Token{
@@ -915,7 +906,7 @@ func TestCredentialHelperEnv(t *testing.T) {
 	}
 	env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=" + phonyHelper})
 
-	ftt.Run("cred helper method is chosen", t, func(t *ftt.Test) {
+	t.Run("cred helper method is chosen", func(t *testing.T) {
 		ctx := env.SetInCtx(context.Background())
 		ctx = lucictx.SetLocalAuth(ctx, nil)
 
@@ -941,7 +932,7 @@ func TestCredentialHelperEnv(t *testing.T) {
 		assert.Loosely(t, helper.cfg.Args, should.Match([]string{"-scopes", "scope1,scope2"}))
 	})
 
-	ftt.Run("cred helper with ID tokens requested falls back", t, func(t *ftt.Test) {
+	t.Run("cred helper with ID tokens requested falls back", func(t *testing.T) {
 		ctx := env.SetInCtx(context.Background())
 		ctx = lucictx.SetLocalAuth(ctx, nil)
 
@@ -957,7 +948,7 @@ func TestCredentialHelperEnv(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("OAuth client is not configured"))
 	})
 
-	ftt.Run("oauth scopes remapping works", t, func(t *ftt.Test) {
+	t.Run("oauth scopes remapping works", func(t *testing.T) {
 		ctx := env.SetInCtx(context.Background())
 		ctx = lucictx.SetLocalAuth(ctx, nil)
 
@@ -985,7 +976,7 @@ func TestCredentialHelperEnv(t *testing.T) {
 		assert.Loosely(t, helper.cfg.Args, should.Match([]string{"-scopes", "scope1,scope2"}))
 	})
 
-	ftt.Run("cred helper disabled", t, func(t *ftt.Test) {
+	t.Run("cred helper disabled", func(t *testing.T) {
 		ctx := env.SetInCtx(context.Background())
 		ctx = lucictx.SetLocalAuth(ctx, nil)
 
@@ -1004,40 +995,38 @@ func TestCredentialHelperEnv(t *testing.T) {
 func TestSelectBestMethod(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("SelectBestMethod", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("Defaults to UserCredentialsMethod", func(t *ftt.Test) {
-			ctx := lucictx.SetLocalAuth(ctx, nil)
-			m := SelectBestMethod(ctx, Options{})
-			assert.Loosely(t, m, should.Equal(UserCredentialsMethod))
-		})
+	t.Run("Defaults to UserCredentialsMethod", func(t *testing.T) {
+		ctx := lucictx.SetLocalAuth(ctx, nil)
+		m := SelectBestMethod(ctx, Options{})
+		assert.Loosely(t, m, should.Equal(UserCredentialsMethod))
+	})
 
-		t.Run("Detects env var", func(t *ftt.Test) {
-			env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
-			ctx := env.SetInCtx(ctx)
-			ctx = lucictx.SetLocalAuth(ctx, nil)
-			m := SelectBestMethod(ctx, Options{})
-			assert.Loosely(t, m, should.Equal(CredentialHelperMethod))
-		})
+	t.Run("Detects env var", func(t *testing.T) {
+		env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
+		ctx := env.SetInCtx(ctx)
+		ctx = lucictx.SetLocalAuth(ctx, nil)
+		m := SelectBestMethod(ctx, Options{})
+		assert.Loosely(t, m, should.Equal(CredentialHelperMethod))
+	})
 
-		t.Run("DisableCredentialHelper works", func(t *ftt.Test) {
-			env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
-			ctx := env.SetInCtx(ctx)
-			ctx = lucictx.SetLocalAuth(ctx, nil)
-			m := SelectBestMethod(ctx, Options{DisableCredentialHelper: true})
-			assert.Loosely(t, m, should.Equal(UserCredentialsMethod))
-		})
+	t.Run("DisableCredentialHelper works", func(t *testing.T) {
+		env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
+		ctx := env.SetInCtx(ctx)
+		ctx = lucictx.SetLocalAuth(ctx, nil)
+		m := SelectBestMethod(ctx, Options{DisableCredentialHelper: true})
+		assert.Loosely(t, m, should.Equal(UserCredentialsMethod))
+	})
 
-		t.Run("ADC preferred over credential helper", func(t *ftt.Test) {
-			env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
-			ctx := env.SetInCtx(ctx)
-			ctx = lucictx.SetLocalAuth(ctx, nil)
-			m := SelectBestMethod(ctx, Options{
-				GoogleADCPolicy: GoogleADCAlways,
-			})
-			assert.Loosely(t, m, should.Equal(GoogleADCMethod))
+	t.Run("ADC preferred over credential helper", func(t *testing.T) {
+		env := environ.New([]string{"LUCI_AUTH_CREDENTIAL_HELPER=some-helper"})
+		ctx := env.SetInCtx(ctx)
+		ctx = lucictx.SetLocalAuth(ctx, nil)
+		m := SelectBestMethod(ctx, Options{
+			GoogleADCPolicy: GoogleADCAlways,
 		})
+		assert.Loosely(t, m, should.Equal(GoogleADCMethod))
 	})
 }
 

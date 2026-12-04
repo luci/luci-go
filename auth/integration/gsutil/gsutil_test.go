@@ -29,7 +29,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -40,10 +39,9 @@ func TestProtocol(t *testing.T) {
 	ctx := context.Background()
 	ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 
-	ftt.Run("With server", t, func(c *ftt.Test) {
-		stateDir, err := os.MkdirTemp("", "gsutil_auth")
-		assert.Loosely(c, err, should.BeNil)
-		defer os.RemoveAll(stateDir)
+	setup := func(t *testing.T) (map[string]string, func(string) (*http.Response, error)) {
+		t.Helper()
+		stateDir := t.TempDir()
 
 		s := Server{
 			Source: oauth2.StaticTokenSource(&oauth2.Token{
@@ -53,12 +51,12 @@ func TestProtocol(t *testing.T) {
 			StateDir: stateDir,
 		}
 		botoPath, err := s.Start(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		defer s.Stop(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		t.Cleanup(func() { s.Stop(ctx) })
 
 		// Parse generate .boto file.
 		f, err := os.Open(botoPath)
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 		defer f.Close()
 		boto := map[string]string{}
 		scanner := bufio.NewScanner(f)
@@ -78,26 +76,30 @@ func TestProtocol(t *testing.T) {
 			return http.Post(boto["provider_token_uri"], "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
 		}
 
-		c.Run("Happy path", func(c *ftt.Test) {
-			resp, err := call(boto["gs_oauth2_refresh_token"])
-			assert.Loosely(c, err, should.BeNil)
-			defer resp.Body.Close()
-			tok := map[string]any{}
-			assert.Loosely(c, resp.StatusCode, should.Equal(200))
-			assert.Loosely(c, resp.Header.Get("Content-Type"), should.Equal("application/json"))
-			assert.Loosely(c, json.NewDecoder(resp.Body).Decode(&tok), should.BeNil)
-			assert.Loosely(c, tok, should.Match(map[string]any{
-				"access_token": "tok1",
-				"expires_in":   1800.0,
-				"token_type":   "Bearer",
-			}))
-		})
+		return boto, call
+	}
 
-		c.Run("Bad refresh token", func(c *ftt.Test) {
-			resp, err := call("bad-refresh-token")
-			assert.Loosely(c, err, should.BeNil)
-			defer resp.Body.Close()
-			assert.Loosely(c, resp.StatusCode, should.Equal(400))
-		})
+	t.Run("Happy path", func(t *testing.T) {
+		boto, call := setup(t)
+		resp, err := call(boto["gs_oauth2_refresh_token"])
+		assert.Loosely(t, err, should.BeNil)
+		defer resp.Body.Close()
+		tok := map[string]any{}
+		assert.Loosely(t, resp.StatusCode, should.Equal(200))
+		assert.Loosely(t, resp.Header.Get("Content-Type"), should.Equal("application/json"))
+		assert.Loosely(t, json.NewDecoder(resp.Body).Decode(&tok), should.BeNil)
+		assert.Loosely(t, tok, should.Match(map[string]any{
+			"access_token": "tok1",
+			"expires_in":   1800.0,
+			"token_type":   "Bearer",
+		}))
+	})
+
+	t.Run("Bad refresh token", func(t *testing.T) {
+		_, call := setup(t)
+		resp, err := call("bad-refresh-token")
+		assert.Loosely(t, err, should.BeNil)
+		defer resp.Body.Close()
+		assert.Loosely(t, resp.StatusCode, should.Equal(400))
 	})
 }

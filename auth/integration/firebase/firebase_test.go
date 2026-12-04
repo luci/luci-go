@@ -27,7 +27,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -39,39 +38,35 @@ func TestProtocol(t *testing.T) {
 	ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 	token := "tok1"
 
-	ftt.Run("With server", t, func(c *ftt.Test) {
-		s := Server{
-			Source: oauth2.StaticTokenSource(&oauth2.Token{
-				AccessToken: token,
-				Expiry:      clock.Now(ctx).Add(30 * time.Minute),
-			}),
-		}
-		addr, err := s.Start(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		defer s.Stop(ctx)
+	s := Server{
+		Source: oauth2.StaticTokenSource(&oauth2.Token{
+			AccessToken: token,
+			Expiry:      clock.Now(ctx).Add(30 * time.Minute),
+		}),
+	}
+	addr, err := s.Start(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	defer s.Stop(ctx)
 
-		call := func(refreshTok string) (*http.Response, error) {
-			form := url.Values{}
-			form.Add("grant_type", "refresh_token")
-			form.Add("refresh_token", refreshTok)
-			form.Add("client_id", "fake_client_id")
-			form.Add("client_secret", "fake_client_secret")
-			return http.Post(addr+"/oauth2/v3/token", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
-		}
+	call := func(refreshTok string) (*http.Response, error) {
+		form := url.Values{}
+		form.Add("grant_type", "refresh_token")
+		form.Add("refresh_token", refreshTok)
+		form.Add("client_id", "fake_client_id")
+		form.Add("client_secret", "fake_client_secret")
+		return http.Post(addr+"/oauth2/v3/token", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+	}
 
-		c.Run("Happy path", func(c *ftt.Test) {
-			resp, err := call(token)
-			assert.Loosely(c, err, should.BeNil)
-			defer resp.Body.Close()
-			tok := map[string]any{}
-			assert.Loosely(c, resp.StatusCode, should.Equal(200))
-			assert.Loosely(c, resp.Header.Get("Content-Type"), should.Equal("application/json"))
-			assert.Loosely(c, json.NewDecoder(resp.Body).Decode(&tok), should.BeNil)
-			assert.Loosely(c, tok, should.Match(map[string]any{
-				"access_token": "tok1",
-				"expires_in":   1800.0,
-				"token_type":   "Bearer",
-			}))
-		})
-	})
+	resp, err := call(token)
+	assert.Loosely(t, err, should.BeNil)
+	defer resp.Body.Close()
+	tok := map[string]any{}
+	assert.Loosely(t, resp.StatusCode, should.Equal(200))
+	assert.Loosely(t, resp.Header.Get("Content-Type"), should.Equal("application/json"))
+	assert.Loosely(t, json.NewDecoder(resp.Body).Decode(&tok), should.BeNil)
+	assert.Loosely(t, tok, should.Match(map[string]any{
+		"access_token": "tok1",
+		"expires_in":   1800.0,
+		"token_type":   "Bearer",
+	}))
 }

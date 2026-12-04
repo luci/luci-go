@@ -29,7 +29,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -40,7 +39,8 @@ func TestProtocol(t *testing.T) {
 	ctx := context.Background()
 	ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 
-	ftt.Run("With server", t, func(c *ftt.Test) {
+	setup := func(t *testing.T) net.Conn {
+		t.Helper()
 		s := Server{
 			Source: oauth2.StaticTokenSource(&oauth2.Token{
 				AccessToken: "tok1",
@@ -49,22 +49,25 @@ func TestProtocol(t *testing.T) {
 			Email: "some@example.com",
 		}
 		p, err := s.Start(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		defer s.Stop(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		t.Cleanup(func() { s.Stop(ctx) })
 
 		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port))
 		if err != nil {
 			panic(err)
 		}
-		defer conn.Close()
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
 
-		c.Run("Happy path", func(c *ftt.Test) {
-			assert.Loosely(c, call(conn, "[]"), should.Equal(`["some@example.com",null,"tok1",1800]`))
-		})
+	t.Run("Happy path", func(t *testing.T) {
+		conn := setup(t)
+		assert.Loosely(t, call(conn, "[]"), should.Equal(`["some@example.com",null,"tok1",1800]`))
+	})
 
-		c.Run("Wrong format", func(c *ftt.Test) {
-			assert.Loosely(c, call(conn, "{BADJSON"), should.Equal(`["failed to deserialize from JSON: invalid character 'B' looking for beginning of object key string"]`))
-		})
+	t.Run("Wrong format", func(t *testing.T) {
+		conn := setup(t)
+		assert.Loosely(t, call(conn, "{BADJSON"), should.Equal(`["failed to deserialize from JSON: invalid character 'B' looking for beginning of object key string"]`))
 	})
 }
 

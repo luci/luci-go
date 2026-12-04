@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/signing/signingtest"
@@ -40,7 +39,8 @@ func TestVerifyJWT(t *testing.T) {
 	certs, _ := signer.Certificates(ctx)
 	goodKeyID := signer.KeyNameForTest()
 
-	prepareJWT := func(alg, kid string, body fakeBody) string {
+	prepareJWT := func(t testing.TB, alg, kid string, body fakeBody) string {
+		t.Helper()
 		bodyBlob, err := json.Marshal(&body)
 		assert.Loosely(t, err, should.BeNil)
 		b64hdr := base64.RawURLEncoding.EncodeToString([]byte(
@@ -57,58 +57,58 @@ func TestVerifyJWT(t *testing.T) {
 		return
 	}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		body := fakeBody{"body"}
-		verifiedBody, err := verifyJWT(prepareJWT("RS256", goodKeyID, body))
+		verifiedBody, err := verifyJWT(prepareJWT(t, "RS256", goodKeyID, body))
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, verifiedBody, should.Match(body))
 	})
 
-	ftt.Run("Malformed JWT", t, func(t *ftt.Test) {
+	t.Run("Malformed JWT", func(t *testing.T) {
 		_, err := verifyJWT("wat")
 		assert.Loosely(t, err, should.ErrLike("expected 3 components"))
 		assert.Loosely(t, NotJWT.In(err), should.BeTrue)
 	})
 
-	ftt.Run("Bad header format (not b64)", t, func(t *ftt.Test) {
+	t.Run("Bad header format (not b64)", func(t *testing.T) {
 		_, err := verifyJWT("???.aaaa.aaaa")
 		assert.Loosely(t, err, should.ErrLike("bad JWT header: not base64"))
 		assert.Loosely(t, NotJWT.In(err), should.BeTrue)
 	})
 
-	ftt.Run("Bad header format (not json)", t, func(t *ftt.Test) {
+	t.Run("Bad header format (not json)", func(t *testing.T) {
 		_, err := verifyJWT("aaaa.aaaa.aaaa")
 		assert.Loosely(t, err, should.ErrLike("bad JWT header: can't deserialize JSON"))
 		assert.Loosely(t, NotJWT.In(err), should.BeTrue)
 	})
 
-	ftt.Run("Bad algo", t, func(t *ftt.Test) {
-		_, err := verifyJWT(prepareJWT("bad-algo", goodKeyID, fakeBody{"body"}))
+	t.Run("Bad algo", func(t *testing.T) {
+		_, err := verifyJWT(prepareJWT(t, "bad-algo", goodKeyID, fakeBody{"body"}))
 		assert.Loosely(t, err, should.ErrLike("only RS256 alg is supported"))
 		assert.Loosely(t, NotJWT.In(err), should.BeFalse)
 	})
 
-	ftt.Run("Missing key ID", t, func(t *ftt.Test) {
-		_, err := verifyJWT(prepareJWT("RS256", "", fakeBody{"body"}))
+	t.Run("Missing key ID", func(t *testing.T) {
+		_, err := verifyJWT(prepareJWT(t, "RS256", "", fakeBody{"body"}))
 		assert.Loosely(t, err, should.ErrLike("missing the signing key ID in the header"))
 		assert.Loosely(t, NotJWT.In(err), should.BeFalse)
 	})
 
-	ftt.Run("Unknown key", t, func(t *ftt.Test) {
-		_, err := verifyJWT(prepareJWT("RS256", "unknown-key", fakeBody{"body"}))
+	t.Run("Unknown key", func(t *testing.T) {
+		_, err := verifyJWT(prepareJWT(t, "RS256", "unknown-key", fakeBody{"body"}))
 		assert.Loosely(t, err, should.ErrLike("no such certificate"))
 		assert.Loosely(t, NotJWT.In(err), should.BeFalse)
 	})
 
-	ftt.Run("Bad signature encoding", t, func(t *ftt.Test) {
-		jwt := prepareJWT("RS256", goodKeyID, fakeBody{"body"})
+	t.Run("Bad signature encoding", func(t *testing.T) {
+		jwt := prepareJWT(t, "RS256", goodKeyID, fakeBody{"body"})
 		_, err := verifyJWT(jwt + "???")
 		assert.Loosely(t, err, should.ErrLike("can't base64 decode the signature"))
 		assert.Loosely(t, NotJWT.In(err), should.BeFalse)
 	})
 
-	ftt.Run("Bad signature", t, func(t *ftt.Test) {
-		jwt := prepareJWT("RS256", goodKeyID, fakeBody{"body"})
+	t.Run("Bad signature", func(t *testing.T) {
+		jwt := prepareJWT(t, "RS256", goodKeyID, fakeBody{"body"})
 		chunks := strings.Split(jwt, ".")
 		chunks[2] = base64.RawURLEncoding.EncodeToString([]byte("not-a-valid-signature"))
 		_, err := verifyJWT(strings.Join(chunks, "."))
@@ -116,8 +116,8 @@ func TestVerifyJWT(t *testing.T) {
 		assert.Loosely(t, NotJWT.In(err), should.BeFalse)
 	})
 
-	ftt.Run("Bad body JSON", t, func(t *ftt.Test) {
-		jwt := prepareJWT("RS256", goodKeyID, fakeBody{"body"})
+	t.Run("Bad body JSON", func(t *testing.T) {
+		jwt := prepareJWT(t, "RS256", goodKeyID, fakeBody{"body"})
 		var notAStruct int64
 		err := VerifyAndDecode(jwt, &notAStruct, certs)
 		assert.Loosely(t, err, should.ErrLike("bad body: can't deserialize JSON"))

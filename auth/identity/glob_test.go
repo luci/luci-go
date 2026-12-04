@@ -17,13 +17,12 @@ package identity
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestGlob(t *testing.T) {
-	ftt.Run("MakeGlob works", t, func(t *ftt.Test) {
+	t.Run("MakeGlob works", func(t *testing.T) {
 		g, err := MakeGlob("user:*@example.com")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, g, should.Equal(Glob("user:*@example.com")))
@@ -34,7 +33,7 @@ func TestGlob(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Validate works", t, func(t *ftt.Test) {
+	t.Run("Validate works", func(t *testing.T) {
 		assert.Loosely(t, Glob("user:*@example.com").Validate(), should.BeNil)
 		assert.Loosely(t, Glob("user:").Validate(), should.NotBeNil)
 		assert.Loosely(t, Glob(":abc").Validate(), should.NotBeNil)
@@ -42,17 +41,17 @@ func TestGlob(t *testing.T) {
 		assert.Loosely(t, Glob("user:\n").Validate(), should.NotBeNil)
 	})
 
-	ftt.Run("Kind works", t, func(t *ftt.Test) {
+	t.Run("Kind works", func(t *testing.T) {
 		assert.Loosely(t, Glob("user:*@example.com").Kind(), should.Equal(User))
 		assert.Loosely(t, Glob("???").Kind(), should.Equal(Anonymous))
 	})
 
-	ftt.Run("Pattern works", t, func(t *ftt.Test) {
+	t.Run("Pattern works", func(t *testing.T) {
 		assert.Loosely(t, Glob("service:*").Pattern(), should.Equal("*"))
 		assert.Loosely(t, Glob("???").Pattern(), should.BeEmpty)
 	})
 
-	ftt.Run("Match works", t, func(t *ftt.Test) {
+	t.Run("Match works", func(t *testing.T) {
 		trials := []struct {
 			g      Glob
 			id     Identity
@@ -76,7 +75,7 @@ func TestGlob(t *testing.T) {
 		}
 	})
 
-	ftt.Run("translate works", t, func(t *ftt.Test) {
+	t.Run("translate works", func(t *testing.T) {
 		trials := []struct {
 			pat string
 			reg string
@@ -94,19 +93,19 @@ func TestGlob(t *testing.T) {
 		}
 	})
 
-	ftt.Run("translate reject newline", t, func(t *ftt.Test) {
+	t.Run("translate reject newline", func(t *testing.T) {
 		_, err := translate("blah\nblah")
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Preprocess works", t, func(t *ftt.Test) {
+	t.Run("Preprocess works", func(t *testing.T) {
 		k, r, err := Glob("user:*@example.com").Preprocess()
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, k, should.Equal(User))
 		assert.Loosely(t, r, should.Equal("^.*@example\\.com$"))
 	})
 
-	ftt.Run("Preprocess rejects malformed identity globs", t, func(t *ftt.Test) {
+	t.Run("Preprocess rejects malformed identity globs", func(t *testing.T) {
 		_, _, err := Glob("*@example.com").Preprocess()
 		assert.Loosely(t, err, should.NotBeNil)
 		_, _, err = Glob("unknown:*@example.com").Preprocess()

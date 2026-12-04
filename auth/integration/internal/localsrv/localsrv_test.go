@@ -20,7 +20,6 @@ import (
 	"sync"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,7 +33,7 @@ func TestServerLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Double Start", t, func(t *ftt.Test) {
+	t.Run("Double Start", func(t *testing.T) {
 		s := Server{}
 		defer s.Stop(ctx)
 		_, err := s.Start(ctx, "test", 0, noopServe)
@@ -43,7 +42,7 @@ func TestServerLifecycle(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("already initialized"))
 	})
 
-	ftt.Run("Start after Stop", t, func(t *ftt.Test) {
+	t.Run("Start after Stop", func(t *testing.T) {
 		s := Server{}
 		_, err := s.Start(ctx, "test", 0, noopServe)
 		assert.Loosely(t, err, should.BeNil)
@@ -52,7 +51,7 @@ func TestServerLifecycle(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("already initialized"))
 	})
 
-	ftt.Run("Stop works", t, func(t *ftt.Test) {
+	t.Run("Stop works", func(t *testing.T) {
 		serving := make(chan struct{})
 		s := Server{}
 		_, err := s.Start(ctx, "test", 0, func(c context.Context, l net.Listener, wg *sync.WaitGroup) error {
