@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/cipd/client/cipd/ensure"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,27 +27,25 @@ import (
 )
 
 func TestCIPDExport(t *testing.T) {
-	ftt.Run("Test cipd export", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		plats := Platforms{}
+	ctx := context.Background()
+	plats := Platforms{}
 
-		g := &CIPDExport{
-			Ensure: ensure.File{
-				PackagesBySubdir: map[string]ensure.PackageSlice{
-					"": {
-						{PackageTemplate: "infra/3pp/tools/git", UnresolvedVersion: "version:2@2.36.1.chromium.8"},
-					},
+	g := &CIPDExport{
+		Ensure: ensure.File{
+			PackagesBySubdir: map[string]ensure.PackageSlice{
+				"": {
+					{PackageTemplate: "infra/3pp/tools/git", UnresolvedVersion: "version:2@2.36.1.chromium.8"},
 				},
 			},
-			ServiceURL: "http://something",
-		}
-		a, err := g.Generate(ctx, plats)
-		assert.Loosely(t, err, should.BeNil)
+		},
+		ServiceURL: "http://something",
+	}
+	a, err := g.Generate(ctx, plats)
+	assert.Loosely(t, err, should.BeNil)
 
-		cipd := testutils.Assert[*core.Action_Cipd](t, a.Spec)
-		assert.Loosely(t, cipd.Cipd.EnsureFile, should.Equal("infra/3pp/tools/git  version:2@2.36.1.chromium.8\n"))
-		assert.Loosely(t, cipd.Cipd.Env, should.Match([]string{
-			"CIPD_SERVICE_URL=http://something",
-		}))
-	})
+	cipd := testutils.Assert[*core.Action_Cipd](t, a.Spec)
+	assert.Loosely(t, cipd.Cipd.EnsureFile, should.Equal("infra/3pp/tools/git  version:2@2.36.1.chromium.8\n"))
+	assert.Loosely(t, cipd.Cipd.Env, should.Match([]string{
+		"CIPD_SERVICE_URL=http://something",
+	}))
 }

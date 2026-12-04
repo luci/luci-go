@@ -28,7 +28,6 @@ import (
 	"github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -38,61 +37,66 @@ import (
 func TestFetchGit(t *testing.T) {
 	ctx := context.Background()
 
-	ftt.Run("Test FetchGit generator", t, func(t *ftt.Test) {
-		repoURL, commit := testutils.InitGitRepo(t)
-		dir := filepath.FromSlash(strings.TrimPrefix(repoURL, "file://"))
+	setup := func(t *testing.T) (repoURL, commit, dir string) {
+		t.Helper()
+		repoURL, commit = testutils.InitGitRepo(t)
+		dir = filepath.FromSlash(strings.TrimPrefix(repoURL, "file://"))
+		return repoURL, commit, dir
+	}
 
-		t.Run("Generate with commit hash", func(t *ftt.Test) {
-			g := &FetchGit{
-				Name:   "git-commit",
-				URL:    repoURL,
-				Commit: commit,
-			}
-			a, err := g.Generate(ctx, Platforms{})
+	t.Run("Generate with commit hash", func(t *testing.T) {
+		repoURL, commit, _ := setup(t)
+		g := &FetchGit{
+			Name:   "git-commit",
+			URL:    repoURL,
+			Commit: commit,
+		}
+		a, err := g.Generate(ctx, Platforms{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, a.Name, should.Equal("git-commit"))
+		assert.Loosely(t, a.GetGit().Commit, should.Equal(commit))
+		assert.Loosely(t, a.GetGit().Url, should.Equal(repoURL))
+	})
+
+	t.Run("Resolve ref", func(t *testing.T) {
+		t.Run("tag", func(t *testing.T) {
+			repoURL, commit, dir := setup(t)
+			tagName := "v1.0"
+			repo, err := git.PlainOpen(dir)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, a.Name, should.Equal("git-commit"))
-			assert.Loosely(t, a.GetGit().Commit, should.Equal(commit))
-			assert.Loosely(t, a.GetGit().Url, should.Equal(repoURL))
+			_, err = repo.CreateTag(tagName, plumbing.NewHash(commit), nil)
+			assert.Loosely(t, err, should.BeNil)
+
+			hash, err := ResolveRef(ctx, repoURL, tagName)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, hash.String(), should.Equal(commit))
 		})
 
-		t.Run("Resolve ref", func(t *ftt.Test) {
-			t.Run("tag", func(t *ftt.Test) {
-				tagName := "v1.0"
-				repo, err := git.PlainOpen(dir)
-				assert.Loosely(t, err, should.BeNil)
-				_, err = repo.CreateTag(tagName, plumbing.NewHash(commit), nil)
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("full ref", func(t *testing.T) {
+			repoURL, commit, _ := setup(t)
+			hash, err := ResolveRef(ctx, repoURL, "refs/heads/master")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, hash.String(), should.Equal(commit))
+		})
 
-				hash, err := ResolveRef(ctx, repoURL, tagName)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, hash.String(), should.Equal(commit))
-			})
+		t.Run("via http_proxy", func(t *testing.T) {
+			proxyURL, proxiedRepoURL, proxiedCommit, proxyHits := testutils.InitGitHTTPProxy(t)
 
-			t.Run("full ref", func(t *ftt.Test) {
-				hash, err := ResolveRef(ctx, repoURL, "refs/heads/master")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, hash.String(), should.Equal(commit))
-			})
-
-			t.Run("via http_proxy", func(t *ftt.Test) {
-				proxyURL, proxiedRepoURL, proxiedCommit, proxyHits := testutils.InitGitHTTPProxy(t)
-
-				exe, err := os.Executable()
-				assert.NoErr(t, err)
-				cmd := exec.CommandContext(ctx, exe, "-test.run=^TestResolveRefProxyHelper$")
-				cmd.Env = []string{
-					"PATH=" + os.Getenv("PATH"),
-					"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
-					"TMPDIR=" + t.TempDir(),
-					"http_proxy=" + proxyURL,
-					"_CIPKG_TEST_RESOLVE_URL=" + proxiedRepoURL,
-					"_CIPKG_TEST_RESOLVE_REF=refs/heads/master",
-				}
-				out, err := cmd.CombinedOutput()
-				assert.NoErr(t, err)
-				assert.That(t, proxyHits.Load() > 0, should.BeTrue)
-				assert.That(t, strings.TrimSpace(string(out)), should.ContainSubstring("RESOLVED="+proxiedCommit))
-			})
+			exe, err := os.Executable()
+			assert.NoErr(t, err)
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestResolveRefProxyHelper$")
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
+				"TMPDIR=" + t.TempDir(),
+				"http_proxy=" + proxyURL,
+				"_CIPKG_TEST_RESOLVE_URL=" + proxiedRepoURL,
+				"_CIPKG_TEST_RESOLVE_REF=refs/heads/master",
+			}
+			out, err := cmd.CombinedOutput()
+			assert.NoErr(t, err)
+			assert.That(t, proxyHits.Load() > 0, should.BeTrue)
+			assert.That(t, strings.TrimSpace(string(out)), should.ContainSubstring("RESOLVED="+proxiedCommit))
 		})
 	})
 }

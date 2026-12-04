@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,69 +26,74 @@ import (
 )
 
 func TestProcessCommand(t *testing.T) {
-	ftt.Run("Test action processor for cipd", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
+
+	t.Run("ok", func(t *testing.T) {
 		ap := NewActionProcessor()
 		pm := testutils.NewMockPackageManage("")
 
-		t.Run("ok", func(t *ftt.Test) {
-			cmd := &core.ActionCommand{
-				Args: []string{"bin", "arg1", "arg2", DepRef("something") + "/" + DepRef("something")},
-				Env:  []string{"env1=var1", "env2=var2", "env3=" + DepRef("something")},
-			}
+		cmd := &core.ActionCommand{
+			Args: []string{"bin", "arg1", "arg2", DepRef("something") + "/" + DepRef("something")},
+			Env:  []string{"env1=var1", "env2=var2", "env3=" + DepRef("something")},
+		}
 
-			pkg, err := ap.Process(ctx, "", pm, &core.Action{
-				Name: "url",
-				Metadata: &core.Action_Metadata{
-					RuntimeDeps: []*core.Action{
-						{Name: "else", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
-					},
+		pkg, err := ap.Process(ctx, "", pm, &core.Action{
+			Name: "url",
+			Metadata: &core.Action_Metadata{
+				RuntimeDeps: []*core.Action{
+					{Name: "else", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
 				},
-				Deps: []*core.Action{
-					{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
-				},
-				Spec: &core.Action_Command{Command: cmd},
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			assert.Loosely(t, pkg.BuildDependencies, should.HaveLength(1))
-			assert.Loosely(t, pkg.BuildDependencies[0].Action.Name, should.Equal("something"))
-			depOut := pkg.BuildDependencies[0].Handler.OutputDirectory()
-			assert.Loosely(t, pkg.Derivation.Inputs, should.HaveLength(1))
-			assert.Loosely(t, pkg.Derivation.Args, should.Match([]string{"bin", "arg1", "arg2", depOut + "/" + depOut}))
-			assert.Loosely(t, pkg.Derivation.Env, should.Match([]string{"env1=var1", "env2=var2", "env3=" + depOut}))
-			assert.Loosely(t, pkg.RuntimeDependencies, should.HaveLength(1))
-			assert.Loosely(t, pkg.RuntimeDependencies[0].Action.Name, should.Equal("else"))
+			},
+			Deps: []*core.Action{
+				{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
+			},
+			Spec: &core.Action_Command{Command: cmd},
 		})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("invalid template", func(t *ftt.Test) {
-			cmd := &core.ActionCommand{
-				Args: []string{"bin", "arg1", "arg2", "{{something}}"},
-			}
+		assert.Loosely(t, pkg.BuildDependencies, should.HaveLength(1))
+		assert.Loosely(t, pkg.BuildDependencies[0].Action.Name, should.Equal("something"))
+		depOut := pkg.BuildDependencies[0].Handler.OutputDirectory()
+		assert.Loosely(t, pkg.Derivation.Inputs, should.HaveLength(1))
+		assert.Loosely(t, pkg.Derivation.Args, should.Match([]string{"bin", "arg1", "arg2", depOut + "/" + depOut}))
+		assert.Loosely(t, pkg.Derivation.Env, should.Match([]string{"env1=var1", "env2=var2", "env3=" + depOut}))
+		assert.Loosely(t, pkg.RuntimeDependencies, should.HaveLength(1))
+		assert.Loosely(t, pkg.RuntimeDependencies[0].Action.Name, should.Equal("else"))
+	})
 
-			_, err := ap.Process(ctx, "", pm, &core.Action{
-				Name: "url",
-				Deps: []*core.Action{
-					{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
-				},
-				Spec: &core.Action_Command{Command: cmd},
-			})
-			assert.Loosely(t, err, should.NotBeNil)
+	t.Run("invalid template", func(t *testing.T) {
+		ap := NewActionProcessor()
+		pm := testutils.NewMockPackageManage("")
+
+		cmd := &core.ActionCommand{
+			Args: []string{"bin", "arg1", "arg2", "{{something}}"},
+		}
+
+		_, err := ap.Process(ctx, "", pm, &core.Action{
+			Name: "url",
+			Deps: []*core.Action{
+				{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
+			},
+			Spec: &core.Action_Command{Command: cmd},
 		})
+		assert.Loosely(t, err, should.NotBeNil)
+	})
 
-		t.Run("unknown key", func(t *ftt.Test) {
-			cmd := &core.ActionCommand{
-				Env: []string{DepRef("else")},
-			}
+	t.Run("unknown key", func(t *testing.T) {
+		ap := NewActionProcessor()
+		pm := testutils.NewMockPackageManage("")
 
-			_, err := ap.Process(ctx, "", pm, &core.Action{
-				Name: "url",
-				Deps: []*core.Action{
-					{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
-				},
-				Spec: &core.Action_Command{Command: cmd},
-			})
-			assert.Loosely(t, err, should.NotBeNil)
+		cmd := &core.ActionCommand{
+			Env: []string{DepRef("else")},
+		}
+
+		_, err := ap.Process(ctx, "", pm, &core.Action{
+			Name: "url",
+			Deps: []*core.Action{
+				{Name: "something", Spec: &core.Action_Command{Command: &core.ActionCommand{}}},
+			},
+			Spec: &core.Action_Command{Command: cmd},
 		})
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }

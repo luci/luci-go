@@ -30,7 +30,6 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"go.chromium.org/luci/common/system/environ"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -39,77 +38,74 @@ import (
 )
 
 func TestReexecDerivation(t *testing.T) {
-	ftt.Run("Test ReexecDerivation", t, func(t *ftt.Test) {
-		t.Setenv("UNRELATED_HOST_ENV", "should-not-leak")
-		spec := &core.ActionURLFetch{Url: "https://example.com/file"}
+	t.Setenv("UNRELATED_HOST_ENV", "should-not-leak")
+	spec := &core.ActionURLFetch{Url: "https://example.com/file"}
 
-		t.Run("explicit env does not leak host env, mutate caller, or affect FixedOutput", func(t *ftt.Test) {
-			in := environ.New([]string{"FOO=bar"})
-			drv1, err := ReexecDerivation(spec, nil, in)
-			assert.NoErr(t, err)
-			drv2, err := ReexecDerivation(spec, nil, environ.New([]string{"FOO=baz", "EXTRA=1"}))
-			assert.NoErr(t, err)
-			drvZero, err := ReexecDerivation(spec, nil, environ.Env{})
-			assert.NoErr(t, err)
+	t.Run("explicit env does not leak host env, mutate caller, or affect FixedOutput", func(t *testing.T) {
+		in := environ.New([]string{"FOO=bar"})
+		drv1, err := ReexecDerivation(spec, nil, in)
+		assert.NoErr(t, err)
+		drv2, err := ReexecDerivation(spec, nil, environ.New([]string{"FOO=baz", "EXTRA=1"}))
+		assert.NoErr(t, err)
+		drvZero, err := ReexecDerivation(spec, nil, environ.Env{})
+		assert.NoErr(t, err)
 
-			assert.That(t, drv1.FixedOutput, should.Equal(drv2.FixedOutput))
-			assert.That(t, drv1.FixedOutput, should.Equal(drvZero.FixedOutput))
-			assert.That(t, in.Get(envCipkgExec), should.Equal(""))
+		assert.That(t, drv1.FixedOutput, should.Equal(drv2.FixedOutput))
+		assert.That(t, drv1.FixedOutput, should.Equal(drvZero.FixedOutput))
+		assert.That(t, in.Get(envCipkgExec), should.Equal(""))
 
-			env1 := environ.New(drv1.Env)
-			assert.That(t, env1.Get("FOO"), should.Equal("bar"))
-			assert.That(t, env1.Get(envCipkgExec), should.Equal("1"))
-			assert.That(t, env1.Get("UNRELATED_HOST_ENV"), should.Equal(""))
-		})
+		env1 := environ.New(drv1.Env)
+		assert.That(t, env1.Get("FOO"), should.Equal("bar"))
+		assert.That(t, env1.Get(envCipkgExec), should.Equal("1"))
+		assert.That(t, env1.Get("UNRELATED_HOST_ENV"), should.Equal(""))
+	})
 
-		t.Run("deps affect FixedOutput and populate dep env", func(t *ftt.Test) {
-			pm := testutils.NewMockPackageManage("/store")
-			dep1 := Package{
-				Action:       &core.Action{Name: "dep"},
-				DerivationID: "dep-111",
-				Handler:      pm.Get("dep-111"),
-			}
-			dep2 := Package{
-				Action:       &core.Action{Name: "dep"},
-				DerivationID: "dep-222",
-				Handler:      pm.Get("dep-222"),
-			}
+	t.Run("deps affect FixedOutput and populate dep env", func(t *testing.T) {
+		pm := testutils.NewMockPackageManage("/store")
+		dep1 := Package{
+			Action:       &core.Action{Name: "dep"},
+			DerivationID: "dep-111",
+			Handler:      pm.Get("dep-111"),
+		}
+		dep2 := Package{
+			Action:       &core.Action{Name: "dep"},
+			DerivationID: "dep-222",
+			Handler:      pm.Get("dep-222"),
+		}
 
-			drv1, err := ReexecDerivation(spec, []Package{dep1}, environ.Env{})
-			assert.NoErr(t, err)
-			drv2, err := ReexecDerivation(spec, []Package{dep2}, environ.Env{})
-			assert.NoErr(t, err)
-			drvNoDep, err := ReexecDerivation(spec, nil, environ.Env{})
-			assert.NoErr(t, err)
+		drv1, err := ReexecDerivation(spec, []Package{dep1}, environ.Env{})
+		assert.NoErr(t, err)
+		drv2, err := ReexecDerivation(spec, []Package{dep2}, environ.Env{})
+		assert.NoErr(t, err)
+		drvNoDep, err := ReexecDerivation(spec, nil, environ.Env{})
+		assert.NoErr(t, err)
 
-			assert.That(t, drv1.FixedOutput, should.NotEqual(drv2.FixedOutput))
-			assert.That(t, drv1.FixedOutput, should.NotEqual(drvNoDep.FixedOutput))
-			assert.That(t, environ.New(drv1.Env).Get("dep"), should.Equal(dep1.Handler.OutputDirectory()))
-		})
+		assert.That(t, drv1.FixedOutput, should.NotEqual(drv2.FixedOutput))
+		assert.That(t, drv1.FixedOutput, should.NotEqual(drvNoDep.FixedOutput))
+		assert.That(t, environ.New(drv1.Env).Get("dep"), should.Equal(dep1.Handler.OutputDirectory()))
 	})
 }
 
 func TestSetExecutor(t *testing.T) {
-	ftt.Run("Test set executor", t, func(t *ftt.Test) {
+	t.Run("ok", func(t *testing.T) {
 		reg := NewReexecRegistry()
+		err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		t.Run("ok", func(t *ftt.Test) {
-			err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
-			assert.Loosely(t, err, should.BeNil)
-		})
+	t.Run("duplicated", func(t *testing.T) {
+		reg := NewReexecRegistry()
+		err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
+		assert.Loosely(t, err, should.BeNil)
+		err = SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
+		assert.Loosely(t, errors.Is(err, ErrExecutorExisted), should.BeTrue)
+	})
 
-		t.Run("duplicated", func(t *ftt.Test) {
-			err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
-			assert.Loosely(t, err, should.BeNil)
-			err = SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
-			assert.Loosely(t, errors.Is(err, ErrExecutorExisted), should.BeTrue)
-		})
-
-		t.Run("sealed", func(t *ftt.Test) {
-			reg.interceptWithArgs(context.Background(), environ.New(nil), []string{}, func(i int) {})
-			err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
-			assert.Loosely(t, errors.Is(err, ErrReexecRegistrySealed), should.BeTrue)
-		})
+	t.Run("sealed", func(t *testing.T) {
+		reg := NewReexecRegistry()
+		reg.interceptWithArgs(context.Background(), environ.New(nil), []string{}, func(i int) {})
+		err := SetExecutor(reg, func(ctx context.Context, msg *anypb.Any, out string) error { return nil })
+		assert.Loosely(t, errors.Is(err, ErrReexecRegistrySealed), should.BeTrue)
 	})
 }
 
@@ -163,27 +159,25 @@ func TestBinLookup(t *testing.T) {
 		t.SkipNow()
 	}
 
-	ftt.Run("lookup from cwd", t, func(t *ftt.Test) {
-		bin := t.TempDir()
+	bin := t.TempDir()
 
-		f, err := os.CreateTemp(bin, "something*.exe")
-		assert.Loosely(t, err, should.BeNil)
-		err = f.Close()
-		assert.Loosely(t, err, should.BeNil)
+	f, err := os.CreateTemp(bin, "something*.exe")
+	assert.Loosely(t, err, should.BeNil)
+	err = f.Close()
+	assert.Loosely(t, err, should.BeNil)
 
-		t.Chdir(bin)
+	t.Chdir(bin)
 
-		fname := filepath.Base(f.Name())
+	fname := filepath.Base(f.Name())
 
-		err = os.Unsetenv("NoDefaultCurrentDirectoryInExePath")
-		assert.Loosely(t, err, should.BeNil)
+	err = os.Unsetenv("NoDefaultCurrentDirectoryInExePath")
+	assert.Loosely(t, err, should.BeNil)
 
-		_, err = exec.LookPath(fname)
-		assert.Loosely(t, errors.Is(err, exec.ErrDot), should.BeTrue)
+	_, err = exec.LookPath(fname)
+	assert.Loosely(t, errors.Is(err, exec.ErrDot), should.BeTrue)
 
-		t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
 
-		_, err = exec.LookPath(fname)
-		assert.Loosely(t, errors.Is(err, exec.ErrNotFound), should.BeTrue)
-	})
+	_, err = exec.LookPath(fname)
+	assert.Loosely(t, errors.Is(err, exec.ErrNotFound), should.BeTrue)
 }

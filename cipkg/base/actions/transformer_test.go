@@ -22,7 +22,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/anypb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,57 +30,58 @@ import (
 )
 
 func TestSetTransformer(t *testing.T) {
-	ftt.Run("Test set transformer", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
+
+	t.Run("ok", func(t *testing.T) {
+		ap := NewActionProcessor()
+		err := SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
+			return &core.Derivation{}, nil
+		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("duplicated", func(t *testing.T) {
+		ap := NewActionProcessor()
+		err := SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
+			return &core.Derivation{}, nil
+		})
+		assert.Loosely(t, err, should.BeNil)
+		err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
+			return &core.Derivation{}, nil
+		})
+		assert.Loosely(t, errors.Is(err, ErrTransformerExisted), should.BeTrue)
+	})
+
+	t.Run("sealed", func(t *testing.T) {
 		ap := NewActionProcessor()
 		pm := testutils.NewMockPackageManage("")
-
-		t.Run("ok", func(t *ftt.Test) {
-			err := SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
-				return &core.Derivation{}, nil
-			})
-			assert.Loosely(t, err, should.BeNil)
+		_, err := ap.Process(ctx, "", pm, &core.Action{
+			Name: "cmd",
+			Spec: &core.Action_Command{Command: &core.ActionCommand{}},
 		})
-
-		t.Run("duplicated", func(t *ftt.Test) {
-			err := SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
-				return &core.Derivation{}, nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
-				return &core.Derivation{}, nil
-			})
-			assert.Loosely(t, errors.Is(err, ErrTransformerExisted), should.BeTrue)
+		assert.Loosely(t, err, should.BeNil)
+		err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
+			return &core.Derivation{}, nil
 		})
+		assert.Loosely(t, errors.Is(err, ErrActionProcessorSealed), should.BeTrue)
+	})
 
-		t.Run("sealed", func(t *ftt.Test) {
-			_, err := ap.Process(ctx, "", pm, &core.Action{
-				Name: "cmd",
-				Spec: &core.Action_Command{Command: &core.ActionCommand{}},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
-				return &core.Derivation{}, nil
-			})
-			assert.Loosely(t, errors.Is(err, ErrActionProcessorSealed), should.BeTrue)
+	t.Run("sealed by transform", func(t *testing.T) {
+		ap := NewActionProcessor()
+		_, err := ap.Transform(ctx, "", &core.Action{
+			Name: "cmd",
+			Spec: &core.Action_Command{Command: &core.ActionCommand{}},
+		}, nil)
+		assert.Loosely(t, err, should.BeNil)
+		err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
+			return &core.Derivation{}, nil
 		})
-
-		t.Run("sealed by transform", func(t *ftt.Test) {
-			_, err := ap.Transform(ctx, "", &core.Action{
-				Name: "cmd",
-				Spec: &core.Action_Command{Command: &core.ActionCommand{}},
-			}, nil)
-			assert.Loosely(t, err, should.BeNil)
-			err = SetTransformer(ap, func(ctx context.Context, msg *anypb.Any, deps []Package) (*core.Derivation, error) {
-				return &core.Derivation{}, nil
-			})
-			assert.Loosely(t, errors.Is(err, ErrActionProcessorSealed), should.BeTrue)
-		})
+		assert.Loosely(t, errors.Is(err, ErrActionProcessorSealed), should.BeTrue)
 	})
 }
 
 func TestTransform(t *testing.T) {
-	ftt.Run("Test transform", t, func(t *ftt.Test) {
+	t.Run("Test transform", func(t *testing.T) {
 		ctx := context.Background()
 		ap := NewActionProcessor()
 		pm := testutils.NewMockPackageManage("/storage")
@@ -106,10 +106,8 @@ func TestTransform(t *testing.T) {
 		assert.Loosely(t, drv.Args, should.Match([]string{"bin", dep.Handler.OutputDirectory()}))
 	})
 
-	ftt.Run("Test ActionRef", t, func(t *ftt.Test) {
+	t.Run("Test ActionRef", func(t *testing.T) {
 		ctx := context.Background()
-		ap := NewActionProcessor()
-		pm := testutils.NewMockPackageManage("/storage")
 
 		target := &core.Action{
 			Name: "runc_url_deadbeef",
@@ -129,7 +127,9 @@ func TestTransform(t *testing.T) {
 			Spec: &core.Action_Ref{Ref: &core.ActionRef{}},
 		}
 
-		t.Run("preserves target derivation and derivation ID", func(t *ftt.Test) {
+		t.Run("preserves target derivation and derivation ID", func(t *testing.T) {
+			ap := NewActionProcessor()
+			pm := testutils.NewMockPackageManage("/storage")
 			targetPkg, err := ap.Process(ctx, "linux-amd64", pm, target)
 			assert.NoErr(t, err)
 			refPkg, err := ap.Process(ctx, "linux-amd64", pm, ref)
@@ -141,7 +141,9 @@ func TestTransform(t *testing.T) {
 			assert.Loosely(t, refPkg.Handler.OutputDirectory(), should.Equal(targetPkg.Handler.OutputDirectory()))
 		})
 
-		t.Run("dependents reference ref by its action name", func(t *ftt.Test) {
+		t.Run("dependents reference ref by its action name", func(t *testing.T) {
+			ap := NewActionProcessor()
+			pm := testutils.NewMockPackageManage("/storage")
 			consumer := &core.Action{
 				Name: "consumer",
 				Deps: []*core.Action{ref},
@@ -159,7 +161,9 @@ func TestTransform(t *testing.T) {
 			}))
 		})
 
-		t.Run("requires exactly one dependency", func(t *ftt.Test) {
+		t.Run("requires exactly one dependency", func(t *testing.T) {
+			ap := NewActionProcessor()
+			pm := testutils.NewMockPackageManage("/storage")
 			_, err := ap.Process(ctx, "linux-amd64", pm, &core.Action{
 				Name: "bad_zero",
 				Spec: &core.Action_Ref{Ref: &core.ActionRef{}},
