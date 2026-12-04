@@ -20,7 +20,6 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/authtest"
@@ -38,7 +37,7 @@ func TestGetUserCredentials(t *testing.T) {
 		return m.GetUserCredentials(ctx, req)
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		tok, err := call("Bearer abc.def")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
@@ -47,7 +46,7 @@ func TestGetUserCredentials(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Bad headers", t, func(t *ftt.Test) {
+	t.Run("Bad headers", func(t *testing.T) {
 		_, err := call("")
 		assert.Loosely(t, err, should.Equal(errBadAuthHeader))
 		_, err = call("abc.def")

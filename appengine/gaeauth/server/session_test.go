@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,7 +29,7 @@ import (
 )
 
 func TestWorks(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		c := memory.Use(context.Background())
 		c, _ = testclock.UseTime(c, time.Unix(1442540000, 0))
 		s := SessionStore{Prefix: "ns"}
@@ -64,7 +63,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, s.CloseSession(c, sid), should.BeNil)
 	})
 
-	ftt.Run("Test expiration", t, func(t *ftt.Test) {
+	t.Run("Test expiration", func(t *testing.T) {
 		c := memory.Use(context.Background())
 		c, tc := testclock.UseTime(c, time.Unix(1442540000, 0))
 		s := SessionStore{Prefix: "ns"}
@@ -85,7 +84,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, session, should.BeNil)
 	})
 
-	ftt.Run("Test bad params in OpenSession", t, func(t *ftt.Test) {
+	t.Run("Test bad params in OpenSession", func(t *testing.T) {
 		c := memory.Use(context.Background())
 		u := auth.User{Identity: "user:abc@example.com"}
 		exp := time.Unix(1442540000, 0)
@@ -102,7 +101,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Test bad session ID", t, func(t *ftt.Test) {
+	t.Run("Test bad session ID", func(t *testing.T) {
 		c := memory.Use(context.Background())
 		s := SessionStore{Prefix: "ns"}
 

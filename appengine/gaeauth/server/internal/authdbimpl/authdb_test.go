@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -33,7 +32,7 @@ import (
 func TestConfigureAuthService(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Initial config", t, func(t *ftt.Test) {
+	t.Run("Initial config", func(t *testing.T) {
 		srv := &fakeAuthService{LatestRev: 123}
 		ctx := setAuthService(gaetesting.TestingContext(), srv)
 
@@ -67,7 +66,7 @@ func TestConfigureAuthService(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Switching cfg", t, func(t *ftt.Test) {
+	t.Run("Switching cfg", func(t *testing.T) {
 		srv := &fakeAuthService{LatestRev: 123}
 		ctx := setAuthService(gaetesting.TestingContext(), srv)
 
@@ -90,7 +89,7 @@ func TestConfigureAuthService(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Removing cfg", t, func(t *ftt.Test) {
+	t.Run("Removing cfg", func(t *testing.T) {
 		srv := &fakeAuthService{LatestRev: 123}
 		ctx := setAuthService(gaetesting.TestingContext(), srv)
 
@@ -113,7 +112,7 @@ func TestConfigureAuthService(t *testing.T) {
 func TestSyncAuthDB(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("No new changes", t, func(t *ftt.Test) {
+	t.Run("No new changes", func(t *testing.T) {
 		srv := &fakeAuthService{LatestRev: 123}
 		ctx := setAuthService(gaetesting.TestingContext(), srv)
 		assert.Loosely(t, ConfigureAuthService(ctx, "http://base_url", "http://auth-service"), should.BeNil)
@@ -126,7 +125,7 @@ func TestSyncAuthDB(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Have update", t, func(t *ftt.Test) {
+	t.Run("Have update", func(t *testing.T) {
 		srv := &fakeAuthService{LatestRev: 123}
 		ctx := setAuthService(gaetesting.TestingContext(), srv)
 		assert.Loosely(t, ConfigureAuthService(ctx, "http://base_url", "http://auth-service"), should.BeNil)
@@ -145,10 +144,10 @@ func TestSyncAuthDB(t *testing.T) {
 func TestSharding(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		ctx := gaetesting.TestingContext()
-
-		t.Run("Shard+unshard", func(t *ftt.Test) {
+	t.Run("Shard+unshard", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, []string) {
+			t.Helper()
+			ctx := gaetesting.TestingContext()
 			shardIDs, err := shardAuthDB(ctx, "some-id", []byte("0123456789"), 3)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, shardIDs, should.Resemble([]string{
@@ -157,63 +156,81 @@ func TestSharding(t *testing.T) {
 				"some-id:cebe3d9d614ba5c19f633566104315854a11353a333bf96f16b5afa0e90abdc4",
 				"some-id:19581e27de7ced00ff1ce50b2047e7a567c76b1cbaebabe5ef03f7c3017bb5b7",
 			}))
+			return ctx, shardIDs
+		}
 
-			t.Run("OK", func(t *ftt.Test) {
-				blob, err := unshardAuthDB(ctx, shardIDs)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, string(blob), should.Equal("0123456789"))
-			})
-
-			t.Run("Missing one", func(t *ftt.Test) {
-				_, err := unshardAuthDB(ctx, append(shardIDs, "missing"))
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
-			})
+		t.Run("OK", func(t *testing.T) {
+			ctx, shardIDs := setup(t)
+			blob, err := unshardAuthDB(ctx, shardIDs)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, string(blob), should.Equal("0123456789"))
 		})
 
-		t.Run("Store+load unsharded", func(t *ftt.Test) {
+		t.Run("Missing one", func(t *testing.T) {
+			ctx, shardIDs := setup(t)
+			_, err := unshardAuthDB(ctx, append(shardIDs, "missing"))
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
+		})
+	})
+
+	t.Run("Store+load unsharded", func(t *testing.T) {
+		setup := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx := gaetesting.TestingContext()
 			assert.Loosely(t, storeDeflated(ctx, "some-id", []byte("0123456789"), time.Now(), 1000), should.BeNil)
+			return ctx
+		}
 
-			t.Run("OK", func(t *ftt.Test) {
-				blob, _, err := fetchDeflated(ctx, "some-id")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, string(blob), should.Equal("0123456789"))
-			})
-
-			t.Run("Missing snapshot", func(t *ftt.Test) {
-				_, code, err := fetchDeflated(ctx, "another-id")
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
-				assert.Loosely(t, code, should.Equal("ERROR_NO_SNAPSHOT"))
-			})
+		t.Run("OK", func(t *testing.T) {
+			ctx := setup(t)
+			blob, _, err := fetchDeflated(ctx, "some-id")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, string(blob), should.Equal("0123456789"))
 		})
 
-		t.Run("Store+load sharded", func(t *ftt.Test) {
+		t.Run("Missing snapshot", func(t *testing.T) {
+			ctx := setup(t)
+			_, code, err := fetchDeflated(ctx, "another-id")
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
+			assert.Loosely(t, code, should.Equal("ERROR_NO_SNAPSHOT"))
+		})
+	})
+
+	t.Run("Store+load sharded", func(t *testing.T) {
+		setup := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx := gaetesting.TestingContext()
 			assert.Loosely(t, storeDeflated(ctx, "some-id", []byte("0123456789"), time.Now(), 3), should.BeNil)
+			return ctx
+		}
 
-			t.Run("OK", func(t *ftt.Test) {
-				blob, _, err := fetchDeflated(ctx, "some-id")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, string(blob), should.Equal("0123456789"))
-			})
+		t.Run("OK", func(t *testing.T) {
+			ctx := setup(t)
+			blob, _, err := fetchDeflated(ctx, "some-id")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, string(blob), should.Equal("0123456789"))
+		})
 
-			t.Run("Missing snapshot", func(t *ftt.Test) {
-				_, code, err := fetchDeflated(ctx, "another-id")
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
-				assert.Loosely(t, code, should.Equal("ERROR_NO_SNAPSHOT"))
-			})
+		t.Run("Missing snapshot", func(t *testing.T) {
+			ctx := setup(t)
+			_, code, err := fetchDeflated(ctx, "another-id")
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
+			assert.Loosely(t, code, should.Equal("ERROR_NO_SNAPSHOT"))
+		})
 
-			t.Run("Missing shard", func(t *ftt.Test) {
-				// See the test above for the ID.
-				datastore.Delete(ctx, datastore.KeyForObj(ctx, &SnapshotShard{
-					ID: "some-id:bf6aaaab7c143ca12ae448c69fb72bb4cf1b29154b9086a927a0a91ae334cdf7",
-				}))
-				_, code, err := fetchDeflated(ctx, "some-id")
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
-				assert.Loosely(t, code, should.Equal("ERROR_SHARDS_MISSING"))
-			})
+		t.Run("Missing shard", func(t *testing.T) {
+			ctx := setup(t)
+			// See the test above for the ID.
+			datastore.Delete(ctx, datastore.KeyForObj(ctx, &SnapshotShard{
+				ID: "some-id:bf6aaaab7c143ca12ae448c69fb72bb4cf1b29154b9086a927a0a91ae334cdf7",
+			}))
+			_, code, err := fetchDeflated(ctx, "some-id")
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
+			assert.Loosely(t, code, should.Equal("ERROR_SHARDS_MISSING"))
 		})
 	})
 }

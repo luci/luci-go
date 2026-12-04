@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/router"
@@ -35,123 +34,132 @@ func init() {
 func TestRequireCron(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test RequireCron", t, func(t *ftt.Test) {
+	setup := func() (*bool, router.Handler) {
 		hit := false
 		f := func(c *router.Context) {
 			hit = true
 			c.Writer.Write([]byte("ok"))
 		}
+		return &hit, f
+	}
 
-		t.Run("from non-cron fails", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer:  rec,
-				Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireCron), f)
-			assert.Loosely(t, hit, should.BeFalse)
-			assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from cron\n"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-		})
+	t.Run("from non-cron fails", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer:  rec,
+			Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireCron), f)
+		assert.Loosely(t, *hit, should.BeFalse)
+		assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from cron\n"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("from cron succeeds", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer: rec,
-				Request: (&http.Request{
-					Header: http.Header{
-						http.CanonicalHeaderKey("x-appengine-cron"): []string{"true"},
-					},
-				}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireCron), f)
-			assert.Loosely(t, hit, should.BeTrue)
-			assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-		})
+	t.Run("from cron succeeds", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer: rec,
+			Request: (&http.Request{
+				Header: http.Header{
+					http.CanonicalHeaderKey("x-appengine-cron"): []string{"true"},
+				},
+			}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireCron), f)
+		assert.Loosely(t, *hit, should.BeTrue)
+		assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
 	})
 }
 
 func TestRequireTQ(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test RequireTQ", t, func(t *ftt.Test) {
+	setup := func() (*bool, router.Handler) {
 		hit := false
 		f := func(c *router.Context) {
 			hit = true
 			c.Writer.Write([]byte("ok"))
 		}
+		return &hit, f
+	}
 
-		t.Run("from non-tq fails (wat)", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer:  rec,
-				Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
-			assert.Loosely(t, hit, should.BeFalse)
-			assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-		})
+	t.Run("from non-tq fails (wat)", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer:  rec,
+			Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
+		assert.Loosely(t, *hit, should.BeFalse)
+		assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("from non-tq fails", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer:  rec,
-				Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("")), f)
-			assert.Loosely(t, hit, should.BeFalse)
-			assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-		})
+	t.Run("from non-tq fails", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer:  rec,
+			Request: (&http.Request{}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("")), f)
+		assert.Loosely(t, *hit, should.BeFalse)
+		assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("from wrong tq fails (wat)", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer: rec,
-				Request: (&http.Request{
-					Header: http.Header{
-						http.CanonicalHeaderKey("x-appengine-queuename"): []string{"else"},
-					},
-				}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
-			assert.Loosely(t, hit, should.BeFalse)
-			assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-		})
+	t.Run("from wrong tq fails (wat)", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer: rec,
+			Request: (&http.Request{
+				Header: http.Header{
+					http.CanonicalHeaderKey("x-appengine-queuename"): []string{"else"},
+				},
+			}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
+		assert.Loosely(t, *hit, should.BeFalse)
+		assert.Loosely(t, rec.Body.String(), should.Equal("error: must be run from the correct taskqueue\n"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("from right tq succeeds (wat)", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer: rec,
-				Request: (&http.Request{
-					Header: http.Header{
-						http.CanonicalHeaderKey("x-appengine-queuename"): []string{"wat"},
-					},
-				}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
-			assert.Loosely(t, hit, should.BeTrue)
-			assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-		})
+	t.Run("from right tq succeeds (wat)", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer: rec,
+			Request: (&http.Request{
+				Header: http.Header{
+					http.CanonicalHeaderKey("x-appengine-queuename"): []string{"wat"},
+				},
+			}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("wat")), f)
+		assert.Loosely(t, *hit, should.BeTrue)
+		assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
+	})
 
-		t.Run("from any tq succeeds", func(t *ftt.Test) {
-			rec := httptest.NewRecorder()
-			c := &router.Context{
-				Writer: rec,
-				Request: (&http.Request{
-					Header: http.Header{
-						http.CanonicalHeaderKey("x-appengine-queuename"): []string{"wat"},
-					},
-				}).WithContext(gaetesting.TestingContext()),
-			}
-			router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("")), f)
-			assert.Loosely(t, hit, should.BeTrue)
-			assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-		})
+	t.Run("from any tq succeeds", func(t *testing.T) {
+		hit, f := setup()
+		rec := httptest.NewRecorder()
+		c := &router.Context{
+			Writer: rec,
+			Request: (&http.Request{
+				Header: http.Header{
+					http.CanonicalHeaderKey("x-appengine-queuename"): []string{"wat"},
+				},
+			}).WithContext(gaetesting.TestingContext()),
+		}
+		router.RunMiddleware(c, router.NewMiddlewareChain(RequireTaskQueue("")), f)
+		assert.Loosely(t, *hit, should.BeTrue)
+		assert.Loosely(t, rec.Body.String(), should.Equal("ok"))
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
 	})
 }

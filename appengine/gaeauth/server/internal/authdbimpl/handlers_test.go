@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/service"
@@ -30,7 +29,7 @@ import (
 )
 
 func TestPubSubHandlers(t *testing.T) {
-	ftt.Run("pubSubPush skips when not configured", t, func(t *ftt.Test) {
+	t.Run("pubSubPush skips when not configured", func(t *testing.T) {
 		c := gaetesting.TestingContext()
 		rec := httptest.NewRecorder()
 		pubSubPush(&router.Context{
@@ -41,7 +40,7 @@ func TestPubSubHandlers(t *testing.T) {
 		assert.Loosely(t, rec.Body.String(), should.Equal("Auth Service URL is not configured, skipping the message"))
 	})
 
-	ftt.Run("pubSubPush works when no notification", t, func(t *ftt.Test) {
+	t.Run("pubSubPush works when no notification", func(t *testing.T) {
 		c, _ := setupCtx(t)
 		rec := httptest.NewRecorder()
 		pubSubPush(&router.Context{
@@ -52,7 +51,7 @@ func TestPubSubHandlers(t *testing.T) {
 		assert.Loosely(t, rec.Body.String(), should.Equal("No new valid AuthDB change notifications"))
 	})
 
-	ftt.Run("pubSubPush old notification", t, func(t *ftt.Test) {
+	t.Run("pubSubPush old notification", func(t *testing.T) {
 		c, srv := setupCtx(t)
 		srv.Notification = &service.Notification{Revision: 122} // older than 123
 		rec := httptest.NewRecorder()
@@ -64,7 +63,7 @@ func TestPubSubHandlers(t *testing.T) {
 		assert.Loosely(t, rec.Body.String(), should.Equal("Processed PubSub notification for rev 122: 123 -> 123"))
 	})
 
-	ftt.Run("pubSubPush fresh notification", t, func(t *ftt.Test) {
+	t.Run("pubSubPush fresh notification", func(t *testing.T) {
 		c, srv := setupCtx(t)
 		srv.LatestRev = 130
 		srv.Notification = &service.Notification{Revision: 124}

@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaeauth/server/internal/authdbimpl"
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	ds "go.chromium.org/luci/gae/service/datastore"
@@ -31,14 +30,14 @@ import (
 )
 
 func TestGetAuthDB(t *testing.T) {
-	ftt.Run("Unconfigured", t, func(t *ftt.Test) {
+	t.Run("Unconfigured", func(t *testing.T) {
 		ctx := gaetesting.TestingContext()
 		authDB, err := GetAuthDB(ctx, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, authDB, should.HaveType[authdb.DevServerDB])
 	})
 
-	ftt.Run("Reuses instance if no changes", t, func(t *ftt.Test) {
+	t.Run("Reuses instance if no changes", func(t *testing.T) {
 		ctx := gaetesting.TestingContext()
 
 		bumpAuthDB(ctx, 123)

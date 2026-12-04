@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -35,56 +34,54 @@ import (
 )
 
 func TestGetAccessToken(t *testing.T) {
-	ftt.Run("GetAccessToken works", t, func(t *ftt.Test) {
-		ctx := testContext()
+	ctx := testContext()
 
-		// Getting initial token.
-		ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_1", testclock.TestRecentTimeUTC.Add(time.Hour))
-		tok, err := GetAccessToken(ctx, []string{"B", "B", "A"})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
-			AccessToken: "access_token_1",
-			TokenType:   "Bearer",
-			Expiry:      testclock.TestRecentTimeUTC.Add(time.Hour).Add(-expirationMinLifetime),
-		}))
+	// Getting initial token.
+	ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_1", testclock.TestRecentTimeUTC.Add(time.Hour))
+	tok, err := GetAccessToken(ctx, []string{"B", "B", "A"})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
+		AccessToken: "access_token_1",
+		TokenType:   "Bearer",
+		Expiry:      testclock.TestRecentTimeUTC.Add(time.Hour).Add(-expirationMinLifetime),
+	}))
 
-		// Some time later same cached token is used.
-		clock.Get(ctx).(testclock.TestClock).Add(30 * time.Minute)
+	// Some time later same cached token is used.
+	clock.Get(ctx).(testclock.TestClock).Add(30 * time.Minute)
 
-		ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_none", testclock.TestRecentTimeUTC.Add(time.Hour))
+	ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_none", testclock.TestRecentTimeUTC.Add(time.Hour))
+	tok, err = GetAccessToken(ctx, []string{"B", "B", "A"})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
+		AccessToken: "access_token_1",
+		TokenType:   "Bearer",
+		Expiry:      testclock.TestRecentTimeUTC.Add(time.Hour).Add(-expirationMinLifetime),
+	}))
+
+	// Closer to expiration, the token is updated, at some random invocation,
+	// (depends on the seed, defines the loop limit in the test).
+	clock.Get(ctx).(testclock.TestClock).Add(26 * time.Minute)
+	for i := 0; ; i++ {
+		ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, fmt.Sprintf("access_token_%d", i+2), testclock.TestRecentTimeUTC.Add(2*time.Hour))
 		tok, err = GetAccessToken(ctx, []string{"B", "B", "A"})
 		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
-			AccessToken: "access_token_1",
-			TokenType:   "Bearer",
-			Expiry:      testclock.TestRecentTimeUTC.Add(time.Hour).Add(-expirationMinLifetime),
-		}))
-
-		// Closer to expiration, the token is updated, at some random invocation,
-		// (depends on the seed, defines the loop limit in the test).
-		clock.Get(ctx).(testclock.TestClock).Add(26 * time.Minute)
-		for i := 0; ; i++ {
-			ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, fmt.Sprintf("access_token_%d", i+2), testclock.TestRecentTimeUTC.Add(2*time.Hour))
-			tok, err = GetAccessToken(ctx, []string{"B", "B", "A"})
-			assert.Loosely(t, err, should.BeNil)
-			if tok.AccessToken != "access_token_1" {
-				break // got refreshed token!
-			}
-			assert.Loosely(t, i, should.BeLessThan(1000)) // the test is hanging, this means randomization doesn't work
+		if tok.AccessToken != "access_token_1" {
+			break // got refreshed token!
 		}
-		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
-			AccessToken: "access_token_3",
-			TokenType:   "Bearer",
-			Expiry:      testclock.TestRecentTimeUTC.Add(2 * time.Hour).Add(-expirationMinLifetime),
-		}))
+		assert.Loosely(t, i, should.BeLessThan(1000)) // the test is hanging, this means randomization doesn't work
+	}
+	assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
+		AccessToken: "access_token_3",
+		TokenType:   "Bearer",
+		Expiry:      testclock.TestRecentTimeUTC.Add(2 * time.Hour).Add(-expirationMinLifetime),
+	}))
 
-		// No randomization for token that are long expired.
-		clock.Get(ctx).(testclock.TestClock).Add(2 * time.Hour)
-		ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_new", testclock.TestRecentTimeUTC.Add(5*time.Hour))
-		tok, err = GetAccessToken(ctx, []string{"B", "B", "A"})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tok.AccessToken, should.Equal("access_token_new"))
-	})
+	// No randomization for token that are long expired.
+	clock.Get(ctx).(testclock.TestClock).Add(2 * time.Hour)
+	ctx = mockAccessTokenRPC(ctx, t, []string{"A", "B"}, "access_token_new", testclock.TestRecentTimeUTC.Add(5*time.Hour))
+	tok, err = GetAccessToken(ctx, []string{"B", "B", "A"})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok.AccessToken, should.Equal("access_token_new"))
 }
 
 type mockedInfo struct {

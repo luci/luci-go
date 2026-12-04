@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -27,27 +26,25 @@ import (
 )
 
 func TestWorks(t *testing.T) {
-	ftt.Run("gaesecrets.Store works", t, func(t *ftt.Test) {
-		c := Use(memory.Use(context.Background()), nil)
-		c = caching.WithEmptyProcessCache(c)
+	c := Use(memory.Use(context.Background()), nil)
+	c = caching.WithEmptyProcessCache(c)
 
-		// Autogenerates one.
-		s1, err := secrets.RandomSecret(c, "key1")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(s1.Active), should.Equal(32))
+	// Autogenerates one.
+	s1, err := secrets.RandomSecret(c, "key1")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(s1.Active), should.Equal(32))
 
-		// Returns same one.
-		s2, err := secrets.RandomSecret(c, "key1")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, s2, should.Match(s1))
+	// Returns same one.
+	s2, err := secrets.RandomSecret(c, "key1")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, s2, should.Match(s1))
 
-		// Can also be fetched as stored.
-		s3, err := secrets.StoredSecret(c, "key1")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, s3, should.Match(s1))
+	// Can also be fetched as stored.
+	s3, err := secrets.StoredSecret(c, "key1")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, s3, should.Match(s1))
 
-		// Missing stored secrets are not auto-generated though.
-		_, err = secrets.StoredSecret(c, "key2")
-		assert.Loosely(t, err, should.Equal(secrets.ErrNoSuchSecret))
-	})
+	// Missing stored secrets are not auto-generated though.
+	_, err = secrets.StoredSecret(c, "key2")
+	assert.Loosely(t, err, should.Equal(secrets.ErrNoSuchSecret))
 }

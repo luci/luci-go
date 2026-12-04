@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -47,7 +46,7 @@ func TestFindGaps(t *testing.T) {
 	}
 
 	for i, test := range tests {
-		ftt.Run(fmt.Sprintf("%d. %v", i, test.numbers), t, func(t *ftt.Test) {
+		t.Run(fmt.Sprintf("%d. %v", i, test.numbers), func(t *testing.T) {
 			numbers := map[int]struct{}{}
 			for _, n := range test.numbers {
 				numbers[n] = struct{}{}
@@ -82,7 +81,7 @@ func TestAssignTaskNumbers(t *testing.T) {
 
 	allocator := DatastoreTaskNumAllocator{}
 
-	ftt.Run("Assigns task numbers to unassigned instances", t, func(t *ftt.Test) {
+	t.Run("Assigns task numbers to unassigned instances", func(t *testing.T) {
 		c, _ := buildGAETestContext()
 
 		// Two new processes belonging to different targets.
@@ -105,7 +104,7 @@ func TestAssignTaskNumbers(t *testing.T) {
 		assert.Loosely(t, AssignTaskNumbers(c), should.BeNil)
 	})
 
-	ftt.Run("Doesn't assign the same task number", t, func(t *ftt.Test) {
+	t.Run("Doesn't assign the same task number", func(t *testing.T) {
 		c, _ := buildGAETestContext()
 
 		// Two processes belonging to a single target.
@@ -123,11 +122,10 @@ func TestAssignTaskNumbers(t *testing.T) {
 		assert.Loosely(t, i, should.Equal(1))
 	})
 
-	ftt.Run("Expires old instances", t, func(t *ftt.Test) {
-		c, clock := buildGAETestContext()
-
+	t.Run("Expires old instances", func(t *testing.T) {
 		for _, count := range []int{1, taskQueryBatchSize + 1} {
-			t.Run(fmt.Sprintf("Count: %d", count), func(t *ftt.Test) {
+			t.Run(fmt.Sprintf("Count: %d", count), func(t *testing.T) {
+				c, clock := buildGAETestContext()
 				// Request a bunch of task numbers.
 				for i := range count {
 					_, err := allocator.NotifyTaskIsAlive(c, &task1, fmt.Sprintf("%d", i))

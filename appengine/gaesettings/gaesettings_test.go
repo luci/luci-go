@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -42,7 +41,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestWorks(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		ctx = dscache.FilterRDS(ctx, nil)
 		ctx, tc := testclock.UseTime(ctx, time.Unix(1444945245, 0))
@@ -115,7 +114,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, mcOps.DeleteMulti.Total(), should.BeZero)
 	})
 
-	ftt.Run("Handles namespace switch", t, func(t *ftt.Test) {
+	t.Run("Handles namespace switch", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		ctx = dscache.FilterRDS(ctx, nil)
 
@@ -147,7 +146,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, *bundle.Values["key"], should.Match(json.RawMessage(`"val2"`)))
 	})
 
-	ftt.Run("Ignores transactions", t, func(t *ftt.Test) {
+	t.Run("Ignores transactions", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		s := Storage{}
 		assert.
@@ -169,7 +168,7 @@ func TestWorks(t *testing.T) {
 		}, nil)
 	})
 
-	ftt.Run("Ignores transactions and namespaces", t, func(t *ftt.Test) {
+	t.Run("Ignores transactions and namespaces", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		s := Storage{}
 		assert.
