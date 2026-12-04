@@ -1,0 +1,127 @@
+// Copyright 2026 The LUCI Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package luci.analysis.bq;
+
+import "google/protobuf/timestamp.proto";
+import "go.chromium.org/luci/common/bq/pb/options.proto";
+import "go.chromium.org/luci/analysis/proto/bq/common.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/common.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/root_invocation.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/test_aggregation.proto";
+
+option go_package = "go.chromium.org/luci/analysis/proto/bq;bqpb";
+
+// Represents a ResultDB test aggregation exported to BigQuery.
+//
+// A test aggregation summarises the test results of a root invocation
+// at one aggregation level, e.g. for one module or one fine name.
+//
+// BigQuery tables using this schema will use the following settings:
+// - Partition by TIMESTAMP_TRUNC(partition_time, DAY),
+//   retain data for 510 days.
+// - Cluster by project, aggregation_level, definition_name, test_id_prefix.
+//
+// NextId: 18
+message TestAggregationRow {
+  // The LUCI project. E.g. "chromium".
+  string project = 1;
+
+  // The aggregation level. Only INVOCATION, MODULE, COARSE and FINE rows are
+  // exported; there are no CASE rows.
+  luci.resultdb.v1.AggregationLevel aggregation_level = 2;
+
+  // The name of the root invocation's definition, e.g. the ATP test name.
+  // Empty if the root invocation has no definition.
+  //
+  // Same as root_invocation_definition.name, kept as a top-level field
+  // because clustering columns must be top-level fields.
+  string definition_name = 3;
+
+  // The flat-form test ID prefix shared by all test results in the
+  // aggregation. See luci.resultdb.v1.TestAggregation.test_id_prefix.
+  string test_id_prefix = 4;
+
+  // Partition_time is used to partition the table.
+  // It is the time when the root invocation was created in Spanner.
+  // Note: it is NOT the time when the row is inserted into BigQuery table.
+  google.protobuf.Timestamp partition_time = 5;
+
+  // The ID of the root invocation.
+  string root_invocation_id = 6;
+
+  // The process definition of the root invocation.
+  // This may be unset for ad-hoc invocations.
+  RootInvocationDefinition root_invocation_definition = 7;
+
+  // The state of the root invocation.
+  luci.resultdb.v1.RootInvocation.State root_invocation_state = 8;
+
+  // Arbitrary JSON object that contains structured, domain-specific properties
+  // of the root invocation.
+  //
+  // Stored here stringified as this is the only protocol buffer type that maps
+  // to the JSON BigQuery type:
+  // https://cloud.google.com/bigquery/docs/write-api#data_type_conversions
+  string root_invocation_properties = 9 [(bqschema.options).bq_type = "JSON"];
+
+  // The structured test identifier prefix of the aggregation. Only the fields
+  // down to the aggregation level are set, e.g. fine_name is empty for COARSE
+  // aggregations, and case_name is always empty. Unset for INVOCATION
+  // aggregations.
+  TestIdentifier test_id_structured = 10;
+
+  // Counts of test case verdicts in the aggregation, by status v2.
+  luci.resultdb.v1.TestAggregation.VerdictCounts total_verdict_counts = 11;
+
+  // The earliest start time of the test results in the aggregation.
+  // Unset if no test result in the aggregation has a start time.
+  google.protobuf.Timestamp start_time = 12;
+
+  // The latest end time (start time plus duration) of the test results in the
+  // aggregation.
+  // Unset if no test result in the aggregation has both a start time and a duration.
+  google.protobuf.Timestamp end_time = 13;
+
+  // The primary build of the root invocation.
+  // This is currently only set for Android invocations.
+  BuildDescriptor primary_build = 14;
+
+  // The counts of skipped test results in the aggregation, by skipped reason
+  // kind.
+  repeated luci.resultdb.v1.TestAggregation.SkippedReasonCount skipped_result_counts = 15;
+
+  // The counts of failed test results in the aggregation, by failure reason
+  // kind.
+  repeated luci.resultdb.v1.TestAggregation.FailureReasonCount failure_result_counts = 16;
+
+  // The time when the server started inserting the row into the BigQuery
+  // table.
+  //
+  // While this is approximately the same as the time the row became visible in the
+  // BigQuery table, it will not match exactly due factors such as:
+  // - RPC latency,
+  // - server processing delay,
+  // - server clock drift.
+  // For these reasons, a row with a later insert_time may actually have
+  // been visible before a row with an earlier insert_time.
+  //
+  // If you require timestamping that lines up with table visibility, e.g.
+  // for incremental extracts, you may better off using the APPENDS Table-valued
+  // function that is part of the BigQuery change history feature:
+  // https://cloud.google.com/bigquery/docs/change-history
+  google.protobuf.Timestamp insert_time = 17;
+}
