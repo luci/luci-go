@@ -22,7 +22,6 @@ import (
 	"go.chromium.org/luci/buildbucket/protoutil"
 	"go.chromium.org/luci/common/data/stringset"
 	gitpb "go.chromium.org/luci/common/proto/git"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -88,14 +87,14 @@ func TestCheckout(t *testing.T) {
 			},
 		},
 	}
-	ftt.Run(`Conversion with GitilesCommits Empty`, t, func(t *ftt.Test) {
+	t.Run(`Conversion with GitilesCommits Empty`, func(t *testing.T) {
 		checkout := NewCheckout(&notifypb.GitilesCommits{})
 		assert.Loosely(t, checkout, should.HaveLength(0))
 		result := checkout.ToGitilesCommits()
 		assert.Loosely(t, result, should.BeNil)
 	})
 
-	ftt.Run(`Conversion with GitilesCommits Non-Empty`, t, func(t *ftt.Test) {
+	t.Run(`Conversion with GitilesCommits Non-Empty`, func(t *testing.T) {
 		checkout := NewCheckout(gitilesCheckout)
 		assert.Loosely(t, checkout, should.Match(Checkout{
 			protoutil.GitilesRepoURL(gitilesCheckout.Commits[0]): rev1,
@@ -105,7 +104,7 @@ func TestCheckout(t *testing.T) {
 		assert.Loosely(t, result, should.Match(gitilesCheckout))
 	})
 
-	ftt.Run(`Filter repositories from allowlist`, t, func(t *ftt.Test) {
+	t.Run(`Filter repositories from allowlist`, func(t *testing.T) {
 		checkout := NewCheckout(gitilesCheckout)
 		repoURL := protoutil.GitilesRepoURL(gitilesCheckout.Commits[0])
 		filteredCheckout := checkout.Filter(stringset.NewFromSlice([]string{repoURL}...))
@@ -114,7 +113,7 @@ func TestCheckout(t *testing.T) {
 }
 
 func TestLogs(t *testing.T) {
-	ftt.Run(`ComputeLogs`, t, func(t *ftt.Test) {
+	t.Run(`ComputeLogs`, func(t *testing.T) {
 		ctx := context.Background()
 		history := mockHistoryFunc(map[string][]*gitpb.Commit{
 			"chromium/src":      testCommits,
@@ -136,12 +135,12 @@ func TestLogs(t *testing.T) {
 		checkout3 := Checkout{
 			"https://chromium.googlesource.com/third_party/what": rev2,
 		}
-		t.Run(`Both empty`, func(t *ftt.Test) {
+		t.Run(`Both empty`, func(t *testing.T) {
 			logs, err := ComputeLogs(ctx, "luci-proj", nil, nil, history)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs, should.HaveLength(0))
 		})
-		t.Run(`One empty`, func(t *ftt.Test) {
+		t.Run(`One empty`, func(t *testing.T) {
 			logs1, err := ComputeLogs(ctx, "luci-proj", checkout1Old, nil, history)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs1, should.HaveLength(0))
@@ -150,18 +149,18 @@ func TestLogs(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs2, should.HaveLength(0))
 		})
-		t.Run(`Both valid, full overlap`, func(t *ftt.Test) {
+		t.Run(`Both valid, full overlap`, func(t *testing.T) {
 			logs, err := ComputeLogs(ctx, "luci-proj", checkout1Old, checkout1New, history)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs["https://chromium.googlesource.com/chromium/src"], should.Match(testCommits[:1]))
 			assert.Loosely(t, logs["https://chromium.googlesource.com/third_party/hello"], should.Match(testCommits[:1]))
 		})
-		t.Run(`Both valid, partial overlap`, func(t *ftt.Test) {
+		t.Run(`Both valid, partial overlap`, func(t *testing.T) {
 			logs, err := ComputeLogs(ctx, "luci-proj", checkout1Old, checkout2, history)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs["https://chromium.googlesource.com/chromium/src"], should.Match(testCommits[:1]))
 		})
-		t.Run(`Both valid, no overlap`, func(t *ftt.Test) {
+		t.Run(`Both valid, no overlap`, func(t *testing.T) {
 			logs, err := ComputeLogs(ctx, "luci-proj", checkout1Old, checkout3, history)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, logs, should.HaveLength(0))
@@ -173,14 +172,14 @@ func TestLogs(t *testing.T) {
 		"https://chromium.googlesource.com/third_party/hello": testCommits,
 	}
 
-	ftt.Run(`Filter repositories from allowlist`, t, func(t *ftt.Test) {
+	t.Run(`Filter repositories from allowlist`, func(t *testing.T) {
 		filteredLogs := testLogs.Filter(stringset.NewFromSlice([]string{
 			"https://chromium.googlesource.com/chromium/src",
 		}...))
 		assert.Loosely(t, filteredLogs["https://chromium.googlesource.com/chromium/src"], should.Match(testCommits))
 	})
 
-	ftt.Run(`Blamelist`, t, func(t *ftt.Test) {
+	t.Run(`Blamelist`, func(t *testing.T) {
 		blamelist := testLogs.Blamelist("default")
 		assert.Loosely(t, blamelist, should.Match([]EmailNotify{
 			{

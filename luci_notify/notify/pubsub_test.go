@@ -38,7 +38,6 @@ import (
 	"go.chromium.org/luci/common/logging/memlogger"
 	gitpb "go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -113,11 +112,61 @@ func init() {
 func TestHandleBuild(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Test Environment for handleBuild`, t, func(t *ftt.Test) {
-		cfgName := "basic"
-		cfg, err := testutil.LoadProjectConfig(cfgName)
-		assert.Loosely(t, err, should.BeNil)
+	cfgName := "basic"
+	cfg, err := testutil.LoadProjectConfig(cfgName)
+	assert.Loosely(t, err, should.BeNil)
 
+	oldTime := time.Date(2015, 2, 3, 12, 54, 3, 0, time.UTC)
+	newTime := time.Date(2015, 2, 3, 12, 58, 7, 0, time.UTC)
+	newTime2 := time.Date(2015, 2, 3, 12, 59, 8, 0, time.UTC)
+
+	successEmail := EmailNotify{
+		Email: "test-example-success@google.com",
+	}
+	failEmail := EmailNotify{
+		Email: "test-example-failure@google.com",
+	}
+	infraFailEmail := EmailNotify{
+		Email: "test-example-infra-failure@google.com",
+	}
+	failAndInfraFailEmail := EmailNotify{
+		Email: "test-example-failure-and-infra-failure@google.com",
+	}
+	changeEmail := EmailNotify{
+		Email: "test-example-change@google.com",
+	}
+	commit1Email := EmailNotify{
+		Email: commitEmail1,
+	}
+	commit2Email := EmailNotify{
+		Email: commitEmail2,
+	}
+
+	checkoutOld := Checkout{
+		"https://chromium.googlesource.com/chromium/src":      rev1,
+		"https://chromium.googlesource.com/third_party/hello": rev1,
+	}
+	checkoutNew := Checkout{
+		"https://chromium.googlesource.com/chromium/src":      rev2,
+		"https://chromium.googlesource.com/third_party/hello": rev2,
+	}
+
+	// Some arbitrary time guaranteed to be less than time.Now() when called from handleBuild.
+	µs, _ := time.ParseDuration("1µs")
+	initialTimestamp := time.Now().AddDate(-1, 0, 0).UTC().Round(µs)
+
+	type env struct {
+		c                   context.Context
+		assertTasks         func(build *Build, checkoutFunc CheckoutFunc, expectedRecipients ...EmailNotify)
+		verifyBuilder       func(build *Build, revision string, checkout Checkout)
+		grepLog             func(substring string)
+		testBlamelistConfig func(builderID string, emails ...EmailNotify)
+		runHandleBuild      func(buildStatus buildbucketpb.Status, initialStatus config.TreeCloserStatus, failingSteps []string) *config.TreeCloser
+		testStatus          func(buildStatus buildbucketpb.Status, initialStatus, expectedNewStatus config.TreeCloserStatus, expectingUpdatedTimestamp bool, failingSteps []string)
+	}
+
+	setup := func(t *testing.T) *env {
+		t.Helper()
 		c := memory.Use(context.Background())
 		c = common.SetAppIDForTest(c, "luci-notify-test")
 		c = caching.WithEmptyProcessCache(c)
@@ -136,11 +185,8 @@ func TestHandleBuild(t *testing.T) {
 		assert.Loosely(t, datastore.Put(c, project, builders, template), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
 
-		oldTime := time.Date(2015, 2, 3, 12, 54, 3, 0, time.UTC)
-		newTime := time.Date(2015, 2, 3, 12, 58, 7, 0, time.UTC)
-		newTime2 := time.Date(2015, 2, 3, 12, 59, 8, 0, time.UTC)
-
 		assertTasks := func(build *Build, checkoutFunc CheckoutFunc, expectedRecipients ...EmailNotify) {
+			t.Helper()
 			history := mockHistoryFunc(map[string][]*gitpb.Commit{
 				"chromium/src":      testCommits,
 				"third_party/hello": revTestCommits,
@@ -152,8 +198,8 @@ func TestHandleBuild(t *testing.T) {
 
 			// Verify tasks were scheduled.
 			var actualEmails []string
-			for _, t := range sched.Tasks() {
-				et := t.Payload.(*internal.EmailTask)
+			for _, task := range sched.Tasks() {
+				et := task.Payload.(*internal.EmailTask)
 				actualEmails = append(actualEmails, et.Recipients...)
 			}
 			var expectedEmails []string
@@ -166,6 +212,7 @@ func TestHandleBuild(t *testing.T) {
 		}
 
 		verifyBuilder := func(build *Build, revision string, checkout Checkout) {
+			t.Helper()
 			datastore.GetTestable(c).CatchupIndexes()
 			id := getBuilderID(build.Build)
 			builder := config.Builder{
@@ -179,152 +226,16 @@ func TestHandleBuild(t *testing.T) {
 			assert.Loosely(t, builder.GitilesCommits, should.Match(expectCommits))
 		}
 
-		successEmail := EmailNotify{
-			Email: "test-example-success@google.com",
-		}
-		failEmail := EmailNotify{
-			Email: "test-example-failure@google.com",
-		}
-		infraFailEmail := EmailNotify{
-			Email: "test-example-infra-failure@google.com",
-		}
-		failAndInfraFailEmail := EmailNotify{
-			Email: "test-example-failure-and-infra-failure@google.com",
-		}
-		changeEmail := EmailNotify{
-			Email: "test-example-change@google.com",
-		}
-		commit1Email := EmailNotify{
-			Email: commitEmail1,
-		}
-		commit2Email := EmailNotify{
-			Email: commitEmail2,
-		}
-
 		grepLog := func(substring string) {
+			t.Helper()
 			buf := new(bytes.Buffer)
 			_, err := memlogger.Dump(c, buf)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, buf.String(), should.ContainSubstring(substring))
 		}
 
-		t.Run(`no config`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("not-a-builder", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil))
-			grepLog("No builder")
-		})
-
-		t.Run(`no repository in-order`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail)
-		})
-
-		t.Run(`no repository out-of-order`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_FAILURE, newTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail)
-
-			newBuild := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_SUCCESS, oldTime, rev2)
-			assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, successEmail)
-			grepLog("old time")
-		})
-
-		t.Run(`no revision`, func(t *ftt.Test) {
-			build := &Build{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-						Builder: "test-builder-1",
-					},
-					Status: buildbucketpb.Status_SUCCESS,
-				},
-			}
-			assertTasks(build, mockCheckoutFunc(nil), successEmail)
-			grepLog("revision")
-		})
-
-		t.Run(`init builder`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail)
-			verifyBuilder(build, rev1, nil)
-		})
-
-		t.Run(`source manifest return error`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			assertTasks(build, mockCheckoutReturnsErrorFunc(), failEmail)
-			verifyBuilder(build, rev1, nil)
-			grepLog("Got error when getting source manifest for build")
-		})
-
-		t.Run(`repository mismatch`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil), failEmail)
-			verifyBuilder(build, rev1, nil)
-
-			newBuild := &Build{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-						Builder: "test-builder-1",
-					},
-					Status: buildbucketpb.Status_SUCCESS,
-					Input: &buildbucketpb.Build_Input{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    defaultGitilesHost,
-							Project: "example/src",
-							Id:      rev2,
-						},
-					},
-				},
-			}
-			assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, successEmail)
-			grepLog("triggered by commit")
-		})
-
-		t.Run(`out-of-order revision`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-2", buildbucketpb.Status_SUCCESS, oldTime, rev2)
-			assertTasks(build, mockCheckoutFunc(nil), successEmail)
-			verifyBuilder(build, rev2, nil)
-
-			oldRevBuild := dummyBuildWithEmails("test-builder-2", buildbucketpb.Status_FAILURE, newTime, rev1)
-			assertTasks(oldRevBuild, mockCheckoutFunc(nil), successEmail, failEmail)
-			grepLog("old commit")
-		})
-
-		t.Run(`revision update`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_SUCCESS, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(nil), successEmail)
-			verifyBuilder(build, rev1, nil)
-
-			newBuild := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_FAILURE, newTime, rev2)
-			newBuild.Id++
-			assertTasks(newBuild, mockCheckoutFunc(nil), successEmail, failEmail, changeEmail)
-			verifyBuilder(newBuild, rev2, nil)
-		})
-
-		t.Run(`out-of-order creation time`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-4", buildbucketpb.Status_SUCCESS, newTime, rev1)
-			build.Id = 2
-			assertTasks(build, mockCheckoutFunc(nil), successEmail)
-			verifyBuilder(build, rev1, nil)
-
-			oldBuild := dummyBuildWithEmails("test-builder-4", buildbucketpb.Status_FAILURE, oldTime, rev1)
-			oldBuild.Id = 1
-			assertTasks(oldBuild, mockCheckoutFunc(nil), successEmail, failEmail)
-			grepLog("old time")
-		})
-
-		checkoutOld := Checkout{
-			"https://chromium.googlesource.com/chromium/src":      rev1,
-			"https://chromium.googlesource.com/third_party/hello": rev1,
-		}
-		checkoutNew := Checkout{
-			"https://chromium.googlesource.com/chromium/src":      rev2,
-			"https://chromium.googlesource.com/third_party/hello": rev2,
-		}
-
 		testBlamelistConfig := func(builderID string, emails ...EmailNotify) {
+			t.Helper()
 			build := dummyBuildWithEmails(builderID, buildbucketpb.Status_SUCCESS, oldTime, rev1)
 			assertTasks(build, mockCheckoutFunc(checkoutOld))
 			verifyBuilder(build, rev1, checkoutOld)
@@ -335,66 +246,8 @@ func TestHandleBuild(t *testing.T) {
 			verifyBuilder(newBuild, rev2, checkoutNew)
 		}
 
-		t.Run(`blamelist no allowlist`, func(t *ftt.Test) {
-			testBlamelistConfig("test-builder-blamelist-1", changeEmail, commit2Email)
-		})
-
-		t.Run(`blamelist with allowlist`, func(t *ftt.Test) {
-			testBlamelistConfig("test-builder-blamelist-2", changeEmail, commit1Email)
-		})
-
-		t.Run(`blamelist against last non-empty checkout`, func(t *ftt.Test) {
-			build := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_SUCCESS, oldTime, rev1)
-			assertTasks(build, mockCheckoutFunc(checkoutOld))
-			verifyBuilder(build, rev1, checkoutOld)
-
-			newBuild := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_FAILURE, newTime, rev2)
-			newBuild.Id++
-			assertTasks(newBuild, mockCheckoutFunc(nil), changeEmail)
-			verifyBuilder(newBuild, rev2, checkoutOld)
-
-			newestTime := time.Date(2017, 2, 3, 12, 59, 9, 0, time.UTC)
-			newestBuild := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_SUCCESS, newestTime, rev2)
-			newestBuild.Id++
-			assertTasks(newestBuild, mockCheckoutFunc(checkoutNew), changeEmail, commit1Email)
-			verifyBuilder(newestBuild, rev2, checkoutNew)
-		})
-
-		t.Run(`blamelist mixed`, func(t *ftt.Test) {
-			testBlamelistConfig("test-builder-blamelist-3", commit1Email, commit2Email)
-		})
-
-		t.Run(`blamelist duplicate`, func(t *ftt.Test) {
-			testBlamelistConfig("test-builder-blamelist-4", commit2Email, commit2Email, commit2Email)
-		})
-
-		t.Run(`failure type infra`, func(t *ftt.Test) {
-			infra_failure_build := dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_SUCCESS, oldTime, rev2)
-			assertTasks(infra_failure_build, mockCheckoutFunc(nil))
-
-			infra_failure_build = dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_FAILURE, newTime, rev2)
-			assertTasks(infra_failure_build, mockCheckoutFunc(nil))
-
-			infra_failure_build = dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_INFRA_FAILURE, newTime2, rev2)
-			assertTasks(infra_failure_build, mockCheckoutFunc(nil), infraFailEmail)
-		})
-
-		t.Run(`failure type mixed`, func(t *ftt.Test) {
-			failure_and_infra_failure_build := dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_SUCCESS, oldTime, rev2)
-			assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil))
-
-			failure_and_infra_failure_build = dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_FAILURE, newTime, rev2)
-			assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil), failAndInfraFailEmail)
-
-			failure_and_infra_failure_build = dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_INFRA_FAILURE, newTime2, rev2)
-			assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil), failAndInfraFailEmail)
-		})
-
-		// Some arbitrary time guaranteed to be less than time.Now() when called from handleBuild.
-		µs, _ := time.ParseDuration("1µs")
-		initialTimestamp := time.Now().AddDate(-1, 0, 0).UTC().Round(µs)
-
 		runHandleBuild := func(buildStatus buildbucketpb.Status, initialStatus config.TreeCloserStatus, failingSteps []string) *config.TreeCloser {
+			t.Helper()
 			// Insert the tree closer to test into datastore.
 			builderKey := datastore.KeyForObj(c, &config.Builder{
 				ProjectKey: datastore.KeyForObj(c, &config.Project{Name: "chromium"}),
@@ -425,6 +278,7 @@ func TestHandleBuild(t *testing.T) {
 		}
 
 		testStatus := func(buildStatus buildbucketpb.Status, initialStatus, expectedNewStatus config.TreeCloserStatus, expectingUpdatedTimestamp bool, failingSteps []string) {
+			t.Helper()
 			tc := runHandleBuild(buildStatus, initialStatus, failingSteps)
 
 			// Assert the resulting state of the tree closer.
@@ -432,80 +286,279 @@ func TestHandleBuild(t *testing.T) {
 			assert.Loosely(t, tc.Timestamp.After(initialTimestamp), should.Equal(expectingUpdatedTimestamp))
 		}
 
-		// We want to exhaustively test all combinations of the following:
-		//   * Did the build succeed?
-		//   * If not, do the filters (if any) match?
-		//   * Is the resulting status the same as the old status?
-		// All possibilities are explored in the tests below.
+		return &env{
+			c:                   c,
+			assertTasks:         assertTasks,
+			verifyBuilder:       verifyBuilder,
+			grepLog:             grepLog,
+			testBlamelistConfig: testBlamelistConfig,
+			runHandleBuild:      runHandleBuild,
+			testStatus:          testStatus,
+		}
+	}
 
-		t.Run(`Build passed, Closed -> Open`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_SUCCESS, config.Closed, config.Open, true, []string{})
+	t.Run(`no config`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("not-a-builder", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil))
+		e.grepLog("No builder")
+	})
+
+	t.Run(`no repository in-order`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil), failEmail)
+	})
+
+	t.Run(`no repository out-of-order`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_FAILURE, newTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil), failEmail)
+
+		newBuild := dummyBuildWithEmails("test-builder-no-repo", buildbucketpb.Status_SUCCESS, oldTime, rev2)
+		e.assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, successEmail)
+		e.grepLog("old time")
+	})
+
+	t.Run(`no revision`, func(t *testing.T) {
+		e := setup(t)
+		build := &Build{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "test-builder-1",
+				},
+				Status: buildbucketpb.Status_SUCCESS,
+			},
+		}
+		e.assertTasks(build, mockCheckoutFunc(nil), successEmail)
+		e.grepLog("revision")
+	})
+
+	t.Run(`init builder`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil), failEmail)
+		e.verifyBuilder(build, rev1, nil)
+	})
+
+	t.Run(`source manifest return error`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutReturnsErrorFunc(), failEmail)
+		e.verifyBuilder(build, rev1, nil)
+		e.grepLog("Got error when getting source manifest for build")
+	})
+
+	t.Run(`repository mismatch`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-1", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil), failEmail)
+		e.verifyBuilder(build, rev1, nil)
+
+		newBuild := &Build{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "test-builder-1",
+				},
+				Status: buildbucketpb.Status_SUCCESS,
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    defaultGitilesHost,
+						Project: "example/src",
+						Id:      rev2,
+					},
+				},
+			},
+		}
+		e.assertTasks(newBuild, mockCheckoutFunc(nil), failEmail, successEmail)
+		e.grepLog("triggered by commit")
+	})
+
+	t.Run(`out-of-order revision`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-2", buildbucketpb.Status_SUCCESS, oldTime, rev2)
+		e.assertTasks(build, mockCheckoutFunc(nil), successEmail)
+		e.verifyBuilder(build, rev2, nil)
+
+		oldRevBuild := dummyBuildWithEmails("test-builder-2", buildbucketpb.Status_FAILURE, newTime, rev1)
+		e.assertTasks(oldRevBuild, mockCheckoutFunc(nil), successEmail, failEmail)
+		e.grepLog("old commit")
+	})
+
+	t.Run(`revision update`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_SUCCESS, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(nil), successEmail)
+		e.verifyBuilder(build, rev1, nil)
+
+		newBuild := dummyBuildWithEmails("test-builder-3", buildbucketpb.Status_FAILURE, newTime, rev2)
+		newBuild.Id++
+		e.assertTasks(newBuild, mockCheckoutFunc(nil), successEmail, failEmail, changeEmail)
+		e.verifyBuilder(newBuild, rev2, nil)
+	})
+
+	t.Run(`out-of-order creation time`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-4", buildbucketpb.Status_SUCCESS, newTime, rev1)
+		build.Id = 2
+		e.assertTasks(build, mockCheckoutFunc(nil), successEmail)
+		e.verifyBuilder(build, rev1, nil)
+
+		oldBuild := dummyBuildWithEmails("test-builder-4", buildbucketpb.Status_FAILURE, oldTime, rev1)
+		oldBuild.Id = 1
+		e.assertTasks(oldBuild, mockCheckoutFunc(nil), successEmail, failEmail)
+		e.grepLog("old time")
+	})
+
+	t.Run(`blamelist no allowlist`, func(t *testing.T) {
+		e := setup(t)
+		e.testBlamelistConfig("test-builder-blamelist-1", changeEmail, commit2Email)
+	})
+
+	t.Run(`blamelist with allowlist`, func(t *testing.T) {
+		e := setup(t)
+		e.testBlamelistConfig("test-builder-blamelist-2", changeEmail, commit1Email)
+	})
+
+	t.Run(`blamelist against last non-empty checkout`, func(t *testing.T) {
+		e := setup(t)
+		build := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_SUCCESS, oldTime, rev1)
+		e.assertTasks(build, mockCheckoutFunc(checkoutOld))
+		e.verifyBuilder(build, rev1, checkoutOld)
+
+		newBuild := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_FAILURE, newTime, rev2)
+		newBuild.Id++
+		e.assertTasks(newBuild, mockCheckoutFunc(nil), changeEmail)
+		e.verifyBuilder(newBuild, rev2, checkoutOld)
+
+		newestTime := time.Date(2017, 2, 3, 12, 59, 9, 0, time.UTC)
+		newestBuild := dummyBuildWithEmails("test-builder-blamelist-2", buildbucketpb.Status_SUCCESS, newestTime, rev2)
+		newestBuild.Id++
+		e.assertTasks(newestBuild, mockCheckoutFunc(checkoutNew), changeEmail, commit1Email)
+		e.verifyBuilder(newestBuild, rev2, checkoutNew)
+	})
+
+	t.Run(`blamelist mixed`, func(t *testing.T) {
+		e := setup(t)
+		e.testBlamelistConfig("test-builder-blamelist-3", commit1Email, commit2Email)
+	})
+
+	t.Run(`blamelist duplicate`, func(t *testing.T) {
+		e := setup(t)
+		e.testBlamelistConfig("test-builder-blamelist-4", commit2Email, commit2Email, commit2Email)
+	})
+
+	t.Run(`failure type infra`, func(t *testing.T) {
+		e := setup(t)
+		infra_failure_build := dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_SUCCESS, oldTime, rev2)
+		e.assertTasks(infra_failure_build, mockCheckoutFunc(nil))
+
+		infra_failure_build = dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_FAILURE, newTime, rev2)
+		e.assertTasks(infra_failure_build, mockCheckoutFunc(nil))
+
+		infra_failure_build = dummyBuildWithEmails("test-builder-infra-1", buildbucketpb.Status_INFRA_FAILURE, newTime2, rev2)
+		e.assertTasks(infra_failure_build, mockCheckoutFunc(nil), infraFailEmail)
+	})
+
+	t.Run(`failure type mixed`, func(t *testing.T) {
+		e := setup(t)
+		failure_and_infra_failure_build := dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_SUCCESS, oldTime, rev2)
+		e.assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil))
+
+		failure_and_infra_failure_build = dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_FAILURE, newTime, rev2)
+		e.assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil), failAndInfraFailEmail)
+
+		failure_and_infra_failure_build = dummyBuildWithEmails("test-builder-failure-and-infra-failures-1", buildbucketpb.Status_INFRA_FAILURE, newTime2, rev2)
+		e.assertTasks(failure_and_infra_failure_build, mockCheckoutFunc(nil), failAndInfraFailEmail)
+	})
+
+	// We want to exhaustively test all combinations of the following:
+	//   * Did the build succeed?
+	//   * If not, do the filters (if any) match?
+	//   * Is the resulting status the same as the old status?
+	// All possibilities are explored in the tests below.
+
+	t.Run(`Build passed, Closed -> Open`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_SUCCESS, config.Closed, config.Open, true, []string{})
+	})
+
+	t.Run(`Build passed, Open -> Open`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_SUCCESS, config.Open, config.Open, true, []string{})
+	})
+
+	t.Run(`Build failed, filters don't match, Closed -> Open`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_FAILURE, config.Closed, config.Open, true, []string{"exclude"})
+	})
+
+	t.Run(`Build failed, filters don't match, Open -> Open`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_FAILURE, config.Open, config.Open, true, []string{"exclude"})
+	})
+
+	t.Run(`Build failed, filters match, Open -> Closed`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_FAILURE, config.Open, config.Closed, true, []string{"include"})
+	})
+
+	t.Run(`Build failed, filters match, Closed -> Closed`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_FAILURE, config.Closed, config.Closed, true, []string{"include"})
+	})
+
+	// In addition, we want to test that statuses other than SUCCESS and FAILURE don't
+	// cause any updates, regardless of the initial state.
+
+	t.Run(`Infra failure, stays Open`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_INFRA_FAILURE, config.Open, config.Open, false, []string{"include"})
+	})
+
+	t.Run(`Infra failure, stays Closed`, func(t *testing.T) {
+		e := setup(t)
+		e.testStatus(buildbucketpb.Status_INFRA_FAILURE, config.Closed, config.Closed, false, []string{"include"})
+	})
+
+	// Test that the correct status message is generated.
+	t.Run(`Status message`, func(t *testing.T) {
+		e := setup(t)
+		tc := e.runHandleBuild(buildbucketpb.Status_FAILURE, config.Open, []string{"include"})
+
+		assert.Loosely(t, tc.Message, should.Equal(`Builder test-builder-tree-closer failed on steps "include"`))
+	})
+
+	t.Run(`All failed steps listed if no filter`, func(t *testing.T) {
+		e := setup(t)
+		// Insert the tree closer to test into datastore.
+		builderKey := datastore.KeyForObj(e.c, &config.Builder{
+			ProjectKey: datastore.KeyForObj(e.c, &config.Project{Name: "chromium"}),
+			ID:         "ci/test-builder-tree-closer",
 		})
 
-		t.Run(`Build passed, Open -> Open`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_SUCCESS, config.Open, config.Open, true, []string{})
-		})
+		tc := &config.TreeCloser{
+			BuilderKey: builderKey,
+			TreeName:   "chromium-status.appspot.com",
+			TreeCloser: apicfg.TreeCloser{Template: "template"},
+			Status:     config.Open,
+			Timestamp:  initialTimestamp,
+		}
+		assert.Loosely(t, datastore.Put(e.c, tc), should.BeNil)
 
-		t.Run(`Build failed, filters don't match, Closed -> Open`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_FAILURE, config.Closed, config.Open, true, []string{"exclude"})
-		})
+		// Handle a new build.
+		build := dummyBuildWithFailingSteps(buildbucketpb.Status_FAILURE, []string{"step1", "step2"})
+		history := mockHistoryFunc(map[string][]*gitpb.Commit{})
+		assert.Loosely(t, handleBuild(e.c, build, mockCheckoutFunc(nil), history), should.BeNil)
 
-		t.Run(`Build failed, filters don't match, Open -> Open`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_FAILURE, config.Open, config.Open, true, []string{"exclude"})
-		})
+		// Fetch the new tree closer.
+		assert.Loosely(t, datastore.Get(e.c, tc), should.BeNil)
 
-		t.Run(`Build failed, filters match, Open -> Closed`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_FAILURE, config.Open, config.Closed, true, []string{"include"})
-		})
-
-		t.Run(`Build failed, filters match, Closed -> Closed`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_FAILURE, config.Closed, config.Closed, true, []string{"include"})
-		})
-
-		// In addition, we want to test that statuses other than SUCCESS and FAILURE don't
-		// cause any updates, regardless of the initial state.
-
-		t.Run(`Infra failure, stays Open`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_INFRA_FAILURE, config.Open, config.Open, false, []string{"include"})
-		})
-
-		t.Run(`Infra failure, stays Closed`, func(t *ftt.Test) {
-			testStatus(buildbucketpb.Status_INFRA_FAILURE, config.Closed, config.Closed, false, []string{"include"})
-		})
-
-		// Test that the correct status message is generated.
-		t.Run(`Status message`, func(t *ftt.Test) {
-			tc := runHandleBuild(buildbucketpb.Status_FAILURE, config.Open, []string{"include"})
-
-			assert.Loosely(t, tc.Message, should.Equal(`Builder test-builder-tree-closer failed on steps "include"`))
-		})
-
-		t.Run(`All failed steps listed if no filter`, func(t *ftt.Test) {
-			// Insert the tree closer to test into datastore.
-			builderKey := datastore.KeyForObj(c, &config.Builder{
-				ProjectKey: datastore.KeyForObj(c, &config.Project{Name: "chromium"}),
-				ID:         "ci/test-builder-tree-closer",
-			})
-
-			tc := &config.TreeCloser{
-				BuilderKey: builderKey,
-				TreeName:   "chromium-status.appspot.com",
-				TreeCloser: apicfg.TreeCloser{Template: "template"},
-				Status:     config.Open,
-				Timestamp:  initialTimestamp,
-			}
-			assert.Loosely(t, datastore.Put(c, tc), should.BeNil)
-
-			// Handle a new build.
-			build := dummyBuildWithFailingSteps(buildbucketpb.Status_FAILURE, []string{"step1", "step2"})
-			history := mockHistoryFunc(map[string][]*gitpb.Commit{})
-			assert.Loosely(t, handleBuild(c, build, mockCheckoutFunc(nil), history), should.BeNil)
-
-			// Fetch the new tree closer.
-			assert.Loosely(t, datastore.Get(c, tc), should.BeNil)
-
-			assert.Loosely(t, tc.Message, should.Equal(`Builder test-builder-tree-closer failed on steps "step1", "step2"`))
-		})
+		assert.Loosely(t, tc.Message, should.Equal(`Builder test-builder-tree-closer failed on steps "step1", "step2"`))
 	})
 }
 
@@ -542,134 +595,135 @@ func mockCheckoutReturnsErrorFunc() CheckoutFunc {
 func TestExtractBuild(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("builds_v2 pubsub message", t, func(t *ftt.Test) {
-		t.Run("success", func(t *ftt.Test) {
-			ctx := memory.Use(context.Background())
-			props := &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"email_notify": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
-						structpb.NewStructValue(&structpb.Struct{
-							Fields: map[string]*structpb.Value{
-								"email": {
-									Kind: &structpb.Value_StringValue{
-										StringValue: "abc@gmail.com",
-									},
+	t.Run("success", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		props := &structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"email_notify": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
+					structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"email": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "abc@gmail.com",
 								},
 							},
-						}),
-					}}),
+						},
+					}),
+				}}),
+			},
+		}
+		originalBuild := &buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: buildbucketpb.Status_SUCCESS,
+			Infra: &buildbucketpb.BuildInfra{
+				Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
+					Hostname: "buildbuckt.com",
 				},
-			}
-			originalBuild := &buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status: buildbucketpb.Status_SUCCESS,
-				Infra: &buildbucketpb.BuildInfra{
-					Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
-						Hostname: "buildbuckt.com",
-					},
-				},
-				Input: &buildbucketpb.Build_Input{},
-				Output: &buildbucketpb.Build_Output{
-					Properties: props,
-				},
-				Steps: []*buildbucketpb.Step{{Name: "step1"}},
-			}
-			pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
-			assert.Loosely(t, err, should.BeNil)
-			b, err := extractBuild(ctx, pubsubMsg)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
-			assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
-			assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_SUCCESS))
-			assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
-			assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
-			assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
-			assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
-			assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-		})
+			},
+			Input: &buildbucketpb.Build_Input{},
+			Output: &buildbucketpb.Build_Output{
+				Properties: props,
+			},
+			Steps: []*buildbucketpb.Step{{Name: "step1"}},
+		}
+		pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
+		assert.Loosely(t, err, should.BeNil)
+		b, err := extractBuild(ctx, pubsubMsg)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
+		assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
+		assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_SUCCESS))
+		assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
+		assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
+		assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
+		assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
+		assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
+	})
 
-		t.Run("success with no email_notify field", func(t *ftt.Test) {
-			ctx := memory.Use(context.Background())
-			props := &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"other": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
-						structpb.NewStructValue(&structpb.Struct{
-							Fields: map[string]*structpb.Value{
-								"other": {
-									Kind: &structpb.Value_StringValue{
-										StringValue: "other",
-									},
+	t.Run("success with no email_notify field", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		props := &structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"other": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
+					structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"other": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "other",
 								},
 							},
-						}),
-					}}),
+						},
+					}),
+				}}),
+			},
+		}
+		originalBuild := &buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: buildbucketpb.Status_CANCELED,
+			Infra: &buildbucketpb.BuildInfra{
+				Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
+					Hostname: "buildbuckt.com",
 				},
-			}
-			originalBuild := &buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status: buildbucketpb.Status_CANCELED,
-				Infra: &buildbucketpb.BuildInfra{
-					Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
-						Hostname: "buildbuckt.com",
-					},
-				},
-				Input: &buildbucketpb.Build_Input{},
-				Output: &buildbucketpb.Build_Output{
-					Properties: props,
-				},
-				Steps: []*buildbucketpb.Step{{Name: "step1"}},
-			}
-			pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
-			assert.Loosely(t, err, should.BeNil)
-			b, err := extractBuild(ctx, pubsubMsg)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
-			assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
-			assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_CANCELED))
-			assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
-			assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
-			assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
-			assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
-			assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-		})
+			},
+			Input: &buildbucketpb.Build_Input{},
+			Output: &buildbucketpb.Build_Output{
+				Properties: props,
+			},
+			Steps: []*buildbucketpb.Step{{Name: "step1"}},
+		}
+		pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
+		assert.Loosely(t, err, should.BeNil)
+		b, err := extractBuild(ctx, pubsubMsg)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
+		assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
+		assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_CANCELED))
+		assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
+		assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
+		assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
+		assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
+		assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
+	})
 
-		t.Run("incompleted build", func(t *ftt.Test) {
-			ctx := memory.Use(context.Background())
-			originalBuild := &buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
+	t.Run("incompleted build", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		originalBuild := &buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: buildbucketpb.Status_SCHEDULED,
+			Infra: &buildbucketpb.BuildInfra{
+				Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
+					Hostname: "buildbuckt.com",
 				},
-				Status: buildbucketpb.Status_SCHEDULED,
-				Infra: &buildbucketpb.BuildInfra{
-					Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{
-						Hostname: "buildbuckt.com",
-					},
-				},
-				Input:  &buildbucketpb.Build_Input{},
-				Output: &buildbucketpb.Build_Output{},
-				Steps:  []*buildbucketpb.Step{{Name: "step1"}},
-			}
-			pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
-			assert.Loosely(t, err, should.BeNil)
-			b, err := extractBuild(ctx, pubsubMsg)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, b, should.BeNil)
-		})
+			},
+			Input:  &buildbucketpb.Build_Input{},
+			Output: &buildbucketpb.Build_Output{},
+			Steps:  []*buildbucketpb.Step{{Name: "step1"}},
+		}
+		pubsubMsg, err := makeBuildsV2PubsubMsg(originalBuild)
+		assert.Loosely(t, err, should.BeNil)
+		b, err := extractBuild(ctx, pubsubMsg)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, b, should.BeNil)
+	})
 
-		t.Run("with need for additional GetBuild call", func(t *ftt.Test) {
+	t.Run("with need for additional GetBuild call", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *buildbucketpb.Build, *buildbucketpb.BuildsV2PubSub, *buildbucketgrpcpb.MockBuildsClient, *buildbucketpb.Build) {
+			t.Helper()
 			ctx := memory.Use(context.Background())
 			props := &structpb.Struct{
 				Fields: map[string]*structpb.Value{
@@ -712,7 +766,7 @@ func TestExtractBuild(t *testing.T) {
 			pubsubMsg.BuildLargeFieldsDropped = true
 
 			ctl := gomock.NewController(t)
-			defer ctl.Finish()
+			t.Cleanup(ctl.Finish)
 			mc := buildbucketgrpcpb.NewMockBuildsClient(ctl)
 			ctx = context.WithValue(ctx, &mockedBBClientKey, mc)
 			largeFields := &buildbucketpb.Build{
@@ -722,39 +776,42 @@ func TestExtractBuild(t *testing.T) {
 				},
 				Steps: steps,
 			}
+			return ctx, originalBuild, pubsubMsg, mc, largeFields
+		}
 
-			t.Run("success", func(t *ftt.Test) {
-				mc.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(largeFields, nil).AnyTimes()
+		t.Run("success", func(t *testing.T) {
+			ctx, originalBuild, pubsubMsg, mc, largeFields := setup(t)
+			mc.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(largeFields, nil).AnyTimes()
 
-				b, err := extractBuild(ctx, pubsubMsg)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
-				assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
-				assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_SUCCESS))
-				assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
-				assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
-				assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
-				assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
-				assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
-			})
-			t.Run("response too large", func(t *ftt.Test) {
-				st := status.New(codes.Unavailable, "the response size exceeds the client limit")
-				st, err := st.WithDetails(&prpcpb.ErrorDetails{
-					Error: &prpcpb.ErrorDetails_ResponseTooBig{
-						ResponseTooBig: &prpcpb.ResponseTooBig{
-							ResponseSize:  222222,
-							ResponseLimit: 111111,
-						},
+			b, err := extractBuild(ctx, pubsubMsg)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, b.Id, should.Equal(originalBuild.Id))
+			assert.Loosely(t, b.Builder, should.Match(originalBuild.Builder))
+			assert.Loosely(t, b.Status, should.Equal(buildbucketpb.Status_SUCCESS))
+			assert.Loosely(t, b.Infra, should.Match(originalBuild.Infra))
+			assert.Loosely(t, b.Input, should.Match(originalBuild.Input))
+			assert.Loosely(t, b.Output, should.Match(originalBuild.Output))
+			assert.Loosely(t, b.Steps, should.Match(originalBuild.Steps))
+			assert.Loosely(t, b.BuildbucketHostname, should.Equal(originalBuild.Infra.Buildbucket.Hostname))
+		})
+		t.Run("response too large", func(t *testing.T) {
+			ctx, _, pubsubMsg, mc, _ := setup(t)
+			st := status.New(codes.Unavailable, "the response size exceeds the client limit")
+			st, err := st.WithDetails(&prpcpb.ErrorDetails{
+				Error: &prpcpb.ErrorDetails_ResponseTooBig{
+					ResponseTooBig: &prpcpb.ResponseTooBig{
+						ResponseSize:  222222,
+						ResponseLimit: 111111,
 					},
-				})
-				assert.NoErr(t, err)
-
-				mc.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, st.Err()).AnyTimes()
-
-				_, err = extractBuild(ctx, pubsubMsg)
-				assert.Loosely(t, err, should.ErrLike("exceeds the client limit"))
-				assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
+				},
 			})
+			assert.NoErr(t, err)
+
+			mc.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, st.Err()).AnyTimes()
+
+			_, err = extractBuild(ctx, pubsubMsg)
+			assert.Loosely(t, err, should.ErrLike("exceeds the client limit"))
+			assert.Loosely(t, transient.Tag.In(err), should.BeFalse)
 		})
 	})
 }

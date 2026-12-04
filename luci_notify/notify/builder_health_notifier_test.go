@@ -27,12 +27,12 @@ import (
 	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/common/logging/memlogger"
 	"go.chromium.org/luci/common/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	notifypb "go.chromium.org/luci/luci_notify/api/config"
 	"go.chromium.org/luci/luci_notify/common"
@@ -90,7 +90,8 @@ func mockHealthyResponse(mockBuildersClient *buildbucketgrpcpb.MockBuildersClien
 }
 
 func TestNotifyOwnersHelper(t *testing.T) {
-	ftt.Run("Test environment", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *buildbucketgrpcpb.MockBuildersClient, []*notifypb.BuilderHealthNotifier) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		c = common.SetAppIDForTest(c, "luci-notify-test")
 
@@ -122,18 +123,21 @@ func TestNotifyOwnersHelper(t *testing.T) {
 				},
 			},
 		}
+		return c, sched, mockBuildersClient, mockBHN
+	}
 
-		t.Run("Success", func(t *ftt.Test) {
-			mockUnhealthyResponse(mockBuildersClient, "builder2")
-			mockUnhealthyResponse(mockBuildersClient, "builder3")
-			mockHealthyResponse(mockBuildersClient, "builder1")
-			mockHealthyResponse(mockBuildersClient, "builder4")
-			tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			task := tasks["test@google.com"]
-			assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
-			assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 2 of 4 Are in Bad Health"))
-			expectedBody := `
+	t.Run("Success", func(t *testing.T) {
+		c, sched, mockBuildersClient, mockBHN := setup(t)
+		mockUnhealthyResponse(mockBuildersClient, "builder2")
+		mockUnhealthyResponse(mockBuildersClient, "builder3")
+		mockHealthyResponse(mockBuildersClient, "builder1")
+		mockHealthyResponse(mockBuildersClient, "builder4")
+		tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		task := tasks["test@google.com"]
+		assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
+		assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 2 of 4 Are in Bad Health"))
+		expectedBody := `
 	<html>
 	<head>
 		<meta charset="utf-8">
@@ -148,112 +152,113 @@ func TestNotifyOwnersHelper(t *testing.T) {
 	</body>
 	</html>
 	`
-			reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
-			decompressedBytes, _ := ioutil.ReadAll(reader)
-			finalBody := string(decompressedBytes)
-			assert.Loosely(t, finalBody, should.Equal(expectedBody))
+		reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
+		decompressedBytes, _ := ioutil.ReadAll(reader)
+		finalBody := string(decompressedBytes)
+		assert.Loosely(t, finalBody, should.Equal(expectedBody))
 
-			err = addNotifyOwnerTasksToQueue(c, tasks, "chromium")
-			assert.Loosely(t, err, should.BeNil)
+		err = addNotifyOwnerTasksToQueue(c, tasks, "chromium")
+		assert.Loosely(t, err, should.BeNil)
 
-			// Verify tasks were scheduled.
-			var actualEmails []string
-			for _, t := range sched.Tasks() {
-				et := t.Payload.(*internal.EmailTask)
-				actualEmails = append(actualEmails, et.Recipients...)
-			}
-			expectedEmails := []string{"test@google.com"}
-			assert.Loosely(t, actualEmails, should.Match(expectedEmails))
-		})
+		// Verify tasks were scheduled.
+		var actualEmails []string
+		for _, t := range sched.Tasks() {
+			et := t.Payload.(*internal.EmailTask)
+			actualEmails = append(actualEmails, et.Recipients...)
+		}
+		expectedEmails := []string{"test@google.com"}
+		assert.Loosely(t, actualEmails, should.Match(expectedEmails))
+	})
 
-		t.Run("No metadata or healthstatus", func(t *ftt.Test) {
-			mockBHN[0].Builders[0].Name = "healthyBuilder1"
-			mockBHN[0].Builders[1].Name = "unhealthyBuilder2"
-			mockBHN[0].Builders[2].Name = "missingMetaBuilder3"
-			mockBHN[0].Builders[3].Name = "missingHealthBuilder4"
+	t.Run("No metadata or healthstatus", func(t *testing.T) {
+		c, sched, mockBuildersClient, mockBHN := setup(t)
+		mockBHN[0].Builders[0].Name = "healthyBuilder1"
+		mockBHN[0].Builders[1].Name = "unhealthyBuilder2"
+		mockBHN[0].Builders[2].Name = "missingMetaBuilder3"
+		mockBHN[0].Builders[3].Name = "missingHealthBuilder4"
 
-			expectedReq1 := &buildbucketpb.GetBuilderRequest{
-				Id: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-					Builder: "healthyBuilder1",
-				},
-				Mask: &buildbucketpb.BuilderMask{
-					Type: 2,
-				},
-			}
-			mockBuildersClient.
-				EXPECT().
-				GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq1)).
-				MaxTimes(1).
-				Return(&buildbucketpb.BuilderItem{
-					Metadata: &buildbucketpb.BuilderMetadata{
-						Health: &buildbucketpb.HealthStatus{
-							HealthScore: 10,
-							Description: "Your builder is healthy",
-						},
+		expectedReq1 := &buildbucketpb.GetBuilderRequest{
+			Id: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "healthyBuilder1",
+			},
+			Mask: &buildbucketpb.BuilderMask{
+				Type: 2,
+			},
+		}
+		mockBuildersClient.
+			EXPECT().
+			GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq1)).
+			MaxTimes(1).
+			Return(&buildbucketpb.BuilderItem{
+				Metadata: &buildbucketpb.BuilderMetadata{
+					Health: &buildbucketpb.HealthStatus{
+						HealthScore: 10,
+						Description: "Your builder is healthy",
 					},
-				}, nil)
-			expectedReq2 := &buildbucketpb.GetBuilderRequest{
-				Id: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-					Builder: "unhealthyBuilder2",
 				},
-				Mask: &buildbucketpb.BuilderMask{
-					Type: 2,
-				},
-			}
-			mockBuildersClient.
-				EXPECT().
-				GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq2)).
-				MaxTimes(1).
-				Return(&buildbucketpb.BuilderItem{
-					Metadata: &buildbucketpb.BuilderMetadata{
-						Health: &buildbucketpb.HealthStatus{
-							HealthScore: 0,
-							Description: "Your builder is not healthy",
-						},
+			}, nil)
+		expectedReq2 := &buildbucketpb.GetBuilderRequest{
+			Id: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "unhealthyBuilder2",
+			},
+			Mask: &buildbucketpb.BuilderMask{
+				Type: 2,
+			},
+		}
+		mockBuildersClient.
+			EXPECT().
+			GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq2)).
+			MaxTimes(1).
+			Return(&buildbucketpb.BuilderItem{
+				Metadata: &buildbucketpb.BuilderMetadata{
+					Health: &buildbucketpb.HealthStatus{
+						HealthScore: 0,
+						Description: "Your builder is not healthy",
 					},
-				}, nil)
-			expectedReq3 := &buildbucketpb.GetBuilderRequest{
-				Id: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-					Builder: "missingMetaBuilder3",
 				},
-				Mask: &buildbucketpb.BuilderMask{
-					Type: 2,
-				},
-			}
-			mockBuildersClient.
-				EXPECT().
-				GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq3)).
-				MaxTimes(1).
-				Return(&buildbucketpb.BuilderItem{
-					Metadata: &buildbucketpb.BuilderMetadata{},
-				}, nil)
-			expectedReq4 := &buildbucketpb.GetBuilderRequest{
-				Id: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-					Builder: "missingHealthBuilder4",
-				},
-				Mask: &buildbucketpb.BuilderMask{
-					Type: 2,
-				},
-			}
-			mockBuildersClient.
-				EXPECT().
-				GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq4)).
-				MaxTimes(1).
-				Return(&buildbucketpb.BuilderItem{}, nil)
-			tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			task := tasks["test@google.com"]
-			assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
-			assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 1 of 4 Are in Bad Health"))
-			expectedBody := `
+			}, nil)
+		expectedReq3 := &buildbucketpb.GetBuilderRequest{
+			Id: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "missingMetaBuilder3",
+			},
+			Mask: &buildbucketpb.BuilderMask{
+				Type: 2,
+			},
+		}
+		mockBuildersClient.
+			EXPECT().
+			GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq3)).
+			MaxTimes(1).
+			Return(&buildbucketpb.BuilderItem{
+				Metadata: &buildbucketpb.BuilderMetadata{},
+			}, nil)
+		expectedReq4 := &buildbucketpb.GetBuilderRequest{
+			Id: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "missingHealthBuilder4",
+			},
+			Mask: &buildbucketpb.BuilderMask{
+				Type: 2,
+			},
+		}
+		mockBuildersClient.
+			EXPECT().
+			GetBuilder(gomock.Any(), proto.MatcherEqual(expectedReq4)).
+			MaxTimes(1).
+			Return(&buildbucketpb.BuilderItem{}, nil)
+		tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		task := tasks["test@google.com"]
+		assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
+		assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 1 of 4 Are in Bad Health"))
+		expectedBody := `
 	<html>
 	<head>
 		<meta charset="utf-8">
@@ -268,53 +273,56 @@ func TestNotifyOwnersHelper(t *testing.T) {
 	</body>
 	</html>
 	`
-			reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
-			decompressedBytes, _ := ioutil.ReadAll(reader)
-			finalBody := string(decompressedBytes)
-			assert.Loosely(t, finalBody, should.Equal(expectedBody))
+		reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
+		decompressedBytes, _ := ioutil.ReadAll(reader)
+		finalBody := string(decompressedBytes)
+		assert.Loosely(t, finalBody, should.Equal(expectedBody))
 
-			err = addNotifyOwnerTasksToQueue(c, tasks, "chromium")
-			assert.Loosely(t, err, should.BeNil)
+		err = addNotifyOwnerTasksToQueue(c, tasks, "chromium")
+		assert.Loosely(t, err, should.BeNil)
 
-			// Verify tasks were scheduled.
-			var actualEmails []string
-			for _, t := range sched.Tasks() {
-				et := t.Payload.(*internal.EmailTask)
-				actualEmails = append(actualEmails, et.Recipients...)
-			}
-			expectedEmails := []string{"test@google.com"}
-			assert.Loosely(t, actualEmails, should.Match(expectedEmails))
-		})
-		t.Run("Not allowed recipient", func(t *ftt.Test) {
-			mockBHN[0].OwnerEmail = "test@random.com"
+		// Verify tasks were scheduled.
+		var actualEmails []string
+		for _, t := range sched.Tasks() {
+			et := t.Payload.(*internal.EmailTask)
+			actualEmails = append(actualEmails, et.Recipients...)
+		}
+		expectedEmails := []string{"test@google.com"}
+		assert.Loosely(t, actualEmails, should.Match(expectedEmails))
+	})
+	t.Run("Not allowed recipient", func(t *testing.T) {
+		c, _, mockBuildersClient, mockBHN := setup(t)
+		mockBHN[0].OwnerEmail = "test@random.com"
 
+		tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(tasks), should.Equal(0))
+	})
+	t.Run("Malformed recipient with allowed suffix", func(t *testing.T) {
+		c, _, mockBuildersClient, mockBHN := setup(t)
+		for _, badEmail := range []string{
+			"other@example.com, test@google.com",
+			"grp: user@external.example; <test@google.com>",
+			"Display Name <test@google.com>",
+		} {
+			mockBHN[0].OwnerEmail = badEmail
 			tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(tasks), should.Equal(0))
-		})
-		t.Run("Malformed recipient with allowed suffix", func(t *ftt.Test) {
-			for _, badEmail := range []string{
-				"other@example.com, test@google.com",
-				"grp: user@external.example; <test@google.com>",
-				"Display Name <test@google.com>",
-			} {
-				mockBHN[0].OwnerEmail = badEmail
-				tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(tasks), should.Equal(0))
-			}
-		})
-		t.Run("Notify all when healthy true - all builders healthy", func(t *ftt.Test) {
-			mockBHN[0].NotifyAllHealthy = true
-			mockBHN[0].Builders = mockBHN[0].Builders[0:1]
-			mockHealthyResponse(mockBuildersClient, "builder1")
+		}
+	})
+	t.Run("Notify all when healthy true - all builders healthy", func(t *testing.T) {
+		c, _, mockBuildersClient, mockBHN := setup(t)
+		mockBHN[0].NotifyAllHealthy = true
+		mockBHN[0].Builders = mockBHN[0].Builders[0:1]
+		mockHealthyResponse(mockBuildersClient, "builder1")
 
-			tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			task := tasks["test@google.com"]
-			assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
-			assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 0 of 1 Are in Bad Health"))
-			expectedBody := `
+		tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		task := tasks["test@google.com"]
+		assert.Loosely(t, task.Recipients, should.Match([]string{"test@google.com"}))
+		assert.Loosely(t, task.Subject, should.Equal("Builder Health For test@google.com - Project chromium - 0 of 1 Are in Bad Health"))
+		expectedBody := `
 	<html>
 	<head>
 		<meta charset="utf-8">
@@ -329,19 +337,19 @@ func TestNotifyOwnersHelper(t *testing.T) {
 	</body>
 	</html>
 	`
-			reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
-			decompressedBytes, _ := ioutil.ReadAll(reader)
-			finalBody := string(decompressedBytes)
-			assert.Loosely(t, finalBody, should.Equal(expectedBody))
-		})
-		t.Run("Notify all when healthy false - all builders healthy", func(t *ftt.Test) {
-			mockBHN[0].NotifyAllHealthy = false
-			mockBHN[0].Builders = mockBHN[0].Builders[0:1]
-			mockHealthyResponse(mockBuildersClient, "builder1")
-			tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			task := tasks["test@google.com"]
-			assert.Loosely(t, task, should.BeNil)
-		})
+		reader, _ := gzip.NewReader(bytes.NewReader(task.BodyGzip))
+		decompressedBytes, _ := ioutil.ReadAll(reader)
+		finalBody := string(decompressedBytes)
+		assert.Loosely(t, finalBody, should.Equal(expectedBody))
+	})
+	t.Run("Notify all when healthy false - all builders healthy", func(t *testing.T) {
+		c, _, mockBuildersClient, mockBHN := setup(t)
+		mockBHN[0].NotifyAllHealthy = false
+		mockBHN[0].Builders = mockBHN[0].Builders[0:1]
+		mockHealthyResponse(mockBuildersClient, "builder1")
+		tasks, err := getNotifyOwnersTasks(c, mockBHN, mockBuildersClient, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		task := tasks["test@google.com"]
+		assert.Loosely(t, task, should.BeNil)
 	})
 }

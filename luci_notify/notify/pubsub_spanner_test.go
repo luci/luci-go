@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -34,170 +33,170 @@ func TestMain(m *testing.M) {
 }
 
 func TestTrackBuilderStatus(t *testing.T) {
-	ftt.Run("trackBuilderStatus", t, func(t *ftt.Test) {
+	builderID := &buildbucketpb.BuilderID{
+		Project: "chromium",
+		Bucket:  "ci",
+		Builder: "test-builder",
+	}
+
+	t.Run("Insert new builder status", func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
-
-		builderID := &buildbucketpb.BuilderID{
-			Project: "chromium",
-			Bucket:  "ci",
-			Builder: "test-builder",
-		}
-
-		t.Run("Insert new builder status", func(t *ftt.Test) {
-			build := &Build{
-				Build: &buildbucketpb.Build{
-					Id:      100,
-					Builder: builderID,
-					Status:  buildbucketpb.Status_FAILURE,
-					Input: &buildbucketpb.Build_Input{
-						Properties: &structpb.Struct{
-							Fields: map[string]*structpb.Value{
-								"gardener_rotations": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
-									structpb.NewStringValue("angle"),
-								}}),
-							},
+		build := &Build{
+			Build: &buildbucketpb.Build{
+				Id:      100,
+				Builder: builderID,
+				Status:  buildbucketpb.Status_FAILURE,
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"gardener_rotations": structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{
+								structpb.NewStringValue("angle"),
+							}}),
 						},
 					},
 				},
-			}
+			},
+		}
 
-			err := trackBuilderStatus(ctx, build)
-			assert.Loosely(t, err, should.BeNil)
+		err := trackBuilderStatus(ctx, build)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Verify row in Spanner.
-			var status string
-			var buildId int64
-			var rotations []string
-			builderKey := "chromium/ci/test-builder"
-			row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId", "OnCallRotations"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, row.Column(0, &status), should.BeNil)
-			assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
-			assert.Loosely(t, row.Column(2, &rotations), should.BeNil)
+		// Verify row in Spanner.
+		var status string
+		var buildId int64
+		var rotations []string
+		builderKey := "chromium/ci/test-builder"
+		row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId", "OnCallRotations"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, row.Column(0, &status), should.BeNil)
+		assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
+		assert.Loosely(t, row.Column(2, &rotations), should.BeNil)
 
-			assert.Loosely(t, status, should.Equal("FAILURE"))
-			assert.Loosely(t, buildId, should.Equal(100))
-			assert.Loosely(t, rotations, should.Match([]string{"angle"}))
+		assert.Loosely(t, status, should.Equal("FAILURE"))
+		assert.Loosely(t, buildId, should.Equal(100))
+		assert.Loosely(t, rotations, should.Match([]string{"angle"}))
+	})
+
+	t.Run("Update with newer build (smaller ID)", func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		// Pre-insert a row.
+		builderKey := "chromium/ci/test-builder"
+		m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+			"BuilderKey":      builderKey,
+			"Project":         "chromium",
+			"Bucket":          "ci",
+			"Builder":         "test-builder",
+			"Realm":           "chromium:ci",
+			"Status":          "FAILURE",
+			"UpdateTime":      spanner.CommitTimestamp,
+			"BuildId":         int64(100),
+			"OnCallRotations": []string{"angle"},
 		})
+		_, err := span.Apply(ctx, []*spanner.Mutation{m})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Update with newer build (smaller ID)", func(t *ftt.Test) {
-			// Pre-insert a row.
-			builderKey := "chromium/ci/test-builder"
-			m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-				"BuilderKey":      builderKey,
-				"Project":         "chromium",
-				"Bucket":          "ci",
-				"Builder":         "test-builder",
-				"Realm":           "chromium:ci",
-				"Status":          "FAILURE",
-				"UpdateTime":      spanner.CommitTimestamp,
-				"BuildId":         int64(100),
-				"OnCallRotations": []string{"angle"},
-			})
-			_, err := span.Apply(ctx, []*spanner.Mutation{m})
-			assert.Loosely(t, err, should.BeNil)
+		// New build with smaller ID (newer).
+		build := &Build{
+			Build: &buildbucketpb.Build{
+				Id:      50,
+				Builder: builderID,
+				Status:  buildbucketpb.Status_SUCCESS,
+			},
+		}
 
-			// New build with smaller ID (newer).
-			build := &Build{
-				Build: &buildbucketpb.Build{
-					Id:      50,
-					Builder: builderID,
-					Status:  buildbucketpb.Status_SUCCESS,
-				},
-			}
+		err = trackBuilderStatus(ctx, build)
+		assert.Loosely(t, err, should.BeNil)
 
-			err = trackBuilderStatus(ctx, build)
-			assert.Loosely(t, err, should.BeNil)
+		// Verify row updated.
+		var status string
+		var buildId int64
+		row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, row.Column(0, &status), should.BeNil)
+		assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
+		assert.Loosely(t, status, should.Equal("SUCCESS"))
+		assert.Loosely(t, buildId, should.Equal(50))
+	})
 
-			// Verify row updated.
-			var status string
-			var buildId int64
-			row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, row.Column(0, &status), should.BeNil)
-			assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
-			assert.Loosely(t, status, should.Equal("SUCCESS"))
-			assert.Loosely(t, buildId, should.Equal(50))
+	t.Run("Do not update with older build (larger ID)", func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		// Pre-insert a row.
+		builderKey := "chromium/ci/test-builder"
+		m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+			"BuilderKey":      builderKey,
+			"Project":         "chromium",
+			"Bucket":          "ci",
+			"Builder":         "test-builder",
+			"Realm":           "chromium:ci",
+			"Status":          "FAILURE",
+			"UpdateTime":      spanner.CommitTimestamp,
+			"BuildId":         int64(100),
+			"OnCallRotations": []string{"angle"},
 		})
+		_, err := span.Apply(ctx, []*spanner.Mutation{m})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Do not update with older build (larger ID)", func(t *ftt.Test) {
-			// Pre-insert a row.
-			builderKey := "chromium/ci/test-builder"
-			m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-				"BuilderKey":      builderKey,
-				"Project":         "chromium",
-				"Bucket":          "ci",
-				"Builder":         "test-builder",
-				"Realm":           "chromium:ci",
-				"Status":          "FAILURE",
-				"UpdateTime":      spanner.CommitTimestamp,
-				"BuildId":         int64(100),
-				"OnCallRotations": []string{"angle"},
-			})
-			_, err := span.Apply(ctx, []*spanner.Mutation{m})
-			assert.Loosely(t, err, should.BeNil)
+		// New build with larger ID (older).
+		build := &Build{
+			Build: &buildbucketpb.Build{
+				Id:      150,
+				Builder: builderID,
+				Status:  buildbucketpb.Status_SUCCESS,
+			},
+		}
 
-			// New build with larger ID (older).
-			build := &Build{
-				Build: &buildbucketpb.Build{
-					Id:      150,
-					Builder: builderID,
-					Status:  buildbucketpb.Status_SUCCESS,
-				},
-			}
+		err = trackBuilderStatus(ctx, build)
+		assert.Loosely(t, err, should.BeNil)
 
-			err = trackBuilderStatus(ctx, build)
-			assert.Loosely(t, err, should.BeNil)
+		// Verify row NOT updated.
+		var status string
+		var buildId int64
+		row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, row.Column(0, &status), should.BeNil)
+		assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
+		assert.Loosely(t, status, should.Equal("FAILURE"))
+		assert.Loosely(t, buildId, should.Equal(100))
+	})
 
-			// Verify row NOT updated.
-			var status string
-			var buildId int64
-			row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, row.Column(0, &status), should.BeNil)
-			assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
-			assert.Loosely(t, status, should.Equal("FAILURE"))
-			assert.Loosely(t, buildId, should.Equal(100))
+	t.Run("Do not update with non-final status", func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		// Pre-insert a row.
+		builderKey := "chromium/ci/test-builder"
+		m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+			"BuilderKey":      builderKey,
+			"Project":         "chromium",
+			"Bucket":          "ci",
+			"Builder":         "test-builder",
+			"Realm":           "chromium:ci",
+			"Status":          "FAILURE",
+			"UpdateTime":      spanner.CommitTimestamp,
+			"BuildId":         int64(100),
+			"OnCallRotations": []string{"angle"},
 		})
+		_, err := span.Apply(ctx, []*spanner.Mutation{m})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Do not update with non-final status", func(t *ftt.Test) {
-			// Pre-insert a row.
-			builderKey := "chromium/ci/test-builder"
-			m := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-				"BuilderKey":      builderKey,
-				"Project":         "chromium",
-				"Bucket":          "ci",
-				"Builder":         "test-builder",
-				"Realm":           "chromium:ci",
-				"Status":          "FAILURE",
-				"UpdateTime":      spanner.CommitTimestamp,
-				"BuildId":         int64(100),
-				"OnCallRotations": []string{"angle"},
-			})
-			_, err := span.Apply(ctx, []*spanner.Mutation{m})
-			assert.Loosely(t, err, should.BeNil)
+		// New build with smaller ID (newer) but non-final status.
+		build := &Build{
+			Build: &buildbucketpb.Build{
+				Id:      50,
+				Builder: builderID,
+				Status:  buildbucketpb.Status_STARTED,
+			},
+		}
 
-			// New build with smaller ID (newer) but non-final status.
-			build := &Build{
-				Build: &buildbucketpb.Build{
-					Id:      50,
-					Builder: builderID,
-					Status:  buildbucketpb.Status_STARTED,
-				},
-			}
+		err = trackBuilderStatus(ctx, build)
+		assert.Loosely(t, err, should.BeNil)
 
-			err = trackBuilderStatus(ctx, build)
-			assert.Loosely(t, err, should.BeNil)
-
-			// Verify row NOT updated.
-			var status string
-			var buildId int64
-			row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, row.Column(0, &status), should.BeNil)
-			assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
-			assert.Loosely(t, status, should.Equal("FAILURE"))
-			assert.Loosely(t, buildId, should.Equal(100))
-		})
+		// Verify row NOT updated.
+		var status string
+		var buildId int64
+		row, err := span.ReadRow(span.Single(ctx), "BuilderStatuses", spanner.Key{builderKey}, []string{"Status", "BuildId"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, row.Column(0, &status), should.BeNil)
+		assert.Loosely(t, row.Column(1, &buildId), should.BeNil)
+		assert.Loosely(t, status, should.Equal("FAILURE"))
+		assert.Loosely(t, buildId, should.Equal(100))
 	})
 }

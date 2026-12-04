@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,7 +33,8 @@ import (
 func TestEmailGen(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`bundle`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *config.Project, *bundle) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		c = common.SetAppIDForTest(c, "luci-config")
 		c = caching.WithEmptyProcessCache(c)
@@ -81,54 +81,58 @@ Reusing templates from another files.
 		assert.Loosely(t, datastore.Put(c, templates), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
 
-		bundle, err := getBundle(c, chromium.Name)
+		b, err := getBundle(c, chromium.Name)
 		assert.Loosely(t, err, should.BeNil)
+		return c, chromium, b
+	}
 
-		t.Run("bundles are cached", func(t *ftt.Test) {
-			secondBundle, err := getBundle(c, chromium.Name)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, secondBundle, should.Equal(bundle)) // pointers match
-		})
+	t.Run("bundles are cached", func(t *testing.T) {
+		c, chromium, b := setup(t)
+		secondBundle, err := getBundle(c, chromium.Name)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, secondBundle, should.Equal(b)) // pointers match
+	})
 
-		t.Run("caching honors revision", func(t *ftt.Test) {
-			chromium.Revision = "badcoffee"
-			assert.Loosely(t, datastore.Put(c, chromium), should.BeNil)
-			secondBundle, err := getBundle(c, chromium.Name)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, secondBundle, should.NotEqual(bundle)) // pointers mismatch, new bundle
-		})
+	t.Run("caching honors revision", func(t *testing.T) {
+		c, chromium, b := setup(t)
+		chromium.Revision = "badcoffee"
+		assert.Loosely(t, datastore.Put(c, chromium), should.BeNil)
+		secondBundle, err := getBundle(c, chromium.Name)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, secondBundle, should.NotEqual(b)) // pointers mismatch, new bundle
+	})
 
-		t.Run(`GenerateEmail`, func(t *ftt.Test) {
-			input := &notifypb.TemplateInput{
-				BuildbucketHostname: "buildbucket.example.com",
-				Build: &buildbucketpb.Build{
-					Id: 54,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-						Builder: "linux-rel",
-					},
-					Status: buildbucketpb.Status_SUCCESS,
+	t.Run(`GenerateEmail`, func(t *testing.T) {
+		_, _, b := setup(t)
+		input := &notifypb.TemplateInput{
+			BuildbucketHostname: "buildbucket.example.com",
+			Build: &buildbucketpb.Build{
+				Id: 54,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "linux-rel",
 				},
-			}
-			t.Run("simple template", func(t *ftt.Test) {
-				subject, body := bundle.GenerateEmail("default", input)
-				assert.Loosely(t, subject, should.Equal("Build 54 completed"))
-				assert.Loosely(t, body, should.Equal("Build 54 completed with status SUCCESS"))
-			})
+				Status: buildbucketpb.Status_SUCCESS,
+			},
+		}
+		t.Run("simple template", func(t *testing.T) {
+			subject, body := b.GenerateEmail("default", input)
+			assert.Loosely(t, subject, should.Equal("Build 54 completed"))
+			assert.Loosely(t, body, should.Equal("Build 54 completed with status SUCCESS"))
+		})
 
-			t.Run("template using other files", func(t *ftt.Test) {
-				_, body := bundle.GenerateEmail("using_other_files", input)
-				assert.Loosely(t, body, should.Equal(`
+		t.Run("template using other files", func(t *testing.T) {
+			_, body := b.GenerateEmail("using_other_files", input)
+			assert.Loosely(t, body, should.Equal(`
 Reusing templates from another files.
 Build 54
 steps of build 54 go here`))
-			})
+		})
 
-			t.Run("error", func(t *ftt.Test) {
-				_, body := bundle.GenerateEmail("bad", input)
-				assert.Loosely(t, body, should.ContainSubstring("spartan"))
-			})
+		t.Run("error", func(t *testing.T) {
+			_, body := b.GenerateEmail("bad", input)
+			assert.Loosely(t, body, should.ContainSubstring("spartan"))
 		})
 	})
 }
