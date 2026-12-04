@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/cipd/client/cipd"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,30 +31,26 @@ import (
 func TestIsStandardSpecTOML(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test isStandardSpecTOML", t, func(t *ftt.Test) {
-		assert.Loosely(t, isStandardSpecTOML("vpython.toml"), should.BeTrue)
-		assert.Loosely(t, isStandardSpecTOML("standalone.vpython.toml"), should.BeTrue)
-		assert.Loosely(t, isStandardSpecTOML("pyproject.toml"), should.BeFalse)
-	})
+	assert.Loosely(t, isStandardSpecTOML("vpython.toml"), should.BeTrue)
+	assert.Loosely(t, isStandardSpecTOML("standalone.vpython.toml"), should.BeTrue)
+	assert.Loosely(t, isStandardSpecTOML("pyproject.toml"), should.BeFalse)
 }
 
 func TestParseArgsSetsCIPDCacheDirEnv(t *testing.T) {
-	ftt.Run("ParseArgs exports CIPD_CACHE_DIR before lockfile sync or upgrade", t, func(t *ftt.Test) {
-		t.Cleanup(func() { defaultVpythonRoot.Store("") })
-		tempRoot := t.TempDir()
-		t.Setenv(cipd.EnvCacheDir, "")
+	t.Cleanup(func() { defaultVpythonRoot.Store("") })
+	tempRoot := t.TempDir()
+	t.Setenv(cipd.EnvCacheDir, "")
 
-		app := &Application{
-			Arguments: []string{"-vpython-root", tempRoot, "-c", "print(1)"},
-		}
-		ctx := app.Initialize(context.Background())
-		assert.NoErr(t, app.ParseEnvs(ctx))
-		assert.NoErr(t, app.ParseArgs(ctx))
+	app := &Application{
+		Arguments: []string{"-vpython-root", tempRoot, "-c", "print(1)"},
+	}
+	ctx := app.Initialize(context.Background())
+	assert.NoErr(t, app.ParseEnvs(ctx))
+	assert.NoErr(t, app.ParseArgs(ctx))
 
-		expectedCache := filepath.Join(tempRoot, "cipd")
-		assert.That(t, app.CIPDCacheDir, should.Equal(expectedCache))
-		assert.That(t, os.Getenv(cipd.EnvCacheDir), should.Equal(expectedCache))
-	})
+	expectedCache := filepath.Join(tempRoot, "cipd")
+	assert.That(t, app.CIPDCacheDir, should.Equal(expectedCache))
+	assert.That(t, os.Getenv(cipd.EnvCacheDir), should.Equal(expectedCache))
 }
 
 func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
@@ -65,13 +60,13 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Test compileLockfile passes --python-version and bounded [tool.uv] environments", t, func(t *ftt.Test) {
-		tempDir := t.TempDir()
-
-		argsLog := filepath.Join(tempDir, "uv_args.txt")
-		envLog := filepath.Join(tempDir, "uv_env.txt")
-		pyprojectLog := filepath.Join(tempDir, "captured_pyproject.toml")
-		mockUV := filepath.Join(tempDir, "mock_uv.sh")
+	setupMockUV := func(t *testing.T) (tempDir, mockUV, argsLog, envLog, pyprojectLog string) {
+		t.Helper()
+		tempDir = t.TempDir()
+		argsLog = filepath.Join(tempDir, "uv_args.txt")
+		envLog = filepath.Join(tempDir, "uv_env.txt")
+		pyprojectLog = filepath.Join(tempDir, "captured_pyproject.toml")
+		mockUV = filepath.Join(tempDir, "mock_uv.sh")
 		mockScript := "#!/bin/sh\n" +
 			"printf '%s\\n' \"$@\" > \"" + argsLog + "\"\n" +
 			"printf 'UV_PYTHON=%s\\nUV_NO_CONFIG=%s\\n' \"$UV_PYTHON\" \"$UV_NO_CONFIG\" > \"" + envLog + "\"\n" +
@@ -84,95 +79,104 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 			"done\n" +
 			"echo 'ruff==0.15.4 --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'\n"
 		assert.NoErr(t, os.WriteFile(mockUV, []byte(mockScript), 0755))
+		return tempDir, mockUV, argsLog, envLog, pyprojectLog
+	}
 
-		t.Run("Bounds Python 3.11 spec to python_version == '3.11'", func(t *ftt.Test) {
-			specPath := filepath.Join(tempDir, "vpython.toml")
-			assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11,<3.12'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+	t.Run("Bounds Python 3.11 spec to python_version == '3.11'", func(t *testing.T) {
+		tempDir, mockUV, argsLog, envLog, pyprojectLog := setupMockUV(t)
 
-			t.Setenv("UV_PYTHON", "/usr/bin/python3.13")
+		specPath := filepath.Join(tempDir, "vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11,<3.12'\ndependencies = ['ruff==0.15.4']\n"), 0644))
 
-			spec := &standard.ProjectSpec{
-				RequiresPython: ">=3.11,<3.12",
-				Dependencies:   []string{"ruff==0.15.4"},
-			}
+		t.Setenv("UV_PYTHON", "/usr/bin/python3.13")
 
-			err := SyncLockfile(ctx, specPath, mockUV, "", false, spec)
-			assert.NoErr(t, err)
+		spec := &standard.ProjectSpec{
+			RequiresPython: ">=3.11,<3.12",
+			Dependencies:   []string{"ruff==0.15.4"},
+		}
 
-			argsData, err := os.ReadFile(argsLog)
-			assert.NoErr(t, err)
-			assert.Loosely(t, string(argsData), should.ContainSubstring("--python-version\n3.11"))
-			assert.Loosely(t, string(argsData), should.ContainSubstring("--project\n"))
+		err := SyncLockfile(ctx, specPath, mockUV, "", false, spec)
+		assert.NoErr(t, err)
 
-			envData, err := os.ReadFile(envLog)
-			assert.NoErr(t, err)
-			assert.Loosely(t, string(envData), should.ContainSubstring("UV_PYTHON=\n"))
-			assert.That(t, string(envData), should.ContainSubstring("UV_NO_CONFIG=1\n"))
+		argsData, err := os.ReadFile(argsLog)
+		assert.NoErr(t, err)
+		assert.Loosely(t, string(argsData), should.ContainSubstring("--python-version\n3.11"))
+		assert.Loosely(t, string(argsData), should.ContainSubstring("--project\n"))
 
-			pyprojectData, err := os.ReadFile(pyprojectLog)
-			assert.NoErr(t, err)
-			assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.11.*"`))
-			assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.11'"]`))
-		})
+		envData, err := os.ReadFile(envLog)
+		assert.NoErr(t, err)
+		assert.Loosely(t, string(envData), should.ContainSubstring("UV_PYTHON=\n"))
+		assert.That(t, string(envData), should.ContainSubstring("UV_NO_CONFIG=1\n"))
 
-		t.Run("Bounds Python 3.8 partner spec during UpgradeSpecs", func(t *ftt.Test) {
-			specPath := filepath.Join(tempDir, "legacy38.vpython.toml")
-			assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.8,<3.9'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+		pyprojectData, err := os.ReadFile(pyprojectLog)
+		assert.NoErr(t, err)
+		assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.11.*"`))
+		assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.11'"]`))
+	})
 
-			t.Setenv("VPYTHON_UV_BIN", mockUV)
-			err := UpgradeSpecs(ctx, specPath, false, false, true)
-			assert.NoErr(t, err)
+	t.Run("Bounds Python 3.8 partner spec during UpgradeSpecs", func(t *testing.T) {
+		tempDir, mockUV, argsLog, _, pyprojectLog := setupMockUV(t)
 
-			argsData, err := os.ReadFile(argsLog)
-			assert.NoErr(t, err)
-			assert.Loosely(t, string(argsData), should.ContainSubstring("--python-version\n3.8"))
+		specPath := filepath.Join(tempDir, "legacy38.vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.8,<3.9'\ndependencies = ['ruff==0.15.4']\n"), 0644))
 
-			pyprojectData, err := os.ReadFile(pyprojectLog)
-			assert.NoErr(t, err)
-			assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.8.*"`))
-			assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.8'"]`))
-		})
+		t.Setenv("VPYTHON_UV_BIN", mockUV)
+		err := UpgradeSpecs(ctx, specPath, false, false, true)
+		assert.NoErr(t, err)
 
-		t.Run("Bounds explicit Chromium patch pin to major.minor track", func(t *ftt.Test) {
-			specPath := filepath.Join(tempDir, "patch314.vpython.toml")
-			assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '==3.14.8.chromium.1'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+		argsData, err := os.ReadFile(argsLog)
+		assert.NoErr(t, err)
+		assert.Loosely(t, string(argsData), should.ContainSubstring("--python-version\n3.8"))
 
-			spec := &standard.ProjectSpec{
-				RequiresPython: "==3.14.8.chromium.1",
-				Dependencies:   []string{"ruff==0.15.4"},
-			}
+		pyprojectData, err := os.ReadFile(pyprojectLog)
+		assert.NoErr(t, err)
+		assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.8.*"`))
+		assert.Loosely(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.8'"]`))
+	})
 
-			assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "", false, spec))
+	t.Run("Bounds explicit Chromium patch pin to major.minor track", func(t *testing.T) {
+		tempDir, mockUV, argsLog, _, pyprojectLog := setupMockUV(t)
 
-			argsData, err := os.ReadFile(argsLog)
-			assert.NoErr(t, err)
-			assert.That(t, string(argsData), should.ContainSubstring("--python-version\n3.14"))
+		specPath := filepath.Join(tempDir, "patch314.vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '==3.14.8.chromium.1'\ndependencies = ['ruff==0.15.4']\n"), 0644))
 
-			pyprojectData, err := os.ReadFile(pyprojectLog)
-			assert.NoErr(t, err)
-			assert.That(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.14.*"`))
-			assert.That(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.14'"]`))
-		})
+		spec := &standard.ProjectSpec{
+			RequiresPython: "==3.14.8.chromium.1",
+			Dependencies:   []string{"ruff==0.15.4"},
+		}
 
-		t.Run("Passes --python and UV_PYTHON when pythonBin is resolved", func(t *ftt.Test) {
-			specPath := filepath.Join(tempDir, "with_python.vpython.toml")
-			assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+		assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "", false, spec))
 
-			spec := &standard.ProjectSpec{
-				RequiresPython: ">=3.11",
-				Dependencies:   []string{"ruff==0.15.4"},
-			}
+		argsData, err := os.ReadFile(argsLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(argsData), should.ContainSubstring("--python-version\n3.14"))
 
-			assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "/opt/cipd/bin/python3", false, spec))
+		pyprojectData, err := os.ReadFile(pyprojectLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(pyprojectData), should.ContainSubstring(`requires-python = "==3.14.*"`))
+		assert.That(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.14'"]`))
+	})
 
-			argsData, err := os.ReadFile(argsLog)
-			assert.NoErr(t, err)
-			assert.That(t, string(argsData), should.ContainSubstring("--python\n/opt/cipd/bin/python3"))
+	t.Run("Passes --python and UV_PYTHON when pythonBin is resolved", func(t *testing.T) {
+		tempDir, mockUV, argsLog, envLog, _ := setupMockUV(t)
 
-			envData, err := os.ReadFile(envLog)
-			assert.NoErr(t, err)
-			assert.That(t, string(envData), should.ContainSubstring("UV_PYTHON=/opt/cipd/bin/python3\n"))
-		})
+		specPath := filepath.Join(tempDir, "with_python.vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+
+		spec := &standard.ProjectSpec{
+			RequiresPython: ">=3.11",
+			Dependencies:   []string{"ruff==0.15.4"},
+		}
+
+		assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "/opt/cipd/bin/python3", false, spec))
+
+		argsData, err := os.ReadFile(argsLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(argsData), should.ContainSubstring("--python\n/opt/cipd/bin/python3"))
+
+		envData, err := os.ReadFile(envLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(envData), should.ContainSubstring("UV_PYTHON=/opt/cipd/bin/python3\n"))
 	})
 }
 
@@ -180,33 +184,30 @@ func TestSyncLockfile_PEP508AndPEP503Normalization(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
+	tempDir := t.TempDir()
+	specPath := filepath.Join(tempDir, "vpython.toml")
+	lockPath := specPath + ".uv.lock"
 
-	ftt.Run("Test SyncLockfile handles PEP 508 != / parenthesized constraints and PEP 503 multi-separator package names", t, func(t *ftt.Test) {
-		tempDir := t.TempDir()
-		specPath := filepath.Join(tempDir, "vpython.toml")
-		lockPath := specPath + ".uv.lock"
+	assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11'\n"), 0644))
 
-		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11'\n"), 0644))
+	lockContent := "" +
+		"urllib3==2.0.0 --hash=sha256:0123456789abcdef\n" +
+		"foo-bar==1.0.0 --hash=sha256:0123456789abcdef\n" +
+		"wheel==0.36.2 --hash=sha256:0123456789abcdef\n"
+	assert.NoErr(t, os.WriteFile(lockPath, []byte(lockContent), 0644))
 
-		lockContent := "" +
-			"urllib3==2.0.0 --hash=sha256:0123456789abcdef\n" +
-			"foo-bar==1.0.0 --hash=sha256:0123456789abcdef\n" +
-			"wheel==0.36.2 --hash=sha256:0123456789abcdef\n"
-		assert.NoErr(t, os.WriteFile(lockPath, []byte(lockContent), 0644))
+	spec := &standard.ProjectSpec{
+		RequiresPython: ">=3.11",
+		Dependencies: []string{
+			"urllib3!=1.25.0",
+			"foo__bar>=1.0",
+			"wheel(==0.36.2)",
+		},
+	}
 
-		spec := &standard.ProjectSpec{
-			RequiresPython: ">=3.11",
-			Dependencies: []string{
-				"urllib3!=1.25.0",
-				"foo__bar>=1.0",
-				"wheel(==0.36.2)",
-			},
-		}
-
-		err := SyncLockfile(ctx, specPath, "uv", "", true, spec)
-		assert.NoErr(t, err)
-		assert.Loosely(t, len(spec.Dependencies), should.Equal(3))
-	})
+	err := SyncLockfile(ctx, specPath, "uv", "", true, spec)
+	assert.NoErr(t, err)
+	assert.Loosely(t, len(spec.Dependencies), should.Equal(3))
 }
 
 func TestSyncLockfile_VersionChange(t *testing.T) {

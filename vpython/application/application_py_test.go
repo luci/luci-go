@@ -30,7 +30,6 @@ import (
 	"go.chromium.org/luci/common/system/exitcode"
 	"go.chromium.org/luci/common/system/filesystem"
 	"go.chromium.org/luci/common/testing/citest"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -147,96 +146,92 @@ func TestMain(m *testing.M) {
 // on my machine (which is actually very suspicious)
 func TestPythonBasic(t *testing.T) {
 	citest.IntegrationTest(t, "VPYTHON_INTEGRATION_TESTS")
-	ftt.Run("Test python basic", t, func(t *ftt.Test) {
-		var env *python.Environment
-		for _, ver := range []string{"2.7", "3.8", "3.11"} {
-			t.Run(ver, func(t *ftt.Test) {
-				env = getPythonEnvironment(ver)
+	for _, ver := range []string{"2.7", "3.8", "3.11"} {
+		t.Run(ver, func(t *testing.T) {
+			t.Run("test bad cwd", func(t *testing.T) {
+				env := getPythonEnvironment(ver)
+				t.Chdir(testData("test_bad_cwd"))
 
-				t.Run("test bad cwd", func(t *ftt.Test) {
-					t.Chdir(testData("test_bad_cwd"))
-
-					c := cmd(t, &Application{
-						Arguments: []string{
-							"bisect.py",
-						},
-					}, env)
-					assert.Loosely(t, output(c), should.Equal("SUCCESS"))
-				})
-
-				t.Run("Test exit code", func(t *ftt.Test) {
-					c := cmd(t, &Application{
-						Arguments: []string{
-							"-vpython-spec",
-							testData("default.vpython3"),
-							testData("test_exit_code.py"),
-						},
-					}, env)
-
-					err := output(c).(error)
-					rc, has := exitcode.Get(err)
-					assert.Loosely(t, has, should.BeTrue)
-					assert.Loosely(t, rc, should.Equal(42))
-				})
-
-				t.Run("Test symlink root", func(t *ftt.Test) {
-					if runtime.GOOS == "windows" {
-						t.Skip("See https://github.com/pypa/virtualenv/issues/1949")
-					}
-					symlinkRoot := filepath.Join(t.TempDir(), "link")
-					err := os.Symlink(testStorageDir, symlinkRoot)
-					assert.Loosely(t, err, should.BeNil)
-
-					c := cmd(t, &Application{
-						Arguments: []string{
-							"-vpython-spec",
-							testData("default.vpython3"),
-							"-c",
-							"print(123)",
-						},
-						VpythonRoot: symlinkRoot,
-					}, env)
-
-					assert.Loosely(t, output(c), should.Equal("123"))
-				})
+				c := cmd(t, &Application{
+					Arguments: []string{
+						"bisect.py",
+					},
+				}, env)
+				assert.Loosely(t, output(c), should.Equal("SUCCESS"))
 			})
-		}
-	})
+
+			t.Run("Test exit code", func(t *testing.T) {
+				env := getPythonEnvironment(ver)
+				c := cmd(t, &Application{
+					Arguments: []string{
+						"-vpython-spec",
+						testData("default.vpython3"),
+						testData("test_exit_code.py"),
+					},
+				}, env)
+
+				err := output(c).(error)
+				rc, has := exitcode.Get(err)
+				assert.Loosely(t, has, should.BeTrue)
+				assert.Loosely(t, rc, should.Equal(42))
+			})
+
+			t.Run("Test symlink root", func(t *testing.T) {
+				if runtime.GOOS == "windows" {
+					t.Skip("See https://github.com/pypa/virtualenv/issues/1949")
+				}
+				env := getPythonEnvironment(ver)
+				symlinkRoot := filepath.Join(t.TempDir(), "link")
+				err := os.Symlink(testStorageDir, symlinkRoot)
+				assert.Loosely(t, err, should.BeNil)
+
+				c := cmd(t, &Application{
+					Arguments: []string{
+						"-vpython-spec",
+						testData("default.vpython3"),
+						"-c",
+						"print(123)",
+					},
+					VpythonRoot: symlinkRoot,
+				}, env)
+
+				assert.Loosely(t, output(c), should.Equal("123"))
+			})
+		})
+	}
 }
 
 func TestPythonFromPath(t *testing.T) {
 	citest.IntegrationTest(t, "VPYTHON_INTEGRATION_TESTS")
-	ftt.Run("Test python from path", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		env := getPythonEnvironment(defaultPythonVersion)
+	ctx := context.Background()
+	env := getPythonEnvironment(defaultPythonVersion)
 
-		app := &Application{
-			Arguments: []string{
-				"-vpython-spec",
-				testData("default.vpython3"),
-				testData("test_exit_code.py"),
-			},
-			PythonExecutable: env.Executable,
-		}
-		ctx = setupApp(ctx, t, app)
+	app := &Application{
+		Arguments: []string{
+			"-vpython-spec",
+			testData("default.vpython3"),
+			testData("test_exit_code.py"),
+		},
+		PythonExecutable: env.Executable,
+	}
+	ctx = setupApp(ctx, t, app)
 
-		// We are not actually building venv, but this should also work for python
-		// package.
-		buildVENV(ctx, t, app, env.CPython)
+	// We are not actually building venv, but this should also work for python
+	// package.
+	buildVENV(ctx, t, app, env.CPython)
 
-		// Python located at ${CPython}/bin/python3
-		dir := filepath.Dir(filepath.Dir(app.PythonExecutable))
-		py, err := python.CPythonFromPath(dir, "cpython3")
-		assert.Loosely(t, err, should.BeNil)
-		env.CPython = py
+	// Python located at ${CPython}/bin/python3
+	dir := filepath.Dir(filepath.Dir(app.PythonExecutable))
+	py, err := python.CPythonFromPath(dir, "cpython3")
+	assert.Loosely(t, err, should.BeNil)
+	env.CPython = py
 
-		// Run actual command
-		c := cmd(t, app, env)
-		err = output(c).(error)
-		rc, has := exitcode.Get(err)
-		assert.Loosely(t, has, should.BeTrue)
-		assert.Loosely(t, rc, should.Equal(42))
-	})
+	// Run actual command
+	c := cmd(t, app, env)
+	err = output(c).(error)
+	rc, has := exitcode.Get(err)
+	assert.Loosely(t, has, should.BeTrue)
+	assert.Loosely(t, rc, should.Equal(42))
 }
 
 func TestPythonUpgradeCompanionPrecedence(t *testing.T) {
@@ -245,70 +240,66 @@ func TestPythonUpgradeCompanionPrecedence(t *testing.T) {
 		t.Skip("UpgradeSpecs is not supported on Windows")
 	}
 
-	ftt.Run("Test upgrade companion spec precedence and python execution", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		dir := t.TempDir()
+	ctx := context.Background()
+	dir := t.TempDir()
 
-		scriptPath := filepath.Join(dir, "main.py")
-		scriptContent := "import sys\nprint(f'{sys.version_info.major}.{sys.version_info.minor}')\n"
-		assert.Loosely(t, os.WriteFile(scriptPath, []byte(scriptContent), 0755), should.BeNil)
-		assert.Loosely(t, os.WriteFile(scriptPath+".vpython", []byte(`python_version: "2.7"`), 0644), should.BeNil)
-		assert.Loosely(t, os.WriteFile(scriptPath+".vpython3", []byte(`python_version: "3.11"`), 0644), should.BeNil)
+	scriptPath := filepath.Join(dir, "main.py")
+	scriptContent := "import sys\nprint(f'{sys.version_info.major}.{sys.version_info.minor}')\n"
+	assert.Loosely(t, os.WriteFile(scriptPath, []byte(scriptContent), 0755), should.BeNil)
+	assert.Loosely(t, os.WriteFile(scriptPath+".vpython", []byte(`python_version: "2.7"`), 0644), should.BeNil)
+	assert.Loosely(t, os.WriteFile(scriptPath+".vpython3", []byte(`python_version: "3.11"`), 0644), should.BeNil)
 
-		assert.Loosely(t, UpgradeSpecs(ctx, dir, false, true, true), should.BeNil)
+	assert.Loosely(t, UpgradeSpecs(ctx, dir, false, true, true), should.BeNil)
 
-		res, err := ResolveFlow(ctx, python.ScriptTarget{Path: scriptPath}, "", "", ".vpython3", dir)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, res.Flow, should.Equal(FlowUV))
-		assert.Loosely(t, res.StandardSpec, should.NotBeNil)
+	res, err := ResolveFlow(ctx, python.ScriptTarget{Path: scriptPath}, "", "", ".vpython3", dir)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, res.Flow, should.Equal(FlowUV))
+	assert.Loosely(t, res.StandardSpec, should.NotBeNil)
 
-		resolvedVer, err := standard.MatchInterpreter(res.StandardSpec.RequiresPython, []string{"3.8", "3.11"})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, resolvedVer, should.Equal("3.11"))
+	resolvedVer, err := standard.MatchInterpreter(res.StandardSpec.RequiresPython, []string{"3.8", "3.11"})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, resolvedVer, should.Equal("3.11"))
 
-		c := cmd(t, &Application{
-			Arguments: []string{scriptPath},
-		}, getPythonEnvironment(resolvedVer))
-		assert.Loosely(t, output(c), should.Equal("3.11"))
-	})
+	c := cmd(t, &Application{
+		Arguments: []string{scriptPath},
+	}, getPythonEnvironment(resolvedVer))
+	assert.Loosely(t, output(c), should.Equal("3.11"))
 }
 
 func TestPythonSyncLockfilePEP508(t *testing.T) {
 	citest.IntegrationTest(t, "VPYTHON_INTEGRATION_TESTS")
 
-	ftt.Run("Test SyncLockfile with PEP 508 != constraints and PEP 503 multi-separator names", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		dir := t.TempDir()
+	ctx := context.Background()
+	dir := t.TempDir()
 
-		tomlPath := filepath.Join(dir, "vpython.toml")
-		tomlContent := "requires-python = '>=3.11,<3.12'\ndependencies = ['urllib3!=1.25.0', 'foo__bar>=1.0', 'wheel(==0.36.2)']\n"
-		assert.Loosely(t, os.WriteFile(tomlPath, []byte(tomlContent), 0644), should.BeNil)
+	tomlPath := filepath.Join(dir, "vpython.toml")
+	tomlContent := "requires-python = '>=3.11,<3.12'\ndependencies = ['urllib3!=1.25.0', 'foo__bar>=1.0', 'wheel(==0.36.2)']\n"
+	assert.Loosely(t, os.WriteFile(tomlPath, []byte(tomlContent), 0644), should.BeNil)
 
-		lockPath := tomlPath + ".uv.lock"
-		lockContent := "urllib3==2.0.0 --hash=sha256:0123456789abcdef\nfoo-bar==1.0.0 --hash=sha256:0123456789abcdef\nwheel==0.36.2 --hash=sha256:0123456789abcdef\n"
-		assert.Loosely(t, os.WriteFile(lockPath, []byte(lockContent), 0644), should.BeNil)
+	lockPath := tomlPath + ".uv.lock"
+	lockContent := "urllib3==2.0.0 --hash=sha256:0123456789abcdef\nfoo-bar==1.0.0 --hash=sha256:0123456789abcdef\nwheel==0.36.2 --hash=sha256:0123456789abcdef\n"
+	assert.Loosely(t, os.WriteFile(lockPath, []byte(lockContent), 0644), should.BeNil)
 
-		scriptPath := filepath.Join(dir, "main.py")
-		scriptContent := "import sys\nprint(f'{sys.version_info.major}.{sys.version_info.minor}')\n"
-		assert.Loosely(t, os.WriteFile(scriptPath, []byte(scriptContent), 0755), should.BeNil)
+	scriptPath := filepath.Join(dir, "main.py")
+	scriptContent := "import sys\nprint(f'{sys.version_info.major}.{sys.version_info.minor}')\n"
+	assert.Loosely(t, os.WriteFile(scriptPath, []byte(scriptContent), 0755), should.BeNil)
 
-		res, err := ResolveFlow(ctx, python.ScriptTarget{Path: scriptPath}, "", "", ".vpython3", dir)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, res.Flow, should.Equal(FlowUV))
-		assert.Loosely(t, res.StandardSpec, should.NotBeNil)
+	res, err := ResolveFlow(ctx, python.ScriptTarget{Path: scriptPath}, "", "", ".vpython3", dir)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, res.Flow, should.Equal(FlowUV))
+	assert.Loosely(t, res.StandardSpec, should.NotBeNil)
 
-		assert.Loosely(t, SyncLockfile(ctx, res.SpecPath, "uv", "", true, res.StandardSpec), should.BeNil)
-		assert.Loosely(t, len(res.StandardSpec.Dependencies), should.Equal(3))
+	assert.Loosely(t, SyncLockfile(ctx, res.SpecPath, "uv", "", true, res.StandardSpec), should.BeNil)
+	assert.Loosely(t, len(res.StandardSpec.Dependencies), should.Equal(3))
 
-		resolvedVer, err := standard.MatchInterpreter(res.StandardSpec.RequiresPython, []string{"3.8", "3.11"})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, resolvedVer, should.Equal("3.11"))
+	resolvedVer, err := standard.MatchInterpreter(res.StandardSpec.RequiresPython, []string{"3.8", "3.11"})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, resolvedVer, should.Equal("3.11"))
 
-		c := cmd(t, &Application{
-			Arguments: []string{scriptPath},
-		}, getPythonEnvironment(resolvedVer))
-		assert.Loosely(t, output(c), should.Equal("3.11"))
-	})
+	c := cmd(t, &Application{
+		Arguments: []string{scriptPath},
+	}, getPythonEnvironment(resolvedVer))
+	assert.Loosely(t, output(c), should.Equal("3.11"))
 }
 
 func BenchmarkStartup(b *testing.B) {

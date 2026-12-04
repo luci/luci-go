@@ -19,17 +19,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
-func TestPEP723ParserAndScanners(tT *testing.T) {
-	tT.Parallel()
+func TestPEP723ParserAndScanners(t *testing.T) {
+	t.Parallel()
 
-	ftt.Run("PEP 723 Script Metadata Parsing", tT, func(t *ftt.Test) {
-		t.Run("Successfully parses valid script inline metadata", func(t *ftt.Test) {
-			scriptContent := `#!/usr/bin/env vpython3
+	t.Run("Successfully parses valid script inline metadata", func(t *testing.T) {
+		scriptContent := `#!/usr/bin/env vpython3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
@@ -42,134 +40,134 @@ import requests
 import numpy as np
 print("Running standalone script!")
 `
-			spec, err := ParseScriptMetadataContent([]byte(scriptContent))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.NotBeNil)
-			assert.Loosely(t, spec.RequiresPython, should.Equal(">=3.11"))
-			assert.Loosely(t, spec.Dependencies, should.Match([]string{
-				"requests>=2.31.0",
-				"numpy>=1.24.0",
-			}))
-		})
+		spec, err := ParseScriptMetadataContent([]byte(scriptContent))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.NotBeNil)
+		assert.Loosely(t, spec.RequiresPython, should.Equal(">=3.11"))
+		assert.Loosely(t, spec.Dependencies, should.Match([]string{
+			"requests>=2.31.0",
+			"numpy>=1.24.0",
+		}))
+	})
 
-		t.Run("Returns error when a non-comment line is found inside the metadata block", func(t *ftt.Test) {
-			brokenScript := `
+	t.Run("Returns error when a non-comment line is found inside the metadata block", func(t *testing.T) {
+		brokenScript := `
 # /// script
 # requires-python = ">=3.11"
 this-line-is-not-commented-out = true
 # dependencies = ["requests"]
 # ///
 `
-			_, err := ParseScriptMetadataContent([]byte(brokenScript))
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("non-comment line inside metadata block"))
-		})
+		_, err := ParseScriptMetadataContent([]byte(brokenScript))
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("non-comment line inside metadata block"))
+	})
 
-		t.Run("Returns error when closing sentinel is missing (unterminated block)", func(t *ftt.Test) {
-			unterminatedScript := `
+	t.Run("Returns error when closing sentinel is missing (unterminated block)", func(t *testing.T) {
+		unterminatedScript := `
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["requests"]
 `
-			_, err := ParseScriptMetadataContent([]byte(unterminatedScript))
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("unterminated PEP 723 script metadata block (missing closing # /// sentinel)"))
-		})
+		_, err := ParseScriptMetadataContent([]byte(unterminatedScript))
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("unterminated PEP 723 script metadata block (missing closing # /// sentinel)"))
+	})
 
-		t.Run("Silently ignores scripts missing a PEP 723 metadata block", func(t *ftt.Test) {
-			plainScript := `
+	t.Run("Silently ignores scripts missing a PEP 723 metadata block", func(t *testing.T) {
+		plainScript := `
 import os
 print("No inline metadata here!")
 `
-			spec, err := ParseScriptMetadataContent([]byte(plainScript))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil)
-		})
+		spec, err := ParseScriptMetadataContent([]byte(plainScript))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil)
+	})
 
-		t.Run("Silently ignores empty blocks", func(t *ftt.Test) {
-			emptyBlockScript := `
+	t.Run("Silently ignores empty blocks", func(t *testing.T) {
+		emptyBlockScript := `
 # /// script
 # ///
 `
-			spec, err := ParseScriptMetadataContent([]byte(emptyBlockScript))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil)
-		})
+		spec, err := ParseScriptMetadataContent([]byte(emptyBlockScript))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil)
+	})
 
-		t.Run("Successfully loads and parses from a physical disk script file path", func(t *ftt.Test) {
-			tmpPath := filepath.Join(tT.TempDir(), "script_test.py")
-			content := `
+	t.Run("Successfully loads and parses from a physical disk script file path", func(t *testing.T) {
+		tmpPath := filepath.Join(t.TempDir(), "script_test.py")
+		content := `
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["requests"]
 # ///
 `
-			err := os.WriteFile(tmpPath, []byte(content), 0644)
-			assert.Loosely(t, err, should.BeNil)
+		err := os.WriteFile(tmpPath, []byte(content), 0644)
+		assert.Loosely(t, err, should.BeNil)
 
-			spec, err := ParseScriptMetadata(tmpPath)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.NotBeNil)
-			assert.Loosely(t, spec.RequiresPython, should.Equal(">=3.11"))
-			assert.Loosely(t, spec.Dependencies, should.Match([]string{"requests"}))
-		})
+		spec, err := ParseScriptMetadata(tmpPath)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.NotBeNil)
+		assert.Loosely(t, spec.RequiresPython, should.Equal(">=3.11"))
+		assert.Loosely(t, spec.Dependencies, should.Match([]string{"requests"}))
+	})
 
-		t.Run("Returns error when the physical file does not exist", func(t *ftt.Test) {
-			nonExistentPath := filepath.Join(tT.TempDir(), "non_existent_script_file_path_xyz.py")
-			_, err := ParseScriptMetadata(nonExistentPath)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("failed to open script file at"))
-		})
+	t.Run("Returns error when the physical file does not exist", func(t *testing.T) {
+		nonExistentPath := filepath.Join(t.TempDir(), "non_existent_script_file_path_xyz.py")
+		_, err := ParseScriptMetadata(nonExistentPath)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("failed to open script file at"))
+	})
 
-		t.Run("Returns error when standard field has a valid TOML syntax but invalid schema types", func(t *ftt.Test) {
-			typeMismatchScript := `
+	t.Run("Returns error when standard field has a valid TOML syntax but invalid schema types", func(t *testing.T) {
+		typeMismatchScript := `
 # /// script
 # requires-python = ">=3.11"
 # dependencies = "should-be-a-list-but-is-a-string"
 # ///
 `
-			_, err := ParseScriptMetadataContent([]byte(typeMismatchScript))
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("failed to decode PEP 723 TOML schema"))
-		})
+		_, err := ParseScriptMetadataContent([]byte(typeMismatchScript))
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("failed to decode PEP 723 TOML schema"))
+	})
 
-		t.Run("Returns error when scanner read fails", func(t *ftt.Test) {
-			_, err := parseScriptMetadataReader(errReader{err: os.ErrPermission})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("error scanning script content"))
-		})
+	t.Run("Returns error when scanner read fails", func(t *testing.T) {
+		_, err := parseScriptMetadataReader(errReader{err: os.ErrPermission})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("error scanning script content"))
+	})
 
-		t.Run("Silently ignores blocks with unparsed metadata fields only", func(t *ftt.Test) {
-			unparsedScript := `
+	t.Run("Silently ignores blocks with unparsed metadata fields only", func(t *testing.T) {
+		unparsedScript := `
 # /// script
 # my-custom-field = "hello"
 # [some-other-table]
 # foo = "bar"
 # ///
 `
-			spec, err := ParseScriptMetadataContent([]byte(unparsedScript))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil) // Silently skipped!
-		})
+		spec, err := ParseScriptMetadataContent([]byte(unparsedScript))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil) // Silently skipped!
+	})
 
-		t.Run("Preserves significant trailing whitespace inside block lines", func(t *ftt.Test) {
-			scriptWithTrailing := `
+	t.Run("Preserves significant trailing whitespace inside block lines", func(t *testing.T) {
+		scriptWithTrailing := `
 # /// script
 # dependencies = [
 #     "requests; sys_platform == 'win32'  ",
 # ]
 # ///
 `
-			spec, err := ParseScriptMetadataContent([]byte(scriptWithTrailing))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.NotBeNil)
-			assert.Loosely(t, spec.Dependencies, should.Match([]string{
-				"requests; sys_platform == 'win32'  ",
-			}))
-		})
+		spec, err := ParseScriptMetadataContent([]byte(scriptWithTrailing))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.NotBeNil)
+		assert.Loosely(t, spec.Dependencies, should.Match([]string{
+			"requests; sys_platform == 'win32'  ",
+		}))
+	})
 
-		t.Run("Returns error when a metadata block is placed after executable Python code statements", func(t *ftt.Test) {
-			misplacedScript := `#!/usr/bin/env vpython3
+	t.Run("Returns error when a metadata block is placed after executable Python code statements", func(t *testing.T) {
+		misplacedScript := `#!/usr/bin/env vpython3
 import sys
 print("Code before sentinel!")
 
@@ -177,21 +175,20 @@ print("Code before sentinel!")
 # dependencies = ["requests"]
 # ///
 `
-			_, err := ParseScriptMetadataContent([]byte(misplacedScript))
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("block must be placed before any executable code or docstring statements"))
-		})
+		_, err := ParseScriptMetadataContent([]byte(misplacedScript))
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("block must be placed before any executable code or docstring statements"))
+	})
 
-		t.Run("Returns error when a metadata block is placed after module-level docstrings", func(t *ftt.Test) {
-			docstringScript := `"""Module-level docstring statement."""
+	t.Run("Returns error when a metadata block is placed after module-level docstrings", func(t *testing.T) {
+		docstringScript := `"""Module-level docstring statement."""
 # /// script
 # requires-python = ">=3.11"
 # ///
 `
-			_, err := ParseScriptMetadataContent([]byte(docstringScript))
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("block must be placed before any executable code or docstring statements"))
-		})
+		_, err := ParseScriptMetadataContent([]byte(docstringScript))
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("block must be placed before any executable code or docstring statements"))
 	})
 }
 

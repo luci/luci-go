@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/cipd/client/cipd/template"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -275,43 +274,41 @@ func TestPEP425TagSelector(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Testing PEP425 tag selection`, t, func(t *ftt.Test) {
-		for i, tc := range testCases {
-			t.Run(fmt.Sprintf(`case #%d`, i), func(t *ftt.Test) {
-				tagsStr := make([]string, len(tc.tags))
-				for i, tag := range tc.tags {
-					tagsStr[i] = tag.TagString()
-				}
+	for i, tc := range testCases {
+		t.Run(fmt.Sprintf(`case #%d`, i), func(t *testing.T) {
+			tagsStr := make([]string, len(tc.tags))
+			for i, tag := range tc.tags {
+				tagsStr[i] = tag.TagString()
+			}
 
-				t.Log("TagsStr", tagsStr)
-				tag := pep425TagSelector(tc.tags)
-
-				expander := make(template.Expander)
-				err := addPEP425CIPDTemplateForTag(expander, tag)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, map[string]string(expander), should.Match(tc.template))
-			})
-		}
-
-		t.Run(`Returns an error when no tag is selected.`, func(t *ftt.Test) {
-			tag := pep425TagSelector(nil)
-			assert.Loosely(t, tag, should.BeNil)
+			t.Log("TagsStr", tagsStr)
+			tag := pep425TagSelector(tc.tags)
 
 			expander := make(template.Expander)
 			err := addPEP425CIPDTemplateForTag(expander, tag)
-			assert.Loosely(t, err, should.ErrLike("no PEP425 tag"))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, map[string]string(expander), should.Match(tc.template))
 		})
+	}
 
-		t.Run(`Returns an error when an unknown platform is selected.`, func(t *ftt.Test) {
-			tag := pep425TagSelector([]*vpython.PEP425Tag{
-				{Python: "py27", Abi: "none", Platform: "any"},
-				{Python: "py27", Abi: "foo", Platform: "bar"},
-			})
-			assert.Loosely(t, tag, should.Match(&vpython.PEP425Tag{Python: "py27", Abi: "foo", Platform: "bar"}))
+	t.Run(`Returns an error when no tag is selected.`, func(t *testing.T) {
+		tag := pep425TagSelector(nil)
+		assert.Loosely(t, tag, should.BeNil)
 
-			expander := make(template.Expander)
-			err := addPEP425CIPDTemplateForTag(expander, tag)
-			assert.Loosely(t, err, should.ErrLike("failed to infer CIPD platform for tag"))
+		expander := make(template.Expander)
+		err := addPEP425CIPDTemplateForTag(expander, tag)
+		assert.Loosely(t, err, should.ErrLike("no PEP425 tag"))
+	})
+
+	t.Run(`Returns an error when an unknown platform is selected.`, func(t *testing.T) {
+		tag := pep425TagSelector([]*vpython.PEP425Tag{
+			{Python: "py27", Abi: "none", Platform: "any"},
+			{Python: "py27", Abi: "foo", Platform: "bar"},
 		})
+		assert.Loosely(t, tag, should.Match(&vpython.PEP425Tag{Python: "py27", Abi: "foo", Platform: "bar"}))
+
+		expander := make(template.Expander)
+		err := addPEP425CIPDTemplateForTag(expander, tag)
+		assert.Loosely(t, err, should.ErrLike("failed to infer CIPD platform for tag"))
 	})
 }

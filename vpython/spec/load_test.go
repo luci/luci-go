@@ -23,7 +23,6 @@ import (
 
 	"google.golang.org/protobuf/encoding/prototext"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/testfs"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -44,13 +43,11 @@ func TestLoadForScript(t *testing.T) {
 	goodSpecData := prototext.Format(goodSpec)
 	badSpecData := "foo: bar"
 
-	l := Loader{
-		CommonFilesystemBarriers: []string{"BARRIER"},
-	}
+	c := context.Background()
 
-	ftt.Run(`Test LoadForScript`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (Loader, func(string) string, func(map[string]string)) {
+		t.Helper()
 		tdir := t.TempDir()
-		c := context.Background()
 
 		// On OSX and Linux the temp dir may be in a symlinked directory (and on OSX
 		// it most often is). LoadForScript expands symlinks, so we need to expand
@@ -62,6 +59,9 @@ func TestLoadForScript(t *testing.T) {
 			}
 		}
 
+		l := Loader{
+			CommonFilesystemBarriers: []string{"BARRIER"},
+		}
 		makePath := func(path string) string {
 			return filepath.Join(tdir, filepath.FromSlash(path))
 		}
@@ -70,265 +70,283 @@ func TestLoadForScript(t *testing.T) {
 				panic(err)
 			}
 		}
+		return l, makePath, mustBuild
+	}
 
-		t.Run(`Layout: module with a good spec file`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz/__main__.py": "main",
-				"foo/bar/baz/__init__.py": "",
-				"foo/bar/__init__.py":     "",
-				"foo/bar.vpython":         goodSpecData,
-			})
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("foo/bar.vpython")))
+	t.Run(`Layout: module with a good spec file`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz/__main__.py": "main",
+			"foo/bar/baz/__init__.py": "",
+			"foo/bar/__init__.py":     "",
+			"foo/bar.vpython":         goodSpecData,
+		})
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("foo/bar.vpython")))
+	})
+
+	t.Run(`Layout: module with a bad spec file`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz/__main__.py": "main",
+			"foo/bar/baz/__init__.py": "",
+			"foo/bar/__init__.py":     "",
+			"foo/bar.vpython":         badSpecData,
+		})
+		_, _, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
+		assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
+	})
+
+	t.Run(`Layout: module with no spec file`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz/__main__.py": "main",
+			"foo/bar/baz/__init__.py": "",
+			"foo/bar/__init__.py":     "",
+			"foo/__init__.py":         "",
+		})
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil)
+		assert.Loosely(t, path, should.BeEmpty)
+	})
+
+	t.Run(`Layout: individual file with a good spec file`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py":         "PANTS!",
+			"pants.py.vpython": goodSpecData,
+		})
+		spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("pants.py.vpython")))
+	})
+
+	t.Run(`Layout: individual file with a bad spec file`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py":         "PANTS!",
+			"pants.py.vpython": badSpecData,
+		})
+		_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
+	})
+
+	t.Run(`Layout: individual file with no spec (inline or file)`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py": "PANTS!",
+		})
+		spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil)
+		assert.Loosely(t, path, should.BeEmpty)
+	})
+
+	t.Run(`Layout: module with good inline spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz/__main__.py": strings.Join([]string{
+				"#!/usr/bin/env vpython",
+				"",
+				"# Test file",
+				"",
+				`"""Docstring`,
+				"[VPYTHON:BEGIN]",
+				goodSpecData,
+				"[VPYTHON:END]",
+				`"""`,
+				"",
+				"# Additional content...",
+			}, "\n"),
+		})
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("foo/bar/baz/__main__.py")))
+	})
+
+	t.Run(`Layout: individual file with good inline spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py": strings.Join([]string{
+				"#!/usr/bin/env vpython",
+				"",
+				"# Test file",
+				"",
+				`"""Docstring`,
+				"[VPYTHON:BEGIN]",
+				goodSpecData,
+				"[VPYTHON:END]",
+				`"""`,
+				"",
+				"# Additional content...",
+			}, "\n"),
+		})
+		spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("pants.py")))
+	})
+
+	t.Run(`Layout: individual file with good inline spec with a prefix`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		specParts := strings.Split(goodSpecData, "\n")
+		for i, line := range specParts {
+			specParts[i] = strings.TrimSpace("# " + line)
+		}
+
+		mustBuild(map[string]string{
+			"pants.py": strings.Join([]string{
+				"#!/usr/bin/env vpython",
+				"",
+				"# Test file",
+				"#",
+				"# [VPYTHON:BEGIN]",
+				strings.Join(specParts, "\n"),
+				"# [VPYTHON:END]",
+				"",
+				"# Additional content...",
+			}, "\n"),
 		})
 
-		t.Run(`Layout: module with a bad spec file`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz/__main__.py": "main",
-				"foo/bar/baz/__init__.py": "",
-				"foo/bar/__init__.py":     "",
-				"foo/bar.vpython":         badSpecData,
-			})
-			_, _, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
-			assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
+		spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("pants.py")))
+	})
+
+	t.Run(`Layout: individual file with bad inline spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py": strings.Join([]string{
+				"#!/usr/bin/env vpython",
+				"",
+				"# Test file",
+				"",
+				`"""Docstring`,
+				"[VPYTHON:BEGIN]",
+				badSpecData,
+				"[VPYTHON:END]",
+				`"""`,
+				"",
+				"# Additional content...",
+			}, "\n"),
 		})
 
-		t.Run(`Layout: module with no spec file`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz/__main__.py": "main",
-				"foo/bar/baz/__init__.py": "",
-				"foo/bar/__init__.py":     "",
-				"foo/__init__.py":         "",
-			})
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil)
-			assert.Loosely(t, path, should.BeEmpty)
+		_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
+	})
+
+	t.Run(`Layout: individual file with inline spec, missing end barrier`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"pants.py": strings.Join([]string{
+				"#!/usr/bin/env vpython",
+				"",
+				"# Test file",
+				"",
+				`"""Docstring`,
+				"[VPYTHON:BEGIN]",
+				goodSpecData,
+				`"""`,
+				"",
+				"# Additional content...",
+			}, "\n"),
 		})
 
-		t.Run(`Layout: individual file with a good spec file`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py":         "PANTS!",
-				"pants.py.vpython": goodSpecData,
-			})
-			spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("pants.py.vpython")))
+		_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
+		assert.Loosely(t, err, should.ErrLike("unterminated inline spec file"))
+	})
+
+	t.Run(`Layout: individual file with a common spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz.py":      "main",
+			"foo/bar/__init__.py": "",
+			"common.vpython":      goodSpecData,
 		})
 
-		t.Run(`Layout: individual file with a bad spec file`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py":         "PANTS!",
-				"pants.py.vpython": badSpecData,
-			})
-			_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
+	})
+
+	t.Run(`Layout: individual file with a custom common spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		l.CommonSpecNames = []string{"ohaithere.friend", "common.vpython"}
+
+		mustBuild(map[string]string{
+			"foo/bar/baz.py":      "main",
+			"foo/bar/__init__.py": "",
+			"common.vpython":      badSpecData,
+			"ohaithere.friend":    goodSpecData,
 		})
 
-		t.Run(`Layout: individual file with no spec (inline or file)`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py": "PANTS!",
-			})
-			spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil)
-			assert.Loosely(t, path, should.BeEmpty)
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("ohaithere.friend")))
+	})
+
+	t.Run(`Layout: individual file with a common spec behind a barrier`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz.py":      "main",
+			"foo/bar/__init__.py": "",
+			"foo/BARRIER":         "",
+			"common.vpython":      goodSpecData,
 		})
 
-		t.Run(`Layout: module with good inline spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz/__main__.py": strings.Join([]string{
-					"#!/usr/bin/env vpython",
-					"",
-					"# Test file",
-					"",
-					`"""Docstring`,
-					"[VPYTHON:BEGIN]",
-					goodSpecData,
-					"[VPYTHON:END]",
-					`"""`,
-					"",
-					"# Additional content...",
-				}, "\n"),
-			})
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("foo/bar/baz/__main__.py")))
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.BeNil)
+		assert.Loosely(t, path, should.BeEmpty)
+	})
+
+	t.Run(`Layout: individual file with a spec and barrier sharing a folder`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz.py":      "main",
+			"foo/bar/__init__.py": "",
+			"BARRIER":             "",
+			"common.vpython":      goodSpecData,
 		})
 
-		t.Run(`Layout: individual file with good inline spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py": strings.Join([]string{
-					"#!/usr/bin/env vpython",
-					"",
-					"# Test file",
-					"",
-					`"""Docstring`,
-					"[VPYTHON:BEGIN]",
-					goodSpecData,
-					"[VPYTHON:END]",
-					`"""`,
-					"",
-					"# Additional content...",
-				}, "\n"),
-			})
-			spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("pants.py")))
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
+	})
+
+	t.Run(`Layout: module with a common spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz/__main__.py": "main",
+			"foo/bar/baz/__init__.py": "",
+			"foo/bar/__init__.py":     "",
+			"common.vpython":          goodSpecData,
 		})
 
-		t.Run(`Layout: individual file with good inline spec with a prefix`, func(t *ftt.Test) {
-			specParts := strings.Split(goodSpecData, "\n")
-			for i, line := range specParts {
-				specParts[i] = strings.TrimSpace("# " + line)
-			}
+		spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, spec, should.Match(goodSpec))
+		assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
+	})
 
-			mustBuild(map[string]string{
-				"pants.py": strings.Join([]string{
-					"#!/usr/bin/env vpython",
-					"",
-					"# Test file",
-					"#",
-					"# [VPYTHON:BEGIN]",
-					strings.Join(specParts, "\n"),
-					"# [VPYTHON:END]",
-					"",
-					"# Additional content...",
-				}, "\n"),
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("pants.py")))
+	t.Run(`Layout: individual file with a bad common spec`, func(t *testing.T) {
+		l, makePath, mustBuild := setup(t)
+		mustBuild(map[string]string{
+			"foo/bar/baz.py":      "main",
+			"foo/bar/__init__.py": "",
+			"common.vpython":      badSpecData,
 		})
 
-		t.Run(`Layout: individual file with bad inline spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py": strings.Join([]string{
-					"#!/usr/bin/env vpython",
-					"",
-					"# Test file",
-					"",
-					`"""Docstring`,
-					"[VPYTHON:BEGIN]",
-					badSpecData,
-					"[VPYTHON:END]",
-					`"""`,
-					"",
-					"# Additional content...",
-				}, "\n"),
-			})
-
-			_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
-		})
-
-		t.Run(`Layout: individual file with inline spec, missing end barrier`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"pants.py": strings.Join([]string{
-					"#!/usr/bin/env vpython",
-					"",
-					"# Test file",
-					"",
-					`"""Docstring`,
-					"[VPYTHON:BEGIN]",
-					goodSpecData,
-					`"""`,
-					"",
-					"# Additional content...",
-				}, "\n"),
-			})
-
-			_, _, err := l.LoadForScript(c, makePath("pants.py"), false)
-			assert.Loosely(t, err, should.ErrLike("unterminated inline spec file"))
-		})
-
-		t.Run(`Layout: individual file with a common spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz.py":      "main",
-				"foo/bar/__init__.py": "",
-				"common.vpython":      goodSpecData,
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
-		})
-
-		t.Run(`Layout: individual file with a custom common spec`, func(t *ftt.Test) {
-			l.CommonSpecNames = []string{"ohaithere.friend", "common.vpython"}
-
-			mustBuild(map[string]string{
-				"foo/bar/baz.py":      "main",
-				"foo/bar/__init__.py": "",
-				"common.vpython":      badSpecData,
-				"ohaithere.friend":    goodSpecData,
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("ohaithere.friend")))
-		})
-
-		t.Run(`Layout: individual file with a common spec behind a barrier`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz.py":      "main",
-				"foo/bar/__init__.py": "",
-				"foo/BARRIER":         "",
-				"common.vpython":      goodSpecData,
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.BeNil)
-			assert.Loosely(t, path, should.BeEmpty)
-		})
-
-		t.Run(`Layout: individual file with a spec and barrier sharing a folder`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz.py":      "main",
-				"foo/bar/__init__.py": "",
-				"BARRIER":             "",
-				"common.vpython":      goodSpecData,
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
-		})
-
-		t.Run(`Layout: module with a common spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz/__main__.py": "main",
-				"foo/bar/baz/__init__.py": "",
-				"foo/bar/__init__.py":     "",
-				"common.vpython":          goodSpecData,
-			})
-
-			spec, path, err := l.LoadForScript(c, makePath("foo/bar/baz"), true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, spec, should.Match(goodSpec))
-			assert.Loosely(t, path, should.Equal(makePath("common.vpython")))
-		})
-
-		t.Run(`Layout: individual file with a bad common spec`, func(t *ftt.Test) {
-			mustBuild(map[string]string{
-				"foo/bar/baz.py":      "main",
-				"foo/bar/__init__.py": "",
-				"common.vpython":      badSpecData,
-			})
-
-			_, _, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
-			assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
-		})
+		_, _, err := l.LoadForScript(c, makePath("foo/bar/baz.py"), false)
+		assert.Loosely(t, err, should.ErrLike("failed to unmarshal vpython.Spec"))
 	})
 }

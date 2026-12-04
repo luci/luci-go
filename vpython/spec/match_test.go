@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -91,23 +90,21 @@ func TestPEP425Matches(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Test cases for PEP425 tag matching`, t, func(t *ftt.Test) {
-		for _, tc := range testCases {
-			t.Run(fmt.Sprintf(`With system tags: %s`, tagString(tc.tags)), func(t *ftt.Test) {
-				for _, m := range tc.matches {
-					t.Run(fmt.Sprintf(`Tag matches: %s`, m.TagString()), func(t *ftt.Test) {
-						assert.Loosely(t, PEP425Matches(m, tc.tags), should.BeTrue)
-					})
-				}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf(`With system tags: %s`, tagString(tc.tags)), func(t *testing.T) {
+			for _, m := range tc.matches {
+				t.Run(fmt.Sprintf(`Tag matches: %s`, m.TagString()), func(t *testing.T) {
+					assert.Loosely(t, PEP425Matches(m, tc.tags), should.BeTrue)
+				})
+			}
 
-				for _, m := range tc.notMatches {
-					t.Run(fmt.Sprintf(`Tag doesn't match: %s`, m.TagString()), func(t *ftt.Test) {
-						assert.Loosely(t, PEP425Matches(m, tc.tags), should.BeFalse)
-					})
-				}
-			})
-		}
-	})
+			for _, m := range tc.notMatches {
+				t.Run(fmt.Sprintf(`Tag doesn't match: %s`, m.TagString()), func(t *testing.T) {
+					assert.Loosely(t, PEP425Matches(m, tc.tags), should.BeFalse)
+				})
+			}
+		})
+	}
 }
 
 func TestPackageMatches(t *testing.T) {
@@ -175,21 +172,19 @@ func TestPackageMatches(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Test cases for package tag matching`, t, func(t *ftt.Test) {
-		for _, tc := range testCases {
-			t.Run(fmt.Sprintf(`With system tags: %s`, tagString(tc.tags)), func(t *ftt.Test) {
-				for _, m := range tc.matchPkgs {
-					t.Run(fmt.Sprintf(`Package %q matches: %s`, m.Name, tagString(m.MatchTag)), func(t *ftt.Test) {
-						assert.Loosely(t, PackageMatches(m, tc.tags), should.BeTrue)
-					})
-				}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf(`With system tags: %s`, tagString(tc.tags)), func(t *testing.T) {
+			for _, m := range tc.matchPkgs {
+				t.Run(fmt.Sprintf(`Package %q matches: %s`, m.Name, tagString(m.MatchTag)), func(t *testing.T) {
+					assert.Loosely(t, PackageMatches(m, tc.tags), should.BeTrue)
+				})
+			}
 
-				for _, m := range tc.notMatchPkgs {
-					t.Run(fmt.Sprintf(`Package %q doesn't match: %s`, m.Name, tagString(m.MatchTag)), func(t *ftt.Test) {
-						assert.Loosely(t, PackageMatches(m, tc.tags), should.BeFalse)
-					})
-				}
-			})
-		}
-	})
+			for _, m := range tc.notMatchPkgs {
+				t.Run(fmt.Sprintf(`Package %q doesn't match: %s`, m.Name, tagString(m.MatchTag)), func(t *testing.T) {
+					assert.Loosely(t, PackageMatches(m, tc.tags), should.BeFalse)
+				})
+			}
+		})
+	}
 }

@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -229,33 +228,31 @@ func TestParseCommandLine(t *testing.T) {
 		{[]string{"--help"}, "invalid '-' in flag"},
 	}
 
-	ftt.Run(`Testing Python command-line parsing`, t, func(t *ftt.Test) {
-		for i, tc := range successes {
-			t.Run(fmt.Sprintf(`Success case #%d: %v`, i, tc.args), func(t *ftt.Test) {
-				cmd, err := ParseCommandLine(tc.args)
-				assert.Loosely(t, err, should.BeNil)
+	for i, tc := range successes {
+		t.Run(fmt.Sprintf(`Success case #%d: %v`, i, tc.args), func(t *testing.T) {
+			cmd, err := ParseCommandLine(tc.args)
+			assert.Loosely(t, err, should.BeNil)
 
-				builtArgs := cmd.BuildArgs()
-				assert.Loosely(t, cmd, should.Match(&tc.cmd))
-				assert.Loosely(t, builtArgs, should.Match(tc.build))
+			builtArgs := cmd.BuildArgs()
+			assert.Loosely(t, cmd, should.Match(&tc.cmd))
+			assert.Loosely(t, builtArgs, should.Match(tc.build))
 
-				// Round-trip!
-				roundTripBuiltArgs := cmd.BuildArgs()
-				cmd, err = ParseCommandLine(builtArgs)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, cmd, should.Match(&tc.cmd))
-				assert.Loosely(t, roundTripBuiltArgs, should.Match(tc.build))
-				assert.Loosely(t, roundTripBuiltArgs, should.Match(builtArgs))
-			})
-		}
+			// Round-trip!
+			roundTripBuiltArgs := cmd.BuildArgs()
+			cmd, err = ParseCommandLine(builtArgs)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, cmd, should.Match(&tc.cmd))
+			assert.Loosely(t, roundTripBuiltArgs, should.Match(tc.build))
+			assert.Loosely(t, roundTripBuiltArgs, should.Match(builtArgs))
+		})
+	}
 
-		for i, tc := range failures {
-			t.Run(fmt.Sprintf(`Error case #%d: %v`, i, tc.args), func(t *ftt.Test) {
-				_, err := ParseCommandLine(tc.args)
-				assert.Loosely(t, err, should.ErrLike(tc.err))
-			})
-		}
-	})
+	for i, tc := range failures {
+		t.Run(fmt.Sprintf(`Error case #%d: %v`, i, tc.args), func(t *testing.T) {
+			_, err := ParseCommandLine(tc.args)
+			assert.Loosely(t, err, should.ErrLike(tc.err))
+		})
+	}
 }
 
 func TestCommandLine(t *testing.T) {
@@ -305,58 +302,56 @@ func TestCommandLine(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Testing CommandLine functionality`, t, func(t *ftt.Test) {
-		for i, tc := range testCases {
-			t.Run(fmt.Sprintf(`Test case #%d: %v`, i, tc.desc), func(t *ftt.Test) {
-				cl := CommandLine{
-					Flags: tc.flags,
-				}
-				tc.actionFn(&cl)
-				assert.Loosely(t, cl.Flags, should.Match(tc.expected))
-			})
+	for i, tc := range testCases {
+		t.Run(fmt.Sprintf(`Test case #%d: %v`, i, tc.desc), func(t *testing.T) {
+			cl := CommandLine{
+				Flags: tc.flags,
+			}
+			tc.actionFn(&cl)
+			assert.Loosely(t, cl.Flags, should.Match(tc.expected))
+		})
+	}
+
+	t.Run(`Testing Clone`, func(t *testing.T) {
+		// Create a command-line with all fields populated.
+		cmd := CommandLine{
+			Target:        ScriptTarget{"script", true},
+			Flags:         []CommandLineFlag{f("OO"), f("v"), f("Q", "warnall")},
+			FlagSeparator: true,
+			Args:          []string{"foo"},
 		}
 
-		t.Run(`Testing Clone`, func(t *ftt.Test) {
-			// Create a command-line with all fields populated.
-			cmd := CommandLine{
-				Target:        ScriptTarget{"script", true},
-				Flags:         []CommandLineFlag{f("OO"), f("v"), f("Q", "warnall")},
-				FlagSeparator: true,
-				Args:          []string{"foo"},
-			}
+		clone := cmd.Clone()
+		assert.Loosely(t, clone, should.Match(&cmd))
 
-			clone := cmd.Clone()
-			assert.Loosely(t, clone, should.Match(&cmd))
+		clone.Flags = append(clone.Flags[:0], f("B"), f("d"), f("E"), f("H"))
+		clone.Args = append(clone.Args[:0], "bar", "baz")
+		assert.Loosely(t, clone, should.NotResemble(&cmd))
+	})
 
-			clone.Flags = append(clone.Flags[:0], f("B"), f("d"), f("E"), f("H"))
-			clone.Args = append(clone.Args[:0], "bar", "baz")
-			assert.Loosely(t, clone, should.NotResemble(&cmd))
-		})
+	t.Run(`Adding a flag with a '-' causes a panic.`, func(t *testing.T) {
+		var cl CommandLine
+		assert.Loosely(t, func() { cl.AddSingleFlag("-") }, should.Panic)
+		assert.Loosely(t, func() { cl.AddFlag(f("-W", "all")) }, should.Panic)
+	})
 
-		t.Run(`Adding a flag with a '-' causes a panic.`, func(t *ftt.Test) {
-			var cl CommandLine
-			assert.Loosely(t, func() { cl.AddSingleFlag("-") }, should.Panic)
-			assert.Loosely(t, func() { cl.AddFlag(f("-W", "all")) }, should.Panic)
-		})
+	t.Run(`Adding a flag to a command-line with a flag separator`, func(t *testing.T) {
+		cl, err := ParseCommandLine([]string{"--", "foo", "bar"})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Adding a flag to a command-line with a flag separator`, func(t *ftt.Test) {
-			cl, err := ParseCommandLine([]string{"--", "foo", "bar"})
-			assert.Loosely(t, err, should.BeNil)
+		cl.AddSingleFlag("B")
+		cl.AddSingleFlag("E")
 
-			cl.AddSingleFlag("B")
-			cl.AddSingleFlag("E")
+		assert.Loosely(t, cl.BuildArgs(), should.Match([]string{"-B", "-E", "--", "foo", "bar"}))
+	})
 
-			assert.Loosely(t, cl.BuildArgs(), should.Match([]string{"-B", "-E", "--", "foo", "bar"}))
-		})
-
-		t.Run(`Setting FlagSeparator with a flag target includes the flag in the proper section.`, func(t *ftt.Test) {
-			cl := CommandLine{
-				Target:        ModuleTarget{Module: "<module>"},
-				FlagSeparator: true,
-				Args:          []string{"foo", "bar"},
-			}
-			assert.Loosely(t, cl.BuildArgs(), should.Match([]string{"-m", "<module>", "--", "foo", "bar"}))
-		})
+	t.Run(`Setting FlagSeparator with a flag target includes the flag in the proper section.`, func(t *testing.T) {
+		cl := CommandLine{
+			Target:        ModuleTarget{Module: "<module>"},
+			FlagSeparator: true,
+			Args:          []string{"foo", "bar"},
+		}
+		assert.Loosely(t, cl.BuildArgs(), should.Match([]string{"-m", "<module>", "--", "foo", "bar"}))
 	})
 }
 

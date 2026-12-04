@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/cipd/client/cipd/ensure"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,7 +28,7 @@ import (
 )
 
 func TestGeneratingEnsureFile(t *testing.T) {
-	ftt.Run("Test generate ensure file", t, func(t *ftt.Test) {
+	t.Run("Test generate ensure file", func(t *testing.T) {
 		ef, err := ensureFileFromVpythonSpec(&vpython.Spec{
 			Wheel: []*vpython.Spec_Package{
 				{Name: "pkg1", Version: "version1"},
@@ -42,8 +41,8 @@ func TestGeneratingEnsureFile(t *testing.T) {
 			{PackageTemplate: "pkg2", UnresolvedVersion: "version2"},
 		}))
 	})
-	ftt.Run("Test duplicated wheels", t, func(t *ftt.Test) {
-		t.Run("Same version", func(t *ftt.Test) {
+	t.Run("Test duplicated wheels", func(t *testing.T) {
+		t.Run("Same version", func(t *testing.T) {
 			ef, err := ensureFileFromVpythonSpec(&vpython.Spec{
 				Wheel: []*vpython.Spec_Package{
 					{Name: "pkg1", Version: "version1"},
@@ -55,7 +54,7 @@ func TestGeneratingEnsureFile(t *testing.T) {
 				{PackageTemplate: "pkg1", UnresolvedVersion: "version1"},
 			}))
 		})
-		t.Run("Different version", func(t *ftt.Test) {
+		t.Run("Different version", func(t *testing.T) {
 			_, err := ensureFileFromVpythonSpec(&vpython.Spec{
 				Wheel: []*vpython.Spec_Package{
 					{Name: "pkg1", Version: "version1"},
@@ -66,8 +65,8 @@ func TestGeneratingEnsureFile(t *testing.T) {
 			assert.Loosely(t, err.Error(), should.HavePrefix("multiple versions for package"))
 		})
 	})
-	ftt.Run("Test match tag", t, func(t *ftt.Test) {
-		t.Run("match", func(t *ftt.Test) {
+	t.Run("Test match tag", func(t *testing.T) {
+		t.Run("match", func(t *testing.T) {
 			ef, err := ensureFileFromVpythonSpec(&vpython.Spec{
 				Wheel: []*vpython.Spec_Package{
 					{Name: "pkg1", Version: "version1", MatchTag: []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}},
@@ -80,7 +79,7 @@ func TestGeneratingEnsureFile(t *testing.T) {
 				{PackageTemplate: "pkg2", UnresolvedVersion: "version2"},
 			}))
 		})
-		t.Run("mismatch", func(t *ftt.Test) {
+		t.Run("mismatch", func(t *testing.T) {
 			ef, err := ensureFileFromVpythonSpec(&vpython.Spec{
 				Wheel: []*vpython.Spec_Package{
 					{Name: "pkg1", Version: "version1", MatchTag: []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}},
@@ -96,103 +95,99 @@ func TestGeneratingEnsureFile(t *testing.T) {
 }
 
 func TestPipHelpers(t *testing.T) {
-	ftt.Run("Test pip helpers", t, func(t *ftt.Test) {
-		t.Run("pipNameFromPackageName", func(t *ftt.Test) {
-			cases := []struct {
-				in, out string
-			}{
-				{"infra/python/wheels/six-py2_py3", "six"},
-				{"infra/python/wheels/six/${platform}", "six"},
-				{"infra/python/wheels/cryptography/linux-amd64", "cryptography"},
-				{"infra/python/wheels/numpy-py3", "numpy"},
-				{"infra/python/wheels/requests_py2_py3", "requests"},
-				{"my-package", "my-package"},
-				{"infra/python/wheels/my._-package", "my-package"},
-				{"infra/python/wheels/complex---name", "complex-name"},
-			}
-			for _, c := range cases {
-				assert.Loosely(t, pipname.PipNameFromPackageName(c.in), should.Equal(c.out))
-			}
-		})
+	t.Run("pipNameFromPackageName", func(t *testing.T) {
+		cases := []struct {
+			in, out string
+		}{
+			{"infra/python/wheels/six-py2_py3", "six"},
+			{"infra/python/wheels/six/${platform}", "six"},
+			{"infra/python/wheels/cryptography/linux-amd64", "cryptography"},
+			{"infra/python/wheels/numpy-py3", "numpy"},
+			{"infra/python/wheels/requests_py2_py3", "requests"},
+			{"my-package", "my-package"},
+			{"infra/python/wheels/my._-package", "my-package"},
+			{"infra/python/wheels/complex---name", "complex-name"},
+		}
+		for _, c := range cases {
+			assert.Loosely(t, pipname.PipNameFromPackageName(c.in), should.Equal(c.out))
+		}
+	})
 
-		t.Run("PipVersionFromPackageVersion", func(t *ftt.Test) {
-			cases := []struct {
-				in, out string
-			}{
-				{"version:1.15.0", "1.15.0"},
-				{"version:2@1.15.0.chromium.1", "1.15.0+chromium.1"},
-				{"my-hash", "my-hash"},
-				{"version:1.2.0.chromium.1", "1.2.0+chromium.1"},
-				{"version:1.2.0+chromium.1", "1.2.0+chromium.1"},
-				{"version:1.2.0.post1.chromium.1", "1.2.0.post1+chromium.1"},
-				{"version:1.2.0.google.2", "1.2.0+google.2"},
-				{"version:1.2.0-hash", "1.2.0+hash"},
-				{"version:1.2.0.c1", "1.2.0.c1"},
-				{"version:1.2.0.c", "1.2.0.c"},
-				{"version:1.2.0.rc1", "1.2.0.rc1"},
-				{"version:2.5.6-5c85ed3d46137b17da04c59bcd805ee5", "2.5.6+5c85ed3d46137b17da04c59bcd805ee5"},
-				{"version:2.5.6-0a1b2c3d", "2.5.6+0a1b2c3d"},
-				{"version:1.2x.supported.1", "1.21.1+supported.1"},
-				{"version:1.2x.supported.2", "1.21.1+supported.2"},
-				{"version:1.2.0.compatible.1", "1.2.0+compatible.1"},
-				{"version:2.0.0-linux.1", "2.0.0+linux.1"},
-				{"version:2.5.6-0a1b2c3dx", "2.5.6+0a1b2c3dx"},
-				{"version:4.5.3.56.chromium.4", "4.5.3.56+chromium.4"},
-			}
-			for _, c := range cases {
-				assert.Loosely(t, pipname.PipVersionFromPackageVersion(c.in), should.Equal(c.out))
-			}
-		})
+	t.Run("PipVersionFromPackageVersion", func(t *testing.T) {
+		cases := []struct {
+			in, out string
+		}{
+			{"version:1.15.0", "1.15.0"},
+			{"version:2@1.15.0.chromium.1", "1.15.0+chromium.1"},
+			{"my-hash", "my-hash"},
+			{"version:1.2.0.chromium.1", "1.2.0+chromium.1"},
+			{"version:1.2.0+chromium.1", "1.2.0+chromium.1"},
+			{"version:1.2.0.post1.chromium.1", "1.2.0.post1+chromium.1"},
+			{"version:1.2.0.google.2", "1.2.0+google.2"},
+			{"version:1.2.0-hash", "1.2.0+hash"},
+			{"version:1.2.0.c1", "1.2.0.c1"},
+			{"version:1.2.0.c", "1.2.0.c"},
+			{"version:1.2.0.rc1", "1.2.0.rc1"},
+			{"version:2.5.6-5c85ed3d46137b17da04c59bcd805ee5", "2.5.6+5c85ed3d46137b17da04c59bcd805ee5"},
+			{"version:2.5.6-0a1b2c3d", "2.5.6+0a1b2c3d"},
+			{"version:1.2x.supported.1", "1.21.1+supported.1"},
+			{"version:1.2x.supported.2", "1.21.1+supported.2"},
+			{"version:1.2.0.compatible.1", "1.2.0+compatible.1"},
+			{"version:2.0.0-linux.1", "2.0.0+linux.1"},
+			{"version:2.5.6-0a1b2c3dx", "2.5.6+0a1b2c3dx"},
+			{"version:4.5.3.56.chromium.4", "4.5.3.56+chromium.4"},
+		}
+		for _, c := range cases {
+			assert.Loosely(t, pipname.PipVersionFromPackageVersion(c.in), should.Equal(c.out))
+		}
 	})
 }
 
 func TestWriteRequirementsFromSpec(t *testing.T) {
-	ftt.Run("Test write requirements from spec", t, func(t *ftt.Test) {
-		dir := t.TempDir()
-		reqPath := filepath.Join(dir, "requirements.txt")
+	s := &vpython.Spec{
+		Wheel: []*vpython.Spec_Package{
+			{Name: "infra/python/wheels/six-py2_py3", Version: "version:1.15.0"},
+			{Name: "infra/python/wheels/pkg1", Version: "version:1.0.0", MatchTag: []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}},
+			{Name: "infra/python/wheels/pkg2", Version: "version:2.0.0"},
+		},
+	}
 
+	t.Run("Match all", func(t *testing.T) {
+		reqPath := filepath.Join(t.TempDir(), "requirements.txt")
+		tags := []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}
+		err := writeRequirementsFromSpec(reqPath, s, tags)
+		assert.Loosely(t, err, should.BeNil)
+
+		content, err := os.ReadFile(reqPath)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(content), should.Equal("pkg1==1.0.0\npkg2==2.0.0\nsix==1.15.0\n"))
+	})
+
+	t.Run("Match subset", func(t *testing.T) {
+		reqPath := filepath.Join(t.TempDir(), "requirements.txt")
+		tags := []*vpython.PEP425Tag{{Platform: "macosx_10_15_intel"}}
+		err := writeRequirementsFromSpec(reqPath, s, tags)
+		assert.Loosely(t, err, should.BeNil)
+
+		content, err := os.ReadFile(reqPath)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(content), should.Equal("pkg2==2.0.0\nsix==1.15.0\n"))
+	})
+
+	t.Run("Duplicates", func(t *testing.T) {
+		reqPath := filepath.Join(t.TempDir(), "requirements.txt")
 		s := &vpython.Spec{
 			Wheel: []*vpython.Spec_Package{
 				{Name: "infra/python/wheels/six-py2_py3", Version: "version:1.15.0"},
-				{Name: "infra/python/wheels/pkg1", Version: "version:1.0.0", MatchTag: []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}},
-				{Name: "infra/python/wheels/pkg2", Version: "version:2.0.0"},
+				{Name: "infra/python/wheels/six", Version: "version:1.15.0"},
 			},
 		}
+		tags := []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}
+		err := writeRequirementsFromSpec(reqPath, s, tags)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Match all", func(t *ftt.Test) {
-			tags := []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}
-			err := writeRequirementsFromSpec(reqPath, s, tags)
-			assert.Loosely(t, err, should.BeNil)
-
-			content, err := os.ReadFile(reqPath)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, string(content), should.Equal("pkg1==1.0.0\npkg2==2.0.0\nsix==1.15.0\n"))
-		})
-
-		t.Run("Match subset", func(t *ftt.Test) {
-			tags := []*vpython.PEP425Tag{{Platform: "macosx_10_15_intel"}}
-			err := writeRequirementsFromSpec(reqPath, s, tags)
-			assert.Loosely(t, err, should.BeNil)
-
-			content, err := os.ReadFile(reqPath)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, string(content), should.Equal("pkg2==2.0.0\nsix==1.15.0\n"))
-		})
-
-		t.Run("Duplicates", func(t *ftt.Test) {
-			s := &vpython.Spec{
-				Wheel: []*vpython.Spec_Package{
-					{Name: "infra/python/wheels/six-py2_py3", Version: "version:1.15.0"},
-					{Name: "infra/python/wheels/six", Version: "version:1.15.0"},
-				},
-			}
-			tags := []*vpython.PEP425Tag{{Platform: "manylinux1_x86_64"}}
-			err := writeRequirementsFromSpec(reqPath, s, tags)
-			assert.Loosely(t, err, should.BeNil)
-
-			content, err := os.ReadFile(reqPath)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, string(content), should.Equal("six==1.15.0\n"))
-		})
+		content, err := os.ReadFile(reqPath)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(content), should.Equal("six==1.15.0\n"))
 	})
 }

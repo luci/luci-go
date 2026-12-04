@@ -17,17 +17,16 @@ package standard
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
-func TestVersionParsingAndMatching(tT *testing.T) {
-	tT.Parallel()
+func TestVersionParsingAndMatching(t *testing.T) {
+	t.Parallel()
 
-	ftt.Run("Version Parsing", tT, func(t *ftt.Test) {
-		t.Run("Parses exact single, double, and triple versions", func(t *ftt.Test) {
+	t.Run("Version Parsing", func(t *testing.T) {
+		t.Run("Parses exact single, double, and triple versions", func(t *testing.T) {
 			v, err := ParseVersion("3")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, v, should.Match(Version{Major: 3, Minor: 0, Patch: 0, Segments: 1, Raw: "3"}))
@@ -50,7 +49,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, v, should.Match(Version{Major: 3, Minor: 11, Patch: 0, Segments: 2, Raw: "3.11-rc"}))
 		})
 
-		t.Run("Fails on invalid formats", func(t *ftt.Test) {
+		t.Run("Fails on invalid formats", func(t *testing.T) {
 			_, err := ParseVersion("abc")
 			assert.Loosely(t, err, should.NotBeNil)
 
@@ -59,16 +58,16 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 		})
 	})
 
-	ftt.Run("Interpreter Selection Rules", tT, func(t *ftt.Test) {
+	t.Run("Interpreter Selection Rules", func(t *testing.T) {
 		available := []string{"3.8.10", "3.11.2", "3.11.8"}
 
-		t.Run("Selects highest available when no constraint is provided", func(t *ftt.Test) {
+		t.Run("Selects highest available when no constraint is provided", func(t *testing.T) {
 			matched, err := MatchInterpreter("", available)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, matched, should.Equal("3.11.8"))
 		})
 
-		t.Run("Selects correct versions under strict exact match rules (==)", func(t *ftt.Test) {
+		t.Run("Selects correct versions under strict exact match rules (==)", func(t *testing.T) {
 			// Two-segment exact match acts as a prefix-wildcard in PEP 440 (allows patch variations)
 			matched, err := MatchInterpreter("==3.8", available)
 			assert.Loosely(t, err, should.BeNil)
@@ -84,7 +83,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil) // Mismatch (available is 3.8.10, not 3.8.0!)
 		})
 
-		t.Run("Protects against patch down-grading errors (>=)", func(t *ftt.Test) {
+		t.Run("Protects against patch down-grading errors (>=)", func(t *testing.T) {
 			// >=3.11.4 should correctly skip 3.11.2 and select 3.11.8!
 			matched, err := MatchInterpreter(">=3.11.4", available)
 			assert.Loosely(t, err, should.BeNil)
@@ -95,7 +94,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Enforces correct PEP 440 compatible release boundaries (~=)", func(t *ftt.Test) {
+		t.Run("Enforces correct PEP 440 compatible release boundaries (~=)", func(t *testing.T) {
 			// ~=3.8.0 allows >=3.8.0, <3.9.0 (excl. 3.11!)
 			matched, err := MatchInterpreter("~=3.8.0", available)
 			assert.Loosely(t, err, should.BeNil)
@@ -107,7 +106,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, matched, should.Equal("3.11.8"))
 		})
 
-		t.Run("Fails with error when no matching targets exist", func(t *ftt.Test) {
+		t.Run("Fails with error when no matching targets exist", func(t *testing.T) {
 			_, err := MatchInterpreter(">=3.12", available)
 			assert.Loosely(t, err, should.NotBeNil)
 
@@ -115,22 +114,22 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Fails with error on malformed constraint syntax", func(t *ftt.Test) {
+		t.Run("Fails with error on malformed constraint syntax", func(t *testing.T) {
 			_, err := MatchInterpreter(">=abc", available)
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Fails with error when the list of available interpreters is empty", func(t *ftt.Test) {
+		t.Run("Fails with error when the list of available interpreters is empty", func(t *testing.T) {
 			_, err := MatchInterpreter("", []string{})
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Fails with error when the available list only contains invalid versions", func(t *ftt.Test) {
+		t.Run("Fails with error when the available list only contains invalid versions", func(t *testing.T) {
 			_, err := MatchInterpreter("", []string{"abc", "def"})
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Evaluates boundary operators like <= and >", func(t *ftt.Test) {
+		t.Run("Evaluates boundary operators like <= and >", func(t *testing.T) {
 			// <= operator: select highest version <= 3.11.2 (picks 3.11.2, skips 3.11.8)
 			matched, err := MatchInterpreter("<=3.11.2", available)
 			assert.Loosely(t, err, should.BeNil)
@@ -142,7 +141,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, matched, should.Equal("3.11.8"))
 		})
 
-		t.Run("Evaluates inequality operators like !=", func(t *ftt.Test) {
+		t.Run("Evaluates inequality operators like !=", func(t *testing.T) {
 			// Two-segment inequality: acts as a wildcard exclusion (excludes all 3.11.x, selects 3.8.10)
 			matched, err := MatchInterpreter("!=3.11", available)
 			assert.Loosely(t, err, should.BeNil)
@@ -154,7 +153,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, matched, should.Equal("3.11.8"))
 		})
 
-		t.Run("Evaluates arbitrary equality operators like ===", func(t *ftt.Test) {
+		t.Run("Evaluates arbitrary equality operators like ===", func(t *testing.T) {
 			customAvailable := []string{"3.8.10.chromium.31", "3.8.10"}
 
 			// === requires an exact, character-for-character match (after trimming spaces/leading 'v')
@@ -171,7 +170,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Handles unrecognized operators safely by returning false (Default Case)", func(t *ftt.Test) {
+		t.Run("Handles unrecognized operators safely by returning false (Default Case)", func(t *testing.T) {
 			// Manually construct a private subConstraint with an invalid operator
 			invalidSub := subConstraint{
 				op:  "invalid_op",
@@ -181,7 +180,7 @@ func TestVersionParsingAndMatching(tT *testing.T) {
 			assert.Loosely(t, satisfied, should.BeFalse)
 		})
 
-		t.Run("ResolveTargetVersion prefers defaultVer when satisfied", func(t *ftt.Test) {
+		t.Run("ResolveTargetVersion prefers defaultVer when satisfied", func(t *testing.T) {
 			multiAvailable := []string{"3.8", "3.11", "3.14"}
 
 			for _, constraint := range []string{"", ">=3.8", ">=3.11", ">=3.11,<3.12", "~=3.11.0"} {
