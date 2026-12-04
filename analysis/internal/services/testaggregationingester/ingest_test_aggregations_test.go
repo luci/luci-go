@@ -24,7 +24,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
@@ -40,7 +43,9 @@ import (
 	"go.chromium.org/luci/analysis/internal/config"
 	"go.chromium.org/luci/analysis/internal/resultdb"
 	"go.chromium.org/luci/analysis/internal/tasks/taskspb"
+	"go.chromium.org/luci/analysis/internal/testaggregations"
 	"go.chromium.org/luci/analysis/internal/testutil"
+	bqpb "go.chromium.org/luci/analysis/proto/bq"
 	configpb "go.chromium.org/luci/analysis/proto/config"
 )
 
@@ -85,10 +90,15 @@ func TestSchedule(t *testing.T) {
 func TestTestAggregationIngesterRun(t *testing.T) {
 	ftt.Run(`TestTestAggregationIngesterRun`, t, func(t *ftt.Test) {
 		ctx := testutil.IntegrationTestContext(t)
+		ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeLocal)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 		ctx = memory.Use(ctx)
 
-		ingester := &testAggregationIngester{}
+		// Mock the test aggregations exporter.
+		fakeInsertClient := testaggregations.NewFakeClient()
+		ingester := &testAggregationIngester{
+			exporter: testaggregations.NewExporter(fakeInsertClient),
+		}
 
 		basePayload := &taskspb.IngestTestAggregations{
 			RootInvocation:   testRootInvocation,
@@ -106,6 +116,108 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 			mrc := resultdb.NewMockedClient(ctx, ctl)
 			ctx = mrc.Ctx
 
+			rootInvCreateTime := timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			rootInvProperties, err := structpb.NewStruct(map[string]any{"trigger": "BUILD"})
+			assert.Loosely(t, err, should.BeNil)
+			setupGetRootInvocationMock := func() {
+				invReq := &rdbpb.GetRootInvocationRequest{
+					Name: testRootInvocation,
+				}
+				invRes := &rdbpb.RootInvocation{
+					Name:             testRootInvocation,
+					RootInvocationId: testRootInvocationID,
+					Realm:            testRealm,
+					State:            rdbpb.RootInvocation_SUCCEEDED,
+					CreateTime:       rootInvCreateTime,
+					Definition: &rdbpb.RootInvocationDefinition{
+						System: "atp",
+						Name:   "test-definition",
+						Properties: &rdbpb.RootInvocationDefinition_Properties{
+							Def: map[string]string{"run_target": "test-run-target"},
+						},
+						PropertiesHash: "hash",
+					},
+					PrimaryBuild: &rdbpb.BuildDescriptor{
+						Definition: &rdbpb.BuildDescriptor_AndroidBuild{
+							AndroidBuild: &rdbpb.AndroidBuildDescriptor{
+								DataRealm:   "prod",
+								Branch:      "git_main",
+								BuildTarget: "test-target",
+								BuildId:     "123",
+							},
+						},
+					},
+					Properties: rootInvProperties,
+				}
+				mrc.GetRootInvocation(invReq, invRes)
+			}
+
+			moduleAggregation := &rdbpb.TestAggregation{
+				Id: &rdbpb.TestIdentifierPrefix{
+					Level: rdbpb.AggregationLevel_MODULE,
+					Id: &rdbpb.TestIdentifier{
+						ModuleName:        "test-module",
+						ModuleScheme:      "junit",
+						ModuleVariant:     &rdbpb.Variant{Def: map[string]string{"module_abi": "arm64"}},
+						ModuleVariantHash: "variant-hash",
+					},
+				},
+				TestIdPrefix: ":test-module!junit",
+				TotalVerdictCounts: &rdbpb.TestAggregation_VerdictCounts{
+					Passed:  2,
+					Skipped: 1,
+				},
+				StartTime: timestamppb.New(time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)),
+				EndTime:   timestamppb.New(time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)),
+				SkippedResultCounts: []*rdbpb.TestAggregation_SkippedReasonCount{
+					{Kind: rdbpb.SkippedReason_DEMOTED, Count: 1},
+				},
+			}
+			expectedRows := []*bqpb.TestAggregationRow{
+				{
+					Project:          testProject,
+					AggregationLevel: rdbpb.AggregationLevel_MODULE,
+					DefinitionName:   "test-definition",
+					TestIdPrefix:     ":test-module!junit",
+					PartitionTime:    rootInvCreateTime,
+					RootInvocationId: testRootInvocationID,
+					RootInvocationDefinition: &bqpb.RootInvocationDefinition{
+						System:         "atp",
+						Name:           "test-definition",
+						Properties:     `{"run_target":"test-run-target"}`,
+						PropertiesHash: "hash",
+					},
+					RootInvocationState:      rdbpb.RootInvocation_SUCCEEDED,
+					RootInvocationProperties: `{"trigger":"BUILD"}`,
+					TestIdStructured: &bqpb.TestIdentifier{
+						ModuleName:        "test-module",
+						ModuleScheme:      "junit",
+						ModuleVariant:     `{"module_abi":"arm64"}`,
+						ModuleVariantHash: "variant-hash",
+					},
+					TotalVerdictCounts: &rdbpb.TestAggregation_VerdictCounts{
+						Passed:  2,
+						Skipped: 1,
+					},
+					StartTime: timestamppb.New(time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)),
+					EndTime:   timestamppb.New(time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)),
+					PrimaryBuild: &bqpb.BuildDescriptor{
+						Definition: &bqpb.BuildDescriptor_AndroidBuild{
+							AndroidBuild: &bqpb.AndroidBuildDescriptor{
+								DataRealm:   "prod",
+								Branch:      "git_main",
+								BuildTarget: "test-target",
+								BuildId:     "123",
+							},
+						},
+					},
+					SkippedResultCounts: []*rdbpb.TestAggregation_SkippedReasonCount{
+						{Kind: rdbpb.SkippedReason_DEMOTED, Count: 1},
+					},
+					InsertTime: timestamppb.New(testclock.TestRecentTimeLocal),
+				},
+			}
+
 			setupQueryTestAggregationsMock := func(task *taskspb.IngestTestAggregations, nextPageToken string) {
 				req := &rdbpb.QueryTestAggregationsRequest{
 					Parent: testRootInvocation,
@@ -116,6 +228,7 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 					PageToken: task.PageToken,
 				}
 				res := &rdbpb.QueryTestAggregationsResponse{
+					Aggregations:  []*rdbpb.TestAggregation{moduleAggregation},
 					NextPageToken: nextPageToken,
 				}
 				mrc.QueryTestAggregations(req, res)
@@ -130,6 +243,15 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				},
 				ExpiryTime: time.Now().Add(checkpointTTL),
 			}
+			exportCheckpoint := checkpoints.Checkpoint{
+				Key: checkpoints.Key{
+					Project:    testProject,
+					ResourceID: fmt.Sprintf("%s/%s", testResultDBHost, testRootInvocationID),
+					ProcessID:  "test-aggregation-ingestion/export-test-aggregations",
+					Uniquifier: fmt.Sprintf("%v", basePayload.TaskIndex),
+				},
+				ExpiryTime: time.Now().Add(checkpointTTL),
+			}
 
 			// Set up service config.
 			cfg := &configpb.Config{
@@ -138,10 +260,11 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 					ProjectAllowlist:        []string{testProject},
 				},
 			}
-			err := config.SetTestConfig(ctx, cfg)
+			err = config.SetTestConfig(ctx, cfg)
 			assert.Loosely(t, err, should.BeNil)
 
 			t.Run(`with next page`, func(t *ftt.Test) {
+				setupGetRootInvocationMock()
 				setupQueryTestAggregationsMock(basePayload, "continuation-token")
 
 				err := ingester.run(ctx, basePayload)
@@ -154,11 +277,14 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1
 				verifyScheduledTask(t, skdr, expectedContinuationPayload)
 
-				// A checkpoint should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Checkpoints should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match(expectedRows))
 			})
 
 			t.Run(`last page of level`, func(t *ftt.Test) {
+				setupGetRootInvocationMock()
 				setupQueryTestAggregationsMock(basePayload, "")
 
 				err := ingester.run(ctx, basePayload)
@@ -172,15 +298,55 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1
 				verifyScheduledTask(t, skdr, expectedContinuationPayload)
 
-				// A checkpoint should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Checkpoints should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match(expectedRows))
 			})
 
 			t.Run(`invocation level`, func(t *ftt.Test) {
 				payload := proto.Clone(basePayload).(*taskspb.IngestTestAggregations)
 				payload.AggregationLevel = rdbpb.AggregationLevel_INVOCATION
 				payload.PageToken = ""
-				setupQueryTestAggregationsMock(payload, "")
+				invocationAggregation := &rdbpb.TestAggregation{
+					Id: &rdbpb.TestIdentifierPrefix{
+						Level: rdbpb.AggregationLevel_INVOCATION,
+						Id:    &rdbpb.TestIdentifier{},
+					},
+					TotalVerdictCounts: &rdbpb.TestAggregation_VerdictCounts{
+						Passed:  2,
+						Failed:  1,
+						Skipped: 1,
+					},
+					StartTime: timestamppb.New(time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)),
+					EndTime:   timestamppb.New(time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)),
+					SkippedResultCounts: []*rdbpb.TestAggregation_SkippedReasonCount{
+						{Kind: rdbpb.SkippedReason_DEMOTED, Count: 1},
+					},
+					FailureResultCounts: []*rdbpb.TestAggregation_FailureReasonCount{
+						{Kind: rdbpb.FailureReason_CRASH, Count: 1},
+					},
+				}
+				expectedRow := proto.Clone(expectedRows[0]).(*bqpb.TestAggregationRow)
+				expectedRow.AggregationLevel = rdbpb.AggregationLevel_INVOCATION
+				expectedRow.TestIdPrefix = ""
+				expectedRow.TestIdStructured = nil
+				expectedRow.TotalVerdictCounts = invocationAggregation.TotalVerdictCounts
+				expectedRow.EndTime = invocationAggregation.EndTime
+				expectedRow.FailureResultCounts = invocationAggregation.FailureResultCounts
+
+				setupGetRootInvocationMock()
+				req := &rdbpb.QueryTestAggregationsRequest{
+					Parent: testRootInvocation,
+					Predicate: &rdbpb.TestAggregationPredicate{
+						AggregationLevel: rdbpb.AggregationLevel_INVOCATION,
+					},
+					PageSize: 10000,
+				}
+				res := &rdbpb.QueryTestAggregationsResponse{
+					Aggregations: []*rdbpb.TestAggregation{invocationAggregation},
+				}
+				mrc.QueryTestAggregations(req, res)
 
 				err := ingester.run(ctx, payload)
 				assert.Loosely(t, err, should.BeNil)
@@ -192,13 +358,16 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				expectedContinuationPayload.TaskIndex = payload.TaskIndex + 1
 				verifyScheduledTask(t, skdr, expectedContinuationPayload)
 
-				// A checkpoint should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Checkpoints should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match([]*bqpb.TestAggregationRow{expectedRow}))
 			})
 
 			t.Run(`last page of coarse level`, func(t *ftt.Test) {
 				payload := proto.Clone(basePayload).(*taskspb.IngestTestAggregations)
 				payload.AggregationLevel = rdbpb.AggregationLevel_COARSE
+				setupGetRootInvocationMock()
 				setupQueryTestAggregationsMock(payload, "")
 
 				err := ingester.run(ctx, payload)
@@ -212,24 +381,86 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				expectedContinuationPayload.TaskIndex = payload.TaskIndex + 1
 				verifyScheduledTask(t, skdr, expectedContinuationPayload)
 
-				// A checkpoint should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Checkpoints should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match(expectedRows))
 			})
 
 			t.Run(`last page of last level`, func(t *ftt.Test) {
 				payload := proto.Clone(basePayload).(*taskspb.IngestTestAggregations)
 				payload.AggregationLevel = rdbpb.AggregationLevel_FINE
+				setupGetRootInvocationMock()
 				setupQueryTestAggregationsMock(payload, "")
 
 				err := ingester.run(ctx, payload)
 				assert.Loosely(t, err, should.BeNil)
 				// No continuation task should be scheduled.
 				assert.Loosely(t, skdr.Tasks().Payloads(), should.BeEmpty)
-				// No checkpoints should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{})
+				// Only the export checkpoint should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match(expectedRows))
+			})
+
+			t.Run(`empty page`, func(t *ftt.Test) {
+				req := &rdbpb.QueryTestAggregationsRequest{
+					Parent: testRootInvocation,
+					Predicate: &rdbpb.TestAggregationPredicate{
+						AggregationLevel: rdbpb.AggregationLevel_MODULE,
+					},
+					PageSize:  10000,
+					PageToken: basePayload.PageToken,
+				}
+				mrc.QueryTestAggregations(req, &rdbpb.QueryTestAggregationsResponse{})
+
+				err := ingester.run(ctx, basePayload)
+				assert.Loosely(t, err, should.BeNil)
+
+				// A continuation task for the first page of the next level
+				// should still be scheduled.
+				expectedContinuationPayload := proto.Clone(basePayload).(*taskspb.IngestTestAggregations)
+				expectedContinuationPayload.AggregationLevel = rdbpb.AggregationLevel_COARSE
+				expectedContinuationPayload.PageToken = ""
+				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1
+				verifyScheduledTask(t, skdr, expectedContinuationPayload)
+
+				// Only the continuation checkpoint should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Nothing should be exported.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.BeEmpty)
+			})
+
+			t.Run(`masked root invocation`, func(t *ftt.Test) {
+				invReq := &rdbpb.GetRootInvocationRequest{
+					Name: testRootInvocation,
+				}
+				invRes := &rdbpb.RootInvocation{
+					Name:             testRootInvocation,
+					RootInvocationId: testRootInvocationID,
+					Realm:            testRealm,
+					IsMasked:         true,
+				}
+				mrc.GetRootInvocation(invReq, invRes)
+				setupQueryTestAggregationsMock(basePayload, "continuation-token")
+
+				err := ingester.run(ctx, basePayload)
+				assert.Loosely(t, err, should.BeNil)
+
+				// A continuation task should still be scheduled.
+				expectedContinuationPayload := proto.Clone(basePayload).(*taskspb.IngestTestAggregations)
+				expectedContinuationPayload.PageToken = "continuation-token"
+				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1
+				verifyScheduledTask(t, skdr, expectedContinuationPayload)
+
+				// Only the continuation checkpoint should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// Nothing should be exported.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.BeEmpty)
 			})
 
 			t.Run(`Retry Task After Continuation Task Already Created`, func(t *ftt.Test) {
+				setupGetRootInvocationMock()
 				setupQueryTestAggregationsMock(basePayload, "continuation-token")
 
 				// Pre-populate a checkpoint, simulating a previous (failed) attempt
@@ -241,8 +472,29 @@ func TestTestAggregationIngesterRun(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 				// No new continuation task should be scheduled because the checkpoint exists.
 				assert.Loosely(t, skdr.Tasks().Payloads(), should.BeEmpty)
-				// The checkpoint should still exist.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint})
+				// The checkpoint should still exist and the export checkpoint should be created.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// Check exported test aggregations.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.Match(expectedRows))
+			})
+
+			t.Run(`Retry Task After Export Already Done`, func(t *ftt.Test) {
+				setupQueryTestAggregationsMock(basePayload, "continuation-token")
+
+				// Pre-populate checkpoints, simulating a previous (failed) attempt
+				// that successfully scheduled the continuation task and
+				// exported the test aggregations.
+				err := checkpoints.SetForTesting(ctx, t, continuationCheckpoint, exportCheckpoint)
+				assert.Loosely(t, err, should.BeNil)
+
+				err = ingester.run(ctx, basePayload)
+				assert.Loosely(t, err, should.BeNil)
+				// No new continuation task should be scheduled because the checkpoint exists.
+				assert.Loosely(t, skdr.Tasks().Payloads(), should.BeEmpty)
+				// The checkpoints should still exist.
+				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{continuationCheckpoint, exportCheckpoint})
+				// The test aggregations should not be exported again.
+				assert.Loosely(t, fakeInsertClient.Insertions, should.BeEmpty)
 			})
 
 			t.Run(`Project not allowlisted for ingestion`, func(t *ftt.Test) {

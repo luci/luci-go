@@ -21,6 +21,7 @@ import (
 	"slices"
 	"time"
 
+	"cloud.google.com/go/spanner"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -39,6 +40,7 @@ import (
 	"go.chromium.org/luci/analysis/internal/config"
 	"go.chromium.org/luci/analysis/internal/resultdb"
 	"go.chromium.org/luci/analysis/internal/tasks/taskspb"
+	"go.chromium.org/luci/analysis/internal/testaggregations"
 	"go.chromium.org/luci/analysis/internal/tracing"
 
 	// Add support for Spanner transactions in TQ.
@@ -73,7 +75,21 @@ var taskClass = tq.RegisterTaskClass(tq.TaskClass{
 
 // RegisterTaskHandler registers the task handler for ingesting test aggregations.
 func RegisterTaskHandler(srv *server.Server) error {
-	ingester := &testAggregationIngester{}
+	ctx := srv.Context
+	bqClient, err := testaggregations.NewClient(ctx, srv.Options.CloudProject)
+	if err != nil {
+		return err
+	}
+	srv.RegisterCleanup(func(ctx context.Context) {
+		err := bqClient.Close()
+		if err != nil {
+			logging.Errorf(ctx, "Cleaning up test aggregations BQ exporter client: %s", err)
+		}
+	})
+
+	ingester := &testAggregationIngester{
+		exporter: testaggregations.NewExporter(bqClient),
+	}
 
 	taskClass.AttachHandler(func(ctx context.Context, payload proto.Message) error {
 		task := payload.(*taskspb.IngestTestAggregations)
@@ -97,7 +113,9 @@ func Schedule(ctx context.Context, payload *taskspb.IngestTestAggregations) erro
 }
 
 // testAggregationIngester ingests test aggregations from ResultDB.
-type testAggregationIngester struct{}
+type testAggregationIngester struct {
+	exporter *testaggregations.Exporter
+}
 
 func (i *testAggregationIngester) run(ctx context.Context, task *taskspb.IngestTestAggregations) error {
 	if err := validatePayload(task); err != nil {
@@ -148,10 +166,81 @@ func (i *testAggregationIngester) run(ctx context.Context, task *taskspb.IngestT
 		return transient.Tag.Apply(errors.Fmt("query test aggregations: %w", err))
 	}
 
+	// Schedule next task before the actual export.
 	if next := nextTask(task, rsp.NextPageToken); next != nil {
 		if err := scheduleNextTask(ctx, task, next); err != nil {
 			return transient.Tag.Apply(errors.Fmt("schedule next test aggregation task: %w", err))
 		}
+	}
+	// Export test aggregations.
+	if len(rsp.Aggregations) > 0 {
+		if err := i.exportTestAggregations(ctx, task, rdbClient, rsp.Aggregations); err != nil {
+			return transient.Tag.Apply(errors.Fmt("export test aggregations: %w", err))
+		}
+	}
+	return nil
+}
+
+// exportTestAggregations exports the page of test aggregations read by the
+// given task to BigQuery. If the page has been exported before (e.g. in a
+// previous try of this task), this method does nothing.
+func (i *testAggregationIngester) exportTestAggregations(ctx context.Context, task *taskspb.IngestTestAggregations, rdbClient *resultdb.Client, aggregations []*rdbpb.TestAggregation) (retErr error) {
+	ctx, s := tracing.Start(ctx, "go.chromium.org/luci/analysis/internal/services/testaggregationingester.exportTestAggregations")
+	defer func() { tracing.End(s, retErr) }()
+
+	project, _ := realms.Split(task.Realm)
+	rootInvID, err := pbutil.ParseRootInvocationName(task.RootInvocation)
+	if err != nil {
+		return err
+	}
+	key := checkpoints.Key{
+		Project:    project,
+		ResourceID: fmt.Sprintf("%s/%s", task.ResultdbHost, rootInvID),
+		ProcessID:  "test-aggregation-ingestion/export-test-aggregations",
+		Uniquifier: fmt.Sprintf("%v", task.TaskIndex),
+	}
+	exists, err := checkpoints.Exists(span.Single(ctx), key)
+	if err != nil {
+		return errors.Fmt("test existence of checkpoint: %w", err)
+	}
+	if exists {
+		// We already performed this export previously. Do not perform it
+		// again to avoid duplicate rows in the destination table.
+		return nil
+	}
+
+	rootInvocation, err := rdbClient.GetRootInvocation(ctx, task.RootInvocation)
+	code := status.Code(err)
+	if code == codes.NotFound {
+		// Root invocation not found, end the task gracefully.
+		logging.Warningf(ctx, "Root invocation not found.")
+		return nil
+	}
+	if code == codes.PermissionDenied {
+		// Root invocation not accessible, end the task gracefully.
+		logging.Warningf(ctx, "Root invocation permission denied.")
+		return nil
+	}
+	if err != nil {
+		// Other error.
+		return errors.Fmt("read root invocation: %w", err)
+	}
+	if rootInvocation.IsMasked {
+		// Root invocation only partially accessible, end the task gracefully.
+		logging.Warningf(ctx, "Root invocation is masked.")
+		return nil
+	}
+
+	exportOptions := testaggregations.ExportOptions{
+		RootInvocation: rootInvocation,
+	}
+	if err := i.exporter.Export(ctx, aggregations, exportOptions); err != nil {
+		return errors.Fmt("export: %w", err)
+	}
+	// Create the checkpoint.
+	ms := []*spanner.Mutation{checkpoints.Insert(ctx, key, checkpointTTL)}
+	if _, err := span.Apply(ctx, ms); err != nil {
+		return errors.Fmt("create checkpoint: %w", err)
 	}
 	return nil
 }
