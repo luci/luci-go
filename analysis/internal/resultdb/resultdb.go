@@ -153,3 +153,8 @@ func (c *Client) GetRootInvocation(ctx context.Context, name string) (*rdbpb.Roo
 func (c *Client) QueryWorkUnits(ctx context.Context, req *rdbpb.QueryWorkUnitsRequest) (*rdbpb.QueryWorkUnitsResponse, error) {
 	return c.client.QueryWorkUnits(ctx, req)
 }
+
+// QueryTestAggregations queries a single page of test aggregations.
+func (c *Client) QueryTestAggregations(ctx context.Context, req *rdbpb.QueryTestAggregationsRequest) (*rdbpb.QueryTestAggregationsResponse, error) {
+	return c.client.QueryTestAggregations(ctx, req)
+}

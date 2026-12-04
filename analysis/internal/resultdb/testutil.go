@@ -134,3 +134,9 @@ func (mc *MockedClient) QueryWorkUnits(req *rdbpb.QueryWorkUnitsRequest, res *rd
 	mc.Client.EXPECT().QueryWorkUnits(gomock.Any(), proto.MatcherEqual(req),
 		gomock.Any()).Return(res, nil)
 }
+
+// QueryTestAggregations mocks the QueryTestAggregations RPC.
+func (mc *MockedClient) QueryTestAggregations(req *rdbpb.QueryTestAggregationsRequest, res *rdbpb.QueryTestAggregationsResponse) {
+	mc.Client.EXPECT().QueryTestAggregations(gomock.Any(), proto.MatcherEqual(req),
+		gomock.Any()).Return(res, nil)
+}

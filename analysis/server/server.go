@@ -56,6 +56,7 @@ import (
 	"go.chromium.org/luci/analysis/internal/services/changepointgrouper"
 	"go.chromium.org/luci/analysis/internal/services/reclustering"
 	"go.chromium.org/luci/analysis/internal/services/resultingester"
+	"go.chromium.org/luci/analysis/internal/services/testaggregationingester"
 	"go.chromium.org/luci/analysis/internal/services/verdictingester"
 	"go.chromium.org/luci/analysis/internal/services/workunitingester"
 	"go.chromium.org/luci/analysis/internal/span"
@@ -232,6 +233,10 @@ func RegisterTaskQueueHandlers(srv *luciserver.Server) error {
 
 	if err := workunitingester.RegisterTaskHandler(srv); err != nil {
 		return errors.Fmt("register work unit ingester: %w", err)
+	}
+
+	if err := testaggregationingester.RegisterTaskHandler(srv); err != nil {
+		return errors.Fmt("register test aggregation ingester: %w", err)
 	}
 	return nil
 }
