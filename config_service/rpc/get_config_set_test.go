@@ -15,7 +15,9 @@
 package rpc
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc/codes"
@@ -25,7 +27,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -46,7 +47,8 @@ const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 func TestGetConfigSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetConfigSet", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Configs, time.Time) {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		srv := &Configs{}
 
@@ -89,171 +91,182 @@ func TestGetConfigSet(t *testing.T) {
 				},
 			},
 		}), should.BeNil)
+		return ctx, srv, commitTime
+	}
 
-		t.Run("empty req", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("config_set is not specified"))
+	t.Run("empty req", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("config_set is not specified"))
+	})
+
+	t.Run("invalid config set", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "project/abc",
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`unknown domain "project" for config set "project/abc"; currently supported domains [projects, services]`))
+	})
 
-		t.Run("invalid config set", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "project/abc",
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`unknown domain "project" for config set "project/abc"; currently supported domains [projects, services]`))
+	t.Run("invalid field mask", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"random"},
+			},
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message ConfigSet`))
+	})
 
-		t.Run("invalid field mask", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"random"},
-				},
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message ConfigSet`))
+	t.Run("no permission", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: identity.Identity("user:random@example.com"),
+			FakeDB:   authtest.NewFakeDB(),
 		})
-
-		t.Run("no permission", func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: identity.Identity("user:random@example.com"),
-				FakeDB:   authtest.NewFakeDB(),
-			})
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:random@example.com" does not have permission to access it`))
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:random@example.com" does not have permission to access it`))
+	})
 
-		t.Run("non-existent configSet", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/random",
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:user@example.com" does not have permission to access it`))
+	t.Run("non-existent configSet", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/random",
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:user@example.com" does not have permission to access it`))
+	})
 
-		t.Run("ok with default mask", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ConfigSet{
-				Name: "projects/project",
+	t.Run("ok with default mask", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ConfigSet{
+			Name: "projects/project",
+			Revision: &pb.ConfigSet_Revision{
+				Id:        "1",
+				Timestamp: timestamppb.New(commitTime),
+			},
+		}))
+	})
+
+	t.Run("with last_import_attempt", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"last_import_attempt", "name", "revision"},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ConfigSet{
+			Name: "projects/project",
+			Revision: &pb.ConfigSet_Revision{
+				Id:        "1",
+				Timestamp: timestamppb.New(commitTime),
+			},
+			LastImportAttempt: &pb.ConfigSet_Attempt{
+				Message: "Up-to-date",
+				Success: true,
 				Revision: &pb.ConfigSet_Revision{
-					Id:        "1",
-					Timestamp: timestamppb.New(commitTime),
+					Id:             "1",
+					Timestamp:      timestamppb.New(commitTime),
+					CommitterEmail: "committer@gmail.com",
+					AuthorEmail:    "author@gmail.com",
 				},
-			}))
-		})
-
-		t.Run("with last_import_attempt", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"last_import_attempt", "name", "revision"},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ConfigSet{
-				Name: "projects/project",
-				Revision: &pb.ConfigSet_Revision{
-					Id:        "1",
-					Timestamp: timestamppb.New(commitTime),
-				},
-				LastImportAttempt: &pb.ConfigSet_Attempt{
-					Message: "Up-to-date",
-					Success: true,
-					Revision: &pb.ConfigSet_Revision{
-						Id:             "1",
-						Timestamp:      timestamppb.New(commitTime),
-						CommitterEmail: "committer@gmail.com",
-						AuthorEmail:    "author@gmail.com",
-					},
-					ValidationResult: &cfgcommonpb.ValidationResult{
-						Messages: []*cfgcommonpb.ValidationResult_Message{
-							{
-								Severity: cfgcommonpb.ValidationResult_WARNING,
-								Text:     "There is a warning",
-							},
+				ValidationResult: &cfgcommonpb.ValidationResult{
+					Messages: []*cfgcommonpb.ValidationResult_Message{
+						{
+							Severity: cfgcommonpb.ValidationResult_WARNING,
+							Text:     "There is a warning",
 						},
 					},
 				},
-			}))
-		})
+			},
+		}))
+	})
 
-		t.Run("with file_paths", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"file_paths", "name", "revision"},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ConfigSet{
-				Name: "projects/project",
-				Revision: &pb.ConfigSet_Revision{
-					Id:        "1",
-					Timestamp: timestamppb.New(commitTime),
-				},
-				FilePaths: []string{"config1.cfg", "config2.cfg"},
-			}))
+	t.Run("with file_paths", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"file_paths", "name", "revision"},
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ConfigSet{
+			Name: "projects/project",
+			Revision: &pb.ConfigSet_Revision{
+				Id:        "1",
+				Timestamp: timestamppb.New(commitTime),
+			},
+			FilePaths: []string{"config1.cfg", "config2.cfg"},
+		}))
+	})
 
-		t.Run("with configs", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"configs", "name", "revision"},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ConfigSet{
-				Name: "projects/project",
-				Revision: &pb.ConfigSet_Revision{
-					Id:        "1",
-					Timestamp: timestamppb.New(commitTime),
-				},
-				Configs: []*pb.Config{
-					{ConfigSet: "projects/project", Path: "config1.cfg", Revision: "1", ContentSha256: emptySHA256},
-					{ConfigSet: "projects/project", Path: "config2.cfg", Revision: "1", ContentSha256: emptySHA256},
-				},
-			}))
+	t.Run("with configs", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"configs", "name", "revision"},
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ConfigSet{
+			Name: "projects/project",
+			Revision: &pb.ConfigSet_Revision{
+				Id:        "1",
+				Timestamp: timestamppb.New(commitTime),
+			},
+			Configs: []*pb.Config{
+				{ConfigSet: "projects/project", Path: "config1.cfg", Revision: "1", ContentSha256: emptySHA256},
+				{ConfigSet: "projects/project", Path: "config2.cfg", Revision: "1", ContentSha256: emptySHA256},
+			},
+		}))
+	})
 
-		t.Run("with mixed masks and sub-masks", func(t *ftt.Test) {
-			res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
-				ConfigSet: "projects/project",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{
-						"configs",
-						"name",
-						"revision.id",
-						"last_import_attempt.success",
-					},
+	t.Run("with mixed masks and sub-masks", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.GetConfigSet(ctx, &pb.GetConfigSetRequest{
+			ConfigSet: "projects/project",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{
+					"configs",
+					"name",
+					"revision.id",
+					"last_import_attempt.success",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ConfigSet{
-				Name: "projects/project",
-				Revision: &pb.ConfigSet_Revision{
-					Id: "1",
-				},
-				Configs: []*pb.Config{
-					{ConfigSet: "projects/project", Path: "config1.cfg", Revision: "1", ContentSha256: emptySHA256},
-					{ConfigSet: "projects/project", Path: "config2.cfg", Revision: "1", ContentSha256: emptySHA256},
-				},
-				LastImportAttempt: &pb.ConfigSet_Attempt{
-					Success: true,
-				},
-			}))
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ConfigSet{
+			Name: "projects/project",
+			Revision: &pb.ConfigSet_Revision{
+				Id: "1",
+			},
+			Configs: []*pb.Config{
+				{ConfigSet: "projects/project", Path: "config1.cfg", Revision: "1", ContentSha256: emptySHA256},
+				{ConfigSet: "projects/project", Path: "config2.cfg", Revision: "1", ContentSha256: emptySHA256},
+			},
+			LastImportAttempt: &pb.ConfigSet_Attempt{
+				Success: true,
+			},
+		}))
 	})
 }

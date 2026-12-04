@@ -15,12 +15,12 @@
 package validation
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"go.chromium.org/luci/common/gcloud/gs"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -33,14 +33,16 @@ import (
 func TestExamine(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Examine", t, func(t *ftt.Test) {
+	cs := config.MustProjectSet("my-project")
+	const filePath = "sub/foo.cfg"
+	const serviceName = "my-service"
+
+	setup := func(t *testing.T) (context.Context, *mockFinder, *Validator) {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		ctx = authtest.MockAuthConfig(ctx)
 
-		cs := config.MustProjectSet("my-project")
-		const filePath = "sub/foo.cfg"
-		const serviceName = "my-service"
-		mockFinder := &mockFinder{
+		mf := &mockFinder{
 			mapping: map[string][]*model.Service{
 				filePath: {
 					{
@@ -53,57 +55,61 @@ func TestExamine(t *testing.T) {
 			},
 		}
 		v := &Validator{
-			Finder: mockFinder,
+			Finder: mf,
 		}
+		return ctx, mf, v
+	}
 
-		t.Run("Passed", func(t *ftt.Test) {
-			res, err := v.Examine(ctx, cs, []File{
-				testFile{
-					path:   filePath,
-					gsPath: gs.MakePath("test-bucket", "test-object"),
-					putURL: "",
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Passed(), should.BeTrue)
-		})
-
-		t.Run("Missing file", func(t *ftt.Test) {
-			tf := testFile{
+	t.Run("Passed", func(t *testing.T) {
+		ctx, _, v := setup(t)
+		res, err := v.Examine(ctx, cs, []File{
+			testFile{
 				path:   filePath,
 				gsPath: gs.MakePath("test-bucket", "test-object"),
-				putURL: "http://example.com/signed-url",
-			}
-			res, err := v.Examine(ctx, cs, []File{tf})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Passed(), should.BeFalse)
-			assert.Loosely(t, res, should.Match(&ExamineResult{
-				MissingFiles: []struct {
-					File      File
-					SignedURL string
-				}{
-					{
-						File:      tf,
-						SignedURL: "http://example.com/signed-url",
-					},
-				},
-			}))
+				putURL: "",
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Passed(), should.BeTrue)
+	})
 
-		t.Run("Unvalidatable file", func(t *ftt.Test) {
-			mockFinder.mapping = nil
-			tf := testFile{
-				path:   filePath,
-				gsPath: gs.MakePath("test-bucket", "test-object"),
-				putURL: "http://example.com/should-not-be-used",
-			}
-			res, err := v.Examine(ctx, cs, []File{tf})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Passed(), should.BeFalse)
-			assert.Loosely(t, res, should.Match(&ExamineResult{
-				UnvalidatableFiles: []File{tf},
-			}))
-		})
+	t.Run("Missing file", func(t *testing.T) {
+		ctx, _, v := setup(t)
+		tf := testFile{
+			path:   filePath,
+			gsPath: gs.MakePath("test-bucket", "test-object"),
+			putURL: "http://example.com/signed-url",
+		}
+		res, err := v.Examine(ctx, cs, []File{tf})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Passed(), should.BeFalse)
+		assert.Loosely(t, res, should.Match(&ExamineResult{
+			MissingFiles: []struct {
+				File      File
+				SignedURL string
+			}{
+				{
+					File:      tf,
+					SignedURL: "http://example.com/signed-url",
+				},
+			},
+		}))
+	})
+
+	t.Run("Unvalidatable file", func(t *testing.T) {
+		ctx, mf, v := setup(t)
+		mf.mapping = nil
+		tf := testFile{
+			path:   filePath,
+			gsPath: gs.MakePath("test-bucket", "test-object"),
+			putURL: "http://example.com/should-not-be-used",
+		}
+		res, err := v.Examine(ctx, cs, []File{tf})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Passed(), should.BeFalse)
+		assert.Loosely(t, res, should.Match(&ExamineResult{
+			UnvalidatableFiles: []File{tf},
+		}))
 	})
 }
 

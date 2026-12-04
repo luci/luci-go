@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,51 +25,49 @@ import (
 func TestGitiles(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateGitilesLocation", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
-			loc := &cfgcommonpb.GitilesLocation{
-				Repo: "https://a.googlesource.com/ok",
-				Ref:  "refs/heads/main",
-				Path: "infra/config/generated",
-			}
-			assert.Loosely(t, ValidateGitilesLocation(loc), should.BeNil)
+	t.Run("valid", func(t *testing.T) {
+		loc := &cfgcommonpb.GitilesLocation{
+			Repo: "https://a.googlesource.com/ok",
+			Ref:  "refs/heads/main",
+			Path: "infra/config/generated",
+		}
+		assert.Loosely(t, ValidateGitilesLocation(loc), should.BeNil)
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("ref", func(t *testing.T) {
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{}), should.ErrLike(`ref must start with 'refs/'`))
 		})
 
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("ref", func(t *ftt.Test) {
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{}), should.ErrLike(`ref must start with 'refs/'`))
-			})
+		t.Run("path", func(t *testing.T) {
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{Ref: "refs/heads/infra", Path: "/abc"}), should.ErrLike(`path must not start with '/'`))
+		})
 
-			t.Run("path", func(t *ftt.Test) {
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{Ref: "refs/heads/infra", Path: "/abc"}), should.ErrLike(`path must not start with '/'`))
-			})
+		t.Run("repo", func(t *testing.T) {
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{Ref: "refs/heads/infra", Path: "abc"}), should.ErrLike("repo: not specified"))
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
+				Repo: "hostname",
+				Ref:  "refs/heads/infra",
+				Path: "dir/abc",
+			}), should.ErrLike("repo: only https scheme is supported"))
 
-			t.Run("repo", func(t *ftt.Test) {
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{Ref: "refs/heads/infra", Path: "abc"}), should.ErrLike("repo: not specified"))
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
-					Repo: "hostname",
-					Ref:  "refs/heads/infra",
-					Path: "dir/abc",
-				}), should.ErrLike("repo: only https scheme is supported"))
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
+				Repo: "https://a.googlesource.com/project/.git",
+				Ref:  "refs/heads/infra",
+				Path: "dir/abc",
+			}), should.ErrLike("repo: must not end with '.git'"))
 
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
-					Repo: "https://a.googlesource.com/project/.git",
-					Ref:  "refs/heads/infra",
-					Path: "dir/abc",
-				}), should.ErrLike("repo: must not end with '.git'"))
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
+				Repo: "https://a.googlesource.com/a/project/",
+				Ref:  "refs/heads/infra",
+				Path: "dir/abc",
+			}), should.ErrLike("repo: must not have '/a/' prefix of a path component"))
 
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
-					Repo: "https://a.googlesource.com/a/project/",
-					Ref:  "refs/heads/infra",
-					Path: "dir/abc",
-				}), should.ErrLike("repo: must not have '/a/' prefix of a path component"))
-
-				assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
-					Repo: "https://a.googlesource.com/project/",
-					Ref:  "refs/heads/infra",
-					Path: "dir/abc",
-				}), should.ErrLike("repo: must not end with '/'"))
-			})
+			assert.Loosely(t, ValidateGitilesLocation(&cfgcommonpb.GitilesLocation{
+				Repo: "https://a.googlesource.com/project/",
+				Ref:  "refs/heads/infra",
+				Path: "dir/abc",
+			}), should.ErrLike("repo: must not end with '/'"))
 		})
 	})
 }

@@ -15,6 +15,7 @@
 package rpc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -29,7 +30,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/errors"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -48,7 +48,18 @@ import (
 func TestGetProjectConfigs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetProjectConfigs", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx            context.Context
+		srv            *Configs
+		fakeAuthDB     *authtest.FakeDB
+		ctl            *gomock.Controller
+		mockGsClient   *clients.MockGsClient
+		configPbBytes  []byte
+		configPbShaStr string
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		srv := &Configs{}
 
@@ -93,217 +104,235 @@ func TestGetProjectConfigs(t *testing.T) {
 			Size:          1000,
 		}), should.BeNil)
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mockGsClient := clients.NewMockGsClient(ctl)
 		ctx = clients.WithGsClient(ctx, mockGsClient)
+		return &fixture{
+			ctx:            ctx,
+			srv:            srv,
+			fakeAuthDB:     fakeAuthDB,
+			ctl:            ctl,
+			mockGsClient:   mockGsClient,
+			configPbBytes:  configPbBytes,
+			configPbShaStr: configPbShaStr,
+		}
+	}
 
-		t.Run("invalid path", func(t *ftt.Test) {
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid path - "": not specified`))
+	t.Run("invalid path", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid path - "": not specified`))
 
-			res, err = srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{Path: "/file"})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid path - "/file": must not be absolute`))
+		res, err = f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{Path: "/file"})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid path - "/file": must not be absolute`))
 
-			res, err = srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{Path: "./file"})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid path - "./file": should not start with './' or '../'`))
+		res, err = f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{Path: "./file"})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid path - "./file": should not start with './' or '../'`))
+	})
+
+	t.Run("invalid mask", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "file",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"random"},
+			},
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message Config`))
+	})
 
-		t.Run("invalid mask", func(t *ftt.Test) {
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "file",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"random"},
-				},
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message Config`))
+	t.Run("no access to matched files", func(t *testing.T) {
+		f := setup(t)
+		ctx := auth.WithState(f.ctx, &authtest.FakeState{
+			Identity: identity.Identity("user:random@example.com"),
+			FakeDB:   f.fakeAuthDB,
 		})
-
-		t.Run("no access to matched files", func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: identity.Identity("user:random@example.com"),
-				FakeDB:   fakeAuthDB,
-			})
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "config.cfg",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{}))
+		res, err := f.srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
+			Path: "config.cfg",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{}))
+	})
 
-		t.Run("no matched files", func(t *ftt.Test) {
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "non_exist.cfg",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{}))
+	t.Run("no matched files", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "non_exist.cfg",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{}))
+	})
 
-		t.Run("found", func(t *ftt.Test) {
-			sdh := clients.NewMockServiceDataHandle(ctl)
-			sdh.EXPECT().GetURL(gomock.Any()).Return("signed_url", nil)
-			mockGsClient.EXPECT().ServiceDataHandle(
-				gomock.Eq("bucket"),
-				gomock.Eq("configsha256"),
-			).Return(sdh)
+	t.Run("found", func(t *testing.T) {
+		f := setup(t)
+		sdh := clients.NewMockServiceDataHandle(f.ctl)
+		sdh.EXPECT().GetURL(gomock.Any()).Return("signed_url", nil)
+		f.mockGsClient.EXPECT().ServiceDataHandle(
+			gomock.Eq("bucket"),
+			gomock.Eq("configsha256"),
+		).Return(sdh)
 
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "config.cfg",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
-				Configs: []*pb.Config{
-					{
-						ConfigSet: "projects/project1",
-						Path:      "config.cfg",
-						Content: &pb.Config_RawContent{
-							RawContent: configPbBytes,
-						},
-						ContentSha256: configPbShaStr,
-						Revision:      "1",
-						Size:          int64(len(configPbBytes)),
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "config.cfg",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
+			Configs: []*pb.Config{
+				{
+					ConfigSet: "projects/project1",
+					Path:      "config.cfg",
+					Content: &pb.Config_RawContent{
+						RawContent: f.configPbBytes,
 					},
-					{
-						ConfigSet: "projects/project2",
-						Path:      "config.cfg",
-						Content: &pb.Config_SignedUrl{
-							SignedUrl: "signed_url",
-						},
-						ContentSha256: "configsha256",
-						Revision:      "1",
-						Size:          1000,
-					},
+					ContentSha256: f.configPbShaStr,
+					Revision:      "1",
+					Size:          int64(len(f.configPbBytes)),
 				},
-			}))
+				{
+					ConfigSet: "projects/project2",
+					Path:      "config.cfg",
+					Content: &pb.Config_SignedUrl{
+						SignedUrl: "signed_url",
+					},
+					ContentSha256: "configsha256",
+					Revision:      "1",
+					Size:          1000,
+				},
+			},
+		}))
+	})
+
+	t.Run(" config size > maxRawContentSize", func(t *testing.T) {
+		f := setup(t)
+		fooPb := &cfgcommonpb.ProjectCfg{Name: strings.Repeat("0123456789", maxRawContentSize/10)}
+		fooPbBytes, err := prototext.Marshal(fooPb)
+		assert.Loosely(t, err, should.BeNil)
+		fooPbSha := sha256.Sum256(fooPbBytes)
+		fooPbShaStr := hex.EncodeToString(fooPbSha[:])
+
+		testutil.InjectConfigSet(f.ctx, t, config.MustProjectSet("foo"), map[string]proto.Message{
+			"foo.cfg": fooPb,
+		})
+		sdh := clients.NewMockServiceDataHandle(f.ctl)
+		sdh.EXPECT().GetURL(gomock.Any()).Return("signed_url", nil)
+		f.mockGsClient.EXPECT().ServiceDataHandle(
+			gomock.Eq(testutil.TestGsBucket),
+			gomock.Eq("foo.cfg"),
+		).Return(sdh)
+
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "foo.cfg",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
+			Configs: []*pb.Config{
+				{
+					ConfigSet: "projects/foo",
+					Path:      "foo.cfg",
+					Content: &pb.Config_SignedUrl{
+						SignedUrl: "signed_url",
+					},
+					ContentSha256: fooPbShaStr,
+					Revision:      "1",
+					Size:          int64(len(fooPbBytes)),
+				},
+			},
+		}))
+	})
+
+	t.Run("total size > maxProjConfigsResSize", func(t *testing.T) {
+		f := setup(t)
+		originalLimit := maxProjConfigsResSize
+		// Make the limit to 1 byte to avoid taking too much memory to test this
+		// use case.
+		maxProjConfigsResSize = 1
+		defer func() { maxProjConfigsResSize = originalLimit }()
+
+		sdh1 := clients.NewMockServiceDataHandle(f.ctl)
+		sdh1.EXPECT().GetURL(gomock.Any()).Return("signed_url1", nil)
+		f.mockGsClient.EXPECT().ServiceDataHandle(
+			gomock.Eq(testutil.TestGsBucket),
+			gomock.Eq("config.cfg"),
+		).Return(sdh1)
+		sdh2 := clients.NewMockServiceDataHandle(f.ctl)
+		sdh2.EXPECT().GetURL(gomock.Any()).Return("signed_url2", nil)
+		f.mockGsClient.EXPECT().ServiceDataHandle(
+			gomock.Eq("bucket"),
+			gomock.Eq("configsha256"),
+		).Return(sdh2)
+
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "config.cfg",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
+			Configs: []*pb.Config{
+				{
+					ConfigSet: "projects/project1",
+					Path:      "config.cfg",
+					Content: &pb.Config_SignedUrl{
+						SignedUrl: "signed_url1",
+					},
+					ContentSha256: f.configPbShaStr,
+					Revision:      "1",
+					Size:          int64(len(f.configPbBytes)),
+				},
+				{
+					ConfigSet: "projects/project2",
+					Path:      "config.cfg",
+					Content: &pb.Config_SignedUrl{
+						SignedUrl: "signed_url2",
+					},
+					ContentSha256: "configsha256",
+					Revision:      "1",
+					Size:          1000,
+				},
+			},
+		}))
+	})
+
+	t.Run("mask", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "other1.cfg",
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"config_set", "path"},
+			},
 		})
 
-		t.Run(" config size > maxRawContentSize", func(t *ftt.Test) {
-			fooPb := &cfgcommonpb.ProjectCfg{Name: strings.Repeat("0123456789", maxRawContentSize/10)}
-			fooPbBytes, err := prototext.Marshal(fooPb)
-			assert.Loosely(t, err, should.BeNil)
-			fooPbSha := sha256.Sum256(fooPbBytes)
-			fooPbShaStr := hex.EncodeToString(fooPbSha[:])
-
-			testutil.InjectConfigSet(ctx, t, config.MustProjectSet("foo"), map[string]proto.Message{
-				"foo.cfg": fooPb,
-			})
-			sdh := clients.NewMockServiceDataHandle(ctl)
-			sdh.EXPECT().GetURL(gomock.Any()).Return("signed_url", nil)
-			mockGsClient.EXPECT().ServiceDataHandle(
-				gomock.Eq(testutil.TestGsBucket),
-				gomock.Eq("foo.cfg"),
-			).Return(sdh)
-
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "foo.cfg",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
-				Configs: []*pb.Config{
-					{
-						ConfigSet: "projects/foo",
-						Path:      "foo.cfg",
-						Content: &pb.Config_SignedUrl{
-							SignedUrl: "signed_url",
-						},
-						ContentSha256: fooPbShaStr,
-						Revision:      "1",
-						Size:          int64(len(fooPbBytes)),
-					},
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
+			Configs: []*pb.Config{
+				{
+					ConfigSet: "projects/project1",
+					Path:      "other1.cfg",
 				},
-			}))
+			},
+		}))
+	})
+
+	t.Run("GCS error on signed url", func(t *testing.T) {
+		f := setup(t)
+		sdh := clients.NewMockServiceDataHandle(f.ctl)
+		sdh.EXPECT().GetURL(gomock.Any()).Return("", errors.New("GCS internal error"))
+		f.mockGsClient.EXPECT().ServiceDataHandle(
+			gomock.Eq("bucket"),
+			gomock.Eq("configsha256"),
+		).Return(sdh)
+
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: "config.cfg",
 		})
-
-		t.Run("total size > maxProjConfigsResSize", func(t *ftt.Test) {
-			originalLimit := maxProjConfigsResSize
-			// Make the limit to 1 byte to avoid taking too much memory to test this
-			// use case.
-			maxProjConfigsResSize = 1
-			defer func() { maxProjConfigsResSize = originalLimit }()
-
-			sdh1 := clients.NewMockServiceDataHandle(ctl)
-			sdh1.EXPECT().GetURL(gomock.Any()).Return("signed_url1", nil)
-			mockGsClient.EXPECT().ServiceDataHandle(
-				gomock.Eq(testutil.TestGsBucket),
-				gomock.Eq("config.cfg"),
-			).Return(sdh1)
-			sdh2 := clients.NewMockServiceDataHandle(ctl)
-			sdh2.EXPECT().GetURL(gomock.Any()).Return("signed_url2", nil)
-			mockGsClient.EXPECT().ServiceDataHandle(
-				gomock.Eq("bucket"),
-				gomock.Eq("configsha256"),
-			).Return(sdh2)
-
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "config.cfg",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
-				Configs: []*pb.Config{
-					{
-						ConfigSet: "projects/project1",
-						Path:      "config.cfg",
-						Content: &pb.Config_SignedUrl{
-							SignedUrl: "signed_url1",
-						},
-						ContentSha256: configPbShaStr,
-						Revision:      "1",
-						Size:          int64(len(configPbBytes)),
-					},
-					{
-						ConfigSet: "projects/project2",
-						Path:      "config.cfg",
-						Content: &pb.Config_SignedUrl{
-							SignedUrl: "signed_url2",
-						},
-						ContentSha256: "configsha256",
-						Revision:      "1",
-						Size:          1000,
-					},
-				},
-			}))
-		})
-
-		t.Run("mask", func(t *ftt.Test) {
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "other1.cfg",
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"config_set", "path"},
-				},
-			})
-
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.GetProjectConfigsResponse{
-				Configs: []*pb.Config{
-					{
-						ConfigSet: "projects/project1",
-						Path:      "other1.cfg",
-					},
-				},
-			}))
-		})
-
-		t.Run("GCS error on signed url", func(t *ftt.Test) {
-			sdh := clients.NewMockServiceDataHandle(ctl)
-			sdh.EXPECT().GetURL(gomock.Any()).Return("", errors.New("GCS internal error"))
-			mockGsClient.EXPECT().ServiceDataHandle(
-				gomock.Eq("bucket"),
-				gomock.Eq("configsha256"),
-			).Return(sdh)
-
-			res, err := srv.GetProjectConfigs(ctx, &pb.GetProjectConfigsRequest{
-				Path: "config.cfg",
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			assert.Loosely(t, err, should.ErrLike("error while generating the config signed url"))
-		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		assert.Loosely(t, err, should.ErrLike("error while generating the config signed url"))
 	})
 }

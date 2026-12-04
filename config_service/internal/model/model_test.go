@@ -28,7 +28,6 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/gcloud/gs"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -43,18 +42,23 @@ import (
 func TestModel(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("model.GetLatestConfigFile", t, func(t *ftt.Test) {
-		ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("model.GetLatestConfigFile", func(t *testing.T) {
+		setup := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
 
-		cs := &model.ConfigSet{
-			ID:             config.MustServiceSet("service"),
-			LatestRevision: model.RevisionInfo{ID: "latest"},
+			cs := &model.ConfigSet{
+				ID:             config.MustServiceSet("service"),
+				LatestRevision: model.RevisionInfo{ID: "latest"},
+			}
+			assert.Loosely(t, datastore.Put(ctx, cs), should.BeNil)
+			return ctx
 		}
-		assert.Loosely(t, datastore.Put(ctx, cs), should.BeNil)
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
+			ctx := setup(t)
 			var err error
 			latest := &model.File{
 				Path:     "file",
@@ -78,24 +82,31 @@ func TestModel(t *testing.T) {
 			}))
 		})
 
-		t.Run("error", func(t *ftt.Test) {
-			t.Run("configset not exist", func(t *ftt.Test) {
+		t.Run("error", func(t *testing.T) {
+			t.Run("configset not exist", func(t *testing.T) {
+				ctx := setup(t)
 				_, err := model.GetLatestConfigFile(ctx, config.MustServiceSet("nonexist"), "file")
 				assert.ErrIsLike(t, err, `can not find config set entity "services/nonexist"`)
 			})
 
-			t.Run("file not exist", func(t *ftt.Test) {
+			t.Run("file not exist", func(t *testing.T) {
+				ctx := setup(t)
 				_, err := model.GetLatestConfigFile(ctx, config.MustServiceSet("service"), "file")
 				assert.ErrIsLike(t, err, `can not find file entity "file" from datastore for config set: services/service, revision: latest`)
 			})
 		})
 	})
 
-	ftt.Run("model.GetConfigFileByHash", t, func(t *ftt.Test) {
-		ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("model.GetConfigFileByHash", func(t *testing.T) {
+		setup := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
+			datastore.GetTestable(ctx).Consistent(true)
+			return ctx
+		}
 
-		t.Run("by content hash", func(t *ftt.Test) {
+		t.Run("by content hash", func(t *testing.T) {
+			ctx := setup(t)
 			content, err := gzipCompress([]byte("content"))
 			assert.NoErr(t, err)
 			now := clock.Now(ctx).UTC()
@@ -134,7 +145,8 @@ func TestModel(t *testing.T) {
 			}))
 		})
 
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
+			ctx := setup(t)
 			_, err := model.GetConfigFileByHash(ctx, config.MustServiceSet("service"), "hash")
 			assert.ErrIsLike(t, err, `can not find matching file entity from datastore with hash "hash"`)
 		})
@@ -143,7 +155,9 @@ func TestModel(t *testing.T) {
 
 func TestGetRawContent(t *testing.T) {
 	t.Parallel()
-	ftt.Run("GetRawContent", t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *gomock.Controller, *clients.MockGsClient, *model.File) {
+		t.Helper()
 		ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
 		ctl := gomock.NewController(t)
 		mockGsClient := clients.NewMockGsClient(ctl)
@@ -154,59 +168,65 @@ func TestGetRawContent(t *testing.T) {
 			Revision:      datastore.MakeKey(ctx, model.ConfigSetKind, "services/service", model.RevisionKind, "rev"),
 			ContentSHA256: "hash",
 		}
+		return ctx, ctl, mockGsClient, file
+	}
 
-		t.Run("should read File.Content first", func(t *ftt.Test) {
-			content, err := gzipCompress([]byte("raw content"))
-			assert.NoErr(t, err)
-			file.Content = content
-			file.GcsURI = gs.MakePath("test-bucket", "test-object")
+	t.Run("should read File.Content first", func(t *testing.T) {
+		ctx, _, _, file := setup(t)
+		content, err := gzipCompress([]byte("raw content"))
+		assert.NoErr(t, err)
+		file.Content = content
+		file.GcsURI = gs.MakePath("test-bucket", "test-object")
+		rawContent, err := file.GetRawContent(ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, rawContent, should.Match([]byte("raw content")))
+	})
+
+	t.Run("should resolve GcsUri", func(t *testing.T) {
+		ctx, ctl, mockGsClient, file := setup(t)
+		file.GcsURI = gs.MakePath("test-bucket", "test-object")
+		sdh := clients.NewMockServiceDataHandle(ctl)
+		sdh.EXPECT().Read(gomock.Any()).Return([]byte("raw content"), nil)
+		mockGsClient.EXPECT().ServiceDataHandle(gomock.Eq("test-bucket"), gomock.Eq("test-object")).Return(sdh)
+		rawContent, err := file.GetRawContent(ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, rawContent, should.Match([]byte("raw content")))
+
+		t.Run("use cache when calling again", func(t *testing.T) {
+			sdh.EXPECT().Read(gomock.Any()).Return(nil, errors.New("should not be called")).AnyTimes()
 			rawContent, err := file.GetRawContent(ctx)
 			assert.NoErr(t, err)
 			assert.Loosely(t, rawContent, should.Match([]byte("raw content")))
 		})
+	})
 
-		t.Run("should resolve GcsUri", func(t *ftt.Test) {
-			file.GcsURI = gs.MakePath("test-bucket", "test-object")
-			sdh := clients.NewMockServiceDataHandle(ctl)
-			sdh.EXPECT().Read(gomock.Any()).Return([]byte("raw content"), nil)
-			mockGsClient.EXPECT().ServiceDataHandle(gomock.Eq("test-bucket"), gomock.Eq("test-object")).Return(sdh)
-			rawContent, err := file.GetRawContent(ctx)
-			assert.NoErr(t, err)
-			assert.Loosely(t, rawContent, should.Match([]byte("raw content")))
+	t.Run("GCS error", func(t *testing.T) {
+		ctx, ctl, mockGsClient, file := setup(t)
+		file.GcsURI = gs.MakePath("test-bucket", "test-object")
+		sdh := clients.NewMockServiceDataHandle(ctl)
+		sdh.EXPECT().Read(gomock.Any()).Return(nil, errors.New("GCS internal error"))
+		mockGsClient.EXPECT().ServiceDataHandle(gomock.Eq("test-bucket"), gomock.Eq("test-object")).Return(sdh)
+		rawContent, err := file.GetRawContent(ctx)
+		assert.ErrIsLike(t, err, "read from gs://test-bucket/test-object: GCS internal error")
+		assert.Loosely(t, rawContent, should.BeNil)
+	})
 
-			t.Run("use cache when calling again", func(t *ftt.Test) {
-				sdh.EXPECT().Read(gomock.Any()).Return(nil, errors.New("should not be called")).AnyTimes()
-				rawContent, err := file.GetRawContent(ctx)
-				assert.NoErr(t, err)
-				assert.Loosely(t, rawContent, should.Match([]byte("raw content")))
-			})
-		})
+	t.Run("invalid file", func(t *testing.T) {
+		ctx, _, _, file := setup(t)
+		rawContent, err := file.GetRawContent(ctx)
+		assert.ErrIsLike(t, err, "both content and gcs_uri are empty")
+		assert.Loosely(t, rawContent, should.BeNil)
+	})
 
-		t.Run("GCS error", func(t *ftt.Test) {
-			file.GcsURI = gs.MakePath("test-bucket", "test-object")
-			sdh := clients.NewMockServiceDataHandle(ctl)
-			sdh.EXPECT().Read(gomock.Any()).Return(nil, errors.New("GCS internal error"))
-			mockGsClient.EXPECT().ServiceDataHandle(gomock.Eq("test-bucket"), gomock.Eq("test-object")).Return(sdh)
-			rawContent, err := file.GetRawContent(ctx)
-			assert.ErrIsLike(t, err, "read from gs://test-bucket/test-object: GCS internal error")
-			assert.Loosely(t, rawContent, should.BeNil)
-		})
-
-		t.Run("invalid file", func(t *ftt.Test) {
-			rawContent, err := file.GetRawContent(ctx)
-			assert.ErrIsLike(t, err, "both content and gcs_uri are empty")
-			assert.Loosely(t, rawContent, should.BeNil)
-		})
-
-		t.Run("empty raw content", func(t *ftt.Test) {
-			content, err := gzipCompress([]byte(""))
-			assert.NoErr(t, err)
-			file.Content = content
-			file.GcsURI = gs.MakePath("test-bucket", "test-object")
-			rawContent, err := file.GetRawContent(ctx)
-			assert.NoErr(t, err)
-			assert.Loosely(t, rawContent, should.Match([]byte("")))
-		})
+	t.Run("empty raw content", func(t *testing.T) {
+		ctx, _, _, file := setup(t)
+		content, err := gzipCompress([]byte(""))
+		assert.NoErr(t, err)
+		file.Content = content
+		file.GcsURI = gs.MakePath("test-bucket", "test-object")
+		rawContent, err := file.GetRawContent(ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, rawContent, should.Match([]byte("")))
 	})
 }
 

@@ -15,6 +15,7 @@
 package rpc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -29,7 +30,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/errors"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -48,8 +48,8 @@ import (
 func TestGetConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validateGetConfig", t, func(t *ftt.Test) {
-		t.Run("ok", func(t *ftt.Test) {
+	t.Run("validateGetConfig", func(t *testing.T) {
+		t.Run("ok", func(t *testing.T) {
 			assert.Loosely(t, validateGetConfig(&pb.GetConfigRequest{
 				ConfigSet:     "services/abc",
 				ContentSha256: "sha256",
@@ -61,13 +61,13 @@ func TestGetConfig(t *testing.T) {
 			}), should.BeNil)
 		})
 
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				err := validateGetConfig(&pb.GetConfigRequest{})
 				assert.Loosely(t, err, should.ErrLike("config_set is not specified"))
 			})
 
-			t.Run("path + content_sha256", func(t *ftt.Test) {
+			t.Run("path + content_sha256", func(t *testing.T) {
 				err := validateGetConfig(&pb.GetConfigRequest{
 					ConfigSet:     "services/abc",
 					Path:          "path",
@@ -76,7 +76,7 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("content_sha256 and path are mutually exclusive"))
 			})
 
-			t.Run("config_set", func(t *ftt.Test) {
+			t.Run("config_set", func(t *testing.T) {
 				err := validateGetConfig(&pb.GetConfigRequest{
 					ConfigSet: "services/abc",
 				})
@@ -101,7 +101,7 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`config_set "projects/_abc": invalid project name: must begin with a letter`))
 			})
 
-			t.Run("path", func(t *ftt.Test) {
+			t.Run("path", func(t *testing.T) {
 				err := validateGetConfig(&pb.GetConfigRequest{
 					ConfigSet: "services/abc",
 					Path:      "/path",
@@ -117,36 +117,42 @@ func TestGetConfig(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetConfig", t, func(t *ftt.Test) {
-		ctx := testutil.SetupContext()
-		srv := &Configs{}
-		userID := identity.Identity("user:user@example.com")
+	t.Run("GetConfig", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *Configs, *authtest.FakeDB) {
+			t.Helper()
+			ctx := testutil.SetupContext()
+			srv := &Configs{}
+			userID := identity.Identity("user:user@example.com")
 
-		fakeAuthDB := authtest.NewFakeDB()
-		testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
-			common.ACLRegistryFilePath: &cfgcommonpb.AclCfg{
-				ServiceAccessGroup: "service-access-group",
-				ProjectAccessGroup: "project-access-group",
-			},
-		})
-		fakeAuthDB.AddMocks(
-			authtest.MockMembership(userID, "service-access-group"),
-			authtest.MockMembership(userID, "project-access-group"),
-		)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-			FakeDB:   fakeAuthDB,
-		})
+			fakeAuthDB := authtest.NewFakeDB()
+			testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
+				common.ACLRegistryFilePath: &cfgcommonpb.AclCfg{
+					ServiceAccessGroup: "service-access-group",
+					ProjectAccessGroup: "project-access-group",
+				},
+			})
+			fakeAuthDB.AddMocks(
+				authtest.MockMembership(userID, "service-access-group"),
+				authtest.MockMembership(userID, "project-access-group"),
+			)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB:   fakeAuthDB,
+			})
+			return ctx, srv, fakeAuthDB
+		}
 
-		t.Run("not ok", func(t *ftt.Test) {
-			t.Run("invalid req", func(t *ftt.Test) {
+		t.Run("not ok", func(t *testing.T) {
+			t.Run("invalid req", func(t *testing.T) {
+				ctx, srv, _ := setup(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{ConfigSet: "services/myservice"})
 				assert.Loosely(t, res, should.BeNil)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 				assert.Loosely(t, err, should.ErrLike("content_sha256 or path is required"))
 			})
 
-			t.Run("bad field mask", func(t *ftt.Test) {
+			t.Run("bad field mask", func(t *testing.T) {
+				ctx, srv, _ := setup(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "path",
@@ -159,7 +165,8 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message Config`))
 			})
 
-			t.Run("no permission", func(t *ftt.Test) {
+			t.Run("no permission", func(t *testing.T) {
+				ctx, srv, fakeAuthDB := setup(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: identity.Identity("user:random@example.com"),
 					FakeDB:   fakeAuthDB,
@@ -173,7 +180,8 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:random@example.com" does not have permission to access it`))
 			})
 
-			t.Run("missing config set", func(t *ftt.Test) {
+			t.Run("missing config set", func(t *testing.T) {
+				ctx, srv, _ := setup(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "path",
@@ -183,7 +191,8 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:user@example.com" does not have permission to access it`))
 			})
 
-			t.Run("missing config", func(t *ftt.Test) {
+			t.Run("missing config", func(t *testing.T) {
+				ctx, srv, _ := setup(t)
 				testutil.InjectConfigSet(ctx, t, config.MustServiceSet("myservice"), map[string]proto.Message{})
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
@@ -194,7 +203,8 @@ func TestGetConfig(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`requested resource not found or "user:user@example.com" does not have permission to access it`))
 			})
 
-			t.Run("not exist config sha256", func(t *ftt.Test) {
+			t.Run("not exist config sha256", func(t *testing.T) {
+				ctx, srv, _ := setup(t)
 				testutil.InjectConfigSet(ctx, t, config.MustServiceSet("myservice"), map[string]proto.Message{})
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet:     "services/myservice",
@@ -206,17 +216,23 @@ func TestGetConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("ok", func(t *ftt.Test) {
-			file := &cfgcommonpb.ProjectCfg{Name: "file"}
-			testutil.InjectConfigSet(ctx, t, config.MustServiceSet("myservice"), map[string]proto.Message{
-				"file": file,
-			})
-			fileBytes, err := prototext.Marshal(file)
-			assert.Loosely(t, err, should.BeNil)
-			contentSha := sha256.Sum256(fileBytes)
-			contextShaStr := hex.EncodeToString(contentSha[:])
+		t.Run("ok", func(t *testing.T) {
+			setupOK := func(t *testing.T) (context.Context, *Configs, []byte, string) {
+				t.Helper()
+				ctx, srv, _ := setup(t)
+				file := &cfgcommonpb.ProjectCfg{Name: "file"}
+				testutil.InjectConfigSet(ctx, t, config.MustServiceSet("myservice"), map[string]proto.Message{
+					"file": file,
+				})
+				fileBytes, err := prototext.Marshal(file)
+				assert.Loosely(t, err, should.BeNil)
+				contentSha := sha256.Sum256(fileBytes)
+				contextShaStr := hex.EncodeToString(contentSha[:])
+				return ctx, srv, fileBytes, contextShaStr
+			}
 
-			t.Run("by configset + path", func(t *ftt.Test) {
+			t.Run("by configset + path", func(t *testing.T) {
+				ctx, srv, fileBytes, contextShaStr := setupOK(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "file",
@@ -234,7 +250,8 @@ func TestGetConfig(t *testing.T) {
 				}))
 			})
 
-			t.Run("by content hash", func(t *ftt.Test) {
+			t.Run("by content hash", func(t *testing.T) {
+				ctx, srv, fileBytes, contextShaStr := setupOK(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet:     "services/myservice",
 					ContentSha256: contextShaStr,
@@ -252,7 +269,8 @@ func TestGetConfig(t *testing.T) {
 				}))
 			})
 
-			t.Run("partial fields", func(t *ftt.Test) {
+			t.Run("partial fields", func(t *testing.T) {
+				ctx, srv, _, contextShaStr := setupOK(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "file",
@@ -268,7 +286,8 @@ func TestGetConfig(t *testing.T) {
 				}))
 			})
 
-			t.Run("content field mask", func(t *ftt.Test) {
+			t.Run("content field mask", func(t *testing.T) {
+				ctx, srv, fileBytes, _ := setupOK(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "file",
@@ -284,7 +303,8 @@ func TestGetConfig(t *testing.T) {
 				}))
 			})
 
-			t.Run("dup content related field masks", func(t *ftt.Test) {
+			t.Run("dup content related field masks", func(t *testing.T) {
+				ctx, srv, fileBytes, _ := setupOK(t)
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet: "services/myservice",
 					Path:      "file",
@@ -300,29 +320,35 @@ func TestGetConfig(t *testing.T) {
 				}))
 			})
 
-			t.Run("GCS signed url", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, &model.File{
-					Path:          "large",
-					Revision:      datastore.MakeKey(ctx, model.ConfigSetKind, "services/myservice", model.RevisionKind, "1"),
-					ContentSHA256: "largesha256",
-					GcsURI:        "gs://bucket/large",
-					Location: &cfgcommonpb.Location{
-						Location: &cfgcommonpb.Location_GitilesLocation{
-							GitilesLocation: &cfgcommonpb.GitilesLocation{
-								Repo: "repo",
-								Ref:  "ref",
-								Path: "path",
+			t.Run("GCS signed url", func(t *testing.T) {
+				setupGCS := func(t *testing.T) (context.Context, *Configs, *gomock.Controller, *clients.MockGsClient) {
+					t.Helper()
+					ctx, srv, _, _ := setupOK(t)
+					assert.Loosely(t, datastore.Put(ctx, &model.File{
+						Path:          "large",
+						Revision:      datastore.MakeKey(ctx, model.ConfigSetKind, "services/myservice", model.RevisionKind, "1"),
+						ContentSHA256: "largesha256",
+						GcsURI:        "gs://bucket/large",
+						Location: &cfgcommonpb.Location{
+							Location: &cfgcommonpb.Location_GitilesLocation{
+								GitilesLocation: &cfgcommonpb.GitilesLocation{
+									Repo: "repo",
+									Ref:  "ref",
+									Path: "path",
+								},
 							},
 						},
-					},
-				}), should.BeNil)
+					}), should.BeNil)
 
-				ctl := gomock.NewController(t)
-				defer ctl.Finish()
-				mockGsClient := clients.NewMockGsClient(ctl)
-				ctx = clients.WithGsClient(ctx, mockGsClient)
+					ctl := gomock.NewController(t)
+					t.Cleanup(ctl.Finish)
+					mockGsClient := clients.NewMockGsClient(ctl)
+					ctx = clients.WithGsClient(ctx, mockGsClient)
+					return ctx, srv, ctl, mockGsClient
+				}
 
-				t.Run("successfully generate signed url", func(t *ftt.Test) {
+				t.Run("successfully generate signed url", func(t *testing.T) {
+					ctx, srv, ctl, mockGsClient := setupGCS(t)
 					sdh := clients.NewMockServiceDataHandle(ctl)
 					sdh.EXPECT().GetURL(gomock.Any()).Return("signed_url", nil)
 					mockGsClient.EXPECT().ServiceDataHandle(
@@ -347,7 +373,8 @@ func TestGetConfig(t *testing.T) {
 					}))
 				})
 
-				t.Run("failed to generate the signed url", func(t *ftt.Test) {
+				t.Run("failed to generate the signed url", func(t *testing.T) {
+					ctx, srv, ctl, mockGsClient := setupGCS(t)
 					sdh := clients.NewMockServiceDataHandle(ctl)
 					sdh.EXPECT().GetURL(gomock.Any()).Return("", errors.New("GCS internal error"))
 					mockGsClient.EXPECT().ServiceDataHandle(
@@ -364,9 +391,9 @@ func TestGetConfig(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("error while generating the config signed url"))
 				})
 
-				t.Run("content size > maxRawContentSize", func(t *ftt.Test) {
+				t.Run("content size > maxRawContentSize", func(t *testing.T) {
+					ctx, srv, ctl, mockGsClient := setupGCS(t)
 					fooPb := &cfgcommonpb.ProjectCfg{Name: strings.Repeat("0123456789", maxRawContentSize/10)}
-					assert.Loosely(t, err, should.BeNil)
 					testutil.InjectConfigSet(ctx, t, config.MustProjectSet("foo"), map[string]proto.Message{
 						"foo.cfg": fooPb,
 					})

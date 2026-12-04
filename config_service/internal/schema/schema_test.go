@@ -15,12 +15,12 @@
 package schema
 
 import (
+	"context"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,9 +31,9 @@ import (
 func TestLookupSchemaURL(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("lookup schema url", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := testutil.SetupContext()
-
 		testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
 			common.SchemaConfigFilePath: &cfgcommonpb.SchemasCfg{
 				Schemas: []*cfgcommonpb.SchemasCfg_Schema{
@@ -44,17 +44,20 @@ func TestLookupSchemaURL(t *testing.T) {
 				},
 			},
 		})
+		return ctx
+	}
 
-		t.Run("found", func(t *ftt.Test) {
-			url, err := lookupSchemaURL(ctx, "project:foo")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url, should.Equal("https://example.com/foo"))
-		})
+	t.Run("found", func(t *testing.T) {
+		ctx := setup(t)
+		url, err := lookupSchemaURL(ctx, "project:foo")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url, should.Equal("https://example.com/foo"))
+	})
 
-		t.Run("not found", func(t *ftt.Test) {
-			url, err := lookupSchemaURL(ctx, "project:bar")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url, should.BeEmpty)
-		})
+	t.Run("not found", func(t *testing.T) {
+		ctx := setup(t)
+		url, err := lookupSchemaURL(ctx, "project:bar")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url, should.BeEmpty)
 	})
 }

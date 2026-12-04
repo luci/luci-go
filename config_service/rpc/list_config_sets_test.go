@@ -15,7 +15,9 @@
 package rpc
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc/codes"
@@ -25,7 +27,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -43,7 +44,8 @@ import (
 func TestListConfigSets(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ListConfigSets", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Configs, time.Time) {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		srv := &Configs{}
 
@@ -66,203 +68,212 @@ func TestListConfigSets(t *testing.T) {
 
 		testutil.InjectConfigSet(ctx, t, config.MustProjectSet("project1"), nil)
 		commitTime := clock.Now(ctx)
+		return ctx, srv, commitTime
+	}
 
-		t.Run("invalid mask", func(t *ftt.Test) {
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"configs"},
-				},
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`'configs' is not supported in fields mask`))
-
-			res, err = srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"random"},
-				},
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message ConfigSet`))
+	t.Run("invalid mask", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"configs"},
+			},
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`'configs' is not supported in fields mask`))
 
-		t.Run("no permission", func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: identity.Identity("user:random@example.com"),
-				FakeDB:   authtest.NewFakeDB(),
-			})
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{}))
+		res, err = srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"random"},
+			},
 		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`invalid fields mask: field "random" does not exist in message ConfigSet`))
+	})
 
-		t.Run("partial permission", func(t *ftt.Test) {
-			another := identity.Identity("user:another@example.com")
-			fakeAuthDB1 := authtest.NewFakeDB()
-			fakeAuthDB1.AddMocks(
-				authtest.MockMembership(another, "project-access-group"),
-			)
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: another,
-				FakeDB:   fakeAuthDB1,
-			})
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
+	t.Run("no permission", func(t *testing.T) {
+		ctx, srv, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: identity.Identity("user:random@example.com"),
+			FakeDB:   authtest.NewFakeDB(),
+		})
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{}))
+	})
+
+	t.Run("partial permission", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		another := identity.Identity("user:another@example.com")
+		fakeAuthDB1 := authtest.NewFakeDB()
+		fakeAuthDB1.AddMocks(
+			authtest.MockMembership(another, "project-access-group"),
+		)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: another,
+			FakeDB:   fakeAuthDB1,
+		})
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "projects/project1",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("req for project config sets", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{Domain: pb.ListConfigSetsRequest_PROJECT})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "projects/project1",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("req for service config sets", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{Domain: pb.ListConfigSetsRequest_SERVICE})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "services/luci-config-dev",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("req for all domains", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "projects/project1",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+				},
+				{
+					Name: "services/luci-config-dev",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("with last_import_attempt mask", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		assert.Loosely(t, datastore.Put(ctx, &model.ImportAttempt{
+			ConfigSet: datastore.MakeKey(ctx, model.ConfigSetKind, "projects/project1"),
+			Success:   true,
+			Message:   "Up-to-date",
+			Revision: model.RevisionInfo{
+				ID:         "1",
+				CommitTime: commitTime,
+			},
+			ValidationResult: &cfgcommonpb.ValidationResult{
+				Messages: []*cfgcommonpb.ValidationResult_Message{
 					{
-						Name: "projects/project1",
+						Severity: cfgcommonpb.ValidationResult_WARNING,
+						Text:     "There is a warning",
+					},
+				},
+			},
+		}), should.BeNil)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
+			Domain: pb.ListConfigSetsRequest_PROJECT,
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"last_import_attempt", "name", "revision"},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "projects/project1",
+					Revision: &pb.ConfigSet_Revision{
+						Id:        "1",
+						Timestamp: timestamppb.New(commitTime),
+					},
+					LastImportAttempt: &pb.ConfigSet_Attempt{
+						Message: "Up-to-date",
+						Success: true,
 						Revision: &pb.ConfigSet_Revision{
 							Id:        "1",
 							Timestamp: timestamppb.New(commitTime),
 						},
-					},
-				},
-			}))
-		})
-
-		t.Run("req for project config sets", func(t *ftt.Test) {
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{Domain: pb.ListConfigSetsRequest_PROJECT})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
-					{
-						Name: "projects/project1",
-						Revision: &pb.ConfigSet_Revision{
-							Id:        "1",
-							Timestamp: timestamppb.New(commitTime),
-						},
-					},
-				},
-			}))
-		})
-
-		t.Run("req for service config sets", func(t *ftt.Test) {
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{Domain: pb.ListConfigSetsRequest_SERVICE})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
-					{
-						Name: "services/luci-config-dev",
-						Revision: &pb.ConfigSet_Revision{
-							Id:        "1",
-							Timestamp: timestamppb.New(commitTime),
-						},
-					},
-				},
-			}))
-		})
-
-		t.Run("req for all domains", func(t *ftt.Test) {
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
-					{
-						Name: "projects/project1",
-						Revision: &pb.ConfigSet_Revision{
-							Id:        "1",
-							Timestamp: timestamppb.New(commitTime),
-						},
-					},
-					{
-						Name: "services/luci-config-dev",
-						Revision: &pb.ConfigSet_Revision{
-							Id:        "1",
-							Timestamp: timestamppb.New(commitTime),
-						},
-					},
-				},
-			}))
-		})
-
-		t.Run("with last_import_attempt mask", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.ImportAttempt{
-				ConfigSet: datastore.MakeKey(ctx, model.ConfigSetKind, "projects/project1"),
-				Success:   true,
-				Message:   "Up-to-date",
-				Revision: model.RevisionInfo{
-					ID:         "1",
-					CommitTime: commitTime,
-				},
-				ValidationResult: &cfgcommonpb.ValidationResult{
-					Messages: []*cfgcommonpb.ValidationResult_Message{
-						{
-							Severity: cfgcommonpb.ValidationResult_WARNING,
-							Text:     "There is a warning",
-						},
-					},
-				},
-			}), should.BeNil)
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
-				Domain: pb.ListConfigSetsRequest_PROJECT,
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"last_import_attempt", "name", "revision"},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
-					{
-						Name: "projects/project1",
-						Revision: &pb.ConfigSet_Revision{
-							Id:        "1",
-							Timestamp: timestamppb.New(commitTime),
-						},
-						LastImportAttempt: &pb.ConfigSet_Attempt{
-							Message: "Up-to-date",
-							Success: true,
-							Revision: &pb.ConfigSet_Revision{
-								Id:        "1",
-								Timestamp: timestamppb.New(commitTime),
-							},
-							ValidationResult: &cfgcommonpb.ValidationResult{
-								Messages: []*cfgcommonpb.ValidationResult_Message{
-									{
-										Severity: cfgcommonpb.ValidationResult_WARNING,
-										Text:     "There is a warning",
-									},
+						ValidationResult: &cfgcommonpb.ValidationResult{
+							Messages: []*cfgcommonpb.ValidationResult_Message{
+								{
+									Severity: cfgcommonpb.ValidationResult_WARNING,
+									Text:     "There is a warning",
 								},
 							},
 						},
 					},
 				},
-			}))
-		})
+			},
+		}))
+	})
 
-		t.Run("with other valid masks and sub-masks", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.ImportAttempt{
-				ConfigSet: datastore.MakeKey(ctx, model.ConfigSetKind, "projects/project1"),
-				Success:   true,
-				Message:   "Up-to-date",
-				Revision: model.RevisionInfo{
-					ID:         "1",
-					CommitTime: commitTime,
-				},
-			}), should.BeNil)
-			res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
-				Domain: pb.ListConfigSetsRequest_PROJECT,
-				Fields: &field_mask.FieldMask{
-					Paths: []string{"last_import_attempt.revision.id", "name", "revision.id"},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
-				ConfigSets: []*pb.ConfigSet{
-					{
-						Name: "projects/project1",
+	t.Run("with other valid masks and sub-masks", func(t *testing.T) {
+		ctx, srv, commitTime := setup(t)
+		assert.Loosely(t, datastore.Put(ctx, &model.ImportAttempt{
+			ConfigSet: datastore.MakeKey(ctx, model.ConfigSetKind, "projects/project1"),
+			Success:   true,
+			Message:   "Up-to-date",
+			Revision: model.RevisionInfo{
+				ID:         "1",
+				CommitTime: commitTime,
+			},
+		}), should.BeNil)
+		res, err := srv.ListConfigSets(ctx, &pb.ListConfigSetsRequest{
+			Domain: pb.ListConfigSetsRequest_PROJECT,
+			Fields: &field_mask.FieldMask{
+				Paths: []string{"last_import_attempt.revision.id", "name", "revision.id"},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.ListConfigSetsResponse{
+			ConfigSets: []*pb.ConfigSet{
+				{
+					Name: "projects/project1",
+					Revision: &pb.ConfigSet_Revision{
+						Id: "1",
+					},
+					LastImportAttempt: &pb.ConfigSet_Attempt{
 						Revision: &pb.ConfigSet_Revision{
 							Id: "1",
 						},
-						LastImportAttempt: &pb.ConfigSet_Attempt{
-							Revision: &pb.ConfigSet_Revision{
-								Id: "1",
-							},
-						},
 					},
 				},
-			}))
-		})
+			},
+		}))
 	})
 }

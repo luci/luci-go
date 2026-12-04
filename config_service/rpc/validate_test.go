@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/gcloud/gs"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -87,10 +86,24 @@ func (mv *mockValidator) Validate(ctx context.Context, cs config.Set, files []va
 func TestValidate(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Validate", t, func(t *ftt.Test) {
+	requester := identity.Identity(fmt.Sprintf("%s:requester@example.com", identity.User))
+	cs := config.MustProjectSet("example-project")
+	const filePath = "sub/foo.cfg"
+	fileSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte("some content")))
+	userHash := fmt.Sprintf("%x", sha256.Sum256([]byte(requester)))
+
+	type fixture struct {
+		ctx             context.Context
+		fakeAuthDB      *authtest.FakeDB
+		mv              *mockValidator
+		c               *Configs
+		validateRequest *configpb.ValidateConfigsRequest
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		fakeAuthDB := authtest.NewFakeDB()
-		requester := identity.Identity(fmt.Sprintf("%s:requester@example.com", identity.User))
 		testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
 			common.ACLRegistryFilePath: &cfgcommonpb.AclCfg{
 				ProjectAccessGroup:     "access-group",
@@ -111,237 +124,266 @@ func TestValidate(t *testing.T) {
 			Validator:          mv,
 			GSValidationBucket: "test-bucket",
 		}
-		cs := config.MustProjectSet("example-project")
 		assert.Loosely(t, datastore.Put(ctx, &model.ConfigSet{ID: cs}), should.BeNil)
-		const filePath = "sub/foo.cfg"
-		fileSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte("some content")))
 		validateRequest := &configpb.ValidateConfigsRequest{
 			ConfigSet: string(cs),
 			FileHashes: []*configpb.ValidateConfigsRequest_FileHash{
 				{Path: filePath, Sha256: fileSHA256},
 			},
 		}
-		userHash := fmt.Sprintf("%x", sha256.Sum256([]byte(requester)))
+		return &fixture{
+			ctx:             ctx,
+			fakeAuthDB:      fakeAuthDB,
+			mv:              mv,
+			c:               c,
+			validateRequest: validateRequest,
+		}
+	}
 
-		t.Run("Invalid input", func(t *ftt.Test) {
-			req := proto.Clone(validateRequest).(*configpb.ValidateConfigsRequest)
-			t.Run("Empty config set", func(t *ftt.Test) {
-				req.ConfigSet = ""
-				res, err := c.ValidateConfigs(ctx, req)
+	t.Run("Invalid input", func(t *testing.T) {
+		t.Run("Empty config set", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.ConfigSet = ""
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("config set is required"))
+		})
+		t.Run("Invalid config set", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.ConfigSet = "bad bad"
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("invalid config set"))
+		})
+		t.Run("Empty file hashes", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes = nil
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("must provide non-empty file_hashes"))
+		})
+		t.Run("Empty path", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Path = ""
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("file_hash[0]: path is empty"))
+		})
+		t.Run("Absolute path", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Path = "/home/foo.cfg"
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("must not be absolute"))
+		})
+		for _, invalidSeg := range []string{".", ".."} {
+			t.Run(fmt.Sprintf("Path contain %q", invalidSeg), func(t *testing.T) {
+				f := setup(t)
+				req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+				req.FileHashes[0].Path = fmt.Sprintf("sub/%s/a.cfg", invalidSeg)
+				res, err := f.c.ValidateConfigs(f.ctx, req)
 				assert.Loosely(t, res, should.BeNil)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("config set is required"))
+				assert.Loosely(t, err, should.ErrLike("must not contain '.' or '..' components"))
 			})
-			t.Run("Invalid config set", func(t *ftt.Test) {
-				req.ConfigSet = "bad bad"
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("invalid config set"))
+		}
+
+		t.Run("Empty hash", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Sha256 = ""
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("file_hash[0]: sha256 is empty"))
+		})
+		t.Run("Invalid hash", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Sha256 = "x.y.z"
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("invalid sha256 hash"))
+		})
+		t.Run("Duplicate path", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
+				Path:   filePath,
+				Sha256: fileSHA256,
 			})
-			t.Run("Empty file hashes", func(t *ftt.Test) {
-				req.FileHashes = nil
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("must provide non-empty file_hashes"))
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("duplicate path"))
+		})
+		t.Run("Duplicate path checked before checkFileHash", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
+				Path: filePath,
 			})
-			t.Run("Empty path", func(t *ftt.Test) {
-				req.FileHashes[0].Path = ""
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("file_hash[0]: path is empty"))
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("duplicate path"))
+		})
+	})
+
+	t.Run("ACL Check", func(t *testing.T) {
+		t.Run("Disallow anonymous", func(t *testing.T) {
+			f := setup(t)
+			ctx := auth.WithState(f.ctx, &authtest.FakeState{
+				Identity: identity.AnonymousIdentity,
+				FakeDB:   f.fakeAuthDB,
 			})
-			t.Run("Absolute path", func(t *ftt.Test) {
-				req.FileHashes[0].Path = "/home/foo.cfg"
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("must not be absolute"))
+			res, err := f.c.ValidateConfigs(ctx, f.validateRequest)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("user must be authenticated to validate config"))
+		})
+
+		t.Run("Permission Denied", func(t *testing.T) {
+			f := setup(t)
+			ctx := auth.WithState(f.ctx, &authtest.FakeState{
+				Identity: identity.Identity(fmt.Sprintf("%s:another-requester@example.com", identity.User)),
+				FakeDB:   f.fakeAuthDB,
 			})
-			for _, invalidSeg := range []string{".", ".."} {
-				t.Run(fmt.Sprintf("Path contain %q", invalidSeg), func(t *ftt.Test) {
-					req.FileHashes[0].Path = fmt.Sprintf("sub/%s/a.cfg", invalidSeg)
-					res, err := c.ValidateConfigs(ctx, req)
-					assert.Loosely(t, res, should.BeNil)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-					assert.Loosely(t, err, should.ErrLike("must not contain '.' or '..' components"))
-				})
+			res, err := f.c.ValidateConfigs(ctx, f.validateRequest)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("\"user:another-requester@example.com\" does not have permission to validate config set"))
+		})
+	})
+
+	t.Run("Unknown config Set", func(t *testing.T) {
+		f := setup(t)
+		assert.Loosely(t, datastore.Delete(f.ctx, &model.ConfigSet{ID: cs}), should.BeNil)
+		res, err := f.c.ValidateConfigs(f.ctx, f.validateRequest)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&cfgcommonpb.ValidationResult{
+			Messages: []*cfgcommonpb.ValidationResult_Message{
+				{
+					Path:     ".",
+					Severity: cfgcommonpb.ValidationResult_WARNING,
+					Text:     "The config set is not registered, skipping validation",
+				},
+			},
+		}))
+	})
+
+	t.Run("Successful validation", func(t *testing.T) {
+		f := setup(t)
+		vr := &cfgcommonpb.ValidationResult{
+			Messages: []*cfgcommonpb.ValidationResult_Message{
+				{
+					Path:     filePath,
+					Severity: cfgcommonpb.ValidationResult_ERROR,
+					Text:     "something is wrong",
+				},
+			},
+		}
+		f.mv.examineResult = &validation.ExamineResult{} //passed
+		assert.Loosely(t, f.mv.examineResult.Passed(), should.BeTrue)
+		f.mv.validateResult = vr
+		req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+		req.FileHashes[0].Sha256 = strings.ToUpper(fileSHA256)
+		res, err := f.c.ValidateConfigs(f.ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(vr))
+		expectedValidationFiles := []validation.File{
+			&validationFile{
+				path:   filePath,
+				bucket: "test-bucket",
+				object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
+			},
+		}
+		assert.Loosely(t, f.mv.recordedExamineFiles, should.Match(expectedValidationFiles))
+		assert.Loosely(t, f.mv.recordedValidateFiles, should.Match(expectedValidationFiles))
+	})
+	t.Run("Validate error", func(t *testing.T) {
+		f := setup(t)
+		f.mv.examineResult = &validation.ExamineResult{} //passed
+		f.mv.validateErr = errors.New("something went wrong. Transient but confidential!!!")
+		res, err := f.c.ValidateConfigs(f.ctx, f.validateRequest)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		assert.Loosely(t, err, should.ErrLike("failed to validate the configs"))
+		assert.Loosely(t, res, should.BeNil)
+	})
+
+	t.Run("Doesn't pass examination", func(t *testing.T) {
+		t.Run("Require uploading file", func(t *testing.T) {
+			f := setup(t)
+			vf := &validationFile{
+				path:   filePath,
+				bucket: "test-bucket",
+				object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
 			}
-
-			t.Run("Empty hash", func(t *ftt.Test) {
-				req.FileHashes[0].Sha256 = ""
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("file_hash[0]: sha256 is empty"))
-			})
-			t.Run("Invalid hash", func(t *ftt.Test) {
-				req.FileHashes[0].Sha256 = "x.y.z"
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("invalid sha256 hash"))
-			})
-			t.Run("Duplicate path", func(t *ftt.Test) {
-				req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
-					Path:   filePath,
-					Sha256: fileSHA256,
-				})
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("duplicate path"))
-			})
-			t.Run("Duplicate path checked before checkFileHash", func(t *ftt.Test) {
-				req.FileHashes = append(req.FileHashes, &configpb.ValidateConfigsRequest_FileHash{
-					Path: filePath,
-				})
-				res, err := c.ValidateConfigs(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("duplicate path"))
-			})
-		})
-
-		t.Run("ACL Check", func(t *ftt.Test) {
-			t.Run("Disallow anonymous", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: identity.AnonymousIdentity,
-					FakeDB:   fakeAuthDB,
-				})
-				res, err := c.ValidateConfigs(ctx, validateRequest)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("user must be authenticated to validate config"))
-			})
-
-			t.Run("Permission Denied", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: identity.Identity(fmt.Sprintf("%s:another-requester@example.com", identity.User)),
-					FakeDB:   fakeAuthDB,
-				})
-				res, err := c.ValidateConfigs(ctx, validateRequest)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("\"user:another-requester@example.com\" does not have permission to validate config set"))
-			})
-		})
-
-		t.Run("Unknown config Set", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Delete(ctx, &model.ConfigSet{ID: cs}), should.BeNil)
-			res, err := c.ValidateConfigs(ctx, validateRequest)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&cfgcommonpb.ValidationResult{
-				Messages: []*cfgcommonpb.ValidationResult_Message{
+			f.mv.examineResult = &validation.ExamineResult{
+				MissingFiles: []struct {
+					File      validation.File
+					SignedURL string
+				}{
 					{
-						Path:     ".",
-						Severity: cfgcommonpb.ValidationResult_WARNING,
-						Text:     "The config set is not registered, skipping validation",
+						File:      vf,
+						SignedURL: "http://example.com/signed-url",
+					},
+				},
+			}
+			f.mv.validateErr = errors.New("unreachable")
+			res, err := f.c.ValidateConfigs(f.ctx, f.validateRequest)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, res, should.BeNil)
+			st, ok := status.FromError(err)
+			assert.Loosely(t, ok, should.BeTrue, truth.Explain("err must be a grpc error status"))
+			assert.Loosely(t, st.Code(), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, st.Message(), should.Equal("invalid validate config request. See status detail for fix instruction."))
+			assert.Loosely(t, st.Details(), should.HaveLength(1))
+			assert.Loosely(t, st.Details()[0], should.Match(&configpb.BadValidationRequestFixInfo{
+				UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
+					{
+						Path:          vf.GetPath(),
+						SignedUrl:     "http://example.com/signed-url",
+						MaxConfigSize: common.ConfigMaxSize,
 					},
 				},
 			}))
+			assert.Loosely(t, f.mv.recordedExamineFiles, should.Match([]validation.File{vf}))
 		})
-
-		t.Run("Successful validation", func(t *ftt.Test) {
-			vr := &cfgcommonpb.ValidationResult{
-				Messages: []*cfgcommonpb.ValidationResult_Message{
-					{
-						Path:     filePath,
-						Severity: cfgcommonpb.ValidationResult_ERROR,
-						Text:     "something is wrong",
-					},
-				},
+		t.Run("Unvalidatable file", func(t *testing.T) {
+			f := setup(t)
+			vf := &validationFile{
+				path:   filePath,
+				bucket: "test-bucket",
+				object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
 			}
-			mv.examineResult = &validation.ExamineResult{} //passed
-			assert.Loosely(t, mv.examineResult.Passed(), should.BeTrue)
-			mv.validateResult = vr
-			req := proto.Clone(validateRequest).(*configpb.ValidateConfigsRequest)
-			req.FileHashes[0].Sha256 = strings.ToUpper(fileSHA256)
-			res, err := c.ValidateConfigs(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(vr))
-			expectedValidationFiles := []validation.File{
-				&validationFile{
-					path:   filePath,
-					bucket: "test-bucket",
-					object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
-				},
+			f.mv.examineResult = &validation.ExamineResult{
+				UnvalidatableFiles: []validation.File{vf},
 			}
-			assert.Loosely(t, mv.recordedExamineFiles, should.Match(expectedValidationFiles))
-			assert.Loosely(t, mv.recordedValidateFiles, should.Match(expectedValidationFiles))
-		})
-		t.Run("Validate error", func(t *ftt.Test) {
-			mv.examineResult = &validation.ExamineResult{} //passed
-			mv.validateErr = errors.New("something went wrong. Transient but confidential!!!")
-			res, err := c.ValidateConfigs(ctx, validateRequest)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			assert.Loosely(t, err, should.ErrLike("failed to validate the configs"))
+			f.mv.validateErr = errors.New("unreachable")
+			res, err := f.c.ValidateConfigs(f.ctx, f.validateRequest)
+			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, res, should.BeNil)
-		})
-
-		t.Run("Doesn't pass examination", func(t *ftt.Test) {
-			t.Run("Require uploading file", func(t *ftt.Test) {
-				vf := &validationFile{
-					path:   filePath,
-					bucket: "test-bucket",
-					object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
-				}
-				mv.examineResult = &validation.ExamineResult{
-					MissingFiles: []struct {
-						File      validation.File
-						SignedURL string
-					}{
-						{
-							File:      vf,
-							SignedURL: "http://example.com/signed-url",
-						},
-					},
-				}
-				mv.validateErr = errors.New("unreachable")
-				res, err := c.ValidateConfigs(ctx, validateRequest)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, res, should.BeNil)
-				st, ok := status.FromError(err)
-				assert.Loosely(t, ok, should.BeTrue, truth.Explain("err must be a grpc error status"))
-				assert.Loosely(t, st.Code(), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, st.Message(), should.Equal("invalid validate config request. See status detail for fix instruction."))
-				assert.Loosely(t, st.Details(), should.HaveLength(1))
-				assert.Loosely(t, st.Details()[0], should.Match(&configpb.BadValidationRequestFixInfo{
-					UploadFiles: []*configpb.BadValidationRequestFixInfo_UploadFile{
-						{
-							Path:          vf.GetPath(),
-							SignedUrl:     "http://example.com/signed-url",
-							MaxConfigSize: common.ConfigMaxSize,
-						},
-					},
-				}))
-				assert.Loosely(t, mv.recordedExamineFiles, should.Match([]validation.File{vf}))
-			})
-			t.Run("Unvalidatable file", func(t *ftt.Test) {
-				vf := &validationFile{
-					path:   filePath,
-					bucket: "test-bucket",
-					object: path.Join("validation", "users", userHash, "configs", "sha256", fileSHA256),
-				}
-				mv.examineResult = &validation.ExamineResult{
-					UnvalidatableFiles: []validation.File{vf},
-				}
-				mv.validateErr = errors.New("unreachable")
-				res, err := c.ValidateConfigs(ctx, validateRequest)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, res, should.BeNil)
-				st, ok := status.FromError(err)
-				assert.Loosely(t, ok, should.BeTrue, truth.Explain("err must be a grpc error status"))
-				assert.Loosely(t, st.Code(), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, st.Message(), should.Equal("invalid validate config request. See status detail for fix instruction."))
-				assert.Loosely(t, st.Details(), should.HaveLength(1))
-				assert.Loosely(t, st.Details()[0], should.Match(&configpb.BadValidationRequestFixInfo{
-					UnvalidatableFiles: []string{vf.GetPath()},
-				}))
-				assert.Loosely(t, mv.recordedExamineFiles, should.Match([]validation.File{vf}))
-			})
+			st, ok := status.FromError(err)
+			assert.Loosely(t, ok, should.BeTrue, truth.Explain("err must be a grpc error status"))
+			assert.Loosely(t, st.Code(), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, st.Message(), should.Equal("invalid validate config request. See status detail for fix instruction."))
+			assert.Loosely(t, st.Details(), should.HaveLength(1))
+			assert.Loosely(t, st.Details()[0], should.Match(&configpb.BadValidationRequestFixInfo{
+				UnvalidatableFiles: []string{vf.GetPath()},
+			}))
+			assert.Loosely(t, f.mv.recordedExamineFiles, should.Match([]validation.File{vf}))
 		})
 	})
 }

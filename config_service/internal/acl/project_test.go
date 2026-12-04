@@ -15,13 +15,13 @@
 package acl
 
 import (
+	"context"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	"go.chromium.org/luci/auth/identity"
 	cfgcommonpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -35,19 +35,21 @@ import (
 func TestProjectConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Project Config ACL Check", t, func(t *ftt.Test) {
+	const requester = identity.Identity("user:requester@example.com")
+	const lProject = "example-project"
+	realm := realms.Join(lProject, realms.RootRealm)
+	const accessGroup = "access-group"
+	const validationGroup = "validate-group"
+	const reimportGroup = "reimport-group"
+
+	setup := func(t *testing.T) (context.Context, *authtest.FakeDB) {
+		t.Helper()
 		ctx := testutil.SetupContext()
 		fakeAuthDB := authtest.NewFakeDB()
-		const requester = identity.Identity("user:requester@example.com")
-		const lProject = "example-project"
-		realm := realms.Join(lProject, realms.RootRealm)
 		ctx = auth.WithState(ctx, &authtest.FakeState{
 			Identity: requester,
 			FakeDB:   fakeAuthDB,
 		})
-		const accessGroup = "access-group"
-		const validationGroup = "validate-group"
-		const reimportGroup = "reimport-group"
 		testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
 			common.ACLRegistryFilePath: &cfgcommonpb.AclCfg{
 				ProjectAccessGroup:     accessGroup,
@@ -55,105 +57,118 @@ func TestProjectConfig(t *testing.T) {
 				ProjectReimportGroup:   reimportGroup,
 			},
 		})
+		return ctx, fakeAuthDB
+	}
 
-		t.Run("CanReadProject", func(t *ftt.Test) {
-			t.Run("Access Denied", func(t *ftt.Test) {
-				allowed, err := CanReadProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeFalse)
-			})
-			t.Run("allowed in Acl.cfg", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockMembership(requester, accessGroup))
-				allowed, err := CanReadProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
-			t.Run("allowed in realm", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
-				allowed, err := CanReadProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
-		})
-
-		t.Run("CanReadProjects", func(t *ftt.Test) {
-			const (
-				project1 = "project1"
-				project2 = "project2"
-				project3 = "project3"
-			)
-			// can read project 1 and 3.
-			fakeAuthDB.AddMocks(
-				authtest.MockPermission(requester, realms.Join(project1, realms.RootRealm), ReadPermission),
-				authtest.MockPermission(requester, realms.Join(project3, realms.RootRealm), ReadPermission),
-			)
-			result, err := CanReadProjects(ctx, []string{project1, project2, project3})
+	t.Run("CanReadProject", func(t *testing.T) {
+		t.Run("Access Denied", func(t *testing.T) {
+			ctx, _ := setup(t)
+			allowed, err := CanReadProject(ctx, lProject)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, result, should.Match([]bool{true, false, true}))
+			assert.Loosely(t, allowed, should.BeFalse)
 		})
-
-		t.Run("CanValidateProject", func(t *ftt.Test) {
-			t.Run("Denied because of no read access", func(t *ftt.Test) {
-				// This should allow validate
-				fakeAuthDB.AddMocks(authtest.MockMembership(requester, validationGroup))
-				allowed, err := CanValidateProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeFalse)
-			})
-			t.Run("Denied even with read access", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
-				allowed, err := CanValidateProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeFalse)
-			})
-			t.Run("Allowed by Acl.cfg", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
-				fakeAuthDB.AddMocks(authtest.MockMembership(requester, validationGroup))
-				allowed, err := CanValidateProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
-			t.Run("Allowed by Realm", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(
-					authtest.MockPermission(requester, realm, ReadPermission),
-					authtest.MockPermission(requester, realm, ValidatePermission),
-				)
-				allowed, err := CanValidateProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
+		t.Run("allowed in Acl.cfg", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockMembership(requester, accessGroup))
+			allowed, err := CanReadProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
 		})
+		t.Run("allowed in realm", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
+			allowed, err := CanReadProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
+		})
+	})
 
-		t.Run("CanReimportProject", func(t *ftt.Test) {
-			t.Run("Denied because of no read access", func(t *ftt.Test) {
-				// This should allow reimport
-				fakeAuthDB.AddMocks(authtest.MockMembership(requester, reimportGroup))
-				allowed, err := CanReimportProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeFalse)
-			})
-			t.Run("Denied even with read access", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
-				allowed, err := CanReimportProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeFalse)
-			})
-			t.Run("Allowed by Acl.cfg", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
-				fakeAuthDB.AddMocks(authtest.MockMembership(requester, reimportGroup))
-				allowed, err := CanReimportProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
-			t.Run("Allowed by Realm", func(t *ftt.Test) {
-				fakeAuthDB.AddMocks(
-					authtest.MockPermission(requester, realm, ReadPermission),
-					authtest.MockPermission(requester, realm, ReimportPermission),
-				)
-				allowed, err := CanReimportProject(ctx, lProject)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, allowed, should.BeTrue)
-			})
+	t.Run("CanReadProjects", func(t *testing.T) {
+		ctx, fakeAuthDB := setup(t)
+		const (
+			project1 = "project1"
+			project2 = "project2"
+			project3 = "project3"
+		)
+		// can read project 1 and 3.
+		fakeAuthDB.AddMocks(
+			authtest.MockPermission(requester, realms.Join(project1, realms.RootRealm), ReadPermission),
+			authtest.MockPermission(requester, realms.Join(project3, realms.RootRealm), ReadPermission),
+		)
+		result, err := CanReadProjects(ctx, []string{project1, project2, project3})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, result, should.Match([]bool{true, false, true}))
+	})
+
+	t.Run("CanValidateProject", func(t *testing.T) {
+		t.Run("Denied because of no read access", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			// This should allow validate
+			fakeAuthDB.AddMocks(authtest.MockMembership(requester, validationGroup))
+			allowed, err := CanValidateProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeFalse)
+		})
+		t.Run("Denied even with read access", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
+			allowed, err := CanValidateProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeFalse)
+		})
+		t.Run("Allowed by Acl.cfg", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
+			fakeAuthDB.AddMocks(authtest.MockMembership(requester, validationGroup))
+			allowed, err := CanValidateProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
+		})
+		t.Run("Allowed by Realm", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(
+				authtest.MockPermission(requester, realm, ReadPermission),
+				authtest.MockPermission(requester, realm, ValidatePermission),
+			)
+			allowed, err := CanValidateProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
+		})
+	})
+
+	t.Run("CanReimportProject", func(t *testing.T) {
+		t.Run("Denied because of no read access", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			// This should allow reimport
+			fakeAuthDB.AddMocks(authtest.MockMembership(requester, reimportGroup))
+			allowed, err := CanReimportProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeFalse)
+		})
+		t.Run("Denied even with read access", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
+			allowed, err := CanReimportProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeFalse)
+		})
+		t.Run("Allowed by Acl.cfg", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(authtest.MockPermission(requester, realm, ReadPermission))
+			fakeAuthDB.AddMocks(authtest.MockMembership(requester, reimportGroup))
+			allowed, err := CanReimportProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
+		})
+		t.Run("Allowed by Realm", func(t *testing.T) {
+			ctx, fakeAuthDB := setup(t)
+			fakeAuthDB.AddMocks(
+				authtest.MockPermission(requester, realm, ReadPermission),
+				authtest.MockPermission(requester, realm, ReimportPermission),
+			)
+			allowed, err := CanReimportProject(ctx, lProject)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, allowed, should.BeTrue)
 		})
 	})
 }
