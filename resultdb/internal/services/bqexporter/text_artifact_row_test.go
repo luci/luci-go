@@ -15,15 +15,23 @@
 package bqexporter
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"google.golang.org/genproto/googleapis/bytestream"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
+	artifactcontenttest "go.chromium.org/luci/resultdb/internal/artifactcontent/testutil"
+	"go.chromium.org/luci/resultdb/internal/artifacts"
 	"go.chromium.org/luci/resultdb/pbutil"
 	bqpb "go.chromium.org/luci/resultdb/proto/bq"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
@@ -112,5 +120,86 @@ func TestEstimateJSONSizeEscapedASCII(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, estimateJSONSize(s), should.Equal(len(marshaled)))
 		}
+	})
+}
+
+type errByteStreamClient struct {
+	bytestream.ByteStreamClient
+	readErr error
+	recvErr error
+}
+
+func (c *errByteStreamClient) Read(ctx context.Context, in *bytestream.ReadRequest, opts ...grpc.CallOption) (bytestream.ByteStream_ReadClient, error) {
+	if c.readErr != nil {
+		return nil, c.readErr
+	}
+	return &artifactcontenttest.FakeCASReader{
+		ResErr: c.recvErr,
+	}, nil
+}
+
+func TestDownloadArtifactContent(t *testing.T) {
+	t.Parallel()
+
+	ftt.Run("downloadArtifactContent", t, func(t *ftt.Test) {
+		ctx := context.Background()
+		opts := DefaultOptions()
+		art := &artifact{
+			Artifact: &artifacts.Artifact{
+				Artifact: &pb.Artifact{
+					Name:      "invocations/inv1/tests/t/results/r/artifacts/a",
+					SizeBytes: 100,
+				},
+				RBECASHash: "sha256:deadbeef",
+			},
+			exported: &pb.Invocation{Name: "invocations/exported"},
+			parent:   &pb.Invocation{Name: "invocations/inv1"},
+		}
+
+		t.Run("skips artifact without RBE-CAS hash", func(t *ftt.Test) {
+			art.RBECASHash = ""
+			b := &bqExporter{
+				Options:      &opts,
+				rbecasClient: &errByteStreamClient{readErr: status.Error(codes.Internal, "should not be called")},
+				maxTokenSize: 10,
+			}
+			rowC := make(chan bigqueryRow, 1)
+			assert.Loosely(t, b.downloadArtifactContent(ctx, art, rowC), should.BeNil)
+			assert.Loosely(t, len(rowC), should.Equal(0))
+		})
+
+		t.Run("skips artifact when Read returns NotFound", func(t *ftt.Test) {
+			b := &bqExporter{
+				Options:      &opts,
+				rbecasClient: &errByteStreamClient{readErr: status.Error(codes.NotFound, "missing")},
+				maxTokenSize: 10,
+			}
+			rowC := make(chan bigqueryRow, 1)
+			assert.Loosely(t, b.downloadArtifactContent(ctx, art, rowC), should.BeNil)
+			assert.Loosely(t, len(rowC), should.Equal(0))
+		})
+
+		t.Run("skips artifact when Recv returns NotFound", func(t *ftt.Test) {
+			b := &bqExporter{
+				Options:      &opts,
+				rbecasClient: &errByteStreamClient{recvErr: status.Error(codes.NotFound, "missing")},
+				maxTokenSize: 10,
+			}
+			rowC := make(chan bigqueryRow, 1)
+			assert.Loosely(t, b.downloadArtifactContent(ctx, art, rowC), should.BeNil)
+			assert.Loosely(t, len(rowC), should.Equal(0))
+		})
+
+		t.Run("returns non-NotFound errors", func(t *ftt.Test) {
+			b := &bqExporter{
+				Options:      &opts,
+				rbecasClient: &errByteStreamClient{recvErr: status.Error(codes.Unavailable, "transient")},
+				maxTokenSize: 10,
+			}
+			rowC := make(chan bigqueryRow, 1)
+			err := b.downloadArtifactContent(ctx, art, rowC)
+			assert.Loosely(t, err, should.ErrLike("read artifact content"))
+			assert.Loosely(t, err, should.ErrLike("transient"))
+		})
 	})
 }

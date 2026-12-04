@@ -29,6 +29,8 @@ import (
 	"github.com/golang/protobuf/descriptor"
 	desc "github.com/golang/protobuf/protoc-gen-go/descriptor"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"go.chromium.org/luci/common/bq"
@@ -154,6 +156,10 @@ func estimateJSONSize(content string) int {
 }
 
 func (b *bqExporter) downloadArtifactContent(ctx context.Context, a *artifact, rowC chan bigqueryRow) error {
+	if a.RBECASHash == "" {
+		logging.Debugf(ctx, "Artifact %s has no RBE-CAS hash; skipping", a.Name)
+		return nil
+	}
 	ac := artifactcontent.Reader{
 		RBEInstance: b.Options.ArtifactRBEInstance,
 		Hash:        a.RBECASHash,
@@ -216,6 +222,10 @@ func (b *bqExporter) downloadArtifactContent(ctx context.Context, a *artifact, r
 		}
 		return nil
 	})
+	if status.Code(err) == codes.NotFound {
+		logging.Warningf(ctx, "Artifact %s content not found in RBE-CAS: %s; skipping", a.Name, err)
+		return nil
+	}
 	return errors.WrapIf(err, "read artifact content")
 }
 
@@ -245,6 +255,12 @@ func (b *bqExporter) queryTextArtifacts(ctx context.Context, task *taskspb.Expor
 	batches := invs.Batches()
 	var lastProcessed *artifacts.Artifact
 	processedCount := task.ProcessedCount
+	var skippedNoRBECASHash int64
+	defer func() {
+		if skippedNoRBECASHash > 0 {
+			logging.Infof(ctx, "Skipped %d text artifacts without an RBE-CAS hash for %s.", skippedNoRBECASHash, task.InvocationId)
+		}
+	}()
 	errTimeout := errors.New("soft timeout limit reached")
 
 	for i := int(task.CurrentBatchIndex); i < len(batches); i++ {
@@ -277,8 +293,17 @@ func (b *bqExporter) queryTextArtifacts(ctx context.Context, task *taskspb.Expor
 		}
 
 		err = q.Run(ctx, func(a *artifacts.Artifact) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if clock.Now(ctx).Sub(startTime) > softTimeoutLimit {
 				return errTimeout
+			}
+			if a.RBECASHash == "" {
+				skippedNoRBECASHash++
+				lastProcessed = a
+				processedCount++
+				return nil
 			}
 			invID, _, _, _ := artifacts.MustParseLegacyName(a.Name)
 			select {

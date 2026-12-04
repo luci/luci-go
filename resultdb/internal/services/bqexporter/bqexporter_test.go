@@ -231,6 +231,8 @@ func TestExportToBigQuery(t *testing.T) {
 			insert.Inclusion("a", "inv1"),
 			insert.Artifact("inv1", "", "a0", map[string]any{"ContentType": "text/plain; encoding=utf-8", "Size": "100", "RBECASHash": "deadbeef"}),
 			insert.Artifact("inv1", "tr/t/r", "a0", map[string]any{"ContentType": "text/plain", "Size": "100", "RBECASHash": "deadbeef"}),
+			insert.Artifact("inv1", "tr/t/r", "a0_gcs", map[string]any{"ContentType": "text/plain", "Size": "100", "GcsURI": "gs://bucket/file.txt"}),
+			insert.Artifact("inv1", "tr/t/r", "a0_rbe", map[string]any{"ContentType": "text/plain", "Size": "100", "RbeURI": "bytestream://remotebuildexecution.googleapis.com/projects/p/instances/i/blobs/deadbeef/100"}),
 			insert.Artifact("inv1", "tr/t/r", "a1", nil),
 			insert.Artifact("inv1", "tr/t/r", "a2", map[string]any{"ContentType": "text/plain;encoding=ascii", "Size": "100", "RBECASHash": "deadbeef"}),
 			insert.Artifact("inv1", "tr/t/r", "a3", map[string]any{"ContentType": "image/jpg", "Size": "100"}),
