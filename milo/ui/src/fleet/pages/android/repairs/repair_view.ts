@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { SITE_PARAM_KEY } from '@/fleet/constants/param_keys';
+
 export type AndroidRepairView = 'metrics' | 'queue';
 
 export const ANDROID_REPAIR_VIEW_PARAM_KEY = 'view';
@@ -25,4 +27,17 @@ export function parseAndroidRepairView(
     return rawView;
   }
   return DEFAULT_ANDROID_REPAIR_VIEW;
+}
+
+export function buildAndroidRepairViewSearch(
+  searchParams: URLSearchParams,
+  nextView: AndroidRepairView,
+): string {
+  const nextParams = new URLSearchParams();
+  const site = searchParams.get(SITE_PARAM_KEY)?.trim();
+  if (site) {
+    nextParams.set(SITE_PARAM_KEY, site);
+  }
+  nextParams.set(ANDROID_REPAIR_VIEW_PARAM_KEY, nextView);
+  return `?${nextParams.toString()}`;
 }

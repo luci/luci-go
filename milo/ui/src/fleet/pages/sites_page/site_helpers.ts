@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { SITE_PARAM_KEY } from '@/fleet/constants/param_keys';
 import * as paths from '@/fleet/constants/paths';
+import { ANDROID_REPAIR_VIEW_PARAM_KEY } from '@/fleet/pages/android/repairs/repair_view';
 import { StatusTone } from '@/fleet/theme/tokens';
 import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
 import {
@@ -173,6 +175,19 @@ export function getPlatformDevicesUrl(platform: Platform, filter: string) {
   return `${paths.generateDeviceListURL(c.slug)}?${new URLSearchParams({ filters: f })}`;
 }
 
+// Physical Sites that link directly to the Android manual repair queue.
+export const ANDROID_REPAIR_QUEUE_DEFAULT_SITE_IDS: ReadonlySet<string> =
+  new Set(['US-SJC-MDPT9']);
+
+export function isAndroidRepairQueueDefaultSite(
+  siteId: string | null | undefined,
+): boolean {
+  const normalized = siteId?.trim().toUpperCase() ?? '';
+  return (
+    normalized !== '' && ANDROID_REPAIR_QUEUE_DEFAULT_SITE_IDS.has(normalized)
+  );
+}
+
 export function getPlatformRepairsUrl(
   platform: Platform,
   siteId: string,
@@ -181,11 +196,16 @@ export function getPlatformRepairsUrl(
   if (!s) return null;
   const base = paths.generateRepairsURL;
   if (platform === P.CHROMEOS) {
-    return `${base(paths.CHROMEOS_PLATFORM)}?${new URLSearchParams({ site: s })}`;
+    return `${base(paths.CHROMEOS_PLATFORM)}?${new URLSearchParams({ [SITE_PARAM_KEY]: s })}`;
   }
-  return platform === P.ANDROID
-    ? `${base(paths.ANDROID_PLATFORM)}?${new URLSearchParams({ site: s })}`
-    : null;
+  if (platform === P.ANDROID) {
+    const params = new URLSearchParams({ [SITE_PARAM_KEY]: s });
+    if (isAndroidRepairQueueDefaultSite(s)) {
+      params.set(ANDROID_REPAIR_VIEW_PARAM_KEY, 'queue');
+    }
+    return `${base(paths.ANDROID_PLATFORM)}?${params}`;
+  }
+  return null;
 }
 
 export function formatHealthyPercentage(pct: number): string {

@@ -761,12 +761,12 @@ describe('<AndroidRepairDashboard />', () => {
     ).toHaveTextContent('Beta Lab (SITE-BETA)0 broken');
   });
 
-  describe('RepairsPage feature flag routing', () => {
-    const SearchDisplay = () => {
-      const { search } = useLocation();
-      return <div data-testid="location-search">{search}</div>;
-    };
+  const SearchDisplay = () => {
+    const { search } = useLocation();
+    return <div data-testid="location-search">{search}</div>;
+  };
 
+  describe('RepairsPage feature flag routing', () => {
     const mockQueueData = () => {
       jest
         .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
@@ -904,6 +904,49 @@ describe('<AndroidRepairDashboard />', () => {
         '?view=metrics',
       );
     });
+
+    it('defaults to RepairListPage when view param is omitted even if ?site= is present', () => {
+      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+
+      renderRepairsPage('/p/android/repairs?site=US-SJC-MDPT9');
+
+      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Switch to repair queue' }),
+      ).toBeInTheDocument();
+    });
+
+    it('preserves ?site= and strips metrics-only params across view switches', async () => {
+      const user = userEvent.setup();
+      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+      mockQueueData();
+
+      renderRepairsPage(
+        '/p/android/repairs?site=US-SJC-MDPT9&view=metrics&filters=lab_name%3D%22lab1%22&cursor=page2',
+      );
+
+      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole('button', { name: 'Switch to repair queue' }),
+      );
+
+      expect(
+        screen.getByText('Android Manual Repair Dashboard'),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('location-search')).toHaveTextContent(
+        '?site=US-SJC-MDPT9&view=queue',
+      );
+
+      await user.click(
+        screen.getByRole('button', { name: 'Switch to repair metrics' }),
+      );
+
+      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
+      expect(screen.getByTestId('location-search')).toHaveTextContent(
+        '?site=US-SJC-MDPT9&view=metrics',
+      );
+    });
   });
 
   it('hides Workforce Activity button when enableAndroidWorkforceActivity is false', () => {
@@ -983,5 +1026,86 @@ describe('<AndroidRepairDashboard />', () => {
     expect(
       await screen.findByTestId('pixel-workforce-dest'),
     ).toBeInTheDocument();
+  });
+
+  it('preserves ?site= when navigating to Workforce Activity', async () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    jest.spyOn(UsePhysicalSitesModule, 'usePhysicalSites').mockReturnValue({
+      sites: [
+        PhysicalSite.fromPartial({
+          id: 'US-SJC-MDPT9',
+          name: 'MDPT9 Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "custom-lab"',
+            }),
+          ],
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+    jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: {
+          repairQueueItems: MOCK_QUEUE_ITEMS,
+          totalSize: 2,
+          nextPageToken: '',
+        },
+        inProgressCount: 2,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/ui/fleet/p/:platform/repairs"
+          siblingRoutes={[
+            {
+              path: '/ui/fleet/p/android/repairs/workforce',
+              element: (
+                <>
+                  <div data-testid="android-workforce-dest">
+                    Android Workforce
+                  </div>
+                  <SearchDisplay />
+                </>
+              ),
+            },
+          ]}
+          routerOptions={{
+            initialEntries: [
+              '/ui/fleet/p/android/repairs?site=US-SJC-MDPT9&view=queue',
+            ],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Workforce Activity/i }),
+    );
+
+    expect(
+      await screen.findByTestId('android-workforce-dest'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('location-search')).toHaveTextContent(
+      '?site=US-SJC-MDPT9',
+    );
   });
 });

@@ -199,11 +199,13 @@ const BrokenCountCell = ({
   count,
   label,
   url,
+  tooltip,
   isLoading,
 }: {
   count: number | null;
   label: string;
   url: string | null;
+  tooltip: string;
   isLoading: boolean;
 }) => {
   if (isLoading || count === null || (count === 0 && !url)) {
@@ -222,7 +224,7 @@ const BrokenCountCell = ({
     );
   }
   return (
-    <Tooltip title={`View ${label} repair queue`}>
+    <Tooltip title={tooltip}>
       <Link
         component={RouterLink}
         to={url}
@@ -327,6 +329,11 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
           row.platform === Platform.ANDROID && !showAndroidRepairs
             ? null
             : row.repairsUrl;
+        const repairsTooltip =
+          row.platform === Platform.ANDROID &&
+          !sh.isAndroidRepairQueueDefaultSite(siteId)
+            ? `View ${row.label} repair metrics`
+            : `View ${row.label} repair queue`;
         return (
           <Box
             role="row"
@@ -353,6 +360,7 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
                 count={row.brokenCount}
                 label={row.label}
                 url={repairsUrl}
+                tooltip={repairsTooltip}
                 isLoading={row.isLoading}
               />
             </Box>

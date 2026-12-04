@@ -19,3 +19,5 @@ export const PAGE_TOKEN_PARAM_KEY = 'cursor';
 export const FILTERS_PARAM_KEY = 'filters';
 
 export const MACHINE_TYPE_PARAM_KEY = 'machine_type';
+
+export const SITE_PARAM_KEY = 'site';

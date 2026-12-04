@@ -26,9 +26,11 @@ import {
   enableAndroidWorkforceActivity,
 } from '@/fleet/features';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
+import { buildAndroidRepairViewSearch } from '@/fleet/pages/android/repairs/repair_view';
 import { PageNotFoundPage } from '@/fleet/pages/not_found_page';
 import { AndroidPageWorkspace, workspaces } from '@/fleet/workspaces';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
+import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import { UnclaimAndroidRepairTaskRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { useAndroidWorkforceActivity } from './use_android_workforce_activity';
@@ -50,6 +52,7 @@ export const AndroidWorkforceActivityView = ({
   onBackToQueue,
 }: AndroidWorkforceActivityViewProps) => {
   const navigate = useNavigate();
+  const [searchParams] = useSyncedSearchParams();
   const [timeframe, setTimeframe] = useState<TimeframeOption>('1D');
   const { data, isPending, isError, error } = useAndroidWorkforceActivity(
     workspace,
@@ -68,7 +71,11 @@ export const AndroidWorkforceActivityView = ({
       onTimeframeChange={setTimeframe}
       onBackToQueue={
         onBackToQueue ??
-        (() => navigate(generateRepairsURL(workspaces[workspace].baseUrl)))
+        (() =>
+          navigate({
+            pathname: generateRepairsURL(workspaces[workspace].baseUrl),
+            search: buildAndroidRepairViewSearch(searchParams, 'queue'),
+          }))
       }
       onUnclaimTask={(taskId) =>
         unclaimTask(UnclaimAndroidRepairTaskRequest.fromPartial({ taskId }))

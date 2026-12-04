@@ -210,8 +210,23 @@ describe('<AndroidWorkforceActivityView /> (Full Page Integration with Fake pRPC
       await when.userClicksBackToQueue();
 
       then.navigatedTo(expectedPath);
+      then.searchParamIs('view', 'queue');
+      then.searchParamIs('site', null);
     },
   );
+
+  it('preserves ?site= and returns to view=queue when clicking Back to queue', async () => {
+    given.allFlagsEnabled();
+    given.workforceActivity({ technicians: [] });
+    given.initialUrl('/?site=US-SJC-MDPT9');
+
+    when.viewIsRendered({ workspace: 'Android' });
+    await when.userClicksBackToQueue();
+
+    then.navigatedTo('/ui/fleet/p/android/repairs');
+    then.searchParamIs('site', 'US-SJC-MDPT9');
+    then.searchParamIs('view', 'queue');
+  });
 
   it('gates the route wrapper behind enableAndroidRepairQueue', async () => {
     given.allFlagsEnabled();

@@ -278,11 +278,11 @@ describe('RepairListPage', () => {
     });
   });
 
-  it('strips view query param from cross-page device links', () => {
+  it('strips view and site query params from cross-page device links', () => {
     renderComponent(
       'Android',
       createMockUseFleetConsoleClient(),
-      '/?view=metrics',
+      '/?site=US-SJC-MDPT9&view=metrics',
     );
     const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
 
@@ -297,6 +297,7 @@ describe('RepairListPage', () => {
       'http://localhost',
     );
     expect(targetUrl.searchParams.has('view')).toBe(false);
+    expect(targetUrl.searchParams.has('site')).toBe(false);
   });
 
   describe('explore devices link', () => {

@@ -15,7 +15,10 @@
 import { useCallback, useMemo } from 'react';
 
 import { useFeatureFlag } from '@/common/feature_flags';
-import { PAGE_TOKEN_PARAM_KEY } from '@/fleet/constants/param_keys';
+import {
+  PAGE_TOKEN_PARAM_KEY,
+  SITE_PARAM_KEY,
+} from '@/fleet/constants/param_keys';
 import { enablePhysicalSites } from '@/fleet/features';
 import {
   PlatformRepairSiteOption,
@@ -54,7 +57,7 @@ export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
     () => (on ? resolveAndroidRepairSiteOptions(sites, broken) : [ALL]),
     [broken, on, sites],
   );
-  const raw = on ? (params.get('site')?.trim() ?? '') : '';
+  const raw = on ? (params.get(SITE_PARAM_KEY)?.trim() ?? '') : '';
   const hit = raw
     ? siteOptions.find((o) => o.id.toLowerCase() === raw.toLowerCase())
     : ALL;
@@ -64,8 +67,8 @@ export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
     (id: string) =>
       setParams((prev) => {
         const next = new URLSearchParams(prev);
-        if (id.trim()) next.set('site', id.trim());
-        else next.delete('site');
+        if (id.trim()) next.set(SITE_PARAM_KEY, id.trim());
+        else next.delete(SITE_PARAM_KEY);
         next.delete(PAGE_TOKEN_PARAM_KEY);
         return next;
       }),

@@ -19,6 +19,7 @@ import { useNavigate } from 'react-router';
 import { useFeatureFlag } from '@/common/feature_flags';
 import { RepairSiteSelector } from '@/fleet/components/repair_queue/repair_site_selector';
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
+import { SITE_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { generateRepairsWorkforceURL } from '@/fleet/constants/paths';
 import { enableAndroidWorkforceActivity } from '@/fleet/features';
 import { actionRowSx, surfaceCardSx } from '@/fleet/theme/recipes';
@@ -100,9 +101,14 @@ export const AndroidRepairDashboard = ({
               <WorkforceActivityButton
                 inProgressCount={inProgressCount}
                 onClick={() =>
-                  navigate(
-                    generateRepairsWorkforceURL(workspaces[workspace].baseUrl),
-                  )
+                  navigate({
+                    pathname: generateRepairsWorkforceURL(
+                      workspaces[workspace].baseUrl,
+                    ),
+                    search: st.siteId
+                      ? `?${new URLSearchParams({ [SITE_PARAM_KEY]: st.siteId })}`
+                      : '',
+                  })
                 }
               />
             )}

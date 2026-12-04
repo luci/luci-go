@@ -32,6 +32,7 @@ import {
   getPlatformRepairsUrl,
   getSharedHostingBadge,
   getSnipItShortlinkLabel,
+  isAndroidRepairQueueDefaultSite,
   normalizeSiteImageUrl,
   parseSiteImageUrlsInput,
   platformFiltersToDraftMap,
@@ -323,12 +324,28 @@ describe('site_helpers', () => {
     ).toEqual(['SITE-ALPHA', 'SITE-BETA']);
   });
 
+  it('matches MDPT9 case-insensitively as the default Android repair queue site', () => {
+    expect(isAndroidRepairQueueDefaultSite('US-SJC-MDPT9')).toBe(true);
+    expect(isAndroidRepairQueueDefaultSite('us-sjc-mdpt9')).toBe(true);
+    expect(isAndroidRepairQueueDefaultSite('  Us-Sjc-Mdpt9  ')).toBe(true);
+    expect(isAndroidRepairQueueDefaultSite('US-PAO-EM25')).toBe(false);
+    expect(isAndroidRepairQueueDefaultSite('')).toBe(false);
+    expect(isAndroidRepairQueueDefaultSite(null)).toBe(false);
+    expect(isAndroidRepairQueueDefaultSite(undefined)).toBe(false);
+  });
+
   it('builds manual repair queue URLs for supported platforms', () => {
     expect(getPlatformRepairsUrl(Platform.CHROMEOS, 'SITE-ALPHA')).toBe(
       '/ui/fleet/p/chromeos/repairs?site=SITE-ALPHA',
     );
     expect(getPlatformRepairsUrl(Platform.ANDROID, 'SITE-BETA')).toBe(
       '/ui/fleet/p/android/repairs?site=SITE-BETA',
+    );
+    expect(getPlatformRepairsUrl(Platform.ANDROID, 'US-SJC-MDPT9')).toBe(
+      '/ui/fleet/p/android/repairs?site=US-SJC-MDPT9&view=queue',
+    );
+    expect(getPlatformRepairsUrl(Platform.ANDROID, 'us-sjc-mdpt9')).toBe(
+      '/ui/fleet/p/android/repairs?site=us-sjc-mdpt9&view=queue',
     );
     expect(getPlatformRepairsUrl(Platform.CHROMIUM, 'SITE-ALPHA')).toBeNull();
     expect(getPlatformRepairsUrl(Platform.ANDROID, '')).toBeNull();

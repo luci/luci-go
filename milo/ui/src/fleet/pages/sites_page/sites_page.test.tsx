@@ -139,6 +139,50 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     then.siteCardDoesNotHaveLink('US-PAO-EM25', 'Browser devices');
   });
 
+  it('links MDPT9 Android broken count to view=queue while keeping non-MDPT9 sites on default metrics', async () => {
+    given.sites([
+      {
+        id: 'US-SJC-MDPT9',
+        name: 'San Jose Meadow Point 9',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "sjc-mdpt9")',
+          },
+        ],
+      },
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "em25")',
+          },
+        ],
+      },
+    ]);
+    given.platformCounts({
+      android: { totalDevices: 100, inService: 80, needManualRepair: 12 },
+    });
+    given.featureFlag(enableAndroidRepairQueue, true);
+
+    when.pageIsRendered();
+
+    await then.siteCardHasLink(
+      'US-SJC-MDPT9',
+      '12 Android repairs',
+      '/ui/fleet/p/android/repairs?site=US-SJC-MDPT9&view=queue',
+      '12',
+    );
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      '12 Android repairs',
+      '/ui/fleet/p/android/repairs?site=US-PAO-EM25',
+      '12',
+    );
+  });
+
   it('filters physical site cards by name, building code, or platform chip and supports clearing the filter', async () => {
     given.sites([
       {

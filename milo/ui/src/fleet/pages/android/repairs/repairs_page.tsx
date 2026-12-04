@@ -39,6 +39,7 @@ import { BLANK_VALUE } from '@/fleet/constants/filters';
 import {
   COLUMNS_PARAM_KEY,
   FILTERS_PARAM_KEY,
+  SITE_PARAM_KEY,
 } from '@/fleet/constants/param_keys';
 import { generateDeviceListURL } from '@/fleet/constants/paths';
 import { enableAndroidRepairQueue } from '@/fleet/features';
@@ -64,6 +65,7 @@ import {
 import {
   ANDROID_REPAIR_VIEW_PARAM_KEY,
   AndroidRepairView,
+  buildAndroidRepairViewSearch,
   parseAndroidRepairView,
 } from './repair_view';
 import { getPriorityIcon } from './repairs_columns.utils';
@@ -188,6 +190,7 @@ function Metrics({
   crossPageSearchParams.delete(ORDER_BY_PARAM_KEY);
   crossPageSearchParams.delete(COLUMNS_PARAM_KEY);
   crossPageSearchParams.delete(ANDROID_REPAIR_VIEW_PARAM_KEY);
+  crossPageSearchParams.delete(SITE_PARAM_KEY);
   const rawCrossPageFilters = crossPageSearchParams.get(FILTERS_PARAM_KEY);
   if (rawCrossPageFilters) {
     const strippedFilters = rawCrossPageFilters
@@ -466,7 +469,7 @@ function AndroidRepairsPageContent({
       startIcon={<SwapHorizIcon />}
       onClick={() =>
         navigate({
-          search: `?${ANDROID_REPAIR_VIEW_PARAM_KEY}=${nextView}`,
+          search: buildAndroidRepairViewSearch(searchParams, nextView),
         })
       }
     >
