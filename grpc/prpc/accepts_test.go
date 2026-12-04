@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,9 +25,9 @@ import (
 func TestAccept(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("parseAccept", t, func(t *ftt.Test) {
+	t.Run("parseAccept", func(t *testing.T) {
 		test := func(value string, expectedErr any, expectedTypes ...acceptItem) {
-			t.Run("mediaType="+value, func(t *ftt.Test) {
+			t.Run("mediaType="+value, func(t *testing.T) {
 				actual, err := parseAccept(value)
 				assert.Loosely(t, err, should.ErrLike(expectedErr))
 				assert.Loosely(t, actual, should.Match(accept(expectedTypes)))
@@ -123,9 +122,9 @@ func TestAccept(t *testing.T) {
 		test("text/html;q=q", "q parameter: expected a floating-point number")
 	})
 
-	ftt.Run("qParamSplit", t, func(t *ftt.Test) {
+	t.Run("qParamSplit", func(t *testing.T) {
 		test := func(item, mediaType, qValue string) {
-			t.Run(item, func(t *ftt.Test) {
+			t.Run(item, func(t *testing.T) {
 				actualMediaType, actualQValue := qParamSplit(item)
 				assert.Loosely(t, actualMediaType, should.Equal(mediaType))
 				assert.Loosely(t, actualQValue, should.Equal(qValue))
@@ -161,32 +160,34 @@ func TestAccept(t *testing.T) {
 
 func TestAcceptContentEncoding(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Accept-Encoding", t, func(t *ftt.Test) {
+
+	t.Run(`Empty`, func(t *testing.T) {
 		h := http.Header{}
-		t.Run(`Empty`, func(t *ftt.Test) {
-			ok, err := acceptsGZipResponse(h)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ok, should.BeFalse)
-		})
+		ok, err := acceptsGZipResponse(h)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ok, should.BeFalse)
+	})
 
-		t.Run(`gzip`, func(t *ftt.Test) {
-			h.Set("Accept-Encoding", "gzip")
-			ok, err := acceptsGZipResponse(h)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ok, should.BeTrue)
-		})
+	t.Run(`gzip`, func(t *testing.T) {
+		h := http.Header{}
+		h.Set("Accept-Encoding", "gzip")
+		ok, err := acceptsGZipResponse(h)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ok, should.BeTrue)
+	})
 
-		t.Run(`multiple values`, func(t *ftt.Test) {
-			h.Add("Accept-Encoding", "gzip, deflate, br")
-			ok, err := acceptsGZipResponse(h)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ok, should.BeTrue)
-		})
+	t.Run(`multiple values`, func(t *testing.T) {
+		h := http.Header{}
+		h.Add("Accept-Encoding", "gzip, deflate, br")
+		ok, err := acceptsGZipResponse(h)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ok, should.BeTrue)
+	})
 
-		t.Run(`invalid input`, func(t *ftt.Test) {
-			h.Add("Accept-Encoding", "gzip; q=a, deflate, br")
-			_, err := acceptsGZipResponse(h)
-			assert.Loosely(t, err, should.ErrLike("q parameter: expected a floating-point number"))
-		})
+	t.Run(`invalid input`, func(t *testing.T) {
+		h := http.Header{}
+		h.Add("Accept-Encoding", "gzip; q=a, deflate, br")
+		_, err := acceptsGZipResponse(h)
+		assert.Loosely(t, err, should.ErrLike("q parameter: expected a floating-point number"))
 	})
 }

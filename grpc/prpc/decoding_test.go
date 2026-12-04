@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -52,11 +51,11 @@ func TestDecoding(t *testing.T) {
 		}
 	}
 
-	ftt.Run("readMessage", t, func(t *ftt.Test) {
+	t.Run("readMessage", func(t *testing.T) {
 		const maxDecompressedSize = 100
 
-		var msg testpb.HelloRequest
-		read := func(contentType, contentEncoding string, body []byte) *protocolError {
+		read := func(contentType, contentEncoding string, body []byte) (*testpb.HelloRequest, *protocolError) {
+			var msg testpb.HelloRequest
 			err := readMessage(
 				bytes.NewBuffer(body),
 				http.Header{
@@ -68,16 +67,16 @@ func TestDecoding(t *testing.T) {
 				codecPicker,
 			)
 			if err != nil {
-				return err.(*protocolError)
+				return &msg, err.(*protocolError)
 			}
-			return nil
+			return &msg, nil
 		}
 
 		testLucy := func(t testing.TB, contentType string, body []byte) {
 			t.Helper()
-			err := read(contentType, "identity", body)
+			msg, err := read(contentType, "identity", body)
 			assert.That(t, err, should.Equal[*protocolError](nil), truth.LineContext())
-			assert.Loosely(t, &msg, should.Match(&testpb.HelloRequest{
+			assert.Loosely(t, msg, should.Match(&testpb.HelloRequest{
 				Name: "Lucy",
 				Fields: &fieldmaskpb.FieldMask{
 					Paths: []string{
@@ -87,7 +86,7 @@ func TestDecoding(t *testing.T) {
 			}), truth.LineContext())
 		}
 
-		t.Run("binary", func(t *ftt.Test) {
+		t.Run("binary", func(t *testing.T) {
 			testMsg := &testpb.HelloRequest{
 				Name: "Lucy",
 				Fields: &fieldmaskpb.FieldMask{
@@ -99,67 +98,68 @@ func TestDecoding(t *testing.T) {
 			body, err := proto.Marshal(testMsg)
 			assert.Loosely(t, err, should.BeNil)
 
-			t.Run(ContentTypePRPC, func(t *ftt.Test) {
+			t.Run(ContentTypePRPC, func(t *testing.T) {
 				testLucy(t, ContentTypePRPC, body)
 			})
-			t.Run(mtPRPCBinary, func(t *ftt.Test) {
+			t.Run(mtPRPCBinary, func(t *testing.T) {
 				testLucy(t, mtPRPCBinary, body)
 			})
-			t.Run("malformed body", func(t *ftt.Test) {
-				err := read(mtPRPCBinary, "identity", []byte{0})
+			t.Run("malformed body", func(t *testing.T) {
+				_, err := read(mtPRPCBinary, "identity", []byte{0})
 				assert.Loosely(t, err, should.NotBeNil)
 				assert.Loosely(t, err.status, should.Equal(http.StatusBadRequest))
 			})
-			t.Run("empty body", func(t *ftt.Test) {
-				err := read(mtPRPCBinary, "identity", nil)
+			t.Run("empty body", func(t *testing.T) {
+				_, err := read(mtPRPCBinary, "identity", nil)
 				assert.Loosely(t, err, should.Equal[*protocolError](nil))
 			})
 		})
 
-		t.Run("json", func(t *ftt.Test) {
+		t.Run("json", func(t *testing.T) {
 			body := []byte(`{"name": "Lucy", "fields": "name"}`)
-			t.Run(ContentTypeJSON, func(t *ftt.Test) {
+			t.Run(ContentTypeJSON, func(t *testing.T) {
 				testLucy(t, ContentTypeJSON, body)
 			})
-			t.Run(mtPRPCJSONPBLegacy, func(t *ftt.Test) {
+			t.Run(mtPRPCJSONPBLegacy, func(t *testing.T) {
 				testLucy(t, mtPRPCJSONPB, body)
 			})
-			t.Run("malformed body", func(t *ftt.Test) {
-				err := read(mtPRPCJSONPB, "identity", []byte{0})
+			t.Run("malformed body", func(t *testing.T) {
+				_, err := read(mtPRPCJSONPB, "identity", []byte{0})
 				assert.Loosely(t, err, should.NotBeNil)
 				assert.Loosely(t, err.status, should.Equal(http.StatusBadRequest))
 			})
-			t.Run("empty body", func(t *ftt.Test) {
-				err := read(mtPRPCJSONPB, "identity", nil)
+			t.Run("empty body", func(t *testing.T) {
+				_, err := read(mtPRPCJSONPB, "identity", nil)
 				assert.Loosely(t, err, should.NotBeNil)
 				assert.Loosely(t, err.status, should.Equal(http.StatusBadRequest))
 			})
 		})
 
-		t.Run("text", func(t *ftt.Test) {
-			t.Run(mtPRPCText, func(t *ftt.Test) {
+		t.Run("text", func(t *testing.T) {
+			t.Run(mtPRPCText, func(t *testing.T) {
 				body := []byte(`name: "Lucy" fields < paths: "name" >`)
 				testLucy(t, mtPRPCText, body)
 			})
-			t.Run("malformed body", func(t *ftt.Test) {
-				err := read(mtPRPCText, "identity", []byte{0})
+			t.Run("malformed body", func(t *testing.T) {
+				_, err := read(mtPRPCText, "identity", []byte{0})
 				assert.Loosely(t, err, should.NotBeNil)
 				assert.Loosely(t, err.status, should.Equal(http.StatusBadRequest))
 			})
-			t.Run("empty body", func(t *ftt.Test) {
-				err := read(mtPRPCText, "identity", nil)
+			t.Run("empty body", func(t *testing.T) {
+				_, err := read(mtPRPCText, "identity", nil)
 				assert.Loosely(t, err, should.Equal[*protocolError](nil))
 			})
 		})
 
-		t.Run("unsupported media type", func(t *ftt.Test) {
-			err := read("blah", "identity", nil)
+		t.Run("unsupported media type", func(t *testing.T) {
+			_, err := read("blah", "identity", nil)
 			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, err.status, should.Equal(http.StatusUnsupportedMediaType))
 		})
 
-		t.Run("compressed", func(t *ftt.Test) {
-			compressRaw := func(blob []byte) []byte {
+		t.Run("compressed", func(t *testing.T) {
+			compressRaw := func(t testing.TB, blob []byte) []byte {
+				t.Helper()
 				var buf bytes.Buffer
 				w := gzip.NewWriter(&buf)
 				_, err := w.Write(blob)
@@ -168,34 +168,33 @@ func TestDecoding(t *testing.T) {
 				return buf.Bytes()
 			}
 
-			t.Run("OK", func(t *ftt.Test) {
+			t.Run("OK", func(t *testing.T) {
 				m := &testpb.HelloRequest{Name: "hi"}
 				blob, err := proto.Marshal(m)
 				assert.Loosely(t, err, should.BeNil)
 
-				err = read(mtPRPCBinary, "gzip", compressRaw(blob))
-				assert.Loosely(t, err, should.Equal[*protocolError](nil))
+				msg, perr := read(mtPRPCBinary, "gzip", compressRaw(t, blob))
+				assert.Loosely(t, perr, should.Equal[*protocolError](nil))
 				assert.Loosely(t, msg.Name, should.Equal("hi"))
 			})
 
-			t.Run("Exactly at the limit", func(t *ftt.Test) {
-				err := read(mtPRPCBinary, "gzip",
-					compressRaw(make([]byte, maxDecompressedSize)))
+			t.Run("Exactly at the limit", func(t *testing.T) {
+				_, err := read(mtPRPCBinary, "gzip",
+					compressRaw(t, make([]byte, maxDecompressedSize)))
 				assert.Loosely(t, err, should.ErrLike("could not decode body")) // it is full of zeros
 			})
 
-			t.Run("Past the limit", func(t *ftt.Test) {
-				err := read(mtPRPCBinary, "gzip",
-					compressRaw(make([]byte, maxDecompressedSize+1)))
+			t.Run("Past the limit", func(t *testing.T) {
+				_, err := read(mtPRPCBinary, "gzip",
+					compressRaw(t, make([]byte, maxDecompressedSize+1)))
 				assert.Loosely(t, err, should.ErrLike("the decompressed request size exceeds the server limit"))
 			})
 		})
 	})
 
-	ftt.Run("parseHeader", t, func(t *ftt.Test) {
-		c := context.Background()
-
-		t.Run("host", func(t *ftt.Test) {
+	t.Run("parseHeader", func(t *testing.T) {
+		t.Run("host", func(t *testing.T) {
+			c := context.Background()
 			c, _, err := parseHeader(c, http.Header{}, "example.com")
 			assert.Loosely(t, err, should.BeNil)
 			md, ok := metadata.FromIncomingContext(c)
@@ -211,8 +210,9 @@ func TestDecoding(t *testing.T) {
 			return ctx, err
 		}
 
-		t.Run(HeaderTimeout, func(t *ftt.Test) {
-			t.Run("Works", func(t *ftt.Test) {
+		t.Run(HeaderTimeout, func(t *testing.T) {
+			t.Run("Works", func(t *testing.T) {
+				c := context.Background()
 				now := time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC)
 				c, _ = testclock.UseTime(c, now)
 
@@ -225,29 +225,33 @@ func TestDecoding(t *testing.T) {
 				assert.Loosely(t, deadline, should.HappenWithin(time.Second, now.Add(time.Minute)))
 			})
 
-			t.Run("Fails", func(t *ftt.Test) {
+			t.Run("Fails", func(t *testing.T) {
+				c := context.Background()
 				c, err := parse(c, HeaderTimeout, "blah")
 				assert.Loosely(t, c, should.Equal(c))
 				assert.Loosely(t, err, should.ErrLike(`"`+HeaderTimeout+`" header: unit is not recognized: "blah"`))
 			})
 		})
 
-		t.Run("Content-Type", func(t *ftt.Test) {
+		t.Run("Content-Type", func(t *testing.T) {
+			c := context.Background()
 			c, err := parse(c, "Content-Type", "blah")
 			assert.Loosely(t, err, should.BeNil)
 			_, ok := metadata.FromIncomingContext(c)
 			assert.Loosely(t, ok, should.BeFalse)
 		})
 
-		t.Run("Accept", func(t *ftt.Test) {
+		t.Run("Accept", func(t *testing.T) {
+			c := context.Background()
 			c, err := parse(c, "Accept", "blah")
 			assert.Loosely(t, err, should.BeNil)
 			_, ok := metadata.FromIncomingContext(c)
 			assert.Loosely(t, ok, should.BeFalse)
 		})
 
-		t.Run("Unrecognized headers", func(t *ftt.Test) {
-			test := func(ctx context.Context, header http.Header, expectedMetadata metadata.MD) {
+		t.Run("Unrecognized headers", func(t *testing.T) {
+			test := func(t testing.TB, ctx context.Context, header http.Header, expectedMetadata metadata.MD) {
+				t.Helper()
 				ctx, _, err := parseHeader(ctx, header, "")
 				assert.Loosely(t, err, should.BeNil)
 				md, ok := metadata.FromIncomingContext(ctx)
@@ -255,39 +259,44 @@ func TestDecoding(t *testing.T) {
 				assert.Loosely(t, md, should.Match(expectedMetadata))
 			}
 
-			headers := http.Header{
-				"X": []string{"1"},
-				"Y": []string{"1", "2"},
+			newHeaders := func() http.Header {
+				return http.Header{
+					"X": []string{"1"},
+					"Y": []string{"1", "2"},
+				}
 			}
 
-			t.Run("without metadata in context", func(t *ftt.Test) {
-				test(c, headers, metadata.MD{
+			t.Run("without metadata in context", func(t *testing.T) {
+				c := context.Background()
+				test(t, c, newHeaders(), metadata.MD{
 					"x": []string{"1"},
 					"y": []string{"1", "2"},
 				})
 			})
 
-			t.Run("with metadata in context", func(t *ftt.Test) {
-				c = metadata.NewIncomingContext(c, metadata.MD{
+			t.Run("with metadata in context", func(t *testing.T) {
+				c := metadata.NewIncomingContext(context.Background(), metadata.MD{
 					"x": []string{"0"},
 					"z": []string{"1"},
 				})
-				test(c, headers, metadata.MD{
+				test(t, c, newHeaders(), metadata.MD{
 					"x": []string{"0", "1"},
 					"y": []string{"1", "2"},
 					"z": []string{"1"},
 				})
 			})
 
-			t.Run("binary", func(t *ftt.Test) {
-				t.Run("Works", func(t *ftt.Test) {
+			t.Run("binary", func(t *testing.T) {
+				t.Run("Works", func(t *testing.T) {
+					c := context.Background()
 					const name = "Lucy"
 					b64 := base64.StdEncoding.EncodeToString([]byte(name))
-					test(c, header("Name-Bin", b64), metadata.MD{
+					test(t, c, header("Name-Bin", b64), metadata.MD{
 						"name-bin": []string{name},
 					})
 				})
-				t.Run("Fails", func(t *ftt.Test) {
+				t.Run("Fails", func(t *testing.T) {
+					c := context.Background()
 					c, err := parse(c, "Name-Bin", "zzz")
 					assert.Loosely(t, c, should.Equal(c))
 					assert.Loosely(t, err, should.ErrLike(`header "Name-Bin": illegal base64 data at input byte 0`))

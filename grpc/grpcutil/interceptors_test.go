@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -31,169 +30,195 @@ import (
 func TestChainUnaryServerInterceptors(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With interceptors", t, func(t *ftt.Test) {
+	type unaryFixture struct {
+		testResponse    *int
+		testError       error
+		calls           []string
+		callChain       func(intr grpc.UnaryServerInterceptor, h grpc.UnaryHandler) (any, error)
+		doNothing       grpc.UnaryServerInterceptor
+		populateContext grpc.UnaryServerInterceptor
+		checkContext    grpc.UnaryServerInterceptor
+		modifyReq       grpc.UnaryServerInterceptor
+		checkReq        grpc.UnaryServerInterceptor
+		checkErr        grpc.UnaryServerInterceptor
+		abortChain      grpc.UnaryServerInterceptor
+		successHandler  grpc.UnaryHandler
+		errorHandler    grpc.UnaryHandler
+	}
+
+	setup := func(t *testing.T) *unaryFixture {
+		t.Helper()
 		testCtxKey := "testing"
 		testInfo := &grpc.UnaryServerInfo{} // constant address for assertions
-		testResponse := new(int)            // constant address for assertions
-		testError := errors.New("boom")     // constant address for assertions
-
-		calls := []string{}
+		f := &unaryFixture{
+			testResponse: new(int),           // constant address for assertions
+			testError:    errors.New("boom"), // constant address for assertions
+			calls:        []string{},
+		}
 		record := func(fn string) func() {
-			calls = append(calls, "-> "+fn)
-			return func() { calls = append(calls, "<- "+fn) }
+			f.calls = append(f.calls, "-> "+fn)
+			return func() { f.calls = append(f.calls, "<- "+fn) }
 		}
 
-		callChain := func(intr grpc.UnaryServerInterceptor, h grpc.UnaryHandler) (any, error) {
+		f.callChain = func(intr grpc.UnaryServerInterceptor, h grpc.UnaryHandler) (any, error) {
 			return intr(context.Background(), "request", testInfo, h)
 		}
 
 		// A "library" of interceptors used below.
 
-		doNothing := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.doNothing = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("doNothing")()
 			return handler(ctx, req)
 		}
 
-		populateContext := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.populateContext = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("populateContext")()
 			return handler(context.WithValue(ctx, &testCtxKey, "value"), req)
 		}
 
-		checkContext := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.checkContext = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("checkContext")()
 			assert.Loosely(t, ctx.Value(&testCtxKey), should.Equal("value"))
 			return handler(ctx, req)
 		}
 
-		modifyReq := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.modifyReq = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("modifyReq")()
 			return handler(ctx, "modified request")
 		}
 
-		checkReq := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.checkReq = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("checkReq")()
 			assert.Loosely(t, req.(string), should.Equal("modified request"))
 			return handler(ctx, req)
 		}
 
-		checkErr := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.checkErr = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("checkErr")()
 			resp, err := handler(ctx, req)
-			assert.Loosely(t, err, should.Equal(testError))
+			assert.Loosely(t, err, should.Equal(f.testError))
 			return resp, err
 		}
 
-		abortChain := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		f.abortChain = func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			defer record("abortChain")()
-			return nil, testError
+			return nil, f.testError
 		}
 
-		successHandler := func(ctx context.Context, req any) (any, error) {
+		f.successHandler = func(ctx context.Context, req any) (any, error) {
 			defer record("successHandler")()
-			return testResponse, nil
+			return f.testResponse, nil
 		}
 
-		errorHandler := func(ctx context.Context, req any) (any, error) {
+		f.errorHandler = func(ctx context.Context, req any) (any, error) {
 			defer record("errorHandler")()
-			return nil, testError
+			return nil, f.testError
 		}
 
-		t.Run("Noop chain", func(t *ftt.Test) {
-			resp, err := callChain(ChainUnaryServerInterceptors(nil, nil), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal(testResponse))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> successHandler",
-				"<- successHandler",
-			}))
-		})
+		return f
+	}
 
-		t.Run("One link chain", func(t *ftt.Test) {
-			resp, err := callChain(ChainUnaryServerInterceptors(doNothing), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal(testResponse))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> successHandler",
-				"<- successHandler",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Noop chain", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.callChain(ChainUnaryServerInterceptors(nil, nil), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal(f.testResponse))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> successHandler",
+			"<- successHandler",
+		}))
+	})
 
-		t.Run("Nils are OK", func(t *ftt.Test) {
-			resp, err := callChain(ChainUnaryServerInterceptors(nil, doNothing, nil, nil), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal(testResponse))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> successHandler",
-				"<- successHandler",
-				"<- doNothing",
-			}))
-		})
+	t.Run("One link chain", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.callChain(ChainUnaryServerInterceptors(f.doNothing), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal(f.testResponse))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> successHandler",
+			"<- successHandler",
+			"<- doNothing",
+		}))
+	})
 
-		t.Run("Changes propagate", func(t *ftt.Test) {
-			chain := ChainUnaryServerInterceptors(
-				populateContext,
-				modifyReq,
-				doNothing,
-				checkContext,
-				checkReq,
-			)
-			resp, err := callChain(chain, successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal(testResponse))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> populateContext",
-				"-> modifyReq",
-				"-> doNothing",
-				"-> checkContext",
-				"-> checkReq",
-				"-> successHandler",
-				"<- successHandler",
-				"<- checkReq",
-				"<- checkContext",
-				"<- doNothing",
-				"<- modifyReq",
-				"<- populateContext",
-			}))
-		})
+	t.Run("Nils are OK", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.callChain(ChainUnaryServerInterceptors(nil, f.doNothing, nil, nil), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal(f.testResponse))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> successHandler",
+			"<- successHandler",
+			"<- doNothing",
+		}))
+	})
 
-		t.Run("Request error propagates", func(t *ftt.Test) {
-			chain := ChainUnaryServerInterceptors(
-				doNothing,
-				checkErr,
-			)
-			_, err := callChain(chain, errorHandler)
-			assert.Loosely(t, err, should.Equal(testError))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> checkErr",
-				"-> errorHandler",
-				"<- errorHandler",
-				"<- checkErr",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Changes propagate", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainUnaryServerInterceptors(
+			f.populateContext,
+			f.modifyReq,
+			f.doNothing,
+			f.checkContext,
+			f.checkReq,
+		)
+		resp, err := f.callChain(chain, f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal(f.testResponse))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> populateContext",
+			"-> modifyReq",
+			"-> doNothing",
+			"-> checkContext",
+			"-> checkReq",
+			"-> successHandler",
+			"<- successHandler",
+			"<- checkReq",
+			"<- checkContext",
+			"<- doNothing",
+			"<- modifyReq",
+			"<- populateContext",
+		}))
+	})
 
-		t.Run("Interceptor can abort the chain", func(t *ftt.Test) {
-			chain := ChainUnaryServerInterceptors(
-				doNothing,
-				abortChain,
-				doNothing,
-				doNothing,
-				doNothing,
-				doNothing,
-			)
-			_, err := callChain(chain, successHandler)
-			assert.Loosely(t, err, should.Equal(testError))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> abortChain",
-				"<- abortChain",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Request error propagates", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainUnaryServerInterceptors(
+			f.doNothing,
+			f.checkErr,
+		)
+		_, err := f.callChain(chain, f.errorHandler)
+		assert.Loosely(t, err, should.Equal(f.testError))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> checkErr",
+			"-> errorHandler",
+			"<- errorHandler",
+			"<- checkErr",
+			"<- doNothing",
+		}))
+	})
+
+	t.Run("Interceptor can abort the chain", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainUnaryServerInterceptors(
+			f.doNothing,
+			f.abortChain,
+			f.doNothing,
+			f.doNothing,
+			f.doNothing,
+			f.doNothing,
+		)
+		_, err := f.callChain(chain, f.successHandler)
+		assert.Loosely(t, err, should.Equal(f.testError))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> abortChain",
+			"<- abortChain",
+			"<- doNothing",
+		}))
 	})
 }
 
@@ -203,18 +228,35 @@ func TestChainStreamServerInterceptors(t *testing.T) {
 	// Note: this is 80% copy-pasta of TestChainUnaryServerInterceptors just using
 	// different types to match StreamServerInterceptor API.
 
-	ftt.Run("With interceptors", t, func(t *ftt.Test) {
+	type streamFixture struct {
+		testError       error
+		calls           []string
+		callChain       func(intr grpc.StreamServerInterceptor, h grpc.StreamHandler) error
+		doNothing       grpc.StreamServerInterceptor
+		populateContext grpc.StreamServerInterceptor
+		checkContext    grpc.StreamServerInterceptor
+		modifySrv       grpc.StreamServerInterceptor
+		checkSrv        grpc.StreamServerInterceptor
+		checkErr        grpc.StreamServerInterceptor
+		abortChain      grpc.StreamServerInterceptor
+		successHandler  grpc.StreamHandler
+		errorHandler    grpc.StreamHandler
+	}
+
+	setup := func(t *testing.T) *streamFixture {
+		t.Helper()
 		testCtxKey := "testing"
 		testInfo := &grpc.StreamServerInfo{} // constant address for assertions
-		testError := errors.New("boom")      // constant address for assertions
-
-		calls := []string{}
+		f := &streamFixture{
+			testError: errors.New("boom"), // constant address for assertions
+			calls:     []string{},
+		}
 		record := func(fn string) func() {
-			calls = append(calls, "-> "+fn)
-			return func() { calls = append(calls, "<- "+fn) }
+			f.calls = append(f.calls, "-> "+fn)
+			return func() { f.calls = append(f.calls, "<- "+fn) }
 		}
 
-		callChain := func(intr grpc.StreamServerInterceptor, h grpc.StreamHandler) error {
+		f.callChain = func(intr grpc.StreamServerInterceptor, h grpc.StreamHandler) error {
 			// Note: this will panic horribly when most "real" methods are called, but
 			// tests call only Context() and it will be fine.
 			phonyStream := &wrappedSS{nil, context.Background()}
@@ -223,149 +265,157 @@ func TestChainStreamServerInterceptors(t *testing.T) {
 
 		// A "library" of interceptors used below.
 
-		doNothing := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.doNothing = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("doNothing")()
 			return handler(srv, ss)
 		}
 
-		populateContext := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.populateContext = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("populateContext")()
 			return handler(srv, ModifyServerStreamContext(ss, func(ctx context.Context) context.Context {
 				return context.WithValue(ctx, &testCtxKey, "value")
 			}))
 		}
 
-		checkContext := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.checkContext = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("checkContext")()
 			assert.Loosely(t, ss.Context().Value(&testCtxKey), should.Equal("value"))
 			return handler(srv, ss)
 		}
 
-		modifySrv := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.modifySrv = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("modifySrv")()
 			return handler("modified srv", ss)
 		}
 
-		checkSrv := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.checkSrv = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("checkSrv")()
 			assert.Loosely(t, srv.(string), should.Equal("modified srv"))
 			return handler(srv, ss)
 		}
 
-		checkErr := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.checkErr = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("checkErr")()
 			err := handler(srv, ss)
-			assert.Loosely(t, err, should.Equal(testError))
+			assert.Loosely(t, err, should.Equal(f.testError))
 			return err
 		}
 
-		abortChain := func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		f.abortChain = func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			defer record("abortChain")()
-			return testError
+			return f.testError
 		}
 
-		successHandler := func(srv any, ss grpc.ServerStream) error {
+		f.successHandler = func(srv any, ss grpc.ServerStream) error {
 			defer record("successHandler")()
 			return nil
 		}
 
-		errorHandler := func(srv any, ss grpc.ServerStream) error {
+		f.errorHandler = func(srv any, ss grpc.ServerStream) error {
 			defer record("errorHandler")()
-			return testError
+			return f.testError
 		}
 
-		t.Run("Noop chain", func(t *ftt.Test) {
-			err := callChain(ChainStreamServerInterceptors(nil, nil), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> successHandler",
-				"<- successHandler",
-			}))
-		})
+		return f
+	}
 
-		t.Run("One link chain", func(t *ftt.Test) {
-			err := callChain(ChainStreamServerInterceptors(doNothing), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> successHandler",
-				"<- successHandler",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Noop chain", func(t *testing.T) {
+		f := setup(t)
+		err := f.callChain(ChainStreamServerInterceptors(nil, nil), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> successHandler",
+			"<- successHandler",
+		}))
+	})
 
-		t.Run("Nils are OK", func(t *ftt.Test) {
-			err := callChain(ChainStreamServerInterceptors(nil, doNothing, nil, nil), successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> successHandler",
-				"<- successHandler",
-				"<- doNothing",
-			}))
-		})
+	t.Run("One link chain", func(t *testing.T) {
+		f := setup(t)
+		err := f.callChain(ChainStreamServerInterceptors(f.doNothing), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> successHandler",
+			"<- successHandler",
+			"<- doNothing",
+		}))
+	})
 
-		t.Run("Changes propagate", func(t *ftt.Test) {
-			chain := ChainStreamServerInterceptors(
-				populateContext,
-				modifySrv,
-				doNothing,
-				checkContext,
-				checkSrv,
-			)
-			err := callChain(chain, successHandler)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> populateContext",
-				"-> modifySrv",
-				"-> doNothing",
-				"-> checkContext",
-				"-> checkSrv",
-				"-> successHandler",
-				"<- successHandler",
-				"<- checkSrv",
-				"<- checkContext",
-				"<- doNothing",
-				"<- modifySrv",
-				"<- populateContext",
-			}))
-		})
+	t.Run("Nils are OK", func(t *testing.T) {
+		f := setup(t)
+		err := f.callChain(ChainStreamServerInterceptors(nil, f.doNothing, nil, nil), f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> successHandler",
+			"<- successHandler",
+			"<- doNothing",
+		}))
+	})
 
-		t.Run("Request error propagates", func(t *ftt.Test) {
-			chain := ChainStreamServerInterceptors(
-				doNothing,
-				checkErr,
-			)
-			err := callChain(chain, errorHandler)
-			assert.Loosely(t, err, should.Equal(testError))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> checkErr",
-				"-> errorHandler",
-				"<- errorHandler",
-				"<- checkErr",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Changes propagate", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainStreamServerInterceptors(
+			f.populateContext,
+			f.modifySrv,
+			f.doNothing,
+			f.checkContext,
+			f.checkSrv,
+		)
+		err := f.callChain(chain, f.successHandler)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> populateContext",
+			"-> modifySrv",
+			"-> doNothing",
+			"-> checkContext",
+			"-> checkSrv",
+			"-> successHandler",
+			"<- successHandler",
+			"<- checkSrv",
+			"<- checkContext",
+			"<- doNothing",
+			"<- modifySrv",
+			"<- populateContext",
+		}))
+	})
 
-		t.Run("Interceptor can abort the chain", func(t *ftt.Test) {
-			chain := ChainStreamServerInterceptors(
-				doNothing,
-				abortChain,
-				doNothing,
-				doNothing,
-				doNothing,
-				doNothing,
-			)
-			err := callChain(chain, successHandler)
-			assert.Loosely(t, err, should.Equal(testError))
-			assert.Loosely(t, calls, should.Match([]string{
-				"-> doNothing",
-				"-> abortChain",
-				"<- abortChain",
-				"<- doNothing",
-			}))
-		})
+	t.Run("Request error propagates", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainStreamServerInterceptors(
+			f.doNothing,
+			f.checkErr,
+		)
+		err := f.callChain(chain, f.errorHandler)
+		assert.Loosely(t, err, should.Equal(f.testError))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> checkErr",
+			"-> errorHandler",
+			"<- errorHandler",
+			"<- checkErr",
+			"<- doNothing",
+		}))
+	})
+
+	t.Run("Interceptor can abort the chain", func(t *testing.T) {
+		f := setup(t)
+		chain := ChainStreamServerInterceptors(
+			f.doNothing,
+			f.abortChain,
+			f.doNothing,
+			f.doNothing,
+			f.doNothing,
+			f.doNothing,
+		)
+		err := f.callChain(chain, f.successHandler)
+		assert.Loosely(t, err, should.Equal(f.testError))
+		assert.Loosely(t, f.calls, should.Match([]string{
+			"-> doNothing",
+			"-> abortChain",
+			"<- abortChain",
+			"<- doNothing",
+		}))
 	})
 }
 
@@ -384,14 +434,18 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 	server := &struct{}{}
 	stream := &wrappedSS{nil, rootCtx}
 
-	ftt.Run("Passes requests, modifies the context", t, func(t *ftt.Test) {
-		var u UnifiedServerInterceptor = func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
-			assert.Loosely(t, ctx, should.Equal(rootCtx))
-			assert.Loosely(t, fullMethod, should.Equal("/svc/method"))
-			return handler(context.WithValue(ctx, key("key"), "val"))
+	t.Run("Passes requests, modifies the context", func(t *testing.T) {
+		makeInterceptor := func(t *testing.T) UnifiedServerInterceptor {
+			t.Helper()
+			return func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
+				assert.Loosely(t, ctx, should.Equal(rootCtx))
+				assert.Loosely(t, fullMethod, should.Equal("/svc/method"))
+				return handler(context.WithValue(ctx, key("key"), "val"))
+			}
 		}
 
-		t.Run("Unary", func(t *ftt.Test) {
+		t.Run("Unary", func(t *testing.T) {
+			u := makeInterceptor(t)
 			resp, err := u.Unary()(rootCtx, &reqBody, unaryInfo, func(ctx context.Context, req any) (any, error) {
 				assert.Loosely(t, ctx.Value(key("key")).(string), should.Equal("val"))
 				assert.Loosely(t, req, should.Equal(&reqBody))
@@ -401,7 +455,8 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 			assert.Loosely(t, resp, should.Equal(&resBody))
 		})
 
-		t.Run("Stream", func(t *ftt.Test) {
+		t.Run("Stream", func(t *testing.T) {
+			u := makeInterceptor(t)
 			err := u.Stream()(server, stream, streamInfo, func(srv any, ss grpc.ServerStream) error {
 				assert.Loosely(t, srv, should.Equal(server))
 				assert.Loosely(t, ss.Context().Value(key("key")).(string), should.Equal("val"))
@@ -411,41 +466,45 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Sees errors", t, func(t *ftt.Test) {
+	t.Run("Sees errors", func(t *testing.T) {
 		retErr := status.Errorf(codes.Unknown, "boo")
-		var seenErr error
-
-		var u UnifiedServerInterceptor = func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
-			seenErr = handler(ctx)
-			return seenErr
+		setup := func() (UnifiedServerInterceptor, *error) {
+			var seenErr error
+			var u UnifiedServerInterceptor = func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
+				seenErr = handler(ctx)
+				return seenErr
+			}
+			return u, &seenErr
 		}
 
-		t.Run("Unary", func(t *ftt.Test) {
+		t.Run("Unary", func(t *testing.T) {
+			u, seenErr := setup()
 			resp, err := u.Unary()(rootCtx, &reqBody, unaryInfo, func(ctx context.Context, req any) (any, error) {
 				return &resBody, retErr
 			})
 			assert.Loosely(t, err, should.Equal(retErr))
-			assert.Loosely(t, seenErr, should.Equal(retErr))
+			assert.Loosely(t, *seenErr, should.Equal(retErr))
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("Stream", func(t *ftt.Test) {
+		t.Run("Stream", func(t *testing.T) {
+			u, seenErr := setup()
 			err := u.Stream()(server, stream, streamInfo, func(srv any, ss grpc.ServerStream) error {
 				return retErr
 			})
 			assert.Loosely(t, err, should.Equal(retErr))
-			assert.Loosely(t, seenErr, should.Equal(retErr))
+			assert.Loosely(t, *seenErr, should.Equal(retErr))
 		})
 	})
 
-	ftt.Run("Can block requests", t, func(t *ftt.Test) {
+	t.Run("Can block requests", func(t *testing.T) {
 		retErr := status.Errorf(codes.Unknown, "boo")
 
 		var u UnifiedServerInterceptor = func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
 			return retErr
 		}
 
-		t.Run("Unary", func(t *ftt.Test) {
+		t.Run("Unary", func(t *testing.T) {
 			resp, err := u.Unary()(rootCtx, &reqBody, unaryInfo, func(ctx context.Context, req any) (any, error) {
 				panic("must not be called")
 			})
@@ -453,7 +512,7 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("Stream", func(t *ftt.Test) {
+		t.Run("Stream", func(t *testing.T) {
 			err := u.Stream()(server, stream, streamInfo, func(srv any, ss grpc.ServerStream) error {
 				panic("must not be called")
 			})
@@ -461,7 +520,7 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Can override error", t, func(t *ftt.Test) {
+	t.Run("Can override error", func(t *testing.T) {
 		retErr := status.Errorf(codes.Unknown, "boo")
 
 		var u UnifiedServerInterceptor = func(ctx context.Context, fullMethod string, handler func(ctx context.Context) error) error {
@@ -469,7 +528,7 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 			return retErr
 		}
 
-		t.Run("Unary", func(t *ftt.Test) {
+		t.Run("Unary", func(t *testing.T) {
 			resp, err := u.Unary()(rootCtx, &reqBody, unaryInfo, func(ctx context.Context, req any) (any, error) {
 				return &resBody, nil
 			})
@@ -477,7 +536,7 @@ func TestUnifiedServerInterceptor(t *testing.T) {
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("Stream", func(t *ftt.Test) {
+		t.Run("Stream", func(t *testing.T) {
 			err := u.Stream()(server, stream, streamInfo, func(srv any, ss grpc.ServerStream) error {
 				return status.Errorf(codes.Unknown, "another")
 			})

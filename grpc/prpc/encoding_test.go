@@ -32,7 +32,6 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,13 +42,13 @@ import (
 func TestEncoding(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("responseFormat", t, func(t *ftt.Test) {
+	t.Run("responseFormat", func(t *testing.T) {
 		test := func(acceptHeader string, expectedFormat Format, expectedErr any) {
 			acceptHeader = strings.Replace(acceptHeader, "{json}", mtPRPCJSONPB, -1)
 			acceptHeader = strings.Replace(acceptHeader, "{binary}", mtPRPCBinary, -1)
 			acceptHeader = strings.Replace(acceptHeader, "{text}", mtPRPCText, -1)
 
-			t.Run("Accept: "+acceptHeader, func(t *ftt.Test) {
+			t.Run("Accept: "+acceptHeader, func(t *testing.T) {
 				actualFormat, protoErr := responseFormat(acceptHeader)
 				if expectedErr == nil {
 					assert.That(t, protoErr, should.Equal[*protocolError](nil))
@@ -101,12 +100,12 @@ func TestEncoding(t *testing.T) {
 		test("x//y", 0, "prpc: bad Accept header: specified media types are not not supported")
 	})
 
-	ftt.Run("writeResponse", t, func(t *ftt.Test) {
+	t.Run("writeResponse", func(t *testing.T) {
 		msg := &testpb.HelloReply{Message: "Hi"}
 		c := context.Background()
 
 		test := func(codec protoCodec, contentType string, expected []byte) {
-			t.Run(contentType, func(t *ftt.Test) {
+			t.Run(contentType, func(t *testing.T) {
 				rec := httptest.NewRecorder()
 				writeResponse(c, rec, &response{
 					out:   msg,
@@ -126,7 +125,7 @@ func TestEncoding(t *testing.T) {
 		test(codecJSONV2, mtPRPCJSONPB, []byte(")]}'\n{\"message\":\"Hi\"}\n"))
 		test(codecTextV2, mtPRPCText, []byte(`message:"Hi"`))
 
-		t.Run("compression", func(t *ftt.Test) {
+		t.Run("compression", func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			msg := &testpb.HelloReply{Message: strings.Repeat("A", 1024)}
 			writeResponse(c, rec, &response{
@@ -139,7 +138,7 @@ func TestEncoding(t *testing.T) {
 			assert.Loosely(t, rec.Body.Len(), should.BeLessThan(1024))
 		})
 
-		t.Run("maxResponseSize", func(t *ftt.Test) {
+		t.Run("maxResponseSize", func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			msg := &testpb.HelloReply{Message: strings.Repeat("A", 1024)}
 			writeResponse(c, rec, &response{
@@ -155,14 +154,15 @@ func TestEncoding(t *testing.T) {
 		})
 	})
 
-	ftt.Run("writeError", t, func(t *ftt.Test) {
-		c := context.Background()
-		c = memlogger.Use(c)
-		log := logging.Get(c).(*memlogger.MemLogger)
+	t.Run("writeError", func(t *testing.T) {
+		setup := func() (context.Context, *memlogger.MemLogger, *httptest.ResponseRecorder) {
+			c := memlogger.Use(context.Background())
+			log := logging.Get(c).(*memlogger.MemLogger)
+			return c, log, httptest.NewRecorder()
+		}
 
-		rec := httptest.NewRecorder()
-
-		t.Run("client error", func(t *ftt.Test) {
+		t.Run("client error", func(t *testing.T) {
+			c, log, rec := setup()
 			writeError(c, rec, status.Error(codes.NotFound, "not found"), codecWireV2)
 			assert.Loosely(t, rec.Code, should.Equal(http.StatusNotFound))
 			assert.Loosely(t, rec.Header().Get(HeaderGRPCCode), should.Equal("5"))
@@ -171,7 +171,8 @@ func TestEncoding(t *testing.T) {
 			assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Warning, "prpc: responding with NotFound error (HTTP 404): not found"))
 		})
 
-		t.Run("internal error", func(t *ftt.Test) {
+		t.Run("internal error", func(t *testing.T) {
+			c, log, rec := setup()
 			writeError(c, rec, status.Error(codes.Internal, "errmsg"), codecWireV2)
 			assert.Loosely(t, rec.Code, should.Equal(http.StatusInternalServerError))
 			assert.Loosely(t, rec.Header().Get(HeaderGRPCCode), should.Equal("13"))
@@ -180,7 +181,8 @@ func TestEncoding(t *testing.T) {
 			assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "prpc: responding with Internal error (HTTP 500): errmsg"))
 		})
 
-		t.Run("unknown error", func(t *ftt.Test) {
+		t.Run("unknown error", func(t *testing.T) {
+			c, log, rec := setup()
 			writeError(c, rec, status.Error(codes.Unknown, "errmsg"), codecWireV2)
 			assert.Loosely(t, rec.Code, should.Equal(http.StatusInternalServerError))
 			assert.Loosely(t, rec.Header().Get(HeaderGRPCCode), should.Equal("2"))
@@ -189,7 +191,7 @@ func TestEncoding(t *testing.T) {
 			assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "prpc: responding with Unknown error (HTTP 500): errmsg"))
 		})
 
-		t.Run("status details", func(t *ftt.Test) {
+		t.Run("status details", func(t *testing.T) {
 			errDetails1 := &errdetails.BadRequest{
 				FieldViolations: []*errdetails.BadRequest_FieldViolation{
 					{Field: "a"},
@@ -201,7 +203,9 @@ func TestEncoding(t *testing.T) {
 				},
 			}
 
-			testStatusDetails := func(codec protoCodec, expected [][]byte) {
+			testStatusDetails := func(t *testing.T, codec protoCodec, expected [][]byte) {
+				t.Helper()
+				c, _, rec := setup()
 				st := status.New(codes.InvalidArgument, "invalid argument")
 
 				st, err := st.WithDetails(errDetails1)
@@ -232,22 +236,22 @@ func TestEncoding(t *testing.T) {
 				return blob
 			}
 
-			t.Run("binary", func(t *ftt.Test) {
-				testStatusDetails(codecWireV2, [][]byte{
+			t.Run("binary", func(t *testing.T) {
+				testStatusDetails(t, codecWireV2, [][]byte{
 					wireAnyPB(errDetails1),
 					wireAnyPB(errDetails2),
 				})
 			})
 
-			t.Run("json", func(t *ftt.Test) {
-				testStatusDetails(codecJSONV2, [][]byte{
+			t.Run("json", func(t *testing.T) {
+				testStatusDetails(t, codecJSONV2, [][]byte{
 					[]byte(`{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"a"}]}`),
 					[]byte(`{"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"https://example.com"}]}`),
 				})
 			})
 
-			t.Run("text", func(t *ftt.Test) {
-				testStatusDetails(codecTextV2, [][]byte{
+			t.Run("text", func(t *testing.T) {
+				testStatusDetails(t, codecTextV2, [][]byte{
 					[]byte(`[type.googleapis.com/google.rpc.BadRequest]:{field_violations:{field:"a"}}`),
 					[]byte(`[type.googleapis.com/google.rpc.Help]:{links:{url:"https://example.com"}}`),
 				})

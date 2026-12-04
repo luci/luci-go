@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -36,49 +35,45 @@ import (
 )
 
 func TestUnaryServerInterceptor(t *testing.T) {
-	ftt.Run("Captures count and duration", t, func(t *ftt.Test) {
-		c, memStore := testContext()
+	c, memStore := testContext()
 
-		// Handler that runs for 500 ms.
-		handler := func(ctx context.Context, req any) (any, error) {
-			clock.Get(ctx).(testclock.TestClock).Add(500 * time.Millisecond)
-			return struct{}{}, status.Error(codes.Internal, "errored internally")
-		}
+	// Handler that runs for 500 ms.
+	handler := func(ctx context.Context, req any) (any, error) {
+		clock.Get(ctx).(testclock.TestClock).Add(500 * time.Millisecond)
+		return struct{}{}, status.Error(codes.Internal, "errored internally")
+	}
 
-		// Run the handler with the interceptor.
-		UnaryServerInterceptor(c, nil, &grpc.UnaryServerInfo{
-			FullMethod: "/service/method",
-		}, handler)
+	// Run the handler with the interceptor.
+	UnaryServerInterceptor(c, nil, &grpc.UnaryServerInfo{
+		FullMethod: "/service/method",
+	}, handler)
 
-		count := memStore.Get(c, grpcServerCount, []any{"/service/method", 13, "INTERNAL"})
-		assert.Loosely(t, count, should.Equal(1))
+	count := memStore.Get(c, grpcServerCount, []any{"/service/method", 13, "INTERNAL"})
+	assert.Loosely(t, count, should.Equal(1))
 
-		duration := memStore.Get(c, grpcServerDuration, []any{"/service/method", 13, "INTERNAL"})
-		assert.Loosely(t, duration.(*distribution.Distribution).Sum(), should.Equal(500.0))
-	})
+	duration := memStore.Get(c, grpcServerDuration, []any{"/service/method", 13, "INTERNAL"})
+	assert.Loosely(t, duration.(*distribution.Distribution).Sum(), should.Equal(500.0))
 }
 
 func TestStreamServerInterceptor(t *testing.T) {
-	ftt.Run("Captures count and duration", t, func(t *ftt.Test) {
-		c, memStore := testContext()
+	c, memStore := testContext()
 
-		// Handler that runs for 500 ms.
-		handler := func(srv any, ss grpc.ServerStream) error {
-			clock.Get(ss.Context()).(testclock.TestClock).Add(500 * time.Millisecond)
-			return status.Error(codes.Internal, "errored internally")
-		}
+	// Handler that runs for 500 ms.
+	handler := func(srv any, ss grpc.ServerStream) error {
+		clock.Get(ss.Context()).(testclock.TestClock).Add(500 * time.Millisecond)
+		return status.Error(codes.Internal, "errored internally")
+	}
 
-		// Run the handler with the interceptor.
-		StreamServerInterceptor(nil, &serverStream{nil, c}, &grpc.StreamServerInfo{
-			FullMethod: "/service/method",
-		}, handler)
+	// Run the handler with the interceptor.
+	StreamServerInterceptor(nil, &serverStream{nil, c}, &grpc.StreamServerInfo{
+		FullMethod: "/service/method",
+	}, handler)
 
-		count := memStore.Get(c, grpcServerCount, []any{"/service/method", 13, "INTERNAL"})
-		assert.Loosely(t, count, should.Equal(1))
+	count := memStore.Get(c, grpcServerCount, []any{"/service/method", 13, "INTERNAL"})
+	assert.Loosely(t, count, should.Equal(1))
 
-		duration := memStore.Get(c, grpcServerDuration, []any{"/service/method", 13, "INTERNAL"})
-		assert.Loosely(t, duration.(*distribution.Distribution).Sum(), should.Equal(500.0))
-	})
+	duration := memStore.Get(c, grpcServerDuration, []any{"/service/method", 13, "INTERNAL"})
+	assert.Loosely(t, duration.(*distribution.Distribution).Sum(), should.Equal(500.0))
 }
 
 type serverStream struct {

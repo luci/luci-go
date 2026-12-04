@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/stats"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -51,8 +50,10 @@ func (tsh *testStatsHandler) HandleConn(context.Context, stats.ConnStats) {
 }
 
 func TestWithMultiStatsHandler(t *testing.T) {
-	ftt.Run("Test WithMultiStatsHandler", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
+
+	setup := func(t *testing.T) (func(opt grpc.DialOption) *grpc.ClientConn, *testStatsHandler, *testStatsHandler) {
+		t.Helper()
 		h1 := &testStatsHandler{}
 		h2 := &testStatsHandler{}
 
@@ -62,9 +63,10 @@ func TestWithMultiStatsHandler(t *testing.T) {
 		l, err := net.Listen("tcp", "localhost:0")
 		assert.Loosely(t, err, should.BeNil)
 		go func() { _ = srv.Serve(l) }()
-		defer srv.Stop()
+		t.Cleanup(srv.Stop)
 
 		connect := func(opt grpc.DialOption) *grpc.ClientConn {
+			t.Helper()
 			conn, err := grpc.NewClient(
 				l.Addr().String(),
 				grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -74,13 +76,20 @@ func TestWithMultiStatsHandler(t *testing.T) {
 			return conn
 		}
 
-		t.Run("w/o params", func(t *ftt.Test) {
-			conn := connect(WithMultiStatsHandler())
-			defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
-			NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
-		})
+		return connect, h1, h2
+	}
 
-		t.Run("w/ testStatsHandler", func(t *ftt.Test) {
+	t.Run("w/o params", func(t *testing.T) {
+		connect, _, _ := setup(t)
+		conn := connect(WithMultiStatsHandler())
+		defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
+		NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
+	})
+
+	t.Run("w/ testStatsHandler", func(t *testing.T) {
+		setupHandler := func(t *testing.T) (func(opt grpc.DialOption) *grpc.ClientConn, *testStatsHandler, func(testing.TB)) {
+			t.Helper()
+			connect, h1, _ := setup(t)
 			ch := make(chan int, 1)
 			h1.tagRPC = func() {
 				ch <- 1
@@ -93,39 +102,44 @@ func TestWithMultiStatsHandler(t *testing.T) {
 				assert.Loosely(t, <-ch, should.Equal(1), truth.LineContext())
 			}
 
-			t.Run("alone", func(t *ftt.Test) {
-				conn := connect(WithMultiStatsHandler(h1))
-				defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
-				NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
-				check(t)
-			})
+			return connect, h1, check
+		}
 
-			t.Run("w/ nil", func(t *ftt.Test) {
-				conn := connect(WithMultiStatsHandler(nil, h1, nil))
-				defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
-				NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
-				check(t)
-			})
-		})
-
-		t.Run("runs the handlers in order", func(t *ftt.Test) {
-			ch := make(chan int, 3)
-			h1.tagRPC = func() {
-				ch <- 2
-			}
-			h2.tagRPC = func() {
-				ch <- 1
-			}
-			conn := connect(WithMultiStatsHandler(h1, h2, h1))
+		t.Run("alone", func(t *testing.T) {
+			connect, h1, check := setupHandler(t)
+			conn := connect(WithMultiStatsHandler(h1))
 			defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
 			NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
-
-			close(ch)
-			values := []int{}
-			for val := range ch {
-				values = append(values, val)
-			}
-			assert.Loosely(t, values, should.Match([]int{2, 1, 2}))
+			check(t)
 		})
+
+		t.Run("w/ nil", func(t *testing.T) {
+			connect, h1, check := setupHandler(t)
+			conn := connect(WithMultiStatsHandler(nil, h1, nil))
+			defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
+			NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
+			check(t)
+		})
+	})
+
+	t.Run("runs the handlers in order", func(t *testing.T) {
+		connect, h1, h2 := setup(t)
+		ch := make(chan int, 3)
+		h1.tagRPC = func() {
+			ch <- 2
+		}
+		h2.tagRPC = func() {
+			ch <- 1
+		}
+		conn := connect(WithMultiStatsHandler(h1, h2, h1))
+		defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
+		NewEchoClient(conn).Say(ctx, &SayRequest{Msg: "echo!"})
+
+		close(ch)
+		values := []int{}
+		for val := range ch {
+			values = append(values, val)
+		}
+		assert.Loosely(t, values, should.Match([]int{2, 1, 2}))
 	})
 }

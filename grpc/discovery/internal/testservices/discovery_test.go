@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"go.chromium.org/luci/common/proto/google/descutil"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -39,49 +38,47 @@ import (
 var _ = CalcServer(nil)
 
 func TestDiscovery(t *testing.T) {
-	ftt.Run("Discovery", t, func(t *ftt.Test) {
-		server := discovery.New(
-			"discovery.Discovery",
-			"testservices.Greeter",
-			"testservices.Calc",
-		)
+	server := discovery.New(
+		"discovery.Discovery",
+		"testservices.Greeter",
+		"testservices.Calc",
+	)
 
-		c := context.Background()
-		res, err := server.Describe(c, nil)
-		assert.Loosely(t, err, should.BeNil)
+	c := context.Background()
+	res, err := server.Describe(c, nil)
+	assert.Loosely(t, err, should.BeNil)
 
-		assert.Loosely(t, res.Services, should.Match([]string{
-			"discovery.Discovery",
-			"testservices.Greeter",
-			"testservices.Calc",
-		}))
+	assert.Loosely(t, res.Services, should.Match([]string{
+		"discovery.Discovery",
+		"testservices.Greeter",
+		"testservices.Calc",
+	}))
 
-		desc := res.Description
+	desc := res.Description
 
-		// this checks that file deduplication actually works.
-		assert.Loosely(t, len(desc.File), should.Equal(3))
+	// this checks that file deduplication actually works.
+	assert.Loosely(t, len(desc.File), should.Equal(3))
 
-		_, discoveryIndex := descutil.FindService(desc, "discovery.Discovery")
-		assert.Loosely(t, discoveryIndex, should.NotEqual(-1))
+	_, discoveryIndex := descutil.FindService(desc, "discovery.Discovery")
+	assert.Loosely(t, discoveryIndex, should.NotEqual(-1))
 
-		_, calcIndex := descutil.FindService(desc, "testservices.Calc")
-		assert.Loosely(t, calcIndex, should.NotEqual(-1))
+	_, calcIndex := descutil.FindService(desc, "testservices.Calc")
+	assert.Loosely(t, calcIndex, should.NotEqual(-1))
 
-		file, greeterIndex := descutil.FindService(desc, "testservices.Greeter")
-		assert.Loosely(t, greeterIndex, should.NotEqual(-1))
-		greeter := file.Service[greeterIndex]
+	file, greeterIndex := descutil.FindService(desc, "testservices.Greeter")
+	assert.Loosely(t, greeterIndex, should.NotEqual(-1))
+	greeter := file.Service[greeterIndex]
 
-		sayHelloIndex := descutil.FindMethodForService(greeter, "SayHello")
-		assert.Loosely(t, sayHelloIndex, should.NotEqual(-1))
-		sayHello := greeter.Method[sayHelloIndex]
+	sayHelloIndex := descutil.FindMethodForService(greeter, "SayHello")
+	assert.Loosely(t, sayHelloIndex, should.NotEqual(-1))
+	sayHello := greeter.Method[sayHelloIndex]
 
-		assert.Loosely(t, sayHello.GetInputType(), should.Equal(".testservices.HelloRequest"))
-		_, obj, _ := descutil.Resolve(desc, "testservices.HelloRequest")
-		assert.Loosely(t, obj, should.NotBeNil)
-		helloReq := obj.(*descriptorpb.DescriptorProto)
-		assert.Loosely(t, helloReq, should.NotBeNil)
-		assert.Loosely(t, helloReq.Field, should.HaveLength(1))
-		assert.Loosely(t, helloReq.Field[0].GetName(), should.Equal("name"))
-		assert.Loosely(t, helloReq.Field[0].GetType(), should.Equal(descriptorpb.FieldDescriptorProto_TYPE_STRING))
-	})
+	assert.Loosely(t, sayHello.GetInputType(), should.Equal(".testservices.HelloRequest"))
+	_, obj, _ := descutil.Resolve(desc, "testservices.HelloRequest")
+	assert.Loosely(t, obj, should.NotBeNil)
+	helloReq := obj.(*descriptorpb.DescriptorProto)
+	assert.Loosely(t, helloReq, should.NotBeNil)
+	assert.Loosely(t, helloReq.Field, should.HaveLength(1))
+	assert.Loosely(t, helloReq.Field[0].GetName(), should.Equal("name"))
+	assert.Loosely(t, helloReq.Field[0].GetType(), should.Equal(descriptorpb.FieldDescriptorProto_TYPE_STRING))
 }

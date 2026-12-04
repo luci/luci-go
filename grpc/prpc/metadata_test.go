@@ -22,7 +22,6 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,8 +29,8 @@ import (
 func TestBinaryHeader(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("from headers", t, func(t *ftt.Test) {
-		t.Run("regular", func(t *ftt.Test) {
+	t.Run("from headers", func(t *testing.T) {
+		t.Run("regular", func(t *testing.T) {
 			md, err := headersIntoMetadata(http.Header{
 				"Key":         {"v1", "v2"},
 				"Another-Key": {"v3"},
@@ -43,7 +42,7 @@ func TestBinaryHeader(t *testing.T) {
 			}))
 		})
 
-		t.Run("binary", func(t *ftt.Test) {
+		t.Run("binary", func(t *testing.T) {
 			data := []byte{10}
 			md, err := headersIntoMetadata(http.Header{
 				"Key-Bin": {base64.StdEncoding.EncodeToString(data)},
@@ -54,14 +53,14 @@ func TestBinaryHeader(t *testing.T) {
 			}))
 		})
 
-		t.Run("binary invalid", func(t *ftt.Test) {
+		t.Run("binary invalid", func(t *testing.T) {
 			_, err := headersIntoMetadata(http.Header{
 				"Key-Bin": {"Z"},
 			})
 			assert.Loosely(t, err, should.ErrLike("illegal base64 data at input byte 0"))
 		})
 
-		t.Run("reserved", func(t *ftt.Test) {
+		t.Run("reserved", func(t *testing.T) {
 			md, err := headersIntoMetadata(http.Header{
 				"Content-Type": {"zzz"},
 				"X-Prpc-Zzz":   {"zzz"},
@@ -71,8 +70,8 @@ func TestBinaryHeader(t *testing.T) {
 		})
 	})
 
-	ftt.Run("to headers", t, func(t *ftt.Test) {
-		t.Run("regular", func(t *ftt.Test) {
+	t.Run("to headers", func(t *testing.T) {
+		t.Run("regular", func(t *testing.T) {
 			h := http.Header{}
 			err := metaIntoHeaders(metadata.MD{
 				"key":         {"v1", "v2"},
@@ -85,7 +84,7 @@ func TestBinaryHeader(t *testing.T) {
 			}))
 		})
 
-		t.Run("binary", func(t *ftt.Test) {
+		t.Run("binary", func(t *testing.T) {
 			data := []byte{10}
 			h := http.Header{}
 			err := metaIntoHeaders(metadata.MD{
@@ -97,7 +96,7 @@ func TestBinaryHeader(t *testing.T) {
 			}))
 		})
 
-		t.Run("reserved", func(t *ftt.Test) {
+		t.Run("reserved", func(t *testing.T) {
 			h := http.Header{}
 			err := metaIntoHeaders(metadata.MD{
 				"content-type": {"zzz"},

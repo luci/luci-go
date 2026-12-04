@@ -17,38 +17,35 @@ package prpc
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestFormat(t *testing.T) {
-	ftt.Run("requestFormat", t, func(t *ftt.Test) {
-		test := func(contentType string, expectedFormat Format, expectedErr any) {
-			t.Run("Content-Type: "+contentType, func(t *ftt.Test) {
-				actualFormat, err := FormatFromContentType(contentType)
-				assert.Loosely(t, err, should.ErrLike(expectedErr))
-				if err == nil {
-					assert.Loosely(t, actualFormat, should.Equal(expectedFormat))
-				}
-			})
-		}
+	test := func(contentType string, expectedFormat Format, expectedErr any) {
+		t.Run("Content-Type: "+contentType, func(t *testing.T) {
+			actualFormat, err := FormatFromContentType(contentType)
+			assert.Loosely(t, err, should.ErrLike(expectedErr))
+			if err == nil {
+				assert.Loosely(t, actualFormat, should.Equal(expectedFormat))
+			}
+		})
+	}
 
-		test("", FormatBinary, nil)
-		test(ContentTypePRPC, FormatBinary, nil)
-		test(mtPRPCBinary, FormatBinary, nil)
-		test(mtPRPCJSONPBLegacy, FormatJSONPB, nil)
-		test(mtPRPCText, FormatText, nil)
-		test(
-			ContentTypePRPC+"; encoding=blah",
-			0,
-			`invalid encoding parameter: "blah". Valid values: "binary", "json", "text"`)
-		test(ContentTypePRPC+"; boo=true", 0, `unexpected parameter "boo"`)
+	test("", FormatBinary, nil)
+	test(ContentTypePRPC, FormatBinary, nil)
+	test(mtPRPCBinary, FormatBinary, nil)
+	test(mtPRPCJSONPBLegacy, FormatJSONPB, nil)
+	test(mtPRPCText, FormatText, nil)
+	test(
+		ContentTypePRPC+"; encoding=blah",
+		0,
+		`invalid encoding parameter: "blah". Valid values: "binary", "json", "text"`)
+	test(ContentTypePRPC+"; boo=true", 0, `unexpected parameter "boo"`)
 
-		test(ContentTypeJSON, FormatJSONPB, nil)
-		test(ContentTypeJSON+"; whatever=true", FormatJSONPB, nil)
+	test(ContentTypeJSON, FormatJSONPB, nil)
+	test(ContentTypeJSON+"; whatever=true", FormatJSONPB, nil)
 
-		test("x", 0, `unknown content type: "x"`)
-		test("x,y", 0, "mime: expected slash after first token")
-	})
+	test("x", 0, `unknown content type: "x"`)
+	test("x,y", 0, "mime: expected slash after first token")
 }

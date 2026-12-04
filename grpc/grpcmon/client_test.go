@@ -24,10 +24,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon/distribution"
+	"go.chromium.org/luci/common/tsmon/store"
 )
 
 type echoService struct {
@@ -44,14 +44,15 @@ func TestClientRPCStatsMonitor(t *testing.T) {
 		return append([]any{method}, fs...)
 	}
 
-	ftt.Run("ClientRPCStatsMonitor", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, store.Store, func(err error, msg string)) {
+		t.Helper()
 		// spin up a server
 		srv, svc := grpc.NewServer(), &echoService{}
 		RegisterEchoServer(srv, svc)
 		l, err := net.Listen("tcp", "localhost:0")
 		assert.Loosely(t, err, should.BeNil)
 		go func() { _ = srv.Serve(l) }()
-		defer srv.Stop()
+		t.Cleanup(srv.Stop)
 
 		// construct a client
 		conn, err := grpc.NewClient(
@@ -60,11 +61,12 @@ func TestClientRPCStatsMonitor(t *testing.T) {
 			grpc.WithStatsHandler(&ClientRPCStatsMonitor{}),
 		)
 		assert.Loosely(t, err, should.BeNil)
-		defer func() { assert.Loosely(t, conn.Close(), should.BeNil) }()
+		t.Cleanup(func() { assert.Loosely(t, conn.Close(), should.BeNil) })
 		client := NewEchoClient(conn)
 		ctx, memStore := testContext()
 
 		run := func(err error, msg string) {
+			t.Helper()
 			svc.err = err
 			resp, rerr := client.Say(ctx, &SayRequest{Msg: msg})
 			if err == nil {
@@ -74,61 +76,65 @@ func TestClientRPCStatsMonitor(t *testing.T) {
 				assert.Loosely(t, rerr.Error(), should.Equal(err.Error()))
 			}
 		}
-		t.Run("Captures count and duration", func(t *ftt.Test) {
-			count := func(code string) int64 {
-				val := memStore.Get(ctx, grpcClientCount, fields(code))
-				assert.Loosely(t, val, should.NotBeZero)
-				return val.(int64)
-			}
-			duration := func(code string) any {
-				return memStore.Get(ctx, grpcClientDuration, fields(code))
-			}
+		return ctx, memStore, run
+	}
 
-			// grpc uses time.Now() to assign a value to
-			// grpc.End.{BeginTime, EndTime}, and we cannot stub it out.
-			//
-			// Therefore, this only checks the duration has been set or not.
-			// i.e., nil or not.
-			assert.Loosely(t, duration("OK"), should.BeNil)
-			run(nil, "echo!")
-			assert.Loosely(t, count("OK"), should.Equal(1))
-			assert.Loosely(t, duration("OK"), should.NotBeNil)
+	t.Run("Captures count and duration", func(t *testing.T) {
+		ctx, memStore, run := setup(t)
+		count := func(code string) int64 {
+			val := memStore.Get(ctx, grpcClientCount, fields(code))
+			assert.Loosely(t, val, should.NotBeZero)
+			return val.(int64)
+		}
+		duration := func(code string) any {
+			return memStore.Get(ctx, grpcClientDuration, fields(code))
+		}
 
-			assert.Loosely(t, duration("PERMISSION_DENIED"), should.BeNil)
-			run(status.Error(codes.PermissionDenied, "no permission"), "echo!")
-			assert.Loosely(t, count("PERMISSION_DENIED"), should.Equal(1))
-			assert.Loosely(t, duration("PERMISSION_DENIED"), should.NotBeNil)
+		// grpc uses time.Now() to assign a value to
+		// grpc.End.{BeginTime, EndTime}, and we cannot stub it out.
+		//
+		// Therefore, this only checks the duration has been set or not.
+		// i.e., nil or not.
+		assert.Loosely(t, duration("OK"), should.BeNil)
+		run(nil, "echo!")
+		assert.Loosely(t, count("OK"), should.Equal(1))
+		assert.Loosely(t, duration("OK"), should.NotBeNil)
 
-			assert.Loosely(t, duration("UNAUTHENTICATED"), should.BeNil)
-			run(status.Error(codes.Unauthenticated, "no auth"), "echo!")
-			assert.Loosely(t, count("UNAUTHENTICATED"), should.Equal(1))
-			assert.Loosely(t, duration("UNAUTHENTICATED"), should.NotBeNil)
-		})
+		assert.Loosely(t, duration("PERMISSION_DENIED"), should.BeNil)
+		run(status.Error(codes.PermissionDenied, "no permission"), "echo!")
+		assert.Loosely(t, count("PERMISSION_DENIED"), should.Equal(1))
+		assert.Loosely(t, duration("PERMISSION_DENIED"), should.NotBeNil)
 
-		t.Run("Captures sent/received messages", func(t *ftt.Test) {
-			count := func(code string) (float64, float64) {
-				sent := memStore.Get(ctx, grpcClientSentMsg, fields())
-				assert.Loosely(t, sent, should.NotBeNil)
-				recv := memStore.Get(ctx, grpcClientRecvMsg, fields())
-				assert.Loosely(t, recv, should.NotBeNil)
-				return sent.(*distribution.Distribution).Sum(), recv.(*distribution.Distribution).Sum()
-			}
-			bytes := func(code string) (float64, float64) {
-				sent := memStore.Get(ctx, grpcClientSentByte, fields())
-				assert.Loosely(t, sent, should.NotBeNil)
-				recv := memStore.Get(ctx, grpcClientRecvByte, fields())
-				assert.Loosely(t, recv, should.NotBeNil)
-				return sent.(*distribution.Distribution).Sum(), recv.(*distribution.Distribution).Sum()
-			}
+		assert.Loosely(t, duration("UNAUTHENTICATED"), should.BeNil)
+		run(status.Error(codes.Unauthenticated, "no auth"), "echo!")
+		assert.Loosely(t, count("UNAUTHENTICATED"), should.Equal(1))
+		assert.Loosely(t, duration("UNAUTHENTICATED"), should.NotBeNil)
+	})
 
-			run(nil, "echo!")
-			sentCount, recvCount := count("OK")
-			assert.Loosely(t, sentCount, should.Equal(1.0))
-			assert.Loosely(t, recvCount, should.Equal(1.0))
+	t.Run("Captures sent/received messages", func(t *testing.T) {
+		ctx, memStore, run := setup(t)
+		count := func(code string) (float64, float64) {
+			sent := memStore.Get(ctx, grpcClientSentMsg, fields())
+			assert.Loosely(t, sent, should.NotBeNil)
+			recv := memStore.Get(ctx, grpcClientRecvMsg, fields())
+			assert.Loosely(t, recv, should.NotBeNil)
+			return sent.(*distribution.Distribution).Sum(), recv.(*distribution.Distribution).Sum()
+		}
+		bytes := func(code string) (float64, float64) {
+			sent := memStore.Get(ctx, grpcClientSentByte, fields())
+			assert.Loosely(t, sent, should.NotBeNil)
+			recv := memStore.Get(ctx, grpcClientRecvByte, fields())
+			assert.Loosely(t, recv, should.NotBeNil)
+			return sent.(*distribution.Distribution).Sum(), recv.(*distribution.Distribution).Sum()
+		}
 
-			sentBytes, recvBytes := bytes("OK")
-			assert.Loosely(t, sentBytes, should.BeGreaterThan(0.0))
-			assert.Loosely(t, recvBytes, should.BeGreaterThan(0.0))
-		})
+		run(nil, "echo!")
+		sentCount, recvCount := count("OK")
+		assert.Loosely(t, sentCount, should.Equal(1.0))
+		assert.Loosely(t, recvCount, should.Equal(1.0))
+
+		sentBytes, recvBytes := bytes("OK")
+		assert.Loosely(t, sentBytes, should.BeGreaterThan(0.0))
+		assert.Loosely(t, recvBytes, should.BeGreaterThan(0.0))
 	})
 }

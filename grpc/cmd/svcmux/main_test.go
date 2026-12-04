@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -33,43 +32,38 @@ var (
 func TestMain(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("svxmux", t, func(t *ftt.Test) {
-		tmpDir, err := os.MkdirTemp("", "")
+	run := func(args ...string) error {
+		t := tool()
+		t.ParseArgs(args)
+		return t.Run(context.Background(), generate)
+	}
+
+	t.Run("Works", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		output := filepath.Join(tmpDir, "s1server_mux.go")
+		err := run(
+			"-output", output,
+			"-type", "S1Server,S2Server",
+			inputDir,
+		)
 		assert.Loosely(t, err, should.BeNil)
-		defer os.RemoveAll(tmpDir)
 
-		run := func(args ...string) error {
-			t := tool()
-			t.ParseArgs(args)
-			return t.Run(context.Background(), generate)
-		}
+		want, err := os.ReadFile(goldenFile)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Works", func(t *ftt.Test) {
-			output := filepath.Join(tmpDir, "s1server_mux.go")
-			err := run(
-				"-output", output,
-				"-type", "S1Server,S2Server",
-				inputDir,
-			)
-			assert.Loosely(t, err, should.BeNil)
+		got, err := os.ReadFile(output)
+		assert.Loosely(t, err, should.BeNil)
 
-			want, err := os.ReadFile(goldenFile)
-			assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(got), should.Equal(string(want)))
+	})
 
-			got, err := os.ReadFile(output)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Type not found", func(t *testing.T) {
+		err := run("-type", "XServer", inputDir)
+		assert.Loosely(t, err, should.ErrLike("type XServer not found"))
+	})
 
-			assert.Loosely(t, string(got), should.Equal(string(want)))
-		})
-
-		t.Run("Type not found", func(t *ftt.Test) {
-			err := run("-type", "XServer", inputDir)
-			assert.Loosely(t, err, should.ErrLike("type XServer not found"))
-		})
-
-		t.Run("Embedded interface", func(t *ftt.Test) {
-			err := run("-type", "CompoundServer", "testdata")
-			assert.Loosely(t, err, should.ErrLike("CompoundServer embeds test.S1Server"))
-		})
+	t.Run("Embedded interface", func(t *testing.T) {
+		err := run("-type", "CompoundServer", "testdata")
+		assert.Loosely(t, err, should.ErrLike("CompoundServer embeds test.S1Server"))
 	})
 }
