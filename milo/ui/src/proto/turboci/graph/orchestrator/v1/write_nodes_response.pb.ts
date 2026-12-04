@@ -11,7 +11,11 @@ import { StageAttemptCurrentState } from "./stage.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Response message for TurboCIGraphService.WriteNodes. */
+/**
+ * Response message for TurboCIGraphService.WriteNodes.
+ *
+ * Next ID: 3
+ */
 export interface WriteNodesResponse {
   /**
    * The committed revision of this write.

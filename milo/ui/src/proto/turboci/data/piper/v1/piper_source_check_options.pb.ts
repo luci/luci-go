@@ -12,6 +12,8 @@ export const protobufPackage = "turboci.data.piper.v1";
 /**
  * PiperSourceCheckOptions provide the information necessary for the Build stage to retrieve the Piper source code
  * by providing a list of files in Piper and/or list of build targets.
+ *
+ * Next ID: 4
  */
 export interface PiperSourceCheckOptions {
   /**

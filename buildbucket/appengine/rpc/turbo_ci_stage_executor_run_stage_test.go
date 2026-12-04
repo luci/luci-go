@@ -226,7 +226,7 @@ func TestRunStage(t *testing.T) {
 
 		t.Run("get parent failure", func(t *ftt.Test) {
 			ctx, req, _, mockOrch, se := setup()
-			pStageAttemptIDStr := "Lplan-id:Sstage-id:A0"
+			pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
 			pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
 			assert.NoErr(t, err)
 			req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{
@@ -241,12 +241,12 @@ func TestRunStage(t *testing.T) {
 			assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasIncomplete(), should.BeTrue)
 			progress := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetProgress()
 			assert.That(t, len(progress), should.Equal(1))
-			assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = FailedPrecondition desc = expect 1 build by stage_attempt_id "Lplan-id:Sstage-id:A0", but got 0`))
+			assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = FailedPrecondition desc = expect 1 build by stage_attempt_id "Lplan-id:Sparent-stage-id:A1", but got 0`))
 		})
 
 		t.Run("get parent transient failure", func(t *ftt.Test) {
 			ctx, req, _, mockOrch, se := setup()
-			pStageAttemptIDStr := "Lplan-id:Sstage-id:A0"
+			pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
 			pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
 			assert.NoErr(t, err)
 			req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{

@@ -17,6 +17,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * Encapsulates data changes to a Check object.
  *
  * Fields are unset when the edit did not change that aspect of the Check.
+ *
+ * Next ID: 6
  */
 export interface CheckDelta {
   /** If set, the new state that was set as part of this edit. */
@@ -58,7 +60,11 @@ export interface CheckDelta {
   readonly results: readonly CheckDelta_Result[];
 }
 
-/** Information about a single Check.Result written as part of this edit. */
+/**
+ * Information about a single Check.Result written as part of this edit.
+ *
+ * Next ID: 5
+ */
 export interface CheckDelta_Result {
   /** The identifier of this Check.Result. */
   readonly identifier?:

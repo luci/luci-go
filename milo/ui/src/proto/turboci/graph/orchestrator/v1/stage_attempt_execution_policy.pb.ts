@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
 /**
  * StageAttemptExecutionPolicy describes constraints on how a StageAttempt
  * may be executed by the Orchestrator.
+ *
+ * Next ID: 3
  */
 export interface StageAttemptExecutionPolicy {
   /** The heart policies for the StageAttempt. */
@@ -64,6 +66,8 @@ export interface StageAttemptExecutionPolicy {
  * It is TYPICAL to only define a heartbeat for `running`.
  *
  * Heartbeat intervals, if set, currently cannot exceed 30 minutes.
+ *
+ * Next ID: 4
  */
 export interface StageAttemptExecutionPolicy_Heartbeat {
   /**
@@ -121,6 +125,8 @@ export interface StageAttemptExecutionPolicy_Heartbeat {
  * constraints on top of what the executor returns, since stage attempts
  * in PENDING/THROTTLED state are primarily handled by the orchestrator
  * itself.
+ *
+ * Next ID: 6
  */
 export interface StageAttemptExecutionPolicy_Timeout {
   /**

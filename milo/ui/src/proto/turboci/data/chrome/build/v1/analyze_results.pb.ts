@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.data.chrome.build.v1";
  * AnalyzeResults provides the results of analyze. Analyze is used to reduce the
  * set of compile targets that are built to only those that have a build graph
  * dependency on a file changed by the CL under test.
+ *
+ * Next ID: 3
  */
 export interface AnalyzeResults {
   /**

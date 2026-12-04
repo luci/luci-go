@@ -65,6 +65,8 @@ export function resolutionToJSON(object: Resolution): string {
  *
  * Typically Edges must always point to nodes in the same graph, though this may
  * be lifted in the future.
+ *
+ * Next ID: 3
  */
 export interface Edge {
   /** This Edge points to a Check. */
@@ -75,7 +77,11 @@ export interface Edge {
   readonly stage?: Edge_Stage | undefined;
 }
 
-/** An edge pointing to a Check. */
+/**
+ * An edge pointing to a Check.
+ *
+ * Next ID: 3
+ */
 export interface Edge_Check {
   /** The Check that this edge points to. */
   readonly identifier?:
@@ -94,7 +100,11 @@ export interface Edge_Check {
   readonly condition?: Edge_Check_Condition | undefined;
 }
 
-/** The condition under which this Edge is satisfied. */
+/**
+ * The condition under which this Edge is satisfied.
+ *
+ * Next ID: 3
+ */
 export interface Edge_Check_Condition {
   /**
    * Resolve the expression as soon as the target reaches this state.
@@ -119,7 +129,11 @@ export interface Edge_Check_Condition {
   readonly expression?: string | undefined;
 }
 
-/** An edge pointing to a Stage. */
+/**
+ * An edge pointing to a Stage.
+ *
+ * Next ID: 3
+ */
 export interface Edge_Stage {
   /** The Stage that this edge points to. */
   readonly identifier?:
@@ -138,7 +152,11 @@ export interface Edge_Stage {
   readonly condition?: Edge_Stage_Condition | undefined;
 }
 
-/** The condition under which this Edge is satisfied. */
+/**
+ * The condition under which this Edge is satisfied.
+ *
+ * Next ID: 3
+ */
 export interface Edge_Stage_Condition {
   /**
    * Resolve the expression as soon as the target reaches this state.

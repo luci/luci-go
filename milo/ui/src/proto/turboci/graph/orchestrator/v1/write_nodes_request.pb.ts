@@ -8,12 +8,14 @@
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Timestamp } from "../../../../google/protobuf/timestamp.pb";
 import { Check, Stage } from "../../ids/v1/identifier.pb";
+import { AttributeType, attributeTypeFromJSON, attributeTypeToJSON } from "./attribute.pb";
 import { CheckKind, checkKindFromJSON, checkKindToJSON } from "./check_kind.pb";
 import { CheckState, checkStateFromJSON, checkStateToJSON } from "./check_state.pb";
 import { Edge } from "./edge.pb";
 import { Stage_Assignment } from "./stage.pb";
 import { StageAttemptExecutionPolicy } from "./stage_attempt_execution_policy.pb";
 import { StageExecutionPolicy } from "./stage_execution_policy.pb";
+import { StageState, stageStateFromJSON, stageStateToJSON } from "./stage_state.pb";
 import { TransactionDetails } from "./transaction_details.pb";
 import { ValueWrite } from "./value_write.pb";
 
@@ -24,6 +26,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  *
  * Allows atomically writing to multiple nodes (Checks, Stages) in a single
  * transaction.
+ *
+ * Next ID: 9
  */
 export interface WriteNodesRequest {
   /**
@@ -116,6 +120,8 @@ export interface WriteNodesRequest {
  * Check or Stage.
  *
  * Otherwise this has the same meaning as Dependencies.Group.
+ *
+ * Next ID: 4
  */
 export interface WriteNodesRequest_DependencyGroup {
   /** Singular edges in this group. */
@@ -135,7 +141,11 @@ export interface WriteNodesRequest_DependencyGroup {
   readonly threshold?: number | undefined;
 }
 
-/** A single Stage.Attempt.Progress write message. */
+/**
+ * A single Stage.Attempt.Progress write message.
+ *
+ * Next ID: 4
+ */
 export interface WriteNodesRequest_StageAttemptProgress {
   /**
    * Low-effort/human-readable progress information.
@@ -202,6 +212,8 @@ export interface WriteNodesRequest_StageAttemptProgress {
  *
  * Includes a low-effort English display message plus zero or more detail
  * messages.
+ *
+ * Next ID: 3
  */
 export interface WriteNodesRequest_Reason {
   /**
@@ -242,13 +254,145 @@ export interface WriteNodesRequest_Reason {
 }
 
 /**
+ * An Attribute declaration on CheckWrite.
+ *
+ * Next ID: 6
+ */
+export interface WriteNodesRequest_CheckAttributeWrite {
+  /**
+   * Required non-empty. Unique among Attributes defined for parent Check.
+   * Must match regex:
+   * ^[a-z](?:[a-z0-9_]*[a-z0-9])?(?:\.[a-z](?:[a-z0-9_]*[a-z0-9])?)+$
+   * (dot-separated lower_snake_case with at least one dot; segments cannot
+   * start with numbers or `_`, and must not end in `_`).
+   *
+   * See attribute.proto#Attribute.name for more information on
+   * namespaces for names.
+   *
+   * Valid: `foo.bar`, `my_team.my_component.metric_count`.
+   * Invalid: `foo`, `_foo.bar`, `foo_.bar`, `foo.bar_`, `foo.Bar`.
+   */
+  readonly name?:
+    | string
+    | undefined;
+  /**
+   * Required non-empty. The CEL expression evaluated against Check Tags and
+   * check.* properties.
+   *
+   * TODO(b/528434792): Add reference to expressions' documentation in
+   * attribute.proto once it is added.
+   */
+  readonly expression?:
+    | string
+    | undefined;
+  /**
+   * State trigger: on what Check state this attribute must be evaluated.
+   * Defaults to CHECK_STATE_FINAL if omitted.
+   */
+  readonly onState?:
+    | CheckState
+    | undefined;
+  /**
+   * Expected type of the attribute.
+   *
+   * If set, must match the type inferred from expression.
+   * If not set, the inferred expression's type will be used.
+   */
+  readonly attributeType?:
+    | AttributeType
+    | undefined;
+  /**
+   * Whether this attribute should be exposed in search indexes.
+   *
+   * This is a **prerequisite** for the attribute to be exposed for search
+   * filtering, but individual search operations may impose more requirements
+   * on what is actually searchable.
+   *
+   * Indexing an attribute has an overhead related to maintaining the index,
+   * making some node writes slower. Use this only if you need to target the
+   * attribute value in searches.
+   *
+   * All attributes (regardless if they are indexed or not) are readable in
+   * CEL expressions evaluated over node's data. If you only need to access
+   * the attribute in a CEL expression, don't index it.
+   */
+  readonly indexed?: boolean | undefined;
+}
+
+/**
+ * An Attribute declaration on StageWrite.
+ *
+ * Next ID: 6
+ */
+export interface WriteNodesRequest_StageAttributeWrite {
+  /**
+   * Required non-empty. Unique among Attributes defined for parent Stage.
+   * Must match regex:
+   * ^[a-z](?:[a-z0-9_]*[a-z0-9])?(?:\.[a-z](?:[a-z0-9_]*[a-z0-9])?)+$
+   * (dot-separated lower_snake_case with at least one dot; segments cannot
+   * start with numbers or `_`, and must not end in `_`).
+   *
+   * See attribute.proto#Attribute.name for more information on
+   * namespaces for names.
+   *
+   * Valid: `foo.bar`, `my_team.my_component.metric_count`.
+   * Invalid: `foo`, `_foo.bar`, `foo_.bar`, `foo.bar_`, `foo.Bar`.
+   */
+  readonly name?:
+    | string
+    | undefined;
+  /**
+   * Required non-empty. The CEL expression evaluated against Stage Tags and
+   * stage.* properties.
+   *
+   * TODO(b/528434792): Add reference to expressions' documentation in
+   * attribute.proto once it is added.
+   */
+  readonly expression?:
+    | string
+    | undefined;
+  /**
+   * State trigger: on what Stage state this attribute must be evaluated.
+   * Defaults to STAGE_STATE_FINAL if omitted.
+   */
+  readonly onState?:
+    | StageState
+    | undefined;
+  /**
+   * Expected type of the attribute.
+   *
+   * If set, must match the type inferred from expression.
+   * If not set, the inferred expression's type will be used.
+   */
+  readonly attributeType?:
+    | AttributeType
+    | undefined;
+  /**
+   * Whether this attribute should be exposed in search indexes.
+   *
+   * This is a **prerequisite** for the attribute to be exposed for search
+   * filtering, but individual search operations may impose more requirements
+   * on what is actually searchable.
+   *
+   * Indexing an attribute has an overhead related to maintaining the index,
+   * making some node writes slower. Use this only if you need to target the
+   * attribute value in searches.
+   *
+   * All attributes (regardless if they are indexed or not) are readable in
+   * CEL expressions evaluated over node's data. If you only need to access
+   * the attribute in a CEL expression, don't index it.
+   */
+  readonly indexed?: boolean | undefined;
+}
+
+/**
  * A description of modifications to make to a single Check.
  *
  * All fields annotated as `(turboci).creation_only = true` can be set only
  * once in a sense that if a CheckWrite updates an existing check, values
  * of all these fields (if they are set) must match existing check values.
  *
- * Next ID: 11
+ * Next ID: 12
  */
 export interface WriteNodesRequest_CheckWrite {
   /**
@@ -379,7 +523,15 @@ export interface WriteNodesRequest_CheckWrite {
    * If set, must be equal to, or greater than, the current state of the
    * Check.
    */
-  readonly state?: CheckState | undefined;
+  readonly state?:
+    | CheckState
+    | undefined;
+  /**
+   * Attributes defined for this Check.
+   *
+   * Evaluated when the Check enters the specified state.
+   */
+  readonly attributes: readonly WriteNodesRequest_CheckAttributeWrite[];
 }
 
 /**
@@ -395,6 +547,8 @@ export interface WriteNodesRequest_CheckWrite {
  * All fields annotated as `(turboci).creation_only = true` can be set only
  * once in a sense that if a StageWrite overwrites an existing stage, values
  * of all these fields (if they are set) must match existing stage values.
+ *
+ * Next ID: 10
  */
 export interface WriteNodesRequest_StageWrite {
   /**
@@ -487,6 +641,12 @@ export interface WriteNodesRequest_StageWrite {
    * Currently not implemented.
    */
   readonly assignments: readonly Stage_Assignment[];
+  /**
+   * Attributes defined for this Stage.
+   *
+   * Evaluated when the Stage enters the specified state.
+   */
+  readonly attributes: readonly WriteNodesRequest_StageAttributeWrite[];
 }
 
 /**
@@ -494,6 +654,8 @@ export interface WriteNodesRequest_StageWrite {
  *
  * These aspects come from either the Executor which owns this Stage Attempt,
  * or the running Stage Attempt process.
+ *
+ * Next ID: 4
  */
 export interface WriteNodesRequest_CurrentAttemptWrite {
   /**
@@ -515,7 +677,11 @@ export interface WriteNodesRequest_CurrentAttemptWrite {
   readonly stateTransition?: WriteNodesRequest_CurrentAttemptWrite_StateTransition | undefined;
 }
 
-/** Indicate how the Orchestrator should transition to a given state. */
+/**
+ * Indicate how the Orchestrator should transition to a given state.
+ *
+ * Next ID: 7
+ */
 export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition {
   /**
    * Move to the THROTTLED state.
@@ -573,6 +739,8 @@ export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition {
  * attempt is already running, use Incomplete instead (since some work was
  * done, but it was incomplete) with `throttle_next_attempt_until` field
  * set.
+ *
+ * Next ID: 2
  */
 export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Throttled {
   /**
@@ -590,6 +758,8 @@ export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Throttled
 /**
  * Scheduled indicates that the Executor has accepted the Attempt, and
  * will run it at a later time.
+ *
+ * Next ID: 2
  */
 export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Scheduled {
   /**
@@ -600,7 +770,11 @@ export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Scheduled
   readonly attemptExecutionPolicy?: StageAttemptExecutionPolicy | undefined;
 }
 
-/** Running indicates that the Executor is actively running this Attempt. */
+/**
+ * Running indicates that the Executor is actively running this Attempt.
+ *
+ * Next ID: 3
+ */
 export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Running {
   /**
    * The execution policy for this Stage Attempt.
@@ -664,6 +838,8 @@ export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Complete 
  * task (e.g. compiler segfaulted, test harness lost contact with a DUT
  * during test execution (and such a failure may not be due to the test
  * itself), etc.)
+ *
+ * Next ID: 3
  */
 export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Incomplete {
   /**
@@ -692,7 +868,11 @@ export interface WriteNodesRequest_CurrentAttemptWrite_StateTransition_Incomplet
   readonly throttleNextAttemptUntil?: string | undefined;
 }
 
-/** Internal writes for the Stage indicated by the token. */
+/**
+ * Internal writes for the Stage indicated by the token.
+ *
+ * Next ID: 2
+ */
 export interface WriteNodesRequest_CurrentStageWrite {
   /**
    * Continuation Group predicate for this Stage.
@@ -717,6 +897,8 @@ export interface WriteNodesRequest_CurrentStageWrite {
  * action taken by a different actor (and a StageAttempt cancelling its
  * Stage is equivalent to a Stage cancelling itself). If a Stage wants to
  * terminate itself, it should mark its attempt INCOMPLETE or COMPLETE.
+ *
+ * Next ID: 2
  */
 export interface WriteNodesRequest_StageCancellation {
   /**
@@ -1189,6 +1371,254 @@ export const WriteNodesRequest_Reason: MessageFns<WriteNodesRequest_Reason> = {
   },
 };
 
+function createBaseWriteNodesRequest_CheckAttributeWrite(): WriteNodesRequest_CheckAttributeWrite {
+  return { name: undefined, expression: undefined, onState: undefined, attributeType: undefined, indexed: undefined };
+}
+
+export const WriteNodesRequest_CheckAttributeWrite: MessageFns<WriteNodesRequest_CheckAttributeWrite> = {
+  encode(message: WriteNodesRequest_CheckAttributeWrite, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== undefined) {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.expression !== undefined) {
+      writer.uint32(18).string(message.expression);
+    }
+    if (message.onState !== undefined) {
+      writer.uint32(24).int32(message.onState);
+    }
+    if (message.attributeType !== undefined) {
+      writer.uint32(32).int32(message.attributeType);
+    }
+    if (message.indexed !== undefined) {
+      writer.uint32(40).bool(message.indexed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WriteNodesRequest_CheckAttributeWrite {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseWriteNodesRequest_CheckAttributeWrite() as any;
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.expression = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.onState = reader.int32() as any;
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.attributeType = reader.int32() as any;
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.indexed = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): WriteNodesRequest_CheckAttributeWrite {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : undefined,
+      expression: isSet(object.expression) ? globalThis.String(object.expression) : undefined,
+      onState: isSet(object.onState) ? checkStateFromJSON(object.onState) : undefined,
+      attributeType: isSet(object.attributeType) ? attributeTypeFromJSON(object.attributeType) : undefined,
+      indexed: isSet(object.indexed) ? globalThis.Boolean(object.indexed) : undefined,
+    };
+  },
+
+  toJSON(message: WriteNodesRequest_CheckAttributeWrite): unknown {
+    const obj: any = {};
+    if (message.name !== undefined) {
+      obj.name = message.name;
+    }
+    if (message.expression !== undefined) {
+      obj.expression = message.expression;
+    }
+    if (message.onState !== undefined) {
+      obj.onState = checkStateToJSON(message.onState);
+    }
+    if (message.attributeType !== undefined) {
+      obj.attributeType = attributeTypeToJSON(message.attributeType);
+    }
+    if (message.indexed !== undefined) {
+      obj.indexed = message.indexed;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<WriteNodesRequest_CheckAttributeWrite>): WriteNodesRequest_CheckAttributeWrite {
+    return WriteNodesRequest_CheckAttributeWrite.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<WriteNodesRequest_CheckAttributeWrite>): WriteNodesRequest_CheckAttributeWrite {
+    const message = createBaseWriteNodesRequest_CheckAttributeWrite() as any;
+    message.name = object.name ?? undefined;
+    message.expression = object.expression ?? undefined;
+    message.onState = object.onState ?? undefined;
+    message.attributeType = object.attributeType ?? undefined;
+    message.indexed = object.indexed ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWriteNodesRequest_StageAttributeWrite(): WriteNodesRequest_StageAttributeWrite {
+  return { name: undefined, expression: undefined, onState: undefined, attributeType: undefined, indexed: undefined };
+}
+
+export const WriteNodesRequest_StageAttributeWrite: MessageFns<WriteNodesRequest_StageAttributeWrite> = {
+  encode(message: WriteNodesRequest_StageAttributeWrite, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== undefined) {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.expression !== undefined) {
+      writer.uint32(18).string(message.expression);
+    }
+    if (message.onState !== undefined) {
+      writer.uint32(24).int32(message.onState);
+    }
+    if (message.attributeType !== undefined) {
+      writer.uint32(32).int32(message.attributeType);
+    }
+    if (message.indexed !== undefined) {
+      writer.uint32(40).bool(message.indexed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WriteNodesRequest_StageAttributeWrite {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseWriteNodesRequest_StageAttributeWrite() as any;
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.expression = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.onState = reader.int32() as any;
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.attributeType = reader.int32() as any;
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.indexed = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): WriteNodesRequest_StageAttributeWrite {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : undefined,
+      expression: isSet(object.expression) ? globalThis.String(object.expression) : undefined,
+      onState: isSet(object.onState) ? stageStateFromJSON(object.onState) : undefined,
+      attributeType: isSet(object.attributeType) ? attributeTypeFromJSON(object.attributeType) : undefined,
+      indexed: isSet(object.indexed) ? globalThis.Boolean(object.indexed) : undefined,
+    };
+  },
+
+  toJSON(message: WriteNodesRequest_StageAttributeWrite): unknown {
+    const obj: any = {};
+    if (message.name !== undefined) {
+      obj.name = message.name;
+    }
+    if (message.expression !== undefined) {
+      obj.expression = message.expression;
+    }
+    if (message.onState !== undefined) {
+      obj.onState = stageStateToJSON(message.onState);
+    }
+    if (message.attributeType !== undefined) {
+      obj.attributeType = attributeTypeToJSON(message.attributeType);
+    }
+    if (message.indexed !== undefined) {
+      obj.indexed = message.indexed;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<WriteNodesRequest_StageAttributeWrite>): WriteNodesRequest_StageAttributeWrite {
+    return WriteNodesRequest_StageAttributeWrite.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<WriteNodesRequest_StageAttributeWrite>): WriteNodesRequest_StageAttributeWrite {
+    const message = createBaseWriteNodesRequest_StageAttributeWrite() as any;
+    message.name = object.name ?? undefined;
+    message.expression = object.expression ?? undefined;
+    message.onState = object.onState ?? undefined;
+    message.attributeType = object.attributeType ?? undefined;
+    message.indexed = object.indexed ?? undefined;
+    return message;
+  },
+};
+
 function createBaseWriteNodesRequest_CheckWrite(): WriteNodesRequest_CheckWrite {
   return {
     identifier: undefined,
@@ -1201,6 +1631,7 @@ function createBaseWriteNodesRequest_CheckWrite(): WriteNodesRequest_CheckWrite 
     resultData: [],
     finalizeResults: undefined,
     state: undefined,
+    attributes: [],
   };
 }
 
@@ -1235,6 +1666,9 @@ export const WriteNodesRequest_CheckWrite: MessageFns<WriteNodesRequest_CheckWri
     }
     if (message.state !== undefined) {
       writer.uint32(64).int32(message.state);
+    }
+    for (const v of message.attributes) {
+      WriteNodesRequest_CheckAttributeWrite.encode(v!, writer.uint32(90).fork()).join();
     }
     return writer;
   },
@@ -1326,6 +1760,14 @@ export const WriteNodesRequest_CheckWrite: MessageFns<WriteNodesRequest_CheckWri
           message.state = reader.int32() as any;
           continue;
         }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.attributes.push(WriteNodesRequest_CheckAttributeWrite.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1351,6 +1793,9 @@ export const WriteNodesRequest_CheckWrite: MessageFns<WriteNodesRequest_CheckWri
         : [],
       finalizeResults: isSet(object.finalizeResults) ? globalThis.Boolean(object.finalizeResults) : undefined,
       state: isSet(object.state) ? checkStateFromJSON(object.state) : undefined,
+      attributes: globalThis.Array.isArray(object?.attributes)
+        ? object.attributes.map((e: any) => WriteNodesRequest_CheckAttributeWrite.fromJSON(e))
+        : [],
     };
   },
 
@@ -1386,6 +1831,9 @@ export const WriteNodesRequest_CheckWrite: MessageFns<WriteNodesRequest_CheckWri
     if (message.state !== undefined) {
       obj.state = checkStateToJSON(message.state);
     }
+    if (message.attributes?.length) {
+      obj.attributes = message.attributes.map((e) => WriteNodesRequest_CheckAttributeWrite.toJSON(e));
+    }
     return obj;
   },
 
@@ -1408,6 +1856,7 @@ export const WriteNodesRequest_CheckWrite: MessageFns<WriteNodesRequest_CheckWri
     message.resultData = object.resultData?.map((e) => ValueWrite.fromPartial(e)) || [];
     message.finalizeResults = object.finalizeResults ?? undefined;
     message.state = object.state ?? undefined;
+    message.attributes = object.attributes?.map((e) => WriteNodesRequest_CheckAttributeWrite.fromPartial(e)) || [];
     return message;
   },
 };
@@ -1421,6 +1870,7 @@ function createBaseWriteNodesRequest_StageWrite(): WriteNodesRequest_StageWrite 
     dependencies: undefined,
     requestedStageExecutionPolicy: undefined,
     assignments: [],
+    attributes: [],
   };
 }
 
@@ -1446,6 +1896,9 @@ export const WriteNodesRequest_StageWrite: MessageFns<WriteNodesRequest_StageWri
     }
     for (const v of message.assignments) {
       Stage_Assignment.encode(v!, writer.uint32(50).fork()).join();
+    }
+    for (const v of message.attributes) {
+      WriteNodesRequest_StageAttributeWrite.encode(v!, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -1513,6 +1966,14 @@ export const WriteNodesRequest_StageWrite: MessageFns<WriteNodesRequest_StageWri
           message.assignments.push(Stage_Assignment.decode(reader, reader.uint32()));
           continue;
         }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.attributes.push(WriteNodesRequest_StageAttributeWrite.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1536,6 +1997,9 @@ export const WriteNodesRequest_StageWrite: MessageFns<WriteNodesRequest_StageWri
         : undefined,
       assignments: globalThis.Array.isArray(object?.assignments)
         ? object.assignments.map((e: any) => Stage_Assignment.fromJSON(e))
+        : [],
+      attributes: globalThis.Array.isArray(object?.attributes)
+        ? object.attributes.map((e: any) => WriteNodesRequest_StageAttributeWrite.fromJSON(e))
         : [],
     };
   },
@@ -1563,6 +2027,9 @@ export const WriteNodesRequest_StageWrite: MessageFns<WriteNodesRequest_StageWri
     if (message.assignments?.length) {
       obj.assignments = message.assignments.map((e) => Stage_Assignment.toJSON(e));
     }
+    if (message.attributes?.length) {
+      obj.attributes = message.attributes.map((e) => WriteNodesRequest_StageAttributeWrite.toJSON(e));
+    }
     return obj;
   },
 
@@ -1587,6 +2054,7 @@ export const WriteNodesRequest_StageWrite: MessageFns<WriteNodesRequest_StageWri
         ? StageExecutionPolicy.fromPartial(object.requestedStageExecutionPolicy)
         : undefined;
     message.assignments = object.assignments?.map((e) => Stage_Assignment.fromPartial(e)) || [];
+    message.attributes = object.attributes?.map((e) => WriteNodesRequest_StageAttributeWrite.fromPartial(e)) || [];
     return message;
   },
 };

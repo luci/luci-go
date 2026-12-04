@@ -7,6 +7,7 @@
 /* eslint-disable */
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Edge, Resolution, resolutionFromJSON, resolutionToJSON } from "./edge.pb";
+import { EvaluationError } from "./evaluation_error.pb";
 import { Revision } from "./revision.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
@@ -41,6 +42,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  *     its attempts.
  *  - `Check.dependencies` starts tracking once the check switches into
  *    PLANNED state by a WriteNodes call.
+ *
+ * Next ID: 5
  */
 export interface Dependencies {
   /**
@@ -131,6 +134,8 @@ export interface Dependencies {
  * && B) || C`). In the basic case with `threshold` unset, a Group is an `AND`
  * of all contained edges/groups. With threshold == 1, a Group is an `OR` of
  * all contained edges/groups.
+ *
+ * Next ID: 4
  */
 export interface Dependencies_Group {
   /**
@@ -200,6 +205,8 @@ export interface Dependencies_Group {
  *
  * This MAY include non-zero propagation time from the time that the target of
  * Edge entered a satisfying state for this Edge.
+ *
+ * Next ID: 5
  */
 export interface Dependencies_ResolutionEvent {
   /**
@@ -230,7 +237,15 @@ export interface Dependencies_ResolutionEvent {
    * This MAY be substantially before `version` (even before the
    * containing node was created).
    */
-  readonly conditionVersion?: Revision | undefined;
+  readonly conditionVersion?:
+    | Revision
+    | undefined;
+  /**
+   * Optional. If defined, it means that the edge condition evaluation or one
+   * of its referenced attributes had an error. In such case, `resolution`
+   * will be UNSATISFIED.
+   */
+  readonly errorReason?: EvaluationError | undefined;
 }
 
 export interface Dependencies_ResolutionEventsEntry {
@@ -479,7 +494,7 @@ export const Dependencies_Group: MessageFns<Dependencies_Group> = {
 };
 
 function createBaseDependencies_ResolutionEvent(): Dependencies_ResolutionEvent {
-  return { version: undefined, resolution: undefined, conditionVersion: undefined };
+  return { version: undefined, resolution: undefined, conditionVersion: undefined, errorReason: undefined };
 }
 
 export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEvent> = {
@@ -492,6 +507,9 @@ export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEve
     }
     if (message.conditionVersion !== undefined) {
       Revision.encode(message.conditionVersion, writer.uint32(26).fork()).join();
+    }
+    if (message.errorReason !== undefined) {
+      EvaluationError.encode(message.errorReason, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -527,6 +545,14 @@ export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEve
           message.conditionVersion = Revision.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.errorReason = EvaluationError.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -541,6 +567,7 @@ export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEve
       version: isSet(object.version) ? Revision.fromJSON(object.version) : undefined,
       resolution: isSet(object.resolution) ? resolutionFromJSON(object.resolution) : undefined,
       conditionVersion: isSet(object.conditionVersion) ? Revision.fromJSON(object.conditionVersion) : undefined,
+      errorReason: isSet(object.errorReason) ? EvaluationError.fromJSON(object.errorReason) : undefined,
     };
   },
 
@@ -554,6 +581,9 @@ export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEve
     }
     if (message.conditionVersion !== undefined) {
       obj.conditionVersion = Revision.toJSON(message.conditionVersion);
+    }
+    if (message.errorReason !== undefined) {
+      obj.errorReason = EvaluationError.toJSON(message.errorReason);
     }
     return obj;
   },
@@ -569,6 +599,9 @@ export const Dependencies_ResolutionEvent: MessageFns<Dependencies_ResolutionEve
     message.resolution = object.resolution ?? undefined;
     message.conditionVersion = (object.conditionVersion !== undefined && object.conditionVersion !== null)
       ? Revision.fromPartial(object.conditionVersion)
+      : undefined;
+    message.errorReason = (object.errorReason !== undefined && object.errorReason !== null)
+      ? EvaluationError.fromPartial(object.errorReason)
       : undefined;
     return message;
   },

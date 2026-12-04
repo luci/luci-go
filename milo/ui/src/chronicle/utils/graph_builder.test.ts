@@ -109,6 +109,7 @@ function createCheck(
     results,
     stateHistory: [],
     edits: [],
+    attributes: [],
     // other fields like realm/version/state can be undefined
   } as Check;
 }
@@ -156,6 +157,7 @@ function createStage(
     attempts: [],
     stateHistory: [],
     edits: [],
+    attributes: [],
     // other fields can be undefined
   } as Stage;
 }

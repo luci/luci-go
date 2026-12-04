@@ -14,6 +14,8 @@ export const protobufPackage = "turboci.data.test.v1";
  * TestCheckSummaryResult represents a high-level summary of the result of one or more tests. It does
  * not (currently) include results for specific tests, just a count of the successes and failures
  * across all tests represented by the containing test check.
+ *
+ * Next ID: 8
  */
 export interface TestCheckSummaryResult {
   /**

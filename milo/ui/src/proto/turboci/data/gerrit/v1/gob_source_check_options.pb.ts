@@ -15,6 +15,8 @@ export const protobufPackage = "turboci.data.gerrit.v1";
  * 2. Apply zero or more repo-level (mount) overrides to checkout revisions different from
  *    the pinned manifest if needed.
  * 3. Apply zero or more CLs on top of the base.
+ *
+ * Next ID: 5
  */
 export interface GobSourceCheckOptions {
   /**
@@ -49,7 +51,11 @@ export interface GobSourceCheckOptions {
   readonly basePinnedRepos?: GobSourceCheckOptions_PinnedRepoMounts | undefined;
 }
 
-/** Information to reference a Gerrit change at a specific patchset. */
+/**
+ * Information to reference a Gerrit change at a specific patchset.
+ *
+ * Next ID: 6
+ */
 export interface GobSourceCheckOptions_GerritChange {
   /**
    * Which Gerrit instance this change is hosted on. This should not include suffixes or prefixes
@@ -88,6 +94,8 @@ export interface GobSourceCheckOptions_GerritChange {
  * You can also specify per-mount commits that override those in the commit via either inline
  * overrides or a reference to pinned manifest metadata stored in Android's manifest
  * store service.
+ *
+ * Next ID: 4
  */
 export interface GobSourceCheckOptions_PinnedRepoMounts {
   /**
@@ -125,7 +133,11 @@ export interface GobSourceCheckOptions_PinnedRepoMounts {
   readonly mountOverrides: readonly GobSourceCheckOptions_PinnedRepoMounts_MountOverride[];
 }
 
-/** References a landed Git commit. */
+/**
+ * References a landed Git commit.
+ *
+ * Next ID: 5
+ */
 export interface GobSourceCheckOptions_PinnedRepoMounts_GitCommit {
   /**
    * GoB host without the ".googlesource.com" hostname suffix as the suffix may
@@ -160,6 +172,8 @@ export interface GobSourceCheckOptions_PinnedRepoMounts_GitCommit {
  * pinned (all mounts referencing a fixed commit), or it may be unpinned (some mounts
  * referencing a branch ref) in which case the per-repo commits need to be provided
  * via mount_overrides.
+ *
+ * Next ID: 3
  */
 export interface GobSourceCheckOptions_PinnedRepoMounts_ManifestCommit {
   /** The git commit for the manifest. */
@@ -170,7 +184,11 @@ export interface GobSourceCheckOptions_PinnedRepoMounts_ManifestCommit {
   readonly path?: string | undefined;
 }
 
-/** Used to override a repo checkout on disk (mount) to a specific commit ID. */
+/**
+ * Used to override a repo checkout on disk (mount) to a specific commit ID.
+ *
+ * Next ID: 3
+ */
 export interface GobSourceCheckOptions_PinnedRepoMounts_MountOverride {
   /** This should point to the commit ID you want to override with. */
   readonly override?:

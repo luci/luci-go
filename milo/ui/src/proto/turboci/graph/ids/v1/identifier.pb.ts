@@ -19,6 +19,8 @@ export const protobufPackage = "turboci.graph.ids.v1";
  * can refer to multiple kinds of nodes in different contexts.
  *
  * No string identifiers here may contain a colon.
+ *
+ * Next ID: 11
  */
 export interface Identifier {
   /** A whole WorkPlan. */
@@ -53,6 +55,8 @@ export interface Identifier {
  * Identifies an entire TurboCI WorkPlan.
  *
  * Serialized as "L<id>".
+ *
+ * Next ID: 2
  */
 export interface WorkPlan {
   /**
@@ -69,6 +73,8 @@ export interface WorkPlan {
  * Serialized as "<work_plan>:C<id>".
  *
  * E.g. "L<work_plan.id>:C<id>"
+ *
+ * Next ID: 3
  */
 export interface Check {
   /** The WorkPlan this check is scoped to. */
@@ -95,6 +101,8 @@ export interface Check {
  *
  * This is separate from `Check` because it may reside in a different realm
  * than the Check itself.
+ *
+ * Next ID: 3
  */
 export interface CheckResult {
   /** The check that this result belongs to. */
@@ -116,6 +124,8 @@ export interface CheckResult {
  *
  * E.g.
  * "L<check.work_plan.id>:C<check.id>:V<version.seconds>/<version.nanos>"
+ *
+ * Next ID: 3
  */
 export interface CheckEdit {
   /** The check that this edit belongs to. */
@@ -143,6 +153,8 @@ export interface CheckEdit {
  * S for non-WorkNode Stages.
  *
  * E.g. "L<work_plan.id>:S<id>" or "L<work_plan.id>:N<id>".
+ *
+ * Next ID: 4
  */
 export interface Stage {
   /** The WorkPlan that this Stage belongs to. */
@@ -174,6 +186,8 @@ export interface Stage {
  * Serialized as "<stage>:A<attempts_idx>".
  *
  * E.g. "L<stage.work_plan.id>:S<stage.id>:A<idx>"
+ *
+ * Next ID: 3
  */
 export interface StageAttempt {
   /** The Stage that this Stage Attempt belongs to. */
@@ -195,6 +209,8 @@ export interface StageAttempt {
  *
  * E.g.
  * "L<stage.work_plan.id>:S<stage.id>:V<version.seconds>/<version.nanos>"
+ *
+ * Next ID: 3
  */
 export interface StageEdit {
   /** The stage that this edit belongs to. */

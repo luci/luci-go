@@ -14,7 +14,11 @@ import { ValueRef } from "./value_ref.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Encapsulates data changes to a Stage object. */
+/**
+ * Encapsulates data changes to a Stage object.
+ *
+ * Next ID: 5
+ */
 export interface StageDelta {
   /** If set, the new Stage state that was set as part of this edit. */
   readonly state?:
@@ -42,7 +46,11 @@ export interface StageDelta {
   readonly continuationGroup?: Dependencies | undefined;
 }
 
-/** Attempt represents a delta to a given StageAttempt. */
+/**
+ * Attempt represents a delta to a given StageAttempt.
+ *
+ * Next ID: 5
+ */
 export interface StageDelta_Attempt {
   /** The identifier of the StageAttempt which was edited. */
   readonly identifier?:

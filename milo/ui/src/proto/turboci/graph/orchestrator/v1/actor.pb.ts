@@ -10,7 +10,11 @@ import { StageAttempt } from "../../ids/v1/identifier.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Represents an actor which owns/created/edited a node. */
+/**
+ * Represents an actor which owns/created/edited a node.
+ *
+ * Next ID: 6
+ */
 export interface Actor {
   /**
    * The StageAttempt which generated this Edit.

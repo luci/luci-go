@@ -9,7 +9,11 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** TypeSet represents a set of possible type_urls of Values. */
+/**
+ * TypeSet represents a set of possible type_urls of Values.
+ *
+ * Next ID: 2
+ */
 export interface TypeSet {
   /**
    * A list of type URLs or type URL wildcards (if ends with `*`).

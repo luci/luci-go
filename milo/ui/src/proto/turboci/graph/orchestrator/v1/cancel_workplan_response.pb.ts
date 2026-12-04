@@ -10,7 +10,11 @@ import { Revision } from "./revision.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Response message for TurboCIOrchestrator.CancelWorkPlan. */
+/**
+ * Response message for TurboCIOrchestrator.CancelWorkPlan.
+ *
+ * Next ID: 2
+ */
 export interface CancelWorkPlanResponse {
   /**
    * The revision at which the work plan was cancelled.

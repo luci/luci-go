@@ -13,7 +13,11 @@ import { WorkPlan } from "../../orchestrator/v1/workplan.pb";
 
 export const protobufPackage = "turboci.graph.executor.v1";
 
-/** Request to run a stage attempt. */
+/**
+ * Request to run a stage attempt.
+ *
+ * Next ID: 6
+ */
 export interface RunStageRequest {
   /** Stage to run. */
   readonly stage?:

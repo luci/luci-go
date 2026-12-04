@@ -13,7 +13,11 @@ import { WorkPlan } from "../../orchestrator/v1/workplan.pb";
 
 export const protobufPackage = "turboci.graph.executor.v1";
 
-/** Request to validate a stage before it is inserted into the graph. */
+/**
+ * Request to validate a stage before it is inserted into the graph.
+ *
+ * Next ID: 6
+ */
 export interface ValidateStageRequest {
   /** Stage to validate. */
   readonly stage?:
@@ -40,7 +44,11 @@ export interface ValidateStageRequest_ValueDataEntry {
   readonly value: ValueData | undefined;
 }
 
-/** Response to a stage validation request. */
+/**
+ * Response to a stage validation request.
+ *
+ * Next ID: 4
+ */
 export interface ValidateStageResponse {
   /**
    * Validated execution policy for the stage.

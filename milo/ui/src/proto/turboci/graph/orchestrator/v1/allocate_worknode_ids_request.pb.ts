@@ -10,7 +10,11 @@ import { WorkPlan } from "../../ids/v1/identifier.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Request message for TurboCIOrchestrator.AllocateWorkNodeIDs. */
+/**
+ * Request message for TurboCIOrchestrator.AllocateWorkNodeIDs.
+ *
+ * Next ID: 4
+ */
 export interface AllocateWorkNodeIDsRequest {
   /**
    * The token which constrains this request to a specific Workplan.

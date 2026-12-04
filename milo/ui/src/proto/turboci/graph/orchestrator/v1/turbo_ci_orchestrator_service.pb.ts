@@ -66,28 +66,22 @@ export interface TurboCIOrchestrator {
    * NOTE: Simple workflows can have all Checks, Check options and Stages in the
    * same realm, minimizing the number of required bindings.
    *
-   * If a correctly encoded Stage Attempt token is used for
-   * WriteNodesRequest.token, then a
-   * turboci.graph.orchestrator.v1.StageAttemptCurrentState will be embedded as
-   * an error detail, and the client is expected to respect the indicated
-   * state.
+   * If the request includes a stage attempt token in `token` field, then
+   * the response will have StageAttemptCurrentState populated (either in the
+   * corresponding response field or as an error detail).
    */
   WriteNodes(request: WriteNodesRequest): Promise<WriteNodesResponse>;
   /**
-   * QueryNodes allows querying nodes in a fairly simple way. It allows
-   * selecting a subset of the nodes within the workplan, as well as expansion
-   * to include related/nearby nodes if desired, allowing callers to get limited
-   * subsets of the workplan. If retrieving all nodes of one or more types, call
+   * QueryNodes allows querying nodes that belong to a single workplan.
+   *
+   * It allows selecting a subset of the nodes within the workplan, optionally
+   * expanding it by executing zero or more graph traversal steps to include
+   * related/nearby nodes. If retrieving **all** nodes of one or more types, use
    * ReadWorkPlan instead.
    *
-   * In the future we may add a more advanced API to open up more of GQL's
-   * underlying expressiveness.
-   *
-   * If a correctly encoded Stage Attempt token is used for
-   * QueryNodesRequest.token, then a
-   * turboci.graph.orchestrator.v1.StageAttemptCurrentState will be embedded as
-   * an error detail, and the client is expected to respect the indicated
-   * state.
+   * If the request includes a stage attempt token in `token` field, then
+   * the response will have StageAttemptCurrentState populated (either in the
+   * corresponding response field or as an error detail).
    */
   QueryNodes(request: QueryNodesRequest): Promise<QueryNodesResponse>;
   /**

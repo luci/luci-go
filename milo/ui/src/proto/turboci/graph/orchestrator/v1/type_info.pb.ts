@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
 /**
  * TypeInfo lets the orchestrator know which type(s) the caller wants to see
  * embedded in Value messages within API responses.
+ *
+ * Next ID: 4
  */
 export interface TypeInfo {
   /**

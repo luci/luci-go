@@ -14,6 +14,8 @@ export const protobufPackage = "turboci.data.stage.v1";
  * only for the Stage.Attempt.details generic Value field. Common, generic stage attempt
  * details can go in this message. Other stage-specific details should use a separate
  * message.
+ *
+ * Next ID: 2
  */
 export interface CommonStageAttemptDetails {
   /**
@@ -36,6 +38,8 @@ export interface CommonStageAttemptDetails_ViewUrlsEntry {
 /**
  * Details about the URL to link to as well as additional information such as priority
  * ordering in the UI, enums for specific types of URLs etc.
+ *
+ * Next ID: 2
  */
 export interface CommonStageAttemptDetails_UrlDetails {
   /** The URL to link to. */

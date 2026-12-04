@@ -14,6 +14,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * RevisionRange represents a range of revisions.
  *
  * This range is half-open: `[start, end)`.
+ *
+ * Next ID: 3
  */
 export interface RevisionRange {
   /**

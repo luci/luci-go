@@ -709,6 +709,7 @@ export class FakeGraphGenerator {
       state: CheckState.CHECK_STATE_FINAL,
       stateHistory: [],
       edits: edits,
+      attributes: [],
     };
 
     if (!checkId.id) throw new Error('Check ID required');
@@ -823,6 +824,7 @@ export class FakeGraphGenerator {
         { state: StageState.STAGE_STATE_FINAL, version: finalRev },
       ] as Stage_StateHistoryEntry[],
       edits: edits,
+      attributes: [],
     };
 
     this.stageViews[idStr] = stage;
@@ -1518,6 +1520,7 @@ export class FakeGraphGenerator {
       state: CheckState.CHECK_STATE_FINAL,
       stateHistory: [],
       edits: [],
+      attributes: [],
     };
 
     if (!checkId.id) throw new Error('Check ID required');
@@ -1568,6 +1571,7 @@ export class FakeGraphGenerator {
       state: CheckState.CHECK_STATE_FINAL,
       stateHistory: [],
       edits: [],
+      attributes: [],
     };
 
     this.valueDataMap.set(optionsRef.digest!, {

@@ -10,7 +10,11 @@ import { WorkPlan } from "../../ids/v1/identifier.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Request message for TurboCIOrchestrator.CreateWorkPlan. */
+/**
+ * Request message for TurboCIOrchestrator.CreateWorkPlan.
+ *
+ * Next ID: 3
+ */
 export interface CreateWorkPlanResponse {
   /** The created WorkPlan's identifier. */
   readonly identifier?:

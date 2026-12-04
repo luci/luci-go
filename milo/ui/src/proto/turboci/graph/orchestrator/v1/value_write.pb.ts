@@ -19,6 +19,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * data into a [ValueRef]/[ValueData] pair. It will use heuristics to decide
  * whether to store the [ValueData] separately via `digest`, or inline with
  * the [ValueRef].
+ *
+ * Next ID: 4
  */
 export interface ValueWrite {
   /** The actual data to write. */
@@ -71,6 +73,15 @@ export interface ValueWrite {
    * you using the `turboci.tag` field annotations in your protos, using one of
    * the Turbo CI helper libraries (such as the Go or Python libraries in this
    * repo).
+   *
+   * These must be fully normalized or the server will reject them. This means:
+   *   * This field must be sorted an unique on `key`.
+   *   * Each Tag's `values` must be sorted and unique (see Tag.values).
+   *
+   * Tags are subject to server-imposed limits which restrict:
+   *   * Tag key length.
+   *   * Number of values per Tag.
+   *   * Amount of data in Tag values.
    */
   readonly tags: readonly Tag[];
 }

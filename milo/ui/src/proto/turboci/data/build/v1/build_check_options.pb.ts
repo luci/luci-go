@@ -67,6 +67,8 @@ export function productToJSON(object: Product): string {
  * Check specified. For situations where multiple Source Checks are needed, stage maintainers
  * are encouraged to create a custom message that maps Source Check identifiers to the purpose
  * they'll be used for.
+ *
+ * Next ID: 2
  */
 export interface BuildCheckOptions {
   /**
@@ -92,6 +94,8 @@ export interface BuildCheckOptions {
  * to build many targets, and that accepts the build target name as an input, for example).
  * When builders build only a single build target, often the builder name and the build target
  * name will be the same.
+ *
+ * Next ID: 6
  */
 export interface BuildCheckOptions_BuildTarget {
   /**

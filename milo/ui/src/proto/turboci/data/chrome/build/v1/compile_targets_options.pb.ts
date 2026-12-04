@@ -12,6 +12,8 @@ export const protobufPackage = "turboci.data.chrome.build.v1";
 /**
  * Options providing the compile targets that should be provided to the
  * toolchain to compile.
+ *
+ * Next ID: 2
  */
 export interface CompileTargetsOptions {
   /** The compile targets to compile. */

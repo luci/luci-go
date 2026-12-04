@@ -15,6 +15,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
 /**
  * StageExecutionPolicy describes constraints on how a Stage may be executed
  * by the Orchestrator.
+ *
+ * Next ID: 6
  */
 export interface StageExecutionPolicy {
   /**
@@ -97,7 +99,11 @@ export interface StageExecutionPolicy {
   readonly throttleFirstAttemptUntil?: string | undefined;
 }
 
-/** Retry describes the policy for retrying a Stage across multiple Attempts. */
+/**
+ * Retry describes the policy for retrying a Stage across multiple Attempts.
+ *
+ * Next ID: 2
+ */
 export interface StageExecutionPolicy_Retry {
   /**
    * The maximum number of retries (apart from the first attempt) that will be

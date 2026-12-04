@@ -11,7 +11,11 @@ import { ValueWrite } from "./value_write.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Request message for TurboCIOrchestrator.CancelWorkPlan. */
+/**
+ * Request message for TurboCIOrchestrator.CancelWorkPlan.
+ *
+ * Next ID: 4
+ */
 export interface CancelWorkPlanRequest {
   /**
    * The token which constrains this request to a specific Workplan.
@@ -38,9 +42,17 @@ export interface CancelWorkPlanRequest {
   readonly reason?: CancelWorkPlanRequest_Reason | undefined;
 }
 
-/** The reason that the caller is cancelling the plan. */
+/**
+ * The reason that the caller is cancelling the plan.
+ *
+ * Next ID: 3
+ */
 export interface CancelWorkPlanRequest_Reason {
-  /** A human-readable reason. Required. */
+  /**
+   * A human-readable reason. Required.
+   *
+   * No larger than 16KiB.
+   */
   readonly message?:
     | string
     | undefined;

@@ -72,6 +72,8 @@ export function dataConversionFailureToJSON(object: DataConversionFailure): stri
  * ValueData is written via [ValueWrite] - the orchestrator service will
  * transform these into [ValueRef] and ValueData, and choose via heruistics to
  * either store the ValueData inline in the [ValueRef] or referenced via digest.
+ *
+ * Next ID: 4
  */
 export interface ValueData {
   /** Binary encoded data. */
@@ -89,7 +91,11 @@ export interface ValueData {
   readonly conversionFailure?: DataConversionFailure | undefined;
 }
 
-/** JsonAny is like a `google.protobuf.Any`, except the value is encoded JSON. */
+/**
+ * JsonAny is like a `google.protobuf.Any`, except the value is encoded JSON.
+ *
+ * Next ID: 4
+ */
 export interface ValueData_JsonAny {
   /**
    * The type_url of this data. Exactly the same form as

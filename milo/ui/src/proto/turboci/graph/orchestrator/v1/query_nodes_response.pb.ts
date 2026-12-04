@@ -14,18 +14,54 @@ import { WorkPlan } from "./workplan.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Response message for TurboCIGraphService.QueryNodes. */
+/**
+ * Response message for TurboCIGraphService.QueryNodes.
+ *
+ * Next ID: 9
+ */
 export interface QueryNodesResponse {
-  /** The WorkPlan(s) containing nodes matching the request. */
+  /**
+   * The WorkPlan(s) containing nodes matching the request.
+   *
+   * When resuming the query using `next_page_token`, the value of this field
+   * will need to be recursively merged into previous responses to collect
+   * the full result.
+   *
+   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
+   * as soon as replacement functionality is implemented.
+   */
   readonly workplans: readonly WorkPlan[];
   /**
-   * A map containing requested [ValueData] for nodes in `workplans`.
+   * The workplan for which this query is retrieving data.
    *
-   * This is key'd by [ValueRef].digest.
+   * It will have Stages and Checks populated with nodes matching the query.
+   * Callers may need to merge such workplans across all response pages to get
+   * the full result.
+   *
+   * It is possible for `workplan` to have no nodes at all in case the response
+   * is still paginating through ValueData of a (huge) previously returned node.
+   */
+  readonly workplan?:
+    | WorkPlan
+    | undefined;
+  /**
+   * A map containing requested ValueData for nodes in the `workplan` (or in a
+   * prior response page, when a node's ValueData don't all fit in the page).
+   *
+   * This is keyed by ValueRef.digest.
+   *
+   * Callers may need to merge these data across all response pages to get
+   * the full result.
    */
   readonly valueData: { [key: string]: ValueData };
-  /** A list of explicitly-selected nodes which were not found in the graph. */
-  readonly absent: readonly Identifier[];
+  /**
+   * Describes what QueryNodes did to explicitly selected nodes.
+   *
+   * Populated only when `QueryNodesRequest.selected` was used. Describes only
+   * nodes returned in the current page. Callers may need to merge these lists
+   * across all response pages to get the full result.
+   */
+  readonly selected: readonly QueryNodesResponse_SelectedNode[];
   /**
    * State of the current stage attempt.
    *
@@ -35,7 +71,20 @@ export interface QueryNodesResponse {
     | StageAttemptCurrentState
     | undefined;
   /** The Spanner snapshot version used when executing all queries. */
-  readonly version?: Revision | undefined;
+  readonly version?:
+    | Revision
+    | undefined;
+  /**
+   * Opaque pagination token, so follow-on queries can resume consuming nodes
+   * with the next node in the stream. Callers looking to retrieve additional
+   * pages of results can do so by providing this token. If omitted, there are
+   * no further pages of results so no further queries are needed.
+   *
+   * It is possible for QueryNodesResponse to return a completely empty page
+   * (with empty `workplans`), but with populated `next_page_token`. The caller
+   * should resume the query as usual.
+   */
+  readonly nextPageToken?: string | undefined;
 }
 
 export interface QueryNodesResponse_ValueDataEntry {
@@ -43,8 +92,84 @@ export interface QueryNodesResponse_ValueDataEntry {
   readonly value: ValueData | undefined;
 }
 
+/** Describes what QueryNodes did to an explicitly selected node. */
+export interface QueryNodesResponse_SelectedNode {
+  /** ID of a node as passed in QueryNodesRequest.selected. */
+  readonly node?:
+    | Identifier
+    | undefined;
+  /** Whether this node exists and is visible. */
+  readonly disposition?:
+    | QueryNodesResponse_SelectedNode_Disposition
+    | undefined;
+  /** Set to true if the node was found and kept by the `filter` predicate. */
+  readonly matchedFilter?: boolean | undefined;
+}
+
+/** Describes whether the node was found and was readable. */
+export enum QueryNodesResponse_SelectedNode_Disposition {
+  /** DISPOSITION_UNKNOWN - Unpopulated Disposition. Will never show up in responses. */
+  DISPOSITION_UNKNOWN = 0,
+  /** DISPOSITION_FOUND - The node was found and it is visible to the caller. */
+  DISPOSITION_FOUND = 1,
+  /** DISPOSITION_NOT_FOUND - The node doesn't exist in the workplan. */
+  DISPOSITION_NOT_FOUND = 2,
+  /** DISPOSITION_PERMISSION_DENIED - The node exists, but the caller is not allowed to read it. */
+  DISPOSITION_PERMISSION_DENIED = 3,
+}
+
+export function queryNodesResponse_SelectedNode_DispositionFromJSON(
+  object: any,
+): QueryNodesResponse_SelectedNode_Disposition {
+  switch (object) {
+    case 0:
+    case "DISPOSITION_UNKNOWN":
+      return QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_UNKNOWN;
+    case 1:
+    case "DISPOSITION_FOUND":
+      return QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_FOUND;
+    case 2:
+    case "DISPOSITION_NOT_FOUND":
+      return QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_NOT_FOUND;
+    case 3:
+    case "DISPOSITION_PERMISSION_DENIED":
+      return QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_PERMISSION_DENIED;
+    default:
+      throw new globalThis.Error(
+        "Unrecognized enum value " + object + " for enum QueryNodesResponse_SelectedNode_Disposition",
+      );
+  }
+}
+
+export function queryNodesResponse_SelectedNode_DispositionToJSON(
+  object: QueryNodesResponse_SelectedNode_Disposition,
+): string {
+  switch (object) {
+    case QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_UNKNOWN:
+      return "DISPOSITION_UNKNOWN";
+    case QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_FOUND:
+      return "DISPOSITION_FOUND";
+    case QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_NOT_FOUND:
+      return "DISPOSITION_NOT_FOUND";
+    case QueryNodesResponse_SelectedNode_Disposition.DISPOSITION_PERMISSION_DENIED:
+      return "DISPOSITION_PERMISSION_DENIED";
+    default:
+      throw new globalThis.Error(
+        "Unrecognized enum value " + object + " for enum QueryNodesResponse_SelectedNode_Disposition",
+      );
+  }
+}
+
 function createBaseQueryNodesResponse(): QueryNodesResponse {
-  return { workplans: [], valueData: {}, absent: [], currentAttemptState: undefined, version: undefined };
+  return {
+    workplans: [],
+    workplan: undefined,
+    valueData: {},
+    selected: [],
+    currentAttemptState: undefined,
+    version: undefined,
+    nextPageToken: undefined,
+  };
 }
 
 export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
@@ -52,17 +177,23 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
     for (const v of message.workplans) {
       WorkPlan.encode(v!, writer.uint32(10).fork()).join();
     }
+    if (message.workplan !== undefined) {
+      WorkPlan.encode(message.workplan, writer.uint32(58).fork()).join();
+    }
     Object.entries(message.valueData).forEach(([key, value]) => {
       QueryNodesResponse_ValueDataEntry.encode({ key: key as any, value }, writer.uint32(42).fork()).join();
     });
-    for (const v of message.absent) {
-      Identifier.encode(v!, writer.uint32(18).fork()).join();
+    for (const v of message.selected) {
+      QueryNodesResponse_SelectedNode.encode(v!, writer.uint32(66).fork()).join();
     }
     if (message.currentAttemptState !== undefined) {
       StageAttemptCurrentState.encode(message.currentAttemptState, writer.uint32(26).fork()).join();
     }
     if (message.version !== undefined) {
       Revision.encode(message.version, writer.uint32(34).fork()).join();
+    }
+    if (message.nextPageToken !== undefined) {
+      writer.uint32(50).string(message.nextPageToken);
     }
     return writer;
   },
@@ -82,6 +213,14 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
           message.workplans.push(WorkPlan.decode(reader, reader.uint32()));
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.workplan = WorkPlan.decode(reader, reader.uint32());
+          continue;
+        }
         case 5: {
           if (tag !== 42) {
             break;
@@ -93,12 +232,12 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
           }
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 8: {
+          if (tag !== 66) {
             break;
           }
 
-          message.absent.push(Identifier.decode(reader, reader.uint32()));
+          message.selected.push(QueryNodesResponse_SelectedNode.decode(reader, reader.uint32()));
           continue;
         }
         case 3: {
@@ -117,6 +256,14 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
           message.version = Revision.decode(reader, reader.uint32());
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.nextPageToken = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -131,17 +278,21 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
       workplans: globalThis.Array.isArray(object?.workplans)
         ? object.workplans.map((e: any) => WorkPlan.fromJSON(e))
         : [],
+      workplan: isSet(object.workplan) ? WorkPlan.fromJSON(object.workplan) : undefined,
       valueData: isObject(object.valueData)
         ? Object.entries(object.valueData).reduce<{ [key: string]: ValueData }>((acc, [key, value]) => {
           acc[key] = ValueData.fromJSON(value);
           return acc;
         }, {})
         : {},
-      absent: globalThis.Array.isArray(object?.absent) ? object.absent.map((e: any) => Identifier.fromJSON(e)) : [],
+      selected: globalThis.Array.isArray(object?.selected)
+        ? object.selected.map((e: any) => QueryNodesResponse_SelectedNode.fromJSON(e))
+        : [],
       currentAttemptState: isSet(object.currentAttemptState)
         ? StageAttemptCurrentState.fromJSON(object.currentAttemptState)
         : undefined,
       version: isSet(object.version) ? Revision.fromJSON(object.version) : undefined,
+      nextPageToken: isSet(object.nextPageToken) ? globalThis.String(object.nextPageToken) : undefined,
     };
   },
 
@@ -149,6 +300,9 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
     const obj: any = {};
     if (message.workplans?.length) {
       obj.workplans = message.workplans.map((e) => WorkPlan.toJSON(e));
+    }
+    if (message.workplan !== undefined) {
+      obj.workplan = WorkPlan.toJSON(message.workplan);
     }
     if (message.valueData) {
       const entries = Object.entries(message.valueData);
@@ -159,14 +313,17 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
         });
       }
     }
-    if (message.absent?.length) {
-      obj.absent = message.absent.map((e) => Identifier.toJSON(e));
+    if (message.selected?.length) {
+      obj.selected = message.selected.map((e) => QueryNodesResponse_SelectedNode.toJSON(e));
     }
     if (message.currentAttemptState !== undefined) {
       obj.currentAttemptState = StageAttemptCurrentState.toJSON(message.currentAttemptState);
     }
     if (message.version !== undefined) {
       obj.version = Revision.toJSON(message.version);
+    }
+    if (message.nextPageToken !== undefined) {
+      obj.nextPageToken = message.nextPageToken;
     }
     return obj;
   },
@@ -177,6 +334,9 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
   fromPartial(object: DeepPartial<QueryNodesResponse>): QueryNodesResponse {
     const message = createBaseQueryNodesResponse() as any;
     message.workplans = object.workplans?.map((e) => WorkPlan.fromPartial(e)) || [];
+    message.workplan = (object.workplan !== undefined && object.workplan !== null)
+      ? WorkPlan.fromPartial(object.workplan)
+      : undefined;
     message.valueData = Object.entries(object.valueData ?? {}).reduce<{ [key: string]: ValueData }>(
       (acc, [key, value]) => {
         if (value !== undefined) {
@@ -186,13 +346,14 @@ export const QueryNodesResponse: MessageFns<QueryNodesResponse> = {
       },
       {},
     );
-    message.absent = object.absent?.map((e) => Identifier.fromPartial(e)) || [];
+    message.selected = object.selected?.map((e) => QueryNodesResponse_SelectedNode.fromPartial(e)) || [];
     message.currentAttemptState = (object.currentAttemptState !== undefined && object.currentAttemptState !== null)
       ? StageAttemptCurrentState.fromPartial(object.currentAttemptState)
       : undefined;
     message.version = (object.version !== undefined && object.version !== null)
       ? Revision.fromPartial(object.version)
       : undefined;
+    message.nextPageToken = object.nextPageToken ?? undefined;
     return message;
   },
 };
@@ -271,6 +432,102 @@ export const QueryNodesResponse_ValueDataEntry: MessageFns<QueryNodesResponse_Va
     message.value = (object.value !== undefined && object.value !== null)
       ? ValueData.fromPartial(object.value)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseQueryNodesResponse_SelectedNode(): QueryNodesResponse_SelectedNode {
+  return { node: undefined, disposition: undefined, matchedFilter: undefined };
+}
+
+export const QueryNodesResponse_SelectedNode: MessageFns<QueryNodesResponse_SelectedNode> = {
+  encode(message: QueryNodesResponse_SelectedNode, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.node !== undefined) {
+      Identifier.encode(message.node, writer.uint32(10).fork()).join();
+    }
+    if (message.disposition !== undefined) {
+      writer.uint32(16).int32(message.disposition);
+    }
+    if (message.matchedFilter !== undefined) {
+      writer.uint32(24).bool(message.matchedFilter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): QueryNodesResponse_SelectedNode {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseQueryNodesResponse_SelectedNode() as any;
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.node = Identifier.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.disposition = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.matchedFilter = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): QueryNodesResponse_SelectedNode {
+    return {
+      node: isSet(object.node) ? Identifier.fromJSON(object.node) : undefined,
+      disposition: isSet(object.disposition)
+        ? queryNodesResponse_SelectedNode_DispositionFromJSON(object.disposition)
+        : undefined,
+      matchedFilter: isSet(object.matchedFilter) ? globalThis.Boolean(object.matchedFilter) : undefined,
+    };
+  },
+
+  toJSON(message: QueryNodesResponse_SelectedNode): unknown {
+    const obj: any = {};
+    if (message.node !== undefined) {
+      obj.node = Identifier.toJSON(message.node);
+    }
+    if (message.disposition !== undefined) {
+      obj.disposition = queryNodesResponse_SelectedNode_DispositionToJSON(message.disposition);
+    }
+    if (message.matchedFilter !== undefined) {
+      obj.matchedFilter = message.matchedFilter;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<QueryNodesResponse_SelectedNode>): QueryNodesResponse_SelectedNode {
+    return QueryNodesResponse_SelectedNode.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<QueryNodesResponse_SelectedNode>): QueryNodesResponse_SelectedNode {
+    const message = createBaseQueryNodesResponse_SelectedNode() as any;
+    message.node = (object.node !== undefined && object.node !== null)
+      ? Identifier.fromPartial(object.node)
+      : undefined;
+    message.disposition = object.disposition ?? undefined;
+    message.matchedFilter = object.matchedFilter ?? undefined;
     return message;
   },
 };

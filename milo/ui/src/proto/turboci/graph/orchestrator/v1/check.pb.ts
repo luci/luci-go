@@ -8,6 +8,7 @@
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Check as Check1, CheckResult } from "../../ids/v1/identifier.pb";
 import { Actor } from "./actor.pb";
+import { Attribute } from "./attribute.pb";
 import { CheckKind, checkKindFromJSON, checkKindToJSON } from "./check_kind.pb";
 import { CheckState, checkStateFromJSON, checkStateToJSON } from "./check_state.pb";
 import { Dependencies } from "./dependencies.pb";
@@ -37,7 +38,7 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * Checks are not, themselves, executable, but Stages are the executable nodes
  * which operate to plan and resolve Checks.
  *
- * Next ID: 14
+ * Next ID: 15
  */
 export interface Check {
   /**
@@ -172,11 +173,19 @@ export interface Check {
    * Sorted ascending by `version`.
    */
   readonly edits: readonly Edit[];
+  /**
+   * Attributes defined for this Check.
+   *
+   * Unique and sorted ascending by `name`.
+   */
+  readonly attributes: readonly Attribute[];
 }
 
 /**
  * StateHistoryEntry records the database revision (commit timestamp) when
  * each time this Check's state changes.
+ *
+ * Next ID: 3
  */
 export interface Check_StateHistoryEntry {
   /** The changed state. */
@@ -196,6 +205,8 @@ export interface Check_StateHistoryEntry {
  * A Check may have multiple Results, and each Result may have multiple pieces
  * of result data. This could occur when multiple Stages all contribute
  * results to the same Check (e.g. sharding, multiple executions, etc.).
+ *
+ * Next ID: 7
  */
 export interface Check_Result {
   /** Identifier for this Result. */
@@ -266,6 +277,7 @@ function createBaseCheck(): Check {
     options: [],
     results: [],
     edits: [],
+    attributes: [],
   };
 }
 
@@ -309,6 +321,9 @@ export const Check: MessageFns<Check> = {
     }
     for (const v of message.edits) {
       Edit.encode(v!, writer.uint32(90).fork()).join();
+    }
+    for (const v of message.attributes) {
+      Attribute.encode(v!, writer.uint32(114).fork()).join();
     }
     return writer;
   },
@@ -424,6 +439,14 @@ export const Check: MessageFns<Check> = {
           message.edits.push(Edit.decode(reader, reader.uint32()));
           continue;
         }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.attributes.push(Attribute.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -452,6 +475,9 @@ export const Check: MessageFns<Check> = {
         ? object.results.map((e: any) => Check_Result.fromJSON(e))
         : [],
       edits: globalThis.Array.isArray(object?.edits) ? object.edits.map((e: any) => Edit.fromJSON(e)) : [],
+      attributes: globalThis.Array.isArray(object?.attributes)
+        ? object.attributes.map((e: any) => Attribute.fromJSON(e))
+        : [],
     };
   },
 
@@ -496,6 +522,9 @@ export const Check: MessageFns<Check> = {
     if (message.edits?.length) {
       obj.edits = message.edits.map((e) => Edit.toJSON(e));
     }
+    if (message.attributes?.length) {
+      obj.attributes = message.attributes.map((e) => Attribute.toJSON(e));
+    }
     return obj;
   },
 
@@ -525,6 +554,7 @@ export const Check: MessageFns<Check> = {
     message.options = object.options?.map((e) => ValueRef.fromPartial(e)) || [];
     message.results = object.results?.map((e) => Check_Result.fromPartial(e)) || [];
     message.edits = object.edits?.map((e) => Edit.fromPartial(e)) || [];
+    message.attributes = object.attributes?.map((e) => Attribute.fromPartial(e)) || [];
     return message;
   },
 };

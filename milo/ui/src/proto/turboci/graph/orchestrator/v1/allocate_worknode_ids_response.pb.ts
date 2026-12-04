@@ -10,7 +10,11 @@ import { Stage } from "../../ids/v1/identifier.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Response message for TurboCIOrchestrator.AllocateWorkNodeIDs. */
+/**
+ * Response message for TurboCIOrchestrator.AllocateWorkNodeIDs.
+ *
+ * Next ID: 2
+ */
 export interface AllocateWorkNodeIDsResponse {
   /**
    * Generated WorkNode stage IDs.

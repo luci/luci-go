@@ -12,7 +12,11 @@ import { ValueData } from "../../orchestrator/v1/value_data.pb";
 
 export const protobufPackage = "turboci.graph.executor.v1";
 
-/** Request to cancel an asynchronous stage attempt. */
+/**
+ * Request to cancel an asynchronous stage attempt.
+ *
+ * Next ID: 5
+ */
 export interface CancelStageRequest {
   /** Stage with the attempt being cancelled. */
   readonly stage?:

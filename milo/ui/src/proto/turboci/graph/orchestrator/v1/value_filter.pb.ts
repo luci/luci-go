@@ -46,6 +46,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  *
  * ValueRefs which are unwanted (e.g. don't match `type_info` or `include_data`)
  * will be marked as omitted with the reason UNWANTED.
+ *
+ * Next ID: 13
  */
 export interface ValueFilter {
   /** How to handle per-type_url decisions about including Values. */

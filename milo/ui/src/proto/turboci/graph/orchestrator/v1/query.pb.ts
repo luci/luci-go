@@ -9,6 +9,11 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Identifier, WorkPlan } from "../../ids/v1/identifier.pb";
 import { CheckKind, checkKindFromJSON, checkKindToJSON } from "./check_kind.pb";
 import { CheckState, checkStateFromJSON, checkStateToJSON } from "./check_state.pb";
+import {
+  CollectStageAttempts,
+  collectStageAttemptsFromJSON,
+  collectStageAttemptsToJSON,
+} from "./collect_stage_attempts.pb";
 import { RevisionRange } from "./revision_range.pb";
 import { StageState, stageStateFromJSON, stageStateToJSON } from "./stage_state.pb";
 import { TypeSet } from "./type_set.pb";
@@ -65,62 +70,6 @@ export function queryExpandDepsModeToJSON(object: QueryExpandDepsMode): string {
       return "QUERY_EXPAND_DEPS_MODE_SATISFIED";
     default:
       throw new globalThis.Error("Unrecognized enum value " + object + " for enum QueryExpandDepsMode");
-  }
-}
-
-/** Defines what subset of Stage Attempts to include when returning a Stage. */
-export enum CollectStageAttempts {
-  /**
-   * COLLECT_STAGE_ATTEMPTS_UNKNOWN - UNKNOWN is the default value.
-   *
-   * Equivalent to COLLECT_STAGE_ATTEMPTS_NONE.
-   */
-  COLLECT_STAGE_ATTEMPTS_UNKNOWN = 0,
-  /** COLLECT_STAGE_ATTEMPTS_NONE - No stage attempts will be returned, this is default. */
-  COLLECT_STAGE_ATTEMPTS_NONE = 1,
-  /** COLLECT_STAGE_ATTEMPTS_ALL - All stage attempts will be returned. */
-  COLLECT_STAGE_ATTEMPTS_ALL = 2,
-  /**
-   * COLLECT_STAGE_ATTEMPTS_LATEST - Only the latest stage attempt will be returned.
-   *
-   * All non-latest attempts will be represented by shallow entries just
-   * containing their ID (to preserve the invariant that Stage.attempt[x] has
-   * ID with Idx `x+1`).
-   */
-  COLLECT_STAGE_ATTEMPTS_LATEST = 3,
-}
-
-export function collectStageAttemptsFromJSON(object: any): CollectStageAttempts {
-  switch (object) {
-    case 0:
-    case "COLLECT_STAGE_ATTEMPTS_UNKNOWN":
-      return CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_UNKNOWN;
-    case 1:
-    case "COLLECT_STAGE_ATTEMPTS_NONE":
-      return CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_NONE;
-    case 2:
-    case "COLLECT_STAGE_ATTEMPTS_ALL":
-      return CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_ALL;
-    case 3:
-    case "COLLECT_STAGE_ATTEMPTS_LATEST":
-      return CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_LATEST;
-    default:
-      throw new globalThis.Error("Unrecognized enum value " + object + " for enum CollectStageAttempts");
-  }
-}
-
-export function collectStageAttemptsToJSON(object: CollectStageAttempts): string {
-  switch (object) {
-    case CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_UNKNOWN:
-      return "COLLECT_STAGE_ATTEMPTS_UNKNOWN";
-    case CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_NONE:
-      return "COLLECT_STAGE_ATTEMPTS_NONE";
-    case CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_ALL:
-      return "COLLECT_STAGE_ATTEMPTS_ALL";
-    case CollectStageAttempts.COLLECT_STAGE_ATTEMPTS_LATEST:
-      return "COLLECT_STAGE_ATTEMPTS_LATEST";
-    default:
-      throw new globalThis.Error("Unrecognized enum value " + object + " for enum CollectStageAttempts");
   }
 }
 
@@ -184,6 +133,8 @@ export function collectStageAttemptsToJSON(object: CollectStageAttempts): string
  * Queries that are guaranteed to produce no results (like a query with
  * only `select_stages`, no expansion, and no `collect_stages`) are rejected
  * as invalid, resulting in INVALID_ARGUMENT error from QueryNodes.
+ *
+ * Next ID: 10
  */
 export interface Query {
   /** Select all nodes in the given work plan. */
@@ -265,7 +216,11 @@ export interface Query {
 export interface Query_NodesAcrossWorkPlans {
 }
 
-/** Indicates to work only with the given list of nodes. */
+/**
+ * Indicates to work only with the given list of nodes.
+ *
+ * Next ID: 3
+ */
 export interface Query_NodesByID {
   /**
    * The identifiers of specific nodes to select.
@@ -294,6 +249,8 @@ export interface Query_NodesByID {
  * selection phase (note you still may see Checks in the overall result
  * if `collect_checks` is present and some Checks were discovered during
  * the Expand phase).
+ *
+ * Next ID: 2
  */
 export interface Query_SelectChecks {
   /**
@@ -309,6 +266,8 @@ export interface Query_SelectChecks {
  *
  * Individual clauses are ANDed together. An unset field means the
  * corresponding clause is not checked. At least one field must be set.
+ *
+ * Next ID: 5
  */
 export interface Query_SelectChecks_Predicate {
   /** Pick Checks of this kind. */
@@ -350,6 +309,8 @@ export interface Query_SelectChecks_Predicate {
  * selection phase (note you still may see Stages in the overall result
  * if `collect_stages` is present and some Stages were discovered during
  * the Expand phase).
+ *
+ * Next ID: 2
  */
 export interface Query_SelectStages {
   /**
@@ -365,6 +326,8 @@ export interface Query_SelectStages {
  *
  * Individual clauses are ANDed together. An unset field means the
  * corresponding clause is not checked. At least one field must be set.
+ *
+ * Next ID: 3
  */
 export interface Query_SelectStages_Predicate {
   /** Pick Stages in this state. */
@@ -375,7 +338,11 @@ export interface Query_SelectStages_Predicate {
   readonly withArgsType?: TypeSet | undefined;
 }
 
-/** How to expand the dependencies for a Check or Stage. */
+/**
+ * How to expand the dependencies for a Check or Stage.
+ *
+ * Next ID: 2
+ */
 export interface Query_ExpandDependencies {
   /**
    * How to expand dependencies.
@@ -385,7 +352,11 @@ export interface Query_ExpandDependencies {
   readonly mode?: QueryExpandDepsMode | undefined;
 }
 
-/** How to expand the dependents for a Check or Stage. */
+/**
+ * How to expand the dependents for a Check or Stage.
+ *
+ * Next ID: 2
+ */
 export interface Query_ExpandDependents {
   /**
    * How to expand dependents.
@@ -398,6 +369,8 @@ export interface Query_ExpandDependents {
 /**
  * Describes what data the caller wants to see for discovered Checks (in
  * addition to core Check properties).
+ *
+ * Next ID: 4
  */
 export interface Query_CollectChecks {
   /**
@@ -435,6 +408,8 @@ export interface Query_CollectChecks {
  *
  * Value-typed fields inside Stage Attempts (e.g. progress details) and Stage
  * Edits are subject to filtering by QueryNodesRequest.type_info.wanted.
+ *
+ * Next ID: 3
  */
 export interface Query_CollectStages {
   /**

@@ -100,6 +100,7 @@ function createCheck(
     state: 0, // State should be set
     stateHistory: [],
     edits: [],
+    attributes: [],
   } as Check;
 }
 

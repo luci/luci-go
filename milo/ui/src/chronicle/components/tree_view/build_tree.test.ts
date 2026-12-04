@@ -30,6 +30,7 @@ const checkView = (check: Partial<Check>): Check => ({
   dependencies: { edges: [], resolutionEvents: {} },
   stateHistory: [],
   edits: [],
+  attributes: [],
   ...check,
 });
 
@@ -44,6 +45,7 @@ const stageView = (stage: Partial<Stage>): Stage => ({
   },
   stateHistory: [],
   edits: [],
+  attributes: [],
   ...stage,
 });
 

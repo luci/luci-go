@@ -10,104 +10,40 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
 /**
- * ReadScope indicates where something (Tag key or value) is readable.
+ * Tags allow to export structured readable data from a ValueWrite.
  *
- * The zero value is meaningful (and default); Suffixing it with UNKNOWN does
- * not improve anything.
+ * A ValueWrite carries an opaque google.protobuf.Any payload. Tags are strongly
+ * typed bits of data extracted from opaque Any payloads (usually by the client
+ * libraries based on `turboci.tag` proto field annotations, see below).
  *
- * buf:lint:ignore ENUM_ZERO_VALUE_SUFFIX
- */
-export enum ReadScope {
-  /**
-   * READ_SCOPE_VALUE_REF - The default value; Item will be readable on the ValueRef which contains it
-   * (e.g. usable for Edge conditions).
-   */
-  READ_SCOPE_VALUE_REF = 0,
-  /**
-   * READ_SCOPE_NODE - Readable at the Node level (allowing search for tagged nodes within a
-   * WorkPlan via QueryNodes).
-   *
-   * Also stored in the ValueRef itself (see READ_SCOPE_VALUE_REF).
-   *
-   * Writing a tag via a Check Option, and then later removing it by
-   * overwriting the Option without that tag (e.g. while the Check is still
-   * PLANNING) will make it so that searching for this Tag will no longer yield
-   * that Check.
-   */
-  READ_SCOPE_NODE = 1,
-  /**
-   * READ_SCOPE_WORK_PLAN - Readable at the WorkPlan level (allowing search for tagged WorkPlans via
-   * QueryWorkPlans).
-   *
-   * Also readable at the Node level and the ValueRef itself
-   * (READ_SCOPE_NODE and READ_SCOPE_VALUE_REF respectively).
-   *
-   * These tags will only be searchable at the WorkPlan level once they belong
-   * to some *immutable* piece of the WorkPlan (e.g. ValueWrites in a Stage
-   * Attempt, Check Options for a Check in the PLANNED state or later, etc.)
-   *
-   * WorkPlan-scoped tags should be used sparingly, as they are more costly
-   * to write performance than Node or ValueRef-scoped tags.
-   */
-  READ_SCOPE_WORK_PLAN = 2,
-}
-
-export function readScopeFromJSON(object: any): ReadScope {
-  switch (object) {
-    case 0:
-    case "READ_SCOPE_VALUE_REF":
-      return ReadScope.READ_SCOPE_VALUE_REF;
-    case 1:
-    case "READ_SCOPE_NODE":
-      return ReadScope.READ_SCOPE_NODE;
-    case 2:
-    case "READ_SCOPE_WORK_PLAN":
-      return ReadScope.READ_SCOPE_WORK_PLAN;
-    default:
-      throw new globalThis.Error("Unrecognized enum value " + object + " for enum ReadScope");
-  }
-}
-
-export function readScopeToJSON(object: ReadScope): string {
-  switch (object) {
-    case ReadScope.READ_SCOPE_VALUE_REF:
-      return "READ_SCOPE_VALUE_REF";
-    case ReadScope.READ_SCOPE_NODE:
-      return "READ_SCOPE_NODE";
-    case ReadScope.READ_SCOPE_WORK_PLAN:
-      return "READ_SCOPE_WORK_PLAN";
-    default:
-      throw new globalThis.Error("Unrecognized enum value " + object + " for enum ReadScope");
-  }
-}
-
-/**
- * Tags allow WorkPlans to export queryable data from a ValueWrite.
+ * They allow the Orchestrator to look inside the values, in particular when:
+ *   * Evaluating CEL expressions over node's data.
+ *   * Exposing the subset of node data for various search queries.
  *
  * A given ValueWrite can export zero or more tags.
  *
  * Tags are multi-valued (i.e. it is allowed to have multiple values all with
- * the same key, even on the same ValueWrite).
+ * the same key, even on the same ValueWrite). They can also have no values
+ * (this is useful for indexing presence of a field, but not its actual value).
  *
  * A Tag has a key which should be the protobuf 'full name' of the field from
  * which it originated. This will be some path like
  * `full.proto.package.MessageName.field_name`.
  *
- * In addition to the key, a Tag has one or more values.
- *
- * These Tags and their Values are retained on the ValueRef which results from
+ * Tags and their Values are retained on the ValueRef which results from
  * the ValueWrite, and are visible as long as you have read access to that
- * ValueRef. Edge conditions which point to a node may use these tags and
- * their values as filtering criteria.
+ * ValueRef.
  *
- * Tags and their values *may* additionally be indexed to allow using them as
- * filter criteria in QueryWorkPlans or QueryNodes. It's recommended to keep
- * index scopes as narrow as possible.
+ * Tag keys and values can optionally be indexed, allowing various search
+ * queries to filter by them, but this can have performance penalty and should
+ * be used cautiously.
  *
  * If using one of the TurboCI client libraries, you may annotate your value
  * protobufs with the `turboci.tag` field annotation in order to have the
  * library *automatically* extract tags as a side effect of serializing a proto
  * via ValueWrite.
+ *
+ * Next ID: 4
  */
 export interface Tag {
   /**
@@ -118,72 +54,73 @@ export interface Tag {
     | string
     | undefined;
   /**
-   * Scope indicates the level at which the tag *key* can be read.
+   * If true the tag presence will be exposed in various search indexes.
    *
-   * Defaults to READ_SCOPE_VALUE_REF.
+   * This must be true if at least one Value is indexed. If the tag has no
+   * values or they are all not indexed, this can either be true (to expose
+   * the fact that the tag key exists at all irrespective of its value) or false
+   * (to not touch the search index).
    */
-  readonly scope?:
-    | ReadScope
+  readonly indexed?:
+    | boolean
     | undefined;
   /**
-   * One or more values to associate with this tag.
+   * One or more values associated with this tag.
    *
-   * Will be deduplicated on `value`, retaining the highest scope.
+   * Must be sorted and unique on `data`.
+   *
+   * The sort order is (proto tag #, data). That is, strings before bools,
+   * bools before ints.
    */
   readonly values: readonly Tag_Value[];
 }
 
-/** A single value associated with a tag. */
+/**
+ * A single value associated with a tag.
+ *
+ * Next ID: 6
+ */
 export interface Tag_Value {
   /**
-   * Scope indicates the level at which this *value* can be read.
+   * If true this particular value will be exposed in various search indexes.
    *
-   * If unset, the value will be retained on the ValueRef, but will not be
-   * indexed.
-   *
-   * Must be <= `Tag.scope`.
-   *
-   * Defaults to READ_SCOPE_VALUE_REF.
+   * If it is set to true, Tag.indexed must be set to true as well (can't
+   * index a value without indexing tag's presence).
    */
-  readonly scope?:
-    | ReadScope
+  readonly indexed?:
+    | boolean
     | undefined;
   /**
-   * Indicates how many times this value was duplicated.
+   * Indicates how many times this value was duplicated within the parent
+   * ValueWrite.
    *
-   * Unset/0 indicates that this value is unique.
+   * Unset or 0 indicates that this value is unique.
    * Values > 0 indicate how many duplications occurred.
    *
-   * e.g. if this tag had values like ["a", "b", "a"], the "a" Value would set
-   * duplicate_count to `1` and the "b" Value would have `duplicate_count`
+   * E.g. if this tag had values like ["a", "b", "a"], the "a" Value will have
+   * duplicate_count set to `1` and the "b" Value will have `duplicate_count`
    * unset.
+   *
+   * This information is never indexed, but it is available for node-level
+   * CEL expressions.
    */
   readonly duplicateCount?:
     | number
     | undefined;
-  /** A string value. Indexed verbatim and supports equality searches. */
+  /** A string value. */
   readonly strValue?:
     | string
     | undefined;
-  /** A boolean value. Indexed verbatim and supports equality searches. */
+  /** A boolean value. */
   readonly boolValue?:
     | boolean
     | undefined;
-  /**
-   * A numeric (integer) value. Indexed both for equality and inequality.
-   *
-   * NOTE: Numeric tags are not summed. If you have multiple tags:
-   *   * failure_count=10
-   *   * failure_count=8
-   *   * failure_count=2
-   *
-   * And then query for failure_count>10, it will NOT be a match.
-   */
+  /** A numeric (integer) value. */
   readonly intValue?: string | undefined;
 }
 
 function createBaseTag(): Tag {
-  return { key: undefined, scope: undefined, values: [] };
+  return { key: undefined, indexed: undefined, values: [] };
 }
 
 export const Tag: MessageFns<Tag> = {
@@ -191,8 +128,8 @@ export const Tag: MessageFns<Tag> = {
     if (message.key !== undefined) {
       writer.uint32(10).string(message.key);
     }
-    if (message.scope !== undefined) {
-      writer.uint32(16).int32(message.scope);
+    if (message.indexed !== undefined) {
+      writer.uint32(16).bool(message.indexed);
     }
     for (const v of message.values) {
       Tag_Value.encode(v!, writer.uint32(26).fork()).join();
@@ -220,7 +157,7 @@ export const Tag: MessageFns<Tag> = {
             break;
           }
 
-          message.scope = reader.int32() as any;
+          message.indexed = reader.bool();
           continue;
         }
         case 3: {
@@ -243,7 +180,7 @@ export const Tag: MessageFns<Tag> = {
   fromJSON(object: any): Tag {
     return {
       key: isSet(object.key) ? globalThis.String(object.key) : undefined,
-      scope: isSet(object.scope) ? readScopeFromJSON(object.scope) : undefined,
+      indexed: isSet(object.indexed) ? globalThis.Boolean(object.indexed) : undefined,
       values: globalThis.Array.isArray(object?.values) ? object.values.map((e: any) => Tag_Value.fromJSON(e)) : [],
     };
   },
@@ -253,8 +190,8 @@ export const Tag: MessageFns<Tag> = {
     if (message.key !== undefined) {
       obj.key = message.key;
     }
-    if (message.scope !== undefined) {
-      obj.scope = readScopeToJSON(message.scope);
+    if (message.indexed !== undefined) {
+      obj.indexed = message.indexed;
     }
     if (message.values?.length) {
       obj.values = message.values.map((e) => Tag_Value.toJSON(e));
@@ -268,7 +205,7 @@ export const Tag: MessageFns<Tag> = {
   fromPartial(object: DeepPartial<Tag>): Tag {
     const message = createBaseTag() as any;
     message.key = object.key ?? undefined;
-    message.scope = object.scope ?? undefined;
+    message.indexed = object.indexed ?? undefined;
     message.values = object.values?.map((e) => Tag_Value.fromPartial(e)) || [];
     return message;
   },
@@ -276,7 +213,7 @@ export const Tag: MessageFns<Tag> = {
 
 function createBaseTag_Value(): Tag_Value {
   return {
-    scope: undefined,
+    indexed: undefined,
     duplicateCount: undefined,
     strValue: undefined,
     boolValue: undefined,
@@ -286,8 +223,8 @@ function createBaseTag_Value(): Tag_Value {
 
 export const Tag_Value: MessageFns<Tag_Value> = {
   encode(message: Tag_Value, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      writer.uint32(8).int32(message.scope);
+    if (message.indexed !== undefined) {
+      writer.uint32(8).bool(message.indexed);
     }
     if (message.duplicateCount !== undefined) {
       writer.uint32(16).uint32(message.duplicateCount);
@@ -316,7 +253,7 @@ export const Tag_Value: MessageFns<Tag_Value> = {
             break;
           }
 
-          message.scope = reader.int32() as any;
+          message.indexed = reader.bool();
           continue;
         }
         case 2: {
@@ -362,7 +299,7 @@ export const Tag_Value: MessageFns<Tag_Value> = {
 
   fromJSON(object: any): Tag_Value {
     return {
-      scope: isSet(object.scope) ? readScopeFromJSON(object.scope) : undefined,
+      indexed: isSet(object.indexed) ? globalThis.Boolean(object.indexed) : undefined,
       duplicateCount: isSet(object.duplicateCount) ? globalThis.Number(object.duplicateCount) : undefined,
       strValue: isSet(object.strValue) ? globalThis.String(object.strValue) : undefined,
       boolValue: isSet(object.boolValue) ? globalThis.Boolean(object.boolValue) : undefined,
@@ -372,8 +309,8 @@ export const Tag_Value: MessageFns<Tag_Value> = {
 
   toJSON(message: Tag_Value): unknown {
     const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = readScopeToJSON(message.scope);
+    if (message.indexed !== undefined) {
+      obj.indexed = message.indexed;
     }
     if (message.duplicateCount !== undefined) {
       obj.duplicateCount = Math.round(message.duplicateCount);
@@ -395,7 +332,7 @@ export const Tag_Value: MessageFns<Tag_Value> = {
   },
   fromPartial(object: DeepPartial<Tag_Value>): Tag_Value {
     const message = createBaseTag_Value() as any;
-    message.scope = object.scope ?? undefined;
+    message.indexed = object.indexed ?? undefined;
     message.duplicateCount = object.duplicateCount ?? undefined;
     message.strValue = object.strValue ?? undefined;
     message.boolValue = object.boolValue ?? undefined;

@@ -16,6 +16,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * We use this instead of raw Timestamp messages to allow for future
  * evolution of the revision type as well as to distinguish against regular
  * Timestamps used elsewhere in the schema.
+ *
+ * Next ID: 2
  */
 export interface Revision {
   /**

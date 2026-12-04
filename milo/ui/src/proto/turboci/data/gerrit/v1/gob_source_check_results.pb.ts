@@ -14,6 +14,8 @@ export const protobufPackage = "turboci.data.gerrit.v1";
  * GobSourceCheckResults provide expanded details about the CLs relevant to this CI run.
  * In the future, this may also contain expanded checkout details such as the commit IDs of
  * each mount but we are not aware of any need for this today.
+ *
+ * Next ID: 2
  */
 export interface GobSourceCheckResults {
   /** The detailed gerrit change infos for the gerrit_changes in the options. */

@@ -87,6 +87,8 @@ export function valueHashAlgoToJSON(object: ValueHashAlgo): string {
  * the ValueDigest as a primary key to avoid hotspotting. For the same reason,
  * the algo is always put at the end because it will have the lowest entropy
  * (almost certainly will always be the value '1').
+ *
+ * Next ID: 4
  */
 export interface ValueDigest {
   /** Required. The raw bytes of the hash. */

@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.data.test.v1";
 /**
  * TestCheckDescriptionOption stores descriptive information about its containing test check. This
  * information will be used for display in places like the Chronicle UI.
+ *
+ * Next ID: 3
  */
 export interface TestCheckDescriptionOption {
   /**

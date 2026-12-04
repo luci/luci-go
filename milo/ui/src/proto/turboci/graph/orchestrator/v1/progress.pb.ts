@@ -15,6 +15,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * ProgressEvolvePending is a Progress detail attached to Stage Attempts
  * by the Orchestrator itself while the StageAttempt is PENDING and something
  * goes wrong while calling Executor's RunStage endpoint.
+ *
+ * Next ID: 4
  */
 export interface ProgressEvolvePending {
   /** The target time when the Orchestrator will call RunStage RPC again. */
@@ -41,6 +43,8 @@ export interface ProgressEvolvePending {
  * ProgressCancelling is a Progress detail attached to Stage Attempts by
  * the Orchestrator itself while the StageAttempt is CANCELLING and something
  * goes wrong while calling Executor's CancelStage endpoint.
+ *
+ * Next ID: 4
  */
 export interface ProgressCancelling {
   /** The target time when the Orchestrator will call CancelStage RPC again. */
@@ -67,6 +71,8 @@ export interface ProgressCancelling {
  * ProgressIgnoredDetail is a Progress detail message attached to Stage Attempts
  * when a CurrentAttemptWrite call writes a Stage Attempt detail whose type is
  * already present, but with a different value.
+ *
+ * Next ID: 2
  */
 export interface ProgressIgnoredDetail {
   /** The type_url(s) of the detail(s) which had an overwrite attempt. */

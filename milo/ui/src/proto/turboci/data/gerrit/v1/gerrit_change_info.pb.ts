@@ -20,6 +20,8 @@ export const protobufPackage = "turboci.data.gerrit.v1";
  * response, and to ensure the same fields available in legacy CI systems are also available here, even if
  * some fields may not have an immediate use for CI purposes. Therefore the fields in this message and its
  * sub-messages are expected to be populated from the Gerrit API response rather than directly by workflows.
+ *
+ * Next ID: 22
  */
 export interface GerritChangeInfo {
   /**
@@ -219,7 +221,11 @@ export interface GerritChangeInfo_LabelsEntry {
   readonly value: LabelInfo | undefined;
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-accounts.html#account-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-accounts.html#account-info
+ *
+ * Next ID: 11
+ */
 export interface AccountInfo {
   /** The numeric ID of the account. */
   readonly accountId?:
@@ -259,13 +265,21 @@ export interface AccountInfo {
   readonly tags: readonly string[];
 }
 
-/** Wrapper for repeated AccountInfo */
+/**
+ * Wrapper for repeated AccountInfo
+ *
+ * Next ID: 2
+ */
 export interface AccountInfos {
   /** Multiple AccountInfos. */
   readonly accounts: readonly AccountInfo[];
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#approval-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#approval-info
+ *
+ * Next ID: 6
+ */
 export interface ApprovalInfo {
   /** The account info of the user who made the approval. */
   readonly user?:
@@ -291,7 +305,11 @@ export interface ApprovalInfo {
   readonly postSubmit?: boolean | undefined;
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#change-message-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#change-message-info
+ *
+ * Next ID: 9
+ */
 export interface ChangeMessageInfo {
   /** The ID of the message. */
   readonly id?:
@@ -330,7 +348,11 @@ export interface ChangeMessageInfo {
   readonly patchset?: number | undefined;
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#commit-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#commit-info
+ *
+ * Next ID: 11
+ */
 export interface CommitInfo {
   /** The commit ID. */
   readonly commitId?:
@@ -393,7 +415,11 @@ export interface CommitInfo {
   readonly date?: string | undefined;
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#file-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#file-info
+ *
+ * Next ID: 5
+ */
 export interface FileInfo {
   /** The old file path. Only set if the file was renamed or copied. */
   readonly oldPath?:
@@ -478,7 +504,11 @@ export function fileInfo_StatusToJSON(object: FileInfo_Status): string {
   }
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#label-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#label-info
+ *
+ * Next ID: 6
+ */
 export interface LabelInfo {
   /** The description of the label. */
   readonly description?:
@@ -507,7 +537,11 @@ export interface LabelInfo_ValuesEntry {
   readonly value: string;
 }
 
-/** Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#revision-info */
+/**
+ * Sourced from https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#revision-info
+ *
+ * Next ID: 8
+ */
 export interface RevisionInfo {
   /** The kind of change for this revision. */
   readonly kind?:

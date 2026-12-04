@@ -9,7 +9,11 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** MethodOptions are method options which apply to RPC method definitions. */
+/**
+ * MethodOptions are method options which apply to RPC method definitions.
+ *
+ * Next ID: 2
+ */
 export interface MethodOptions {
 }
 

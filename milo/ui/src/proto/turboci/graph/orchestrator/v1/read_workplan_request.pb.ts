@@ -13,7 +13,11 @@ import { ValueFilter } from "./value_filter.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Request message for TurboCIGraphService.ReadWorkPlan. */
+/**
+ * Request message for TurboCIGraphService.ReadWorkPlan.
+ *
+ * Next ID: 9
+ */
 export interface ReadWorkPlanRequest {
   /**
    * The token which indicates that the request is coming from within a specific
@@ -29,9 +33,13 @@ export interface ReadWorkPlanRequest {
     | string
     | undefined;
   /**
-   * The ID of the workplan from which to select nodes to return. If not
-   * provided and `token` is provided, the workplan ID from the token will be
-   * used. If not provided and not inferable, the request will be rejected.
+   * The ID of the workplan from which to select nodes to return.
+   *
+   * Can be omitted if `token` is set (in which case it will default to the
+   * workplan ID encoded in the token). Required if `token` is not set.
+   *
+   * If the workplan ID encoded in the token doesn't match the ID of the
+   * workplan being read, the request will be authorized as an external read.
    */
   readonly workplanId?:
     | WorkPlan
@@ -71,6 +79,7 @@ export interface ReadWorkPlanRequest {
    *   * type_url
    *   * realm
    *   * digest (unless you do not have read permission)
+   *   * tags (unless you do not have read permission)
    *   * omit_reason (if the data is omitted from the `value_data` map)
    *
    * The data for the ValueRef will be included in the response in the
@@ -112,6 +121,10 @@ export interface ReadWorkPlanRequest {
    * Pagination token, so this query can resume consuming nodes with the next
    * node in the stream. If omitted, returns nodes beginning with the first node
    * in the stream.
+   *
+   * This is obtained from `ReadWorkPlanResponse.next_page_token`. Issue the
+   * first request without it, and subsequent requests with the token returned
+   * in the previous response.
    *
    * If provided, the other fields of the ReadWorkPlanRequest need to match
    * their values from the first page of this request. Attempting to use a

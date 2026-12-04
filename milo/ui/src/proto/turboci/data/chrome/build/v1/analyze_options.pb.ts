@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.data.chrome.build.v1";
  * AnalyzeOptions provides inputs to analyze. Analyze is used to reduce the set
  * of compile targets that are built to only those that have a build graph
  * dependency on a file changed by the CL under test.
+ *
+ * Next ID: 6
  */
 export interface AnalyzeOptions {
   /** The compile targets that are explicitly requested for compilation. */

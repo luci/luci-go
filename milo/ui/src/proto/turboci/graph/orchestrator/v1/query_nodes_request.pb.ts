@@ -6,13 +6,25 @@
 
 /* eslint-disable */
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
+import { Identifier, WorkPlan } from "../../ids/v1/identifier.pb";
+import {
+  CollectStageAttempts,
+  collectStageAttemptsFromJSON,
+  collectStageAttemptsToJSON,
+} from "./collect_stage_attempts.pb";
+import { NodePredicate } from "./node_predicate.pb";
 import { Query } from "./query.pb";
 import { Revision } from "./revision.pb";
 import { TypeInfo } from "./type_info.pb";
+import { ValueFilter } from "./value_filter.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Request message for TurboCIGraphService.QueryNodes. */
+/**
+ * Request message for TurboCIGraphService.QueryNodes.
+ *
+ * Next ID: 12
+ */
 export interface QueryNodesRequest {
   /**
    * The token which indicates that the query is coming from within a specific
@@ -26,6 +38,56 @@ export interface QueryNodesRequest {
   readonly token?:
     | string
     | undefined;
+  /** Indicates to query all nodes in the given workplan. */
+  readonly workplan?:
+    | QueryNodesRequest_NodeSetWorkplan
+    | undefined;
+  /** Indicates to query an explicitly selected set of nodes. */
+  readonly selected?:
+    | QueryNodesRequest_NodeSetSelected
+    | undefined;
+  /**
+   * The expression to filter queried nodes by.
+   *
+   * Applies to nodes defined by the `node_set` oneof. These nodes will be
+   * filtered according to this predicate to get the initial set of nodes to
+   * start traversals from (or just return as the final query result if
+   * traversals are not requested).
+   */
+  readonly filter?:
+    | NodePredicate
+    | undefined;
+  /**
+   * Describes how ValueData messages within the query result should be filtered
+   * in/out of the response.
+   *
+   * ValueRefs for included nodes will always be included in the response (even
+   * if the data is not being returned) and will contain:
+   *   * type_url
+   *   * realm
+   *   * digest (unless you do not have read permission)
+   *   * tags (unless you do not have read permission)
+   *   * omit_reason (if the data is omitted from the `value_data` map)
+   *
+   * The data for the ValueRef will be included in the response in the
+   * `value_data` map if the ValueRef matches this filter and is not omitted.
+   */
+  readonly valueFilter?:
+    | ValueFilter
+    | undefined;
+  /**
+   * Defines what StageAttempts to return for stages in the result.
+   *
+   * By default returned stages will not have their StageAttempts populated
+   * (proto messages will be present, but only with their `id` populated and
+   * nothing else, not even `state`).
+   *
+   * This field allows to request fully populating either only the latest
+   * attempt or all attempts.
+   */
+  readonly collectStageAttempts?:
+    | CollectStageAttempts
+    | undefined;
   /**
    * Describes which types of `Value` messages should be included in the
    * response, and how to encode them. Has no effect on whether "core" message
@@ -36,6 +98,9 @@ export interface QueryNodesRequest {
    * listed in this TypeInfo's `wanted` list will have their data omitted and
    * their OMIT_REASON_UNWANTED value set. See TypeInfo for a restrictions on
    * the patterns we support filtering on.
+   *
+   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
+   * as soon as replacement functionality is implemented.
    */
   readonly typeInfo?:
     | TypeInfo
@@ -50,13 +115,82 @@ export interface QueryNodesRequest {
   readonly version?:
     | QueryNodesRequest_VersionRestriction
     | undefined;
-  /** One or more Queries to select nodes to return. */
+  /**
+   * One or more Queries to select nodes to return.
+   *
+   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
+   * as soon as replacement functionality is implemented.
+   */
   readonly query: readonly Query[];
+  /**
+   * Maximum page size in ***bytes**.
+   *
+   * * If unspecified, at most 10MB will be returned.
+   * * If specified with a value greater than 10MB, it will be coerced to 10MB.
+   * * If specified with a value that's too small to fit even one piece of data
+   *   (stage, check, value, etc), we would return a larger page size to fit one
+   *   piece of data.
+   */
+  readonly pageSize?:
+    | number
+    | undefined;
+  /**
+   * Pagination token, so this query can resume consuming nodes with the next
+   * node in the stream. If omitted, returns nodes beginning with the first node
+   * in the stream.
+   *
+   * This is obtained from `QueryNodesResponse.next_page_token`. Issue the first
+   * request without it, and subsequent requests with the token returned in the
+   * previous response.
+   *
+   * If provided, the other fields of the QueryNodesRequest need to match
+   * their values from the first page of this request. Attempting to use a
+   * pagination token while changing any other attributes of the request may
+   * result in unexpected or inconsistent results.
+   */
+  readonly pageToken?: string | undefined;
+}
+
+/** Indicates to query all nodes in the given workplan. */
+export interface QueryNodesRequest_NodeSetWorkplan {
+  /**
+   * The ID of the workplan from which to select nodes to return.
+   *
+   * Can be omitted if `token` is set (in which case it will default to the
+   * workplan ID encoded in the token). Required if `token` is not set.
+   *
+   * If the workplan ID encoded in the token doesn't match the ID of the
+   * workplan being read, the request will be authorized as an external read.
+   */
+  readonly workplanId?: WorkPlan | undefined;
+}
+
+/** Indicates to query an explicitly selected set of nodes. */
+export interface QueryNodesRequest_NodeSetSelected {
+  /**
+   * Nodes to start the query from.
+   *
+   * Must be non-empty. All nodes must belong to the same workplan.
+   *
+   * This is treated as a set (i.e. duplicates are ignored, ordering doesn't
+   * matter). The nodes will be returned ordered by their IDs (all checks
+   * first, followed by all stages). This matters if the response is
+   * paginated.
+   *
+   * All nodes in this set will have a corresponding SelectedNode populated in
+   * QueryNodesResponse.selected (perhaps spread out across multiple pages).
+   *
+   * If the workplan ID encoded in the token doesn't match the ID of the
+   * workplan being read, the request will be authorized as an external read.
+   */
+  readonly nodes: readonly Identifier[];
 }
 
 /**
  * VersionRestriction describes how this query can be constrained by database
  * version.
+ *
+ * Next ID: 3
  */
 export interface QueryNodesRequest_VersionRestriction {
   /**
@@ -91,13 +225,40 @@ export interface QueryNodesRequest_VersionRestriction {
 }
 
 function createBaseQueryNodesRequest(): QueryNodesRequest {
-  return { token: undefined, typeInfo: undefined, version: undefined, query: [] };
+  return {
+    token: undefined,
+    workplan: undefined,
+    selected: undefined,
+    filter: undefined,
+    valueFilter: undefined,
+    collectStageAttempts: undefined,
+    typeInfo: undefined,
+    version: undefined,
+    query: [],
+    pageSize: undefined,
+    pageToken: undefined,
+  };
 }
 
 export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
   encode(message: QueryNodesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.token !== undefined) {
       writer.uint32(10).string(message.token);
+    }
+    if (message.workplan !== undefined) {
+      QueryNodesRequest_NodeSetWorkplan.encode(message.workplan, writer.uint32(58).fork()).join();
+    }
+    if (message.selected !== undefined) {
+      QueryNodesRequest_NodeSetSelected.encode(message.selected, writer.uint32(66).fork()).join();
+    }
+    if (message.filter !== undefined) {
+      NodePredicate.encode(message.filter, writer.uint32(74).fork()).join();
+    }
+    if (message.valueFilter !== undefined) {
+      ValueFilter.encode(message.valueFilter, writer.uint32(82).fork()).join();
+    }
+    if (message.collectStageAttempts !== undefined) {
+      writer.uint32(88).int32(message.collectStageAttempts);
     }
     if (message.typeInfo !== undefined) {
       TypeInfo.encode(message.typeInfo, writer.uint32(18).fork()).join();
@@ -107,6 +268,12 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
     }
     for (const v of message.query) {
       Query.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.pageSize !== undefined) {
+      writer.uint32(40).int32(message.pageSize);
+    }
+    if (message.pageToken !== undefined) {
+      writer.uint32(50).string(message.pageToken);
     }
     return writer;
   },
@@ -124,6 +291,46 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
           }
 
           message.token = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.workplan = QueryNodesRequest_NodeSetWorkplan.decode(reader, reader.uint32());
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.selected = QueryNodesRequest_NodeSetSelected.decode(reader, reader.uint32());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.filter = NodePredicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.valueFilter = ValueFilter.decode(reader, reader.uint32());
+          continue;
+        }
+        case 11: {
+          if (tag !== 88) {
+            break;
+          }
+
+          message.collectStageAttempts = reader.int32() as any;
           continue;
         }
         case 2: {
@@ -150,6 +357,22 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
           message.query.push(Query.decode(reader, reader.uint32()));
           continue;
         }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.pageSize = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.pageToken = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -162,9 +385,18 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
   fromJSON(object: any): QueryNodesRequest {
     return {
       token: isSet(object.token) ? globalThis.String(object.token) : undefined,
+      workplan: isSet(object.workplan) ? QueryNodesRequest_NodeSetWorkplan.fromJSON(object.workplan) : undefined,
+      selected: isSet(object.selected) ? QueryNodesRequest_NodeSetSelected.fromJSON(object.selected) : undefined,
+      filter: isSet(object.filter) ? NodePredicate.fromJSON(object.filter) : undefined,
+      valueFilter: isSet(object.valueFilter) ? ValueFilter.fromJSON(object.valueFilter) : undefined,
+      collectStageAttempts: isSet(object.collectStageAttempts)
+        ? collectStageAttemptsFromJSON(object.collectStageAttempts)
+        : undefined,
       typeInfo: isSet(object.typeInfo) ? TypeInfo.fromJSON(object.typeInfo) : undefined,
       version: isSet(object.version) ? QueryNodesRequest_VersionRestriction.fromJSON(object.version) : undefined,
       query: globalThis.Array.isArray(object?.query) ? object.query.map((e: any) => Query.fromJSON(e)) : [],
+      pageSize: isSet(object.pageSize) ? globalThis.Number(object.pageSize) : undefined,
+      pageToken: isSet(object.pageToken) ? globalThis.String(object.pageToken) : undefined,
     };
   },
 
@@ -172,6 +404,21 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
     const obj: any = {};
     if (message.token !== undefined) {
       obj.token = message.token;
+    }
+    if (message.workplan !== undefined) {
+      obj.workplan = QueryNodesRequest_NodeSetWorkplan.toJSON(message.workplan);
+    }
+    if (message.selected !== undefined) {
+      obj.selected = QueryNodesRequest_NodeSetSelected.toJSON(message.selected);
+    }
+    if (message.filter !== undefined) {
+      obj.filter = NodePredicate.toJSON(message.filter);
+    }
+    if (message.valueFilter !== undefined) {
+      obj.valueFilter = ValueFilter.toJSON(message.valueFilter);
+    }
+    if (message.collectStageAttempts !== undefined) {
+      obj.collectStageAttempts = collectStageAttemptsToJSON(message.collectStageAttempts);
     }
     if (message.typeInfo !== undefined) {
       obj.typeInfo = TypeInfo.toJSON(message.typeInfo);
@@ -182,6 +429,12 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
     if (message.query?.length) {
       obj.query = message.query.map((e) => Query.toJSON(e));
     }
+    if (message.pageSize !== undefined) {
+      obj.pageSize = Math.round(message.pageSize);
+    }
+    if (message.pageToken !== undefined) {
+      obj.pageToken = message.pageToken;
+    }
     return obj;
   },
 
@@ -191,6 +444,19 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
   fromPartial(object: DeepPartial<QueryNodesRequest>): QueryNodesRequest {
     const message = createBaseQueryNodesRequest() as any;
     message.token = object.token ?? undefined;
+    message.workplan = (object.workplan !== undefined && object.workplan !== null)
+      ? QueryNodesRequest_NodeSetWorkplan.fromPartial(object.workplan)
+      : undefined;
+    message.selected = (object.selected !== undefined && object.selected !== null)
+      ? QueryNodesRequest_NodeSetSelected.fromPartial(object.selected)
+      : undefined;
+    message.filter = (object.filter !== undefined && object.filter !== null)
+      ? NodePredicate.fromPartial(object.filter)
+      : undefined;
+    message.valueFilter = (object.valueFilter !== undefined && object.valueFilter !== null)
+      ? ValueFilter.fromPartial(object.valueFilter)
+      : undefined;
+    message.collectStageAttempts = object.collectStageAttempts ?? undefined;
     message.typeInfo = (object.typeInfo !== undefined && object.typeInfo !== null)
       ? TypeInfo.fromPartial(object.typeInfo)
       : undefined;
@@ -198,6 +464,128 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
       ? QueryNodesRequest_VersionRestriction.fromPartial(object.version)
       : undefined;
     message.query = object.query?.map((e) => Query.fromPartial(e)) || [];
+    message.pageSize = object.pageSize ?? undefined;
+    message.pageToken = object.pageToken ?? undefined;
+    return message;
+  },
+};
+
+function createBaseQueryNodesRequest_NodeSetWorkplan(): QueryNodesRequest_NodeSetWorkplan {
+  return { workplanId: undefined };
+}
+
+export const QueryNodesRequest_NodeSetWorkplan: MessageFns<QueryNodesRequest_NodeSetWorkplan> = {
+  encode(message: QueryNodesRequest_NodeSetWorkplan, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workplanId !== undefined) {
+      WorkPlan.encode(message.workplanId, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): QueryNodesRequest_NodeSetWorkplan {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseQueryNodesRequest_NodeSetWorkplan() as any;
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.workplanId = WorkPlan.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): QueryNodesRequest_NodeSetWorkplan {
+    return { workplanId: isSet(object.workplanId) ? WorkPlan.fromJSON(object.workplanId) : undefined };
+  },
+
+  toJSON(message: QueryNodesRequest_NodeSetWorkplan): unknown {
+    const obj: any = {};
+    if (message.workplanId !== undefined) {
+      obj.workplanId = WorkPlan.toJSON(message.workplanId);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<QueryNodesRequest_NodeSetWorkplan>): QueryNodesRequest_NodeSetWorkplan {
+    return QueryNodesRequest_NodeSetWorkplan.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<QueryNodesRequest_NodeSetWorkplan>): QueryNodesRequest_NodeSetWorkplan {
+    const message = createBaseQueryNodesRequest_NodeSetWorkplan() as any;
+    message.workplanId = (object.workplanId !== undefined && object.workplanId !== null)
+      ? WorkPlan.fromPartial(object.workplanId)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseQueryNodesRequest_NodeSetSelected(): QueryNodesRequest_NodeSetSelected {
+  return { nodes: [] };
+}
+
+export const QueryNodesRequest_NodeSetSelected: MessageFns<QueryNodesRequest_NodeSetSelected> = {
+  encode(message: QueryNodesRequest_NodeSetSelected, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.nodes) {
+      Identifier.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): QueryNodesRequest_NodeSetSelected {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseQueryNodesRequest_NodeSetSelected() as any;
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.nodes.push(Identifier.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): QueryNodesRequest_NodeSetSelected {
+    return {
+      nodes: globalThis.Array.isArray(object?.nodes) ? object.nodes.map((e: any) => Identifier.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: QueryNodesRequest_NodeSetSelected): unknown {
+    const obj: any = {};
+    if (message.nodes?.length) {
+      obj.nodes = message.nodes.map((e) => Identifier.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<QueryNodesRequest_NodeSetSelected>): QueryNodesRequest_NodeSetSelected {
+    return QueryNodesRequest_NodeSetSelected.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<QueryNodesRequest_NodeSetSelected>): QueryNodesRequest_NodeSetSelected {
+    const message = createBaseQueryNodesRequest_NodeSetSelected() as any;
+    message.nodes = object.nodes?.map((e) => Identifier.fromPartial(e)) || [];
     return message;
   },
 };

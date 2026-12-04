@@ -14,6 +14,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  *
  * Currently can only create empty work plans that can later be populated via
  * WriteNodes call.
+ *
+ * Next ID: 4
  */
 export interface CreateWorkPlanRequest {
   /**

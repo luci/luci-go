@@ -52,6 +52,8 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  *
  * Note that go.chromium.org/luci/turboci will provide a helper to manage
  * transactions on the client side.
+ *
+ * Next ID: 3
  */
 export interface TransactionDetails {
   /**

@@ -13,7 +13,11 @@ import { WorkPlan } from "./workplan.pb";
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** Response message for TurboCIGraphService.ReadWorkPlan. */
+/**
+ * Response message for TurboCIGraphService.ReadWorkPlan.
+ *
+ * Next ID: 7
+ */
 export interface ReadWorkPlanResponse {
   /**
    * The WorkPlan for which this query is retrieving data.
@@ -31,8 +35,8 @@ export interface ReadWorkPlanResponse {
     | WorkPlan
     | undefined;
   /**
-   * A map containing requested [ValueData] for nodes in `workplan` (or in a prior
-   * response page, when a node's [ValueData] don't all fit in the page).
+   * A map containing requested [ValueData] for nodes in `workplan` (or in a
+   * prior response page, when a node's [ValueData] don't all fit in the page).
    *
    * This is keyed by [ValueRef].digest.
    */

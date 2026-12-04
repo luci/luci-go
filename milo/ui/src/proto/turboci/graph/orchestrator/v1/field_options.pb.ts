@@ -11,7 +11,11 @@ import { CheckState, checkStateFromJSON, checkStateToJSON } from "./check_state.
 
 export const protobufPackage = "turboci.graph.orchestrator.v1";
 
-/** FieldOptions are field options which apply to TurboCI message fields. */
+/**
+ * FieldOptions are field options which apply to TurboCI message fields.
+ *
+ * Next ID: 5
+ */
 export interface FieldOptions {
   /** Field options which apply to Check messages. */
   readonly check?:
@@ -38,7 +42,11 @@ export interface FieldOptions {
   readonly realmInheritsWriter?: boolean | undefined;
 }
 
-/** CheckFieldOptions are field options which apply to Check messages. */
+/**
+ * CheckFieldOptions are field options which apply to Check messages.
+ *
+ * Next ID: 2
+ */
 export interface FieldOptions_CheckFieldOptions {
   /**
    * Indicates that this field is mutable at this CheckState or earlier.
@@ -60,6 +68,8 @@ export interface FieldOptions_CheckFieldOptions {
 /**
  * IdentifierOptions are field options which apply to message containing
  * Identifiers.
+ *
+ * Next ID: 2
  */
 export interface FieldOptions_IdentifierOptions {
   /**

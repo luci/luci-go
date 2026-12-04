@@ -15,6 +15,8 @@ export const protobufPackage = "turboci.data.chrome.depot_tools.v1";
  * directory, each of which can have have additional repos checked out either
  * via DEPS files or submodules and so on recursively. Any repo in the tree can
  * have its revision overridden.
+ *
+ * Next ID: 2
  */
 export interface BotUpdateResults {
   /**
@@ -29,6 +31,8 @@ export interface BotUpdateResults {
 /**
  * Information about the commit checked out for a repo (ignoring any patch
  * applied).
+ *
+ * Next ID: 4
  */
 export interface BotUpdateResults_GitCommit {
   /**

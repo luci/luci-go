@@ -9,6 +9,7 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Timestamp } from "../../../../google/protobuf/timestamp.pb";
 import { Check, Stage as Stage1, StageAttempt } from "../../ids/v1/identifier.pb";
 import { Actor } from "./actor.pb";
+import { Attribute } from "./attribute.pb";
 import { BuiltinExecutor, builtinExecutorFromJSON, builtinExecutorToJSON } from "./builtin_executor.pb";
 import { CheckState, checkStateFromJSON, checkStateToJSON } from "./check_state.pb";
 import { Dependencies } from "./dependencies.pb";
@@ -36,7 +37,7 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
  * See also:
  *   * Identifier.Stage* (Identifiers for Stages, StageAttempts, etc.)
  *
- * Next ID: 20
+ * Next ID: 21
  */
 export interface Stage {
   /** The Stage's identifier. */
@@ -234,9 +235,19 @@ export interface Stage {
    * Sorted ascending by `version`.
    */
   readonly edits: readonly Edit[];
+  /**
+   * Attributes defined for this Stage.
+   *
+   * Unique and sorted ascending by `name`.
+   */
+  readonly attributes: readonly Attribute[];
 }
 
-/** Set for stages that represent legacy WorkNodes. */
+/**
+ * Set for stages that represent legacy WorkNodes.
+ *
+ * Next ID: 3
+ */
 export interface Stage_Legacy {
   /**
    * Fully populated encoded WorkNode proto.
@@ -265,6 +276,8 @@ export interface Stage_Legacy {
 /**
  * StateHistoryEntry records the database revision (commit timestamp) when
  * each time this Stage's state changes.
+ *
+ * Next ID: 3
  */
 export interface Stage_StateHistoryEntry {
   /** The changed state. */
@@ -281,6 +294,8 @@ export interface Stage_StateHistoryEntry {
  *
  * `requested` is set by the stage creator. This is validated and augmented by
  * the Executor to become the `validated` policy.
+ *
+ * Next ID: 4
  */
 export interface Stage_ExecutionPolicyState {
   /**
@@ -323,7 +338,7 @@ export interface Stage_ExecutionPolicyState {
  * Stages in the AWAITING state ALWAYS have an active Attempt, even before
  * the Orchestrator sends the first RPC to the Executor for this Stage.
  *
- * Next ID: 12
+ * Next ID: 13
  */
 export interface Stage_Attempt {
   /** The Stage Attempt's identifier. */
@@ -351,6 +366,15 @@ export interface Stage_Attempt {
    * THROTTLED state).
    */
   readonly lastHeartbeat?:
+    | Revision
+    | undefined;
+  /**
+   * If the attempt was cancelled, when it happened.
+   *
+   * Matches Stage.cancelled_at, but useful to have in this message for cases
+   * when it is used on its own without the parent Stage.
+   */
+  readonly cancelledAt?:
     | Revision
     | undefined;
   /** The current state of this Attempt. */
@@ -460,6 +484,8 @@ export interface Stage_Attempt {
 /**
  * StateHistoryEntry records the database revision (commit timestamp) when
  * each time this Attempt's state changes.
+ *
+ * Next ID: 3
  */
 export interface Stage_Attempt_StateHistoryEntry {
   /** The changed state. */
@@ -477,6 +503,8 @@ export interface Stage_Attempt_StateHistoryEntry {
  * Progress message should be used when the Executor wants e.g. the UI to be
  * able to load just the current state of a Stage and display this
  * information in a time-oriented way.
+ *
+ * Next ID: 6
  */
 export interface Stage_Attempt_Progress {
   /** Low-effort/human-readable progress information. */
@@ -518,6 +546,8 @@ export interface Stage_Attempt_Progress {
 /**
  * Assignment describes the workflow's intent that this Stage will handle one
  * or more Checks in some fashion.
+ *
+ * Next ID: 3
  */
 export interface Stage_Assignment {
   /** The Check that this Stage should handle. */
@@ -562,6 +592,8 @@ export interface Stage_Assignment {
  * If your client receives an rpc status with this message in it, it means that
  * another process already claimed this Stage Attempt, and you should stop
  * attempting to execute this Stage Attempt.
+ *
+ * Next ID: 2
  */
 export interface StageAttemptClaimedFailure {
   /**
@@ -579,6 +611,8 @@ export interface StageAttemptClaimedFailure {
  * This will always be present when a properly encoded Stage Attempt token is
  * used with those RPCs (even when that token refers to a now-final Stage
  * Attempt).
+ *
+ * Next ID: 6
  */
 export interface StageAttemptCurrentState {
   /**
@@ -636,6 +670,7 @@ function createBaseStage(): Stage {
     continuationGroup: undefined,
     concludedReason: undefined,
     edits: [],
+    attributes: [],
   };
 }
 
@@ -697,6 +732,9 @@ export const Stage: MessageFns<Stage> = {
     }
     for (const v of message.edits) {
       Edit.encode(v!, writer.uint32(122).fork()).join();
+    }
+    for (const v of message.attributes) {
+      Attribute.encode(v!, writer.uint32(162).fork()).join();
     }
     return writer;
   },
@@ -860,6 +898,14 @@ export const Stage: MessageFns<Stage> = {
           message.edits.push(Edit.decode(reader, reader.uint32()));
           continue;
         }
+        case 20: {
+          if (tag !== 162) {
+            break;
+          }
+
+          message.attributes.push(Attribute.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -898,6 +944,9 @@ export const Stage: MessageFns<Stage> = {
       continuationGroup: isSet(object.continuationGroup) ? Dependencies.fromJSON(object.continuationGroup) : undefined,
       concludedReason: isSet(object.concludedReason) ? stageConcludedReasonFromJSON(object.concludedReason) : undefined,
       edits: globalThis.Array.isArray(object?.edits) ? object.edits.map((e: any) => Edit.fromJSON(e)) : [],
+      attributes: globalThis.Array.isArray(object?.attributes)
+        ? object.attributes.map((e: any) => Attribute.fromJSON(e))
+        : [],
     };
   },
 
@@ -960,6 +1009,9 @@ export const Stage: MessageFns<Stage> = {
     if (message.edits?.length) {
       obj.edits = message.edits.map((e) => Edit.toJSON(e));
     }
+    if (message.attributes?.length) {
+      obj.attributes = message.attributes.map((e) => Attribute.toJSON(e));
+    }
     return obj;
   },
 
@@ -1005,6 +1057,7 @@ export const Stage: MessageFns<Stage> = {
       : undefined;
     message.concludedReason = object.concludedReason ?? undefined;
     message.edits = object.edits?.map((e) => Edit.fromPartial(e)) || [];
+    message.attributes = object.attributes?.map((e) => Attribute.fromPartial(e)) || [];
     return message;
   },
 };
@@ -1266,6 +1319,7 @@ function createBaseStage_Attempt(): Stage_Attempt {
     identifier: undefined,
     version: undefined,
     lastHeartbeat: undefined,
+    cancelledAt: undefined,
     state: undefined,
     stateHistory: [],
     waitingUntil: undefined,
@@ -1286,6 +1340,9 @@ export const Stage_Attempt: MessageFns<Stage_Attempt> = {
     }
     if (message.lastHeartbeat !== undefined) {
       Revision.encode(message.lastHeartbeat, writer.uint32(82).fork()).join();
+    }
+    if (message.cancelledAt !== undefined) {
+      Revision.encode(message.cancelledAt, writer.uint32(98).fork()).join();
     }
     if (message.state !== undefined) {
       writer.uint32(24).int32(message.state);
@@ -1340,6 +1397,14 @@ export const Stage_Attempt: MessageFns<Stage_Attempt> = {
           }
 
           message.lastHeartbeat = Revision.decode(reader, reader.uint32());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.cancelledAt = Revision.decode(reader, reader.uint32());
           continue;
         }
         case 3: {
@@ -1412,6 +1477,7 @@ export const Stage_Attempt: MessageFns<Stage_Attempt> = {
       identifier: isSet(object.identifier) ? StageAttempt.fromJSON(object.identifier) : undefined,
       version: isSet(object.version) ? Revision.fromJSON(object.version) : undefined,
       lastHeartbeat: isSet(object.lastHeartbeat) ? Revision.fromJSON(object.lastHeartbeat) : undefined,
+      cancelledAt: isSet(object.cancelledAt) ? Revision.fromJSON(object.cancelledAt) : undefined,
       state: isSet(object.state) ? stageAttemptStateFromJSON(object.state) : undefined,
       stateHistory: globalThis.Array.isArray(object?.stateHistory)
         ? object.stateHistory.map((e: any) => Stage_Attempt_StateHistoryEntry.fromJSON(e))
@@ -1438,6 +1504,9 @@ export const Stage_Attempt: MessageFns<Stage_Attempt> = {
     }
     if (message.lastHeartbeat !== undefined) {
       obj.lastHeartbeat = Revision.toJSON(message.lastHeartbeat);
+    }
+    if (message.cancelledAt !== undefined) {
+      obj.cancelledAt = Revision.toJSON(message.cancelledAt);
     }
     if (message.state !== undefined) {
       obj.state = stageAttemptStateToJSON(message.state);
@@ -1476,6 +1545,9 @@ export const Stage_Attempt: MessageFns<Stage_Attempt> = {
       : undefined;
     message.lastHeartbeat = (object.lastHeartbeat !== undefined && object.lastHeartbeat !== null)
       ? Revision.fromPartial(object.lastHeartbeat)
+      : undefined;
+    message.cancelledAt = (object.cancelledAt !== undefined && object.cancelledAt !== null)
+      ? Revision.fromPartial(object.cancelledAt)
       : undefined;
     message.state = object.state ?? undefined;
     message.stateHistory = object.stateHistory?.map((e) => Stage_Attempt_StateHistoryEntry.fromPartial(e)) || [];

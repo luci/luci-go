@@ -19,6 +19,8 @@ export const protobufPackage = "turboci.data.common.v1";
  * This common Check result is mainly for Chronical UI. If you have some other
  * machine readabale structured reasons for skipping the check, Please use
  * another CheckResult to capture that.
+ *
+ * Next ID: 2
  */
 export interface SkippedCheckResult {
   /** Human readable string message on why the check was skipped. */

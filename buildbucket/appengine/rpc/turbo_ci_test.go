@@ -360,7 +360,7 @@ func assertValueRefsHaveDigests(t *testing.T, resp *orchestratorpb.QueryNodesRes
 	t.Helper()
 
 	assert.Loosely(t, resp, should.NotBeNil, truth.LineContext())
-	for _, ref := range value.RefsInWorkplan(resp.GetWorkplan()) {
+	for _, ref := range value.RefsIn(resp.GetWorkplan()) {
 		if ref.GetOmitReason() != orchestratorpb.OmitReason_OMIT_REASON_NO_ACCESS {
 			assert.Loosely(t, ref.GetDigest(), should.NotBeEmpty)
 		}

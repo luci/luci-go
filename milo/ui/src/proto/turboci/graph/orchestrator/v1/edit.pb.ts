@@ -117,6 +117,8 @@ export interface Edit {
 /**
  * Human and machine-readable reason for this Edit (provided as part of
  * WriteNodes).
+ *
+ * Next ID: 3
  */
 export interface Edit_Reason {
   /**

@@ -9,7 +9,11 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 
 export const protobufPackage = "turboci.data.common.v1";
 
-/** A message string and a format-type enum to instruct clients how to render the text. */
+/**
+ * A message string and a format-type enum to instruct clients how to render the text.
+ *
+ * Next ID: 3
+ */
 export interface DisplayMessage {
   /** The message string. */
   readonly message?:

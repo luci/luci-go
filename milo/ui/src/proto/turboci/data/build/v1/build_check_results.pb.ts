@@ -13,6 +13,8 @@ export const protobufPackage = "turboci.data.build.v1";
 /**
  * BuildCheckResults represent the output of a build. This is mainly centered around the artifacts
  * generated from the build and their locations.
+ *
+ * Next ID: 7
  */
 export interface BuildCheckResults {
   /**
@@ -56,7 +58,11 @@ export interface BuildCheckResults {
   readonly viewUrl?: string | undefined;
 }
 
-/** Build ID, target and attempt which are necessary to query artifacts in ab/ or Android Build API */
+/**
+ * Build ID, target and attempt which are necessary to query artifacts in ab/ or Android Build API
+ *
+ * Next ID: 4
+ */
 export interface BuildCheckResults_AndroidBuildArtifacts {
   /** Android build ID. */
   readonly buildId?:
@@ -74,6 +80,8 @@ export interface BuildCheckResults_AndroidBuildArtifacts {
  * A manifest in proto form containing key (file name) to value (CAS digest) mappings of build
  * artifacts.
  * Eg. http://shortn/_zd9o9GVYT1
+ *
+ * Next ID: 5
  */
 export interface BuildCheckResults_CasManifest {
   /**
@@ -111,6 +119,8 @@ export interface BuildCheckResults_CasManifest_ManifestEntry {
  * GCS path to bucket/directory containing artifacts
  * This serves as an "implicit" manifest. Clients would be expected to have
  * "well-known" artifact names under this directory
+ *
+ * Next ID: 3
  */
 export interface BuildCheckResults_GcsArtifacts {
   /**
@@ -130,6 +140,8 @@ export interface BuildCheckResults_GcsArtifacts {
 /**
  * Message wrapper to allow repeated files because repeated fields cannot directly
  * be used as a map value.
+ *
+ * Next ID: 2
  */
 export interface BuildCheckResults_GcsArtifacts_Files {
   /** Paths to files in the GCS bucket, relative to the root_directory_uri. */
