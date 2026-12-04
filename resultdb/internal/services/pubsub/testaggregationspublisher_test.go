@@ -242,7 +242,7 @@ func TestHandleTestAggregationsPublisher(t *testing.T) {
 		p := &testAggregationsPublisher{
 			task:                 task,
 			resultDBHostname:     rdbHost,
-			maxPubSubMessageSize: 600,
+			maxPubSubMessageSize: 700,
 		}
 
 		// Run initial task.
@@ -265,7 +265,7 @@ func TestHandleTestAggregationsPublisher(t *testing.T) {
 					p := &testAggregationsPublisher{
 						task:                 payload,
 						resultDBHostname:     rdbHost,
-						maxPubSubMessageSize: 600,
+						maxPubSubMessageSize: 700,
 					}
 					err = p.handleTestAggregationsPublisher(ctx)
 					assert.Loosely(t, err, should.BeNil)

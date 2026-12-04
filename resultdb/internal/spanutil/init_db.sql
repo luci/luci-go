@@ -665,6 +665,11 @@ CREATE TABLE TestResultsV2 (
   -- See span.Compressed type for details of compression.
   FailureReason BYTES(MAX),
 
+  -- The failure_reason.kind field, or NULL if there is no failure_reason.
+  -- Broken out separately here so that test aggregations can count failed
+  -- results by kind.
+  FailureReasonKind INT64,
+
   -- A serialized then compressed google.protobuf.Struct that stores structured,
   -- domain-specific properties of the test result.
   -- See spanutil.Compressed type for details of compression.
@@ -678,6 +683,11 @@ CREATE TABLE TestResultsV2 (
   -- See `skipped_reason` in test_results.proto for details.
   -- See span.Compressed type for details of compression.
   SkippedReason BYTES(MAX),
+
+  -- The skipped_reason.kind field, or NULL if there is no skipped_reason.
+  -- Broken out separately here so that test aggregations can count skipped
+  -- results by kind.
+  SkippedReasonKind INT64,
 
   -- Compressed test framework-specific data elements.
   -- See `framework_extensions` in test_results.proto for details.

@@ -134,6 +134,8 @@ func TestQuery(t *testing.T) {
 				expected[0].MatchedVerdictCounts = &pb.TestAggregation_VerdictCounts{}
 				expected[0].StartTime = nil
 				expected[0].EndTime = nil
+				expected[0].SkippedResultCounts = nil
+				expected[0].FailureResultCounts = nil
 				assert.Loosely(t, fetchAll(query), should.Match(expected))
 			})
 		})

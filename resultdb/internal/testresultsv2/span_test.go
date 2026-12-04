@@ -17,6 +17,8 @@ package testresultsv2
 import (
 	"testing"
 
+	"cloud.google.com/go/spanner"
+
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -80,6 +82,60 @@ func TestCreate(t *testing.T) {
 					Line:     123,
 				}}).Build()
 				verifyCreate(t, tr)
+			})
+		})
+		t.Run("Reason kinds", func(t *ftt.Test) {
+			readReasonKinds := func(t *ftt.Test) (failureReasonKind, skippedReasonKind spanner.NullInt64) {
+				st := spanner.NewStatement("SELECT FailureReasonKind, SkippedReasonKind FROM TestResultsV2")
+				err := span.Query(span.Single(ctx), st).Do(func(row *spanner.Row) error {
+					return row.Columns(&failureReasonKind, &skippedReasonKind)
+				})
+				assert.Loosely(t, err, should.BeNil)
+				return failureReasonKind, skippedReasonKind
+			}
+			t.Run("Failed", func(t *ftt.Test) {
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_FAILED).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{Int64: int64(pb.FailureReason_CRASH), Valid: true}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{}))
+			})
+			t.Run("Failed without a failure reason", func(t *ftt.Test) {
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_FAILED).WithFailureReason(nil).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{}))
+			})
+			t.Run("Failed with an unspecified kind", func(t *ftt.Test) {
+				fr := &pb.FailureReason{Kind: pb.FailureReason_KIND_UNSPECIFIED}
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_FAILED).WithFailureReason(fr).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{Int64: int64(pb.FailureReason_KIND_UNSPECIFIED), Valid: true}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{}))
+			})
+			t.Run("Skipped", func(t *ftt.Test) {
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_SKIPPED).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{Int64: int64(pb.SkippedReason_DISABLED_AT_DECLARATION), Valid: true}))
+			})
+			t.Run("Skipped without a skipped reason", func(t *ftt.Test) {
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_SKIPPED).WithSkippedReason(nil).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{}))
+			})
+			t.Run("Skipped with an unspecified kind", func(t *ftt.Test) {
+				sr := &pb.SkippedReason{Kind: pb.SkippedReason_KIND_UNSPECIFIED}
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_SKIPPED).WithSkippedReason(sr).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{Int64: int64(pb.SkippedReason_KIND_UNSPECIFIED), Valid: true}))
+			})
+			t.Run("Passed", func(t *ftt.Test) {
+				testutil.MustApply(ctx, t, Create(trBuilder.WithStatusV2(pb.TestResult_PASSED).Build()))
+				failureReasonKind, skippedReasonKind := readReasonKinds(t)
+				assert.Loosely(t, failureReasonKind, should.Match(spanner.NullInt64{}))
+				assert.Loosely(t, skippedReasonKind, should.Match(spanner.NullInt64{}))
 			})
 		})
 	})

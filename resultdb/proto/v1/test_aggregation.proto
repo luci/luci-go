@@ -18,6 +18,8 @@ package luci.resultdb.v1;
 
 import "google/protobuf/timestamp.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/common.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/failure_reason.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/skipped_reason.proto";
 
 option go_package = "go.chromium.org/luci/resultdb/proto/v1;resultpb";
 option java_package = "com.google.luci.resultdb.v1";
@@ -232,4 +234,39 @@ message TestAggregation {
   // Computed over all test results in the aggregation; not affected by the
   // filters in QueryTestAggregationsRequest.predicate.
   google.protobuf.Timestamp end_time = 9;
+
+  // The number of skipped test results with a given skipped reason kind.
+  message SkippedReasonCount {
+    // The skipped reason kind. Skipped results without a skipped reason, and
+    // skipped results uploaded before skipped_result_counts was added, are
+    // counted as KIND_UNSPECIFIED.
+    SkippedReason.Kind kind = 1;
+    // The number of skipped test results with this kind.
+    int32 count = 2;
+  }
+
+  // The counts of all skipped test results in the aggregation, by skipped
+  // reason kind, sorted by kind. Kinds with no skipped results are omitted.
+  // Counts individual test results (attempts), not verdicts, so this includes
+  // repeated attempts and skipped attempts of verdicts with other statuses,
+  // e.g. flaky verdicts.
+  // Not affected by the filters in QueryTestAggregationsRequest.predicate.
+  repeated SkippedReasonCount skipped_result_counts = 11;
+
+  // The number of failed test results with a given failure reason kind.
+  message FailureReasonCount {
+    // The failure reason kind. Failed results without a failure reason, and
+    // failed results uploaded before failure_result_counts was added, are
+    // counted as KIND_UNSPECIFIED.
+    FailureReason.Kind kind = 1;
+    // The number of failed test results with this kind.
+    int32 count = 2;
+  }
+
+  // The counts of all failed test results in the aggregation, by failure
+  // reason kind, sorted by kind. Kinds with no failed results are omitted.
+  // Counts individual test results (attempts), not verdicts, so this includes
+  // the failed attempts of flaky and exonerated verdicts, and repeated attempts.
+  // Not affected by the filters in QueryTestAggregationsRequest.predicate.
+  repeated FailureReasonCount failure_result_counts = 12;
 }

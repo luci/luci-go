@@ -302,9 +302,11 @@ func InsertForTesting(tr ...*TestResultRow) []*spanner.Mutation {
 			"TestMetadataLocationFileName": tmd.LocationFileName,
 			"TestMetadataLocationRepo":     tmd.LocationRepo,
 			"FailureReason":                spanutil.Compressed(pbutil.MustMarshal(RemoveOutputOnlyFailureReasonFields(tr.FailureReason))),
+			"FailureReasonKind":            failureReasonKind(tr.FailureReason),
 			"Properties":                   spanutil.Compressed(pbutil.MustMarshal(tr.Properties)),
 			"SkipReason":                   int64(tr.SkipReason),
 			"SkippedReason":                spanutil.Compressed(pbutil.MustMarshal(tr.SkippedReason)),
+			"SkippedReasonKind":            skippedReasonKind(tr.SkippedReason),
 			"FrameworkExtensions":          spanutil.Compressed(pbutil.MustMarshal(tr.FrameworkExtensions)),
 		}
 		ms = append(ms, spanutil.InsertMap("TestResultsV2", row))

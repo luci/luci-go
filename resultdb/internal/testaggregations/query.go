@@ -18,6 +18,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -121,6 +123,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 		var moduleMatches bool
 		var moduleStatusCounts moduleStatusCounts
 		var startTime, endTime *timestamppb.Timestamp
+		var reasonCounts resultReasonCounts
 		var totalVerdictCounts verdictCounts
 		// Counts of verdicts which match the test filter criteria.
 		var matchedVerdictCounts verdictCounts
@@ -131,6 +134,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 		case pb.AggregationLevel_INVOCATION:
 			columns = columnsForModuleCounts(&moduleStatusCounts)
 			columns = append(columns, &startTime, &endTime)
+			columns = append(columns, columnsForReasonCounts(&reasonCounts)...)
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
 				columns = append(columns, columnsForVerdictCounts(&totalVerdictCounts)...)
@@ -152,6 +156,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&startTime,
 				&endTime,
 			}
+			columns = append(columns, columnsForReasonCounts(&reasonCounts)...)
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
 				columns = append(columns, columnsForVerdictCounts(&totalVerdictCounts)...)
@@ -172,6 +177,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&startTime,
 				&endTime,
 			}
+			columns = append(columns, columnsForReasonCounts(&reasonCounts)...)
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
 				columns = append(columns, columnsForVerdictCounts(&totalVerdictCounts)...)
@@ -193,6 +199,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 				&startTime,
 				&endTime,
 			}
+			columns = append(columns, columnsForReasonCounts(&reasonCounts)...)
 			columns = append(columns, columnsForVerdictCounts(&matchedVerdictCounts)...)
 			if separateTotals {
 				columns = append(columns, columnsForVerdictCounts(&totalVerdictCounts)...)
@@ -227,6 +234,7 @@ func (q *SingleLevelQuery) Run(ctx context.Context, pageToken string, rowCallbac
 			StartTime:            startTime,
 			EndTime:              endTime,
 		}
+		agg.SkippedResultCounts, agg.FailureResultCounts = toReasonCountsProtos(reasonCounts)
 		if q.Level == pb.AggregationLevel_MODULE {
 			agg.MatchedModule = moduleMatches
 			agg.ModuleStatus = pb.TestAggregation_ModuleStatus(moduleStatus)
@@ -415,6 +423,8 @@ func (q *SingleLevelQuery) buildQuery(pageToken string) (stmt spanner.Statement,
 			Failed:      int64(pb.TestAggregation_FAILED),
 			Cancelled:   int64(pb.TestAggregation_CANCELLED),
 		},
+		SkippedReasonKinds: skippedReasonKinds,
+		FailureReasonKinds: failureReasonKinds,
 	}
 	templateName := ""
 	switch q.Level {
@@ -499,6 +509,14 @@ var queryTmpl = template.Must(template.New("").Parse(`
 				-- a start time or duration does not contribute to the end time.
 				MIN(TR.StartTime) AS StartTime,
 				MAX(TIMESTAMP_ADD(TR.StartTime, INTERVAL TR.RunDurationNanos NANOSECOND)) AS EndTime,
+				-- Counts of skipped and failed test results by reason kind. Results
+				-- without a reason are counted as KIND_UNSPECIFIED (0).
+			{{range .SkippedReasonKinds}}
+				COUNTIF(TR.StatusV2 = {{$.ResultStatuses.Skipped}} AND IFNULL(TR.SkippedReasonKind, 0) = {{.}}) AS SkippedResultsKind{{.}},
+			{{end}}
+			{{range .FailureReasonKinds}}
+				COUNTIF(TR.StatusV2 = {{$.ResultStatuses.Failed}} AND IFNULL(TR.FailureReasonKind, 0) = {{.}}) AS FailedResultsKind{{.}},
+			{{end}}
 			{{if ne .TestResultFilterClause ""}}
 				LOGICAL_OR({{.TestResultFilterClause}}) AS ContainsTestResultMatchingFilter,
 			{{else}}
@@ -535,6 +553,12 @@ var queryTmpl = template.Must(template.New("").Parse(`
 			LOGICAL_OR(ContainsTestResultMatchingFilter) AS ContainsTestResultMatchingFilter,
 			MIN(StartTime) AS StartTime,
 			MAX(EndTime) AS EndTime,
+		{{range .SkippedReasonKinds}}
+			SUM(SkippedResultsKind{{.}}) AS SkippedResultsKind{{.}},
+		{{end}}
+		{{range .FailureReasonKinds}}
+			SUM(FailedResultsKind{{.}}) AS FailedResultsKind{{.}},
+		{{end}}
 			COUNTIF(TestMatches) AS TestsMatching,
 			COUNTIF(TestMatches AND VerdictStatus = {{.VerdictStatuses.Passed}}) AS TestsMatchingAndPassed,
 			COUNTIF(TestMatches AND VerdictStatus = {{.VerdictStatuses.Failed}} AND NOT IsExonerated) AS TestsMatchingAndFailed,
@@ -590,6 +614,14 @@ var queryTmpl = template.Must(template.New("").Parse(`
 		COALESCE(LOGICAL_OR(ContainsTestResultMatchingFilter), FALSE) AS ContainsTestResultMatchingFilter,
 		MIN(StartTime) AS StartTime,
 		MAX(EndTime) AS EndTime,
+		-- Result counts by reason kind.
+		-- COALESCE required as if there are no rows, SUM will return NULL.
+	{{range .SkippedReasonKinds}}
+		COALESCE(SUM(SkippedResultsKind{{.}}), 0) AS SkippedResultsKind{{.}},
+	{{end}}
+	{{range .FailureReasonKinds}}
+		COALESCE(SUM(FailedResultsKind{{.}}), 0) AS FailedResultsKind{{.}},
+	{{end}}
 		-- Matched verdict counts, should always be returned as they can be filtered on.
 		-- COALESCE required as if there are no rows, SUM will return NULL.
 		COALESCE(SUM(TestsMatching), 0) AS TestsMatching,
@@ -704,6 +736,12 @@ var queryTmpl = template.Must(template.New("").Parse(`
 		COALESCE(TA.ContainsTestResultMatchingFilter, FALSE) AS ContainsTestResultMatchingFilter,
 		TA.StartTime,
 		TA.EndTime,
+	{{range .SkippedReasonKinds}}
+		COALESCE(TA.SkippedResultsKind{{.}}, 0) AS SkippedResultsKind{{.}},
+	{{end}}
+	{{range .FailureReasonKinds}}
+		COALESCE(TA.FailedResultsKind{{.}}, 0) AS FailedResultsKind{{.}},
+	{{end}}
 		COALESCE(TA.TestsMatching, 0) AS TestsMatching,
 		-- Matched verdict counts.
 		COALESCE(TA.TestsMatchingAndPassed, 0) AS TestsMatchingAndPassed,
@@ -774,6 +812,12 @@ SELECT
 	UIPriority,
 	StartTime,
 	EndTime,
+{{range .SkippedReasonKinds}}
+	SkippedResultsKind{{.}},
+{{end}}
+{{range .FailureReasonKinds}}
+	FailedResultsKind{{.}},
+{{end}}
 	TestsMatchingAndPassed,
 	TestsMatchingAndFailed,
 	TestsMatchingAndFlaky,
@@ -814,6 +858,12 @@ SELECT
 	ModuleMatches,
 	StartTime,
 	EndTime,
+{{range .SkippedReasonKinds}}
+	SkippedResultsKind{{.}},
+{{end}}
+{{range .FailureReasonKinds}}
+	FailedResultsKind{{.}},
+{{end}}
 	TestsMatchingAndPassed,
 	TestsMatchingAndFailed,
 	TestsMatchingAndFlaky,
@@ -855,6 +905,12 @@ SELECT
 	MA.Skipped AS ModulesSkipped,
 	TA.StartTime,
 	TA.EndTime,
+{{range .SkippedReasonKinds}}
+	TA.SkippedResultsKind{{.}},
+{{end}}
+{{range .FailureReasonKinds}}
+	TA.FailedResultsKind{{.}},
+{{end}}
 	TA.TestsMatchingAndPassed,
 	TA.TestsMatchingAndFailed,
 	TA.TestsMatchingAndFlaky,
@@ -936,6 +992,61 @@ func toVerdictCountsProto(counts verdictCounts) *pb.TestAggregation_VerdictCount
 	}
 }
 
+// skippedReasonKinds and failureReasonKinds are the reason kinds that skipped
+// and failed test results are counted by, in ascending order.
+var (
+	skippedReasonKinds = slices.Sorted(maps.Keys(pb.SkippedReason_Kind_name))
+	failureReasonKinds = slices.Sorted(maps.Keys(pb.FailureReason_Kind_name))
+)
+
+// resultReasonCounts stores the counts of skipped and failed test results by
+// reason kind, as returned by the Spanner query.
+type resultReasonCounts struct {
+	// Skipped[i] is the number of skipped results with kind skippedReasonKinds[i].
+	Skipped []int64
+	// Failed[i] is the number of failed results with kind failureReasonKinds[i].
+	Failed []int64
+}
+
+// columnsForReasonCounts facilitates reading a part of a Spanner row into a resultReasonCounts struct.
+func columnsForReasonCounts(result *resultReasonCounts) []interface{} {
+	// The order of columns in this method must match the SQL above.
+	result.Skipped = make([]int64, len(skippedReasonKinds))
+	result.Failed = make([]int64, len(failureReasonKinds))
+	var columns []interface{}
+	for i := range result.Skipped {
+		columns = append(columns, &result.Skipped[i])
+	}
+	for i := range result.Failed {
+		columns = append(columns, &result.Failed[i])
+	}
+	return columns
+}
+
+// toReasonCountsProtos converts the result reason counts into skipped and
+// failure reason counts, each sorted by kind, omitting kinds with no results.
+func toReasonCountsProtos(counts resultReasonCounts) ([]*pb.TestAggregation_SkippedReasonCount, []*pb.TestAggregation_FailureReasonCount) {
+	var skipped []*pb.TestAggregation_SkippedReasonCount
+	for i, count := range counts.Skipped {
+		if count > 0 {
+			skipped = append(skipped, &pb.TestAggregation_SkippedReasonCount{
+				Kind:  pb.SkippedReason_Kind(skippedReasonKinds[i]),
+				Count: int32(count),
+			})
+		}
+	}
+	var failure []*pb.TestAggregation_FailureReasonCount
+	for i, count := range counts.Failed {
+		if count > 0 {
+			failure = append(failure, &pb.TestAggregation_FailureReasonCount{
+				Kind:  pb.FailureReason_Kind(failureReasonKinds[i]),
+				Count: int32(count),
+			})
+		}
+	}
+	return skipped, failure
+}
+
 // moduleStatusCounts stores the counts of module statuses for an invocation-level aggregation,
 // as returned by the Spanner query.
 type moduleStatusCounts struct {
@@ -997,6 +1108,10 @@ type templateParameters struct {
 	VerdictStatuses  verdictStatusDefinitions
 	WorkUnitStatuses workUnitStatusDefinitions
 	ModuleStatuses   moduleStatusDefinitions
+
+	// The reason kinds to count skipped and failed test results by.
+	SkippedReasonKinds []int32
+	FailureReasonKinds []int32
 }
 
 // testResultStatusDefinitions contains the values of the test result status v2 enum.

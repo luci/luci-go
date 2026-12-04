@@ -75,9 +75,11 @@ var testResultColumns = []string{
 	"TestMetadataLocationRepo",
 	"TestMetadataLocationFileName",
 	"FailureReason",
+	"FailureReasonKind",
 	"Properties",
 	"SkipReason",
 	"SkippedReason",
+	"SkippedReasonKind",
 	"FrameworkExtensions",
 }
 
@@ -123,9 +125,11 @@ func Create(tr *TestResultRow) *spanner.Mutation {
 		tmd.LocationRepo,
 		tmd.LocationFileName,
 		spanutil.Compressed(pbutil.MustMarshal(fr)).ToSpanner(),
+		failureReasonKind(tr.FailureReason),
 		spanutil.Compressed(pbutil.MustMarshal(tr.Properties)).ToSpanner(),
 		int64(tr.SkipReason),
 		spanutil.Compressed(pbutil.MustMarshal(tr.SkippedReason)).ToSpanner(),
+		skippedReasonKind(tr.SkippedReason),
 		spanutil.Compressed(pbutil.MustMarshal(tr.FrameworkExtensions)).ToSpanner(),
 	}
 	return spanner.InsertOrUpdate("TestResultsV2", testResultColumns, vals)
@@ -141,6 +145,24 @@ func RemoveOutputOnlyFailureReasonFields(fr *pb.FailureReason) *pb.FailureReason
 	// Clear the PrimaryErrorMessage field, it is supposed to be output only.
 	result.PrimaryErrorMessage = ""
 	return result
+}
+
+// failureReasonKind returns the value of the FailureReasonKind column,
+// which is NULL if the test result has no failure reason.
+func failureReasonKind(fr *pb.FailureReason) spanner.NullInt64 {
+	if fr == nil {
+		return spanner.NullInt64{}
+	}
+	return spanner.NullInt64{Int64: int64(fr.Kind), Valid: true}
+}
+
+// skippedReasonKind returns the value of the SkippedReasonKind column,
+// which is NULL if the test result has no skipped reason.
+func skippedReasonKind(sr *pb.SkippedReason) spanner.NullInt64 {
+	if sr == nil {
+		return spanner.NullInt64{}
+	}
+	return spanner.NullInt64{Int64: int64(sr.Kind), Valid: true}
 }
 
 type testMetadataFields struct {

@@ -115,11 +115,14 @@ func CreateTestData(rootInvID rootinvocations.ID) []*spanner.Mutation {
 		baseBuilder().WithCaseName("passed_test").WithStatusV2(pb.TestResult_PASSED).Build(),
 		// Failed
 		baseBuilder().WithCaseName("failed_test").WithStatusV2(pb.TestResult_FAILED).WithStartTime(baseStartTime.Add(time.Minute)).WithRunDurationNanos(2 * time.Second.Nanoseconds()).Build(),
-		// Exonerated
-		baseBuilder().WithFineName("f2").WithCaseName("exonerated_test").WithStatusV2(pb.TestResult_FAILED).Build(),
+		// Exonerated, without a failure reason.
+		baseBuilder().WithFineName("f2").WithCaseName("exonerated_test").WithStatusV2(pb.TestResult_FAILED).WithFailureReason(nil).Build(),
 		// Flaky (in another shard)
 		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr1").WithStatusV2(pb.TestResult_PASSED).WithStartTime(earliestStartTime).Build(),
 		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr2").WithStatusV2(pb.TestResult_FAILED).Build(),
+		// Skipped attempts of the flaky test, one without a skipped reason.
+		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr3").WithStatusV2(pb.TestResult_SKIPPED).WithSkippedReason(nil).Build(),
+		baseBuilder().WithRootInvocationShardID(shard2).WithFineName("f3").WithCaseName("flaky_test").WithResultID("fr4").WithStatusV2(pb.TestResult_SKIPPED).Build(),
 		// Skipped
 		skipped,
 		// Execution Errored
@@ -194,6 +197,14 @@ func ExpectedRootInvocationAggregation() []*pb.TestAggregation {
 		},
 		StartTime: timestamppb.New(earliestStartTime),
 		EndTime:   timestamppb.New(latestEndTime),
+		SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+			{Kind: pb.SkippedReason_KIND_UNSPECIFIED, Count: 1},
+			{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 2},
+		},
+		FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+			{Kind: pb.FailureReason_KIND_UNSPECIFIED, Count: 1},
+			{Kind: pb.FailureReason_CRASH, Count: 2},
+		},
 		ModuleStatusCounts: &pb.TestAggregation_ModuleStatusCounts{
 			Failed:    1,
 			Flaky:     1,
@@ -238,6 +249,14 @@ func ExpectedModuleAggregationsIDOrder() []*pb.TestAggregation {
 			MatchedModule: true,
 			StartTime:     timestamppb.New(earliestStartTime),
 			EndTime:       timestamppb.New(latestEndTime),
+			SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+				{Kind: pb.SkippedReason_KIND_UNSPECIFIED, Count: 1},
+				{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 2},
+			},
+			FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+				{Kind: pb.FailureReason_KIND_UNSPECIFIED, Count: 1},
+				{Kind: pb.FailureReason_CRASH, Count: 2},
+			},
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -382,6 +401,14 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			StartTime: timestamppb.New(earliestStartTime),
 			EndTime:   timestamppb.New(latestEndTime),
+			SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+				{Kind: pb.SkippedReason_KIND_UNSPECIFIED, Count: 1},
+				{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 1},
+			},
+			FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+				{Kind: pb.FailureReason_KIND_UNSPECIFIED, Count: 1},
+				{Kind: pb.FailureReason_CRASH, Count: 2},
+			},
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -399,6 +426,9 @@ func ExpectedCoarseAggregationsIDOrder() []*pb.TestAggregation {
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Skipped:     1,
 				SkippedBase: 1,
+			},
+			SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+				{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 1},
 			},
 		},
 		{
@@ -476,6 +506,9 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			StartTime: timestamppb.New(baseStartTime),
 			EndTime:   timestamppb.New(latestEndTime),
+			FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+				{Kind: pb.FailureReason_CRASH, Count: 1},
+			},
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -497,6 +530,9 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			StartTime: timestamppb.New(baseStartTime),
 			EndTime:   timestamppb.New(baseEndTime),
+			FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+				{Kind: pb.FailureReason_KIND_UNSPECIFIED, Count: 1},
+			},
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -518,6 +554,13 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 			},
 			StartTime: timestamppb.New(earliestStartTime),
 			EndTime:   timestamppb.New(baseEndTime),
+			SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+				{Kind: pb.SkippedReason_KIND_UNSPECIFIED, Count: 1},
+				{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 1},
+			},
+			FailureResultCounts: []*pb.TestAggregation_FailureReasonCount{
+				{Kind: pb.FailureReason_CRASH, Count: 1},
+			},
 		},
 		{
 			Id: &pb.TestIdentifierPrefix{
@@ -536,6 +579,9 @@ func ExpectedFineAggregationsIDOrder() []*pb.TestAggregation {
 			TotalVerdictCounts: &pb.TestAggregation_VerdictCounts{
 				Skipped:     1,
 				SkippedBase: 1,
+			},
+			SkippedResultCounts: []*pb.TestAggregation_SkippedReasonCount{
+				{Kind: pb.SkippedReason_DISABLED_AT_DECLARATION, Count: 1},
 			},
 		},
 		{
