@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -47,7 +46,7 @@ import (
 func TestRegisterTaskManagerAndFriends(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RegisterTaskManager works", t, func(t *ftt.Test) {
+	t.Run("RegisterTaskManager works", func(t *testing.T) {
 		c := New()
 		assert.Loosely(t, c.RegisterTaskManager(fakeTaskManager{t: t}), should.BeNil)
 		assert.Loosely(t, c.GetTaskManager(&messages.NoopTask{}), should.NotBeNilInterface)
@@ -55,12 +54,12 @@ func TestRegisterTaskManagerAndFriends(t *testing.T) {
 		assert.Loosely(t, c.GetTaskManager(nil), should.BeNil)
 	})
 
-	ftt.Run("RegisterTaskManager bad proto type", t, func(t *ftt.Test) {
+	t.Run("RegisterTaskManager bad proto type", func(t *testing.T) {
 		c := New()
 		assert.Loosely(t, c.RegisterTaskManager(brokenTaskManager{}), should.ErrLike("expecting pointer to a struct"))
 	})
 
-	ftt.Run("RegisterTaskManager twice", t, func(t *ftt.Test) {
+	t.Run("RegisterTaskManager twice", func(t *testing.T) {
 		c := New()
 		assert.Loosely(t, c.RegisterTaskManager(fakeTaskManager{t: t}), should.BeNil)
 		assert.Loosely(t, c.RegisterTaskManager(fakeTaskManager{t: t}), should.NotBeNil)
@@ -72,7 +71,7 @@ func TestProtoValidation(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("validateJobProto works", t, func(t *ftt.Test) {
+	t.Run("validateJobProto works", func(t *testing.T) {
 		c := New().(*catalog)
 
 		call := func(j *messages.Job) error {
@@ -104,18 +103,22 @@ func TestProtoValidation(t *testing.T) {
 		}), should.ErrLike("unrecognized policy kind 111111"))
 	})
 
-	ftt.Run("extractTaskProto works", t, func(t *ftt.Test) {
-		c := New().(*catalog)
-		c.RegisterTaskManager(fakeTaskManager{
-			name: "noop",
-			task: &messages.NoopTask{},
-		})
-		c.RegisterTaskManager(fakeTaskManager{
-			name: "url fetch",
-			task: &messages.UrlFetchTask{},
-		})
+	t.Run("extractTaskProto works", func(t *testing.T) {
+		newCatalog := func() *catalog {
+			c := New().(*catalog)
+			c.RegisterTaskManager(fakeTaskManager{
+				name: "noop",
+				task: &messages.NoopTask{},
+			})
+			c.RegisterTaskManager(fakeTaskManager{
+				name: "url fetch",
+				task: &messages.UrlFetchTask{},
+			})
+			return c
+		}
 
-		t.Run("with TaskDefWrapper", func(t *ftt.Test) {
+		t.Run("with TaskDefWrapper", func(t *testing.T) {
+			c := newCatalog()
 			msg, err := c.extractTaskProto(ctx, &messages.TaskDefWrapper{
 				Noop: &messages.NoopTask{},
 			}, "some-project:some-realm")
@@ -138,7 +141,8 @@ func TestProtoValidation(t *testing.T) {
 			assert.Loosely(t, msg, should.BeNil)
 		})
 
-		t.Run("with Job", func(t *ftt.Test) {
+		t.Run("with Job", func(t *testing.T) {
+			c := newCatalog()
 			msg, err := c.extractTaskProto(ctx, &messages.Job{
 				Id:   "blah",
 				Noop: &messages.NoopTask{},
@@ -162,7 +166,7 @@ func TestProtoValidation(t *testing.T) {
 		})
 	})
 
-	ftt.Run("extractTaskProto uses task manager validation", t, func(t *ftt.Test) {
+	t.Run("extractTaskProto uses task manager validation", func(t *testing.T) {
 		c := New().(*catalog)
 		c.RegisterTaskManager(fakeTaskManager{
 			name:            "broken noop",
@@ -182,40 +186,38 @@ func TestTaskMarshaling(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("works", t, func(t *ftt.Test) {
-		c := New().(*catalog)
-		c.RegisterTaskManager(fakeTaskManager{
-			name:            "url fetch",
-			task:            &messages.UrlFetchTask{},
-			expectedRealmID: "some-project:some-realm",
-		})
-
-		// Round trip for a registered task.
-		blob, err := c.marshalTask(&messages.UrlFetchTask{
-			Url: "123",
-		})
-		assert.Loosely(t, err, should.BeNil)
-		task, err := c.UnmarshalTask(ctx, blob, "some-project:some-realm")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, task, should.Match(&messages.UrlFetchTask{
-			Url: "123",
-		}))
-
-		// Unknown task type.
-		_, err = c.marshalTask(&messages.NoopTask{})
-		assert.Loosely(t, err, should.ErrLike("unrecognized task definition type *messages.NoopTask"))
-
-		// Once registered, but not anymore.
-		c = New().(*catalog)
-		_, err = c.UnmarshalTask(ctx, blob, "some-project:some-realm")
-		assert.Loosely(t, err, should.ErrLike("can't find a recognized task definition"))
+	c := New().(*catalog)
+	c.RegisterTaskManager(fakeTaskManager{
+		name:            "url fetch",
+		task:            &messages.UrlFetchTask{},
+		expectedRealmID: "some-project:some-realm",
 	})
+
+	// Round trip for a registered task.
+	blob, err := c.marshalTask(&messages.UrlFetchTask{
+		Url: "123",
+	})
+	assert.Loosely(t, err, should.BeNil)
+	task, err := c.UnmarshalTask(ctx, blob, "some-project:some-realm")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, task, should.Match(&messages.UrlFetchTask{
+		Url: "123",
+	}))
+
+	// Unknown task type.
+	_, err = c.marshalTask(&messages.NoopTask{})
+	assert.Loosely(t, err, should.ErrLike("unrecognized task definition type *messages.NoopTask"))
+
+	// Once registered, but not anymore.
+	c = New().(*catalog)
+	_, err = c.UnmarshalTask(ctx, blob, "some-project:some-realm")
+	assert.Loosely(t, err, should.ErrLike("can't find a recognized task definition"))
 }
 
 func TestConfigReading(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("with mocked config", t, func(t *ftt.Test) {
+	setup := func() (context.Context, Catalog) {
 		ctx := testContext()
 
 		// Fetch configs from memory but resolve ${appid} into "app" to make
@@ -235,116 +237,123 @@ func TestConfigReading(t *testing.T) {
 			name: "url_fetch",
 			task: &messages.UrlFetchTask{},
 		})
+		return ctx, cat
+	}
 
-		t.Run("GetAllProjects works", func(t *ftt.Test) {
-			projects, err := cat.GetAllProjects(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, projects, should.Match([]string{"broken", "project1", "project2"}))
-		})
+	t.Run("GetAllProjects works", func(t *testing.T) {
+		ctx, cat := setup()
+		projects, err := cat.GetAllProjects(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, projects, should.Match([]string{"broken", "project1", "project2"}))
+	})
 
-		t.Run("GetProjectJobs works", func(t *ftt.Test) {
-			const expectedRev = "06e505e46c49133cc928fbc244b27b232d7e8010"
+	t.Run("GetProjectJobs works", func(t *testing.T) {
+		ctx, cat := setup()
+		const expectedRev = "06e505e46c49133cc928fbc244b27b232d7e8010"
 
-			defs, err := cat.GetProjectJobs(ctx, "project1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, defs, should.Match([]Definition{
-				{
-					JobID:            "project1/noop-job-1",
-					RealmID:          "project1:public",
-					Revision:         expectedRev,
-					RevisionURL:      "https://example.com/view/here/app.cfg",
-					Schedule:         "*/10 * * * * * *",
-					Task:             []uint8{10, 0},
-					TriggeringPolicy: []uint8{16, 4},
+		defs, err := cat.GetProjectJobs(ctx, "project1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, defs, should.Match([]Definition{
+			{
+				JobID:            "project1/noop-job-1",
+				RealmID:          "project1:public",
+				Revision:         expectedRev,
+				RevisionURL:      "https://example.com/view/here/app.cfg",
+				Schedule:         "*/10 * * * * * *",
+				Task:             []uint8{10, 0},
+				TriggeringPolicy: []uint8{16, 4},
+			},
+			{
+				JobID:       "project1/noop-job-2",
+				RealmID:     "project1:@legacy",
+				Revision:    expectedRev,
+				RevisionURL: "https://example.com/view/here/app.cfg",
+				Schedule:    "*/10 * * * * * *",
+				Task:        []uint8{10, 0},
+			},
+			{
+				JobID:       "project1/urlfetch-job-1",
+				RealmID:     "project1:@legacy",
+				Revision:    expectedRev,
+				RevisionURL: "https://example.com/view/here/app.cfg",
+				Schedule:    "*/10 * * * * * *",
+				Task:        []uint8{18, 21, 18, 19, 104, 116, 116, 112, 115, 58, 47, 47, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109},
+			},
+			{
+				JobID:            "project1/trigger",
+				RealmID:          "project1:@legacy",
+				Flavor:           JobFlavorTrigger,
+				Revision:         expectedRev,
+				RevisionURL:      "https://example.com/view/here/app.cfg",
+				Schedule:         "with 30s interval",
+				Task:             []uint8{10, 0},
+				TriggeringPolicy: []uint8{8, 1, 16, 2},
+				TriggeredJobIDs: []string{
+					"project1/noop-job-1",
+					"project1/noop-job-2",
+					"project1/noop-job-3",
 				},
-				{
-					JobID:       "project1/noop-job-2",
-					RealmID:     "project1:@legacy",
-					Revision:    expectedRev,
-					RevisionURL: "https://example.com/view/here/app.cfg",
-					Schedule:    "*/10 * * * * * *",
-					Task:        []uint8{10, 0},
+			},
+		}))
+	})
+
+	t.Run("GetProjectJobs filters unknown job IDs in triggers", func(t *testing.T) {
+		ctx, cat := setup()
+		const expectedRev = "3ef040fb696156a96c882837b05f31d2da0ba0f5"
+
+		defs, err := cat.GetProjectJobs(ctx, "project2")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, defs, should.Match([]Definition{
+			{
+				JobID:       "project2/noop-job-1",
+				RealmID:     "project2:@legacy",
+				Revision:    expectedRev,
+				RevisionURL: "https://example.com/view/here/app.cfg",
+				Schedule:    "*/10 * * * * * *",
+				Task:        []uint8{10, 0},
+			},
+			{
+				JobID:       "project2/trigger",
+				RealmID:     "project2:@legacy",
+				Flavor:      2,
+				Revision:    expectedRev,
+				RevisionURL: "https://example.com/view/here/app.cfg",
+				Schedule:    "with 30s interval",
+				Task:        []uint8{10, 0},
+				TriggeredJobIDs: []string{
+					// No noop-job-2 here!
+					"project2/noop-job-1",
 				},
-				{
-					JobID:       "project1/urlfetch-job-1",
-					RealmID:     "project1:@legacy",
-					Revision:    expectedRev,
-					RevisionURL: "https://example.com/view/here/app.cfg",
-					Schedule:    "*/10 * * * * * *",
-					Task:        []uint8{18, 21, 18, 19, 104, 116, 116, 112, 115, 58, 47, 47, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109},
-				},
-				{
-					JobID:            "project1/trigger",
-					RealmID:          "project1:@legacy",
-					Flavor:           JobFlavorTrigger,
-					Revision:         expectedRev,
-					RevisionURL:      "https://example.com/view/here/app.cfg",
-					Schedule:         "with 30s interval",
-					Task:             []uint8{10, 0},
-					TriggeringPolicy: []uint8{8, 1, 16, 2},
-					TriggeredJobIDs: []string{
-						"project1/noop-job-1",
-						"project1/noop-job-2",
-						"project1/noop-job-3",
-					},
-				},
-			}))
-		})
+			},
+		}))
+	})
 
-		t.Run("GetProjectJobs filters unknown job IDs in triggers", func(t *ftt.Test) {
-			const expectedRev = "3ef040fb696156a96c882837b05f31d2da0ba0f5"
+	t.Run("GetProjectJobs unknown project", func(t *testing.T) {
+		ctx, cat := setup()
+		defs, err := cat.GetProjectJobs(ctx, "unknown")
+		assert.Loosely(t, defs, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-			defs, err := cat.GetProjectJobs(ctx, "project2")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, defs, should.Match([]Definition{
-				{
-					JobID:       "project2/noop-job-1",
-					RealmID:     "project2:@legacy",
-					Revision:    expectedRev,
-					RevisionURL: "https://example.com/view/here/app.cfg",
-					Schedule:    "*/10 * * * * * *",
-					Task:        []uint8{10, 0},
-				},
-				{
-					JobID:       "project2/trigger",
-					RealmID:     "project2:@legacy",
-					Flavor:      2,
-					Revision:    expectedRev,
-					RevisionURL: "https://example.com/view/here/app.cfg",
-					Schedule:    "with 30s interval",
-					Task:        []uint8{10, 0},
-					TriggeredJobIDs: []string{
-						// No noop-job-2 here!
-						"project2/noop-job-1",
-					},
-				},
-			}))
-		})
+	t.Run("GetProjectJobs broken proto", func(t *testing.T) {
+		ctx, cat := setup()
+		defs, err := cat.GetProjectJobs(ctx, "broken")
+		assert.Loosely(t, defs, should.BeNil)
+		assert.Loosely(t, err, should.NotBeNil)
+	})
 
-		t.Run("GetProjectJobs unknown project", func(t *ftt.Test) {
-			defs, err := cat.GetProjectJobs(ctx, "unknown")
-			assert.Loosely(t, defs, should.BeNil)
-			assert.Loosely(t, err, should.BeNil)
-		})
+	t.Run("UnmarshalTask works", func(t *testing.T) {
+		ctx, cat := setup()
+		defs, err := cat.GetProjectJobs(ctx, "project1")
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("GetProjectJobs broken proto", func(t *ftt.Test) {
-			defs, err := cat.GetProjectJobs(ctx, "broken")
-			assert.Loosely(t, defs, should.BeNil)
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+		task, err := cat.UnmarshalTask(ctx, defs[0].Task, defs[0].RealmID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, task, should.Match(&messages.NoopTask{}))
 
-		t.Run("UnmarshalTask works", func(t *ftt.Test) {
-			defs, err := cat.GetProjectJobs(ctx, "project1")
-			assert.Loosely(t, err, should.BeNil)
-
-			task, err := cat.UnmarshalTask(ctx, defs[0].Task, defs[0].RealmID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, task, should.Match(&messages.NoopTask{}))
-
-			task, err = cat.UnmarshalTask(ctx, []byte("blarg"), defs[0].RealmID)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, task, should.BeNil)
-		})
+		task, err = cat.UnmarshalTask(ctx, []byte("blarg"), defs[0].RealmID)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, task, should.BeNil)
 	})
 }
 
@@ -367,7 +376,7 @@ func TestValidateConfig(t *testing.T) {
 	})
 	catalog.RegisterConfigRules(rules)
 
-	ftt.Run("Patterns are correct", t, func(t *ftt.Test) {
+	t.Run("Patterns are correct", func(t *testing.T) {
 		patterns, err := rules.ConfigPatterns(context.Background())
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, len(patterns), should.Equal(1))
@@ -375,24 +384,27 @@ func TestValidateConfig(t *testing.T) {
 		assert.Loosely(t, patterns[0].Path.Match("luci-scheduler.cfg"), should.BeTrue)
 	})
 
-	ftt.Run("Config validation works", t, func(t *ftt.Test) {
-		ctx := &validation.Context{Context: testContext()}
-		t.Run("correct config file content", func(t *ftt.Test) {
+	t.Run("Config validation works", func(t *testing.T) {
+		t.Run("correct config file content", func(t *testing.T) {
+			ctx := &validation.Context{Context: testContext()}
 			assert.Loosely(t, rules.ValidateConfig(ctx, "projects/good", "luci-scheduler.cfg", []byte(project3Cfg)), should.BeNil)
 			assert.Loosely(t, ctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("Config that can't be deserialized", func(t *ftt.Test) {
+		t.Run("Config that can't be deserialized", func(t *testing.T) {
+			ctx := &validation.Context{Context: testContext()}
 			assert.Loosely(t, rules.ValidateConfig(ctx, "projects/bad", "luci-scheduler.cfg", []byte("deadbeef")), should.BeNil)
 			assert.Loosely(t, ctx.Finalize(), should.NotBeNil)
 		})
 
-		t.Run("rejects triggers with unknown references", func(t *ftt.Test) {
+		t.Run("rejects triggers with unknown references", func(t *testing.T) {
+			ctx := &validation.Context{Context: testContext()}
 			assert.Loosely(t, rules.ValidateConfig(ctx, "projects/bad", "luci-scheduler.cfg", []byte(project2Cfg)), should.BeNil)
 			assert.Loosely(t, ctx.Finalize(), should.ErrLike(`referencing unknown job "noop-job-2" in 'triggers' field`))
 		})
 
-		t.Run("rejects duplicate ids", func(t *ftt.Test) {
+		t.Run("rejects duplicate ids", func(t *testing.T) {
+			ctx := &validation.Context{Context: testContext()}
 			// job + job
 			assert.Loosely(t, rules.ValidateConfig(ctx, "projects/bad", "luci-scheduler.cfg", []byte(`
 				job {

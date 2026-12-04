@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -37,28 +36,26 @@ var _ task.Manager = (*TaskManager)(nil)
 func TestFullFlow(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Noop", t, func(t *ftt.Test) {
-		c, tc := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
-		tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
-			tc.Add(d)
-		})
-
-		mgr := TaskManager{}
-		ctl := &tasktest.TestController{
-			TaskMessage: &messages.NoopTask{
-				SleepMs:       100,
-				TriggersCount: 2,
-			},
-			SaveCallback: func() error { return nil },
-		}
-
-		assert.Loosely(t, mgr.LaunchTask(c, ctl), should.BeNil)
-		assert.Loosely(t, ctl.TaskState, should.Match(task.State{
-			Status: task.StatusSucceeded,
-		}))
-		assert.Loosely(t, ctl.Triggers, should.Match([]*internal.Trigger{
-			{Id: "noop:1:0", Payload: &internal.Trigger_Noop{Noop: &api.NoopTrigger{}}},
-			{Id: "noop:1:1", Payload: &internal.Trigger_Noop{Noop: &api.NoopTrigger{}}},
-		}))
+	c, tc := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
+	tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
+		tc.Add(d)
 	})
+
+	mgr := TaskManager{}
+	ctl := &tasktest.TestController{
+		TaskMessage: &messages.NoopTask{
+			SleepMs:       100,
+			TriggersCount: 2,
+		},
+		SaveCallback: func() error { return nil },
+	}
+
+	assert.Loosely(t, mgr.LaunchTask(c, ctl), should.BeNil)
+	assert.Loosely(t, ctl.TaskState, should.Match(task.State{
+		Status: task.StatusSucceeded,
+	}))
+	assert.Loosely(t, ctl.Triggers, should.Match([]*internal.Trigger{
+		{Id: "noop:1:0", Payload: &internal.Trigger_Noop{Noop: &api.NoopTrigger{}}},
+		{Id: "noop:1:1", Payload: &internal.Trigger_Noop{Noop: &api.NoopTrigger{}}},
+	}))
 }

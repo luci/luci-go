@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -42,61 +41,60 @@ func TestValidateProtoMessage(t *testing.T) {
 	t.Parallel()
 
 	tm := TaskManager{}
-	ftt.Run("ValidateProtoMessage works", t, func(t *ftt.Test) {
+	validate := func(msg proto.Message) error {
 		c := &validation.Context{Context: context.Background()}
-		validate := func(msg proto.Message) error {
-			tm.ValidateProtoMessage(c, msg, "some-project:some-realm")
-			return c.Finalize()
-		}
-		t.Run("ValidateProtoMessage passes good msg", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Url: "https://blah.com",
-			}), should.BeNil)
-		})
+		tm.ValidateProtoMessage(c, msg, "some-project:some-realm")
+		return c.Finalize()
+	}
 
-		t.Run("ValidateProtoMessage wrong type", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.NoopTask{}), should.ErrLike("wrong type"))
-		})
+	t.Run("ValidateProtoMessage passes good msg", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Url: "https://blah.com",
+		}), should.BeNil)
+	})
 
-		t.Run("ValidateProtoMessage empty", func(t *ftt.Test) {
-			assert.Loosely(t, validate(tm.ProtoMessageType()), should.ErrLike("expecting a non-empty UrlFetchTask"))
-		})
+	t.Run("ValidateProtoMessage wrong type", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.NoopTask{}), should.ErrLike("wrong type"))
+	})
 
-		t.Run("ValidateProtoMessage bad method", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Method: "BLAH",
-			}), should.ErrLike("unsupported HTTP method"))
-		})
+	t.Run("ValidateProtoMessage empty", func(t *testing.T) {
+		assert.Loosely(t, validate(tm.ProtoMessageType()), should.ErrLike("expecting a non-empty UrlFetchTask"))
+	})
 
-		t.Run("ValidateProtoMessage no URL", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{}), should.ErrLike("field 'url' is required"))
-		})
+	t.Run("ValidateProtoMessage bad method", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Method: "BLAH",
+		}), should.ErrLike("unsupported HTTP method"))
+	})
 
-		t.Run("ValidateProtoMessage bad URL", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Url: "%%%%",
-			}), should.ErrLike("invalid URL"))
-		})
+	t.Run("ValidateProtoMessage no URL", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{}), should.ErrLike("field 'url' is required"))
+	})
 
-		t.Run("ValidateProtoMessage non-absolute URL", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Url: "/abc",
-			}), should.ErrLike("not an absolute url"))
-		})
+	t.Run("ValidateProtoMessage bad URL", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Url: "%%%%",
+		}), should.ErrLike("invalid URL"))
+	})
 
-		t.Run("ValidateProtoMessage bad timeout", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Url:        "https://blah.com",
-				TimeoutSec: -1,
-			}), should.ErrLike("minimum allowed 'timeout_sec' is 1 sec"))
-		})
+	t.Run("ValidateProtoMessage non-absolute URL", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Url: "/abc",
+		}), should.ErrLike("not an absolute url"))
+	})
 
-		t.Run("ValidateProtoMessage large timeout", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.UrlFetchTask{
-				Url:        "https://blah.com",
-				TimeoutSec: 10000,
-			}), should.ErrLike("maximum allowed 'timeout_sec' is 480 sec"))
-		})
+	t.Run("ValidateProtoMessage bad timeout", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Url:        "https://blah.com",
+			TimeoutSec: -1,
+		}), should.ErrLike("minimum allowed 'timeout_sec' is 1 sec"))
+	})
+
+	t.Run("ValidateProtoMessage large timeout", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.UrlFetchTask{
+			Url:        "https://blah.com",
+			TimeoutSec: 10000,
+		}), should.ErrLike("maximum allowed 'timeout_sec' is 480 sec"))
 	})
 }
 
@@ -105,19 +103,17 @@ func TestLaunchTask(t *testing.T) {
 
 	tm := TaskManager{}
 
-	ftt.Run("LaunchTask works", t, func(c *ftt.Test) {
-		ts, ctx := newTestContext(time.Unix(0, 1))
-		defer ts.Close()
-		ctl := &tasktest.TestController{
-			TaskMessage: &messages.UrlFetchTask{
-				Url: ts.URL,
-			},
-			SaveCallback: func() error { return nil },
-		}
-		assert.Loosely(c, tm.LaunchTask(ctx, ctl), should.BeNil)
-		assert.Loosely(c, ctl.Log[0], should.Equal("GET "+ts.URL))
-		assert.Loosely(c, ctl.Log[1], should.HavePrefix("Finished with overall status SUCCEEDED in 0"))
-	})
+	ts, ctx := newTestContext(time.Unix(0, 1))
+	defer ts.Close()
+	ctl := &tasktest.TestController{
+		TaskMessage: &messages.UrlFetchTask{
+			Url: ts.URL,
+		},
+		SaveCallback: func() error { return nil },
+	}
+	assert.Loosely(t, tm.LaunchTask(ctx, ctl), should.BeNil)
+	assert.Loosely(t, ctl.Log[0], should.Equal("GET "+ts.URL))
+	assert.Loosely(t, ctl.Log[1], should.HavePrefix("Finished with overall status SUCCEEDED in 0"))
 }
 
 func newTestContext(now time.Time) (*httptest.Server, context.Context) {

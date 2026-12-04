@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -55,26 +54,26 @@ func timeTable(cron string, now time.Time, count int) (out []time.Time) {
 func TestAbsoluteSchedule(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Parsing success", t, func(t *ftt.Test) {
+	t.Run("Parsing success", func(t *testing.T) {
 		sched, err := Parse("* * * * * *", 0)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, sched.String(), should.Equal("* * * * * *"))
 	})
 
-	ftt.Run("Parsing error", t, func(t *ftt.Test) {
+	t.Run("Parsing error", func(t *testing.T) {
 		sched, err := Parse("not a schedule", 0)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, sched, should.BeNil)
 	})
 
-	ftt.Run("Next works", t, func(t *ftt.Test) {
+	t.Run("Next works", func(t *testing.T) {
 		sched, _ := Parse("*/15 * * * * * *", 0)
 		assert.Loosely(t, sched.IsAbsolute(), should.BeTrue)
 		assert.Loosely(t, sched.Next(epoch, time.Time{}), should.Match(epoch.Add(15*time.Second)))
 		assert.Loosely(t, sched.Next(epoch.Add(15*time.Second), epoch), should.Match(epoch.Add(30*time.Second)))
 	})
 
-	ftt.Run("Each 3 hours time table", t, func(t *ftt.Test) {
+	t.Run("Each 3 hours time table", func(t *testing.T) {
 		assert.Loosely(t, timeTable("0 */3 * * * *", epoch, 4), should.Match([]time.Time{
 			closestMidnight,
 			closestMidnight.Add(3 * time.Hour),
@@ -89,12 +88,12 @@ func TestAbsoluteSchedule(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Trailing stars are optional", t, func(t *ftt.Test) {
+	t.Run("Trailing stars are optional", func(t *testing.T) {
 		// Exact same time tables.
 		assert.Loosely(t, timeTable("0 */3 * * *", epoch, 4), should.Match(timeTable("0 */3 * * * *", epoch, 4)))
 	})
 
-	ftt.Run("List of hours", t, func(t *ftt.Test) {
+	t.Run("List of hours", func(t *testing.T) {
 		assert.Loosely(t, timeTable("0 2,10,18 * * *", epoch, 4), should.Match([]time.Time{
 			closestMidnight.Add(2 * time.Hour),
 			closestMidnight.Add(10 * time.Hour),
@@ -103,7 +102,7 @@ func TestAbsoluteSchedule(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Once a day", t, func(t *ftt.Test) {
+	t.Run("Once a day", func(t *testing.T) {
 		assert.Loosely(t, timeTable("0 7 * * *", epoch, 4), should.Match([]time.Time{
 			closestMidnight.Add(7 * time.Hour),
 			closestMidnight.Add(31 * time.Hour),
@@ -259,13 +258,13 @@ func TestScheduleNextConcurrent(t *testing.T) {
 func TestRelativeSchedule(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Parsing success", t, func(t *ftt.Test) {
+	t.Run("Parsing success", func(t *testing.T) {
 		sched, err := Parse("with 15s interval", 0)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, sched.String(), should.Equal("with 15s interval"))
 	})
 
-	ftt.Run("Parsing error", t, func(t *ftt.Test) {
+	t.Run("Parsing error", func(t *testing.T) {
 		sched, err := Parse("with bladasdafier", 0)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, sched, should.BeNil)
@@ -279,7 +278,7 @@ func TestRelativeSchedule(t *testing.T) {
 		assert.Loosely(t, sched, should.BeNil)
 	})
 
-	ftt.Run("Next works", t, func(t *ftt.Test) {
+	t.Run("Next works", func(t *testing.T) {
 		sched, _ := Parse("with 15s interval", 0)
 		assert.Loosely(t, sched.IsAbsolute(), should.BeFalse)
 

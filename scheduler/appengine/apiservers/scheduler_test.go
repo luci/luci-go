@@ -28,7 +28,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -44,278 +43,291 @@ import (
 func TestGetJobsApi(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Scheduler GetJobs API works", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *fakeEngine, []byte, SchedulerServer) {
+		t.Helper()
 		ctx := gaetesting.TestingContext()
 		fakeEng, catalog := newTestEngine()
 		fakeTaskBlob, err := registerURLFetcher(catalog)
 		assert.Loosely(t, err, should.BeNil)
-		ss := SchedulerServer{Engine: fakeEng, Catalog: catalog}
+		return ctx, fakeEng, fakeTaskBlob, SchedulerServer{Engine: fakeEng, Catalog: catalog}
+	}
 
-		t.Run("Empty", func(t *ftt.Test) {
-			fakeEng.getVisibleJobs = func() ([]*engine.Job, error) { return []*engine.Job{}, nil }
-			reply, err := ss.GetJobs(ctx, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(reply.GetJobs()), should.BeZero)
-		})
+	t.Run("Empty", func(t *testing.T) {
+		ctx, fakeEng, _, ss := setup(t)
+		fakeEng.getVisibleJobs = func() ([]*engine.Job, error) { return []*engine.Job{}, nil }
+		reply, err := ss.GetJobs(ctx, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(reply.GetJobs()), should.BeZero)
+	})
 
-		t.Run("All Projects", func(t *ftt.Test) {
-			fakeEng.getVisibleJobs = func() ([]*engine.Job, error) {
-				return []*engine.Job{
-					{
-						JobID:             "bar/foo",
-						ProjectID:         "bar",
-						Enabled:           true,
-						Schedule:          "0 * * * * * *",
-						ActiveInvocations: []int64{1},
-						Task:              fakeTaskBlob,
-					},
-					{
-						JobID:     "baz/faz",
-						ProjectID: "baz",
-						Enabled:   true,
-						Paused:    true,
-						Schedule:  "with 1m interval",
-						Task:      fakeTaskBlob,
-					},
-				}, nil
-			}
-			reply, err := ss.GetJobs(ctx, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+	t.Run("All Projects", func(t *testing.T) {
+		ctx, fakeEng, fakeTaskBlob, ss := setup(t)
+		fakeEng.getVisibleJobs = func() ([]*engine.Job, error) {
+			return []*engine.Job{
 				{
-					JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
-					Schedule: "0 * * * * * *",
-					State:    &scheduler.JobState{UiStatus: "RUNNING"},
-					Paused:   false,
+					JobID:             "bar/foo",
+					ProjectID:         "bar",
+					Enabled:           true,
+					Schedule:          "0 * * * * * *",
+					ActiveInvocations: []int64{1},
+					Task:              fakeTaskBlob,
 				},
 				{
-					JobRef:   &scheduler.JobRef{Job: "faz", Project: "baz"},
-					Schedule: "with 1m interval",
-					State:    &scheduler.JobState{UiStatus: "PAUSED"},
-					Paused:   true,
+					JobID:     "baz/faz",
+					ProjectID: "baz",
+					Enabled:   true,
+					Paused:    true,
+					Schedule:  "with 1m interval",
+					Task:      fakeTaskBlob,
 				},
-			}))
-		})
+			}, nil
+		}
+		reply, err := ss.GetJobs(ctx, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+			{
+				JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
+				Schedule: "0 * * * * * *",
+				State:    &scheduler.JobState{UiStatus: "RUNNING"},
+				Paused:   false,
+			},
+			{
+				JobRef:   &scheduler.JobRef{Job: "faz", Project: "baz"},
+				Schedule: "with 1m interval",
+				State:    &scheduler.JobState{UiStatus: "PAUSED"},
+				Paused:   true,
+			},
+		}))
+	})
 
-		t.Run("One Project", func(t *ftt.Test) {
-			fakeEng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
-				assert.Loosely(t, projectID, should.Equal("bar"))
-				return []*engine.Job{
-					{
-						JobID:             "bar/foo",
-						ProjectID:         "bar",
-						Enabled:           true,
-						Schedule:          "0 * * * * * *",
-						ActiveInvocations: []int64{1},
-						Task:              fakeTaskBlob,
-					},
-				}, nil
-			}
-			reply, err := ss.GetJobs(ctx, &scheduler.JobsRequest{Project: "bar"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+	t.Run("One Project", func(t *testing.T) {
+		ctx, fakeEng, fakeTaskBlob, ss := setup(t)
+		fakeEng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
+			assert.Loosely(t, projectID, should.Equal("bar"))
+			return []*engine.Job{
 				{
-					JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
-					Schedule: "0 * * * * * *",
-					State:    &scheduler.JobState{UiStatus: "RUNNING"},
-					Paused:   false,
+					JobID:             "bar/foo",
+					ProjectID:         "bar",
+					Enabled:           true,
+					Schedule:          "0 * * * * * *",
+					ActiveInvocations: []int64{1},
+					Task:              fakeTaskBlob,
 				},
-			}))
-		})
+			}, nil
+		}
+		reply, err := ss.GetJobs(ctx, &scheduler.JobsRequest{Project: "bar"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+			{
+				JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
+				Schedule: "0 * * * * * *",
+				State:    &scheduler.JobState{UiStatus: "RUNNING"},
+				Paused:   false,
+			},
+		}))
+	})
 
-		t.Run("Paused but currently running job", func(t *ftt.Test) {
-			fakeEng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
-				assert.Loosely(t, projectID, should.Equal("bar"))
-				return []*engine.Job{
-					{
-						// Job which is paused but its latest invocation still running.
-						JobID:             "bar/foo",
-						ProjectID:         "bar",
-						Enabled:           true,
-						Schedule:          "0 * * * * * *",
-						ActiveInvocations: []int64{1},
-						Paused:            true,
-						Task:              fakeTaskBlob,
-					},
-				}, nil
-			}
-			reply, err := ss.GetJobs(ctx, &scheduler.JobsRequest{Project: "bar"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+	t.Run("Paused but currently running job", func(t *testing.T) {
+		ctx, fakeEng, fakeTaskBlob, ss := setup(t)
+		fakeEng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
+			assert.Loosely(t, projectID, should.Equal("bar"))
+			return []*engine.Job{
 				{
-					JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
-					Schedule: "0 * * * * * *",
-					State:    &scheduler.JobState{UiStatus: "RUNNING"},
-					Paused:   true,
+					// Job which is paused but its latest invocation still running.
+					JobID:             "bar/foo",
+					ProjectID:         "bar",
+					Enabled:           true,
+					Schedule:          "0 * * * * * *",
+					ActiveInvocations: []int64{1},
+					Paused:            true,
+					Task:              fakeTaskBlob,
 				},
-			}))
-		})
+			}, nil
+		}
+		reply, err := ss.GetJobs(ctx, &scheduler.JobsRequest{Project: "bar"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, reply.GetJobs(), should.Match([]*scheduler.Job{
+			{
+				JobRef:   &scheduler.JobRef{Job: "foo", Project: "bar"},
+				Schedule: "0 * * * * * *",
+				State:    &scheduler.JobState{UiStatus: "RUNNING"},
+				Paused:   true,
+			},
+		}))
 	})
 }
 
 func TestGetInvocationsApi(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Scheduler GetInvocations API works", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *fakeEngine, SchedulerServer) {
+		t.Helper()
 		ctx := gaetesting.TestingContext()
 		fakeEng, catalog := newTestEngine()
 		_, err := registerURLFetcher(catalog)
 		assert.Loosely(t, err, should.BeNil)
-		ss := SchedulerServer{Engine: fakeEng, Catalog: catalog}
+		return ctx, fakeEng, SchedulerServer{Engine: fakeEng, Catalog: catalog}
+	}
 
-		t.Run("Job not found", func(t *ftt.Test) {
-			fakeEng.mockNoJob()
-			_, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
-				JobRef: &scheduler.JobRef{Project: "not", Job: "exists"},
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	t.Run("Job not found", func(t *testing.T) {
+		ctx, fakeEng, ss := setup(t)
+		fakeEng.mockNoJob()
+		_, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
+			JobRef: &scheduler.JobRef{Project: "not", Job: "exists"},
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	})
 
-		t.Run("DS error", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
-				return nil, "", fmt.Errorf("ds error")
-			}
-			_, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
-				JobRef: &scheduler.JobRef{Project: "proj", Job: "job"},
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.Internal))
+	t.Run("DS error", func(t *testing.T) {
+		ctx, fakeEng, ss := setup(t)
+		fakeEng.mockJob("proj/job")
+		fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
+			return nil, "", fmt.Errorf("ds error")
+		}
+		_, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
+			JobRef: &scheduler.JobRef{Project: "proj", Job: "job"},
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.Internal))
+	})
 
-		t.Run("Empty with huge pagesize", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
-				assert.Loosely(t, opts, should.Match(engine.ListInvocationsOpts{
-					PageSize: 50,
-				}))
-				return nil, "", nil
-			}
-			r, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
-				JobRef:   &scheduler.JobRef{Project: "proj", Job: "job"},
-				PageSize: 1e9,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, r.GetNextCursor(), should.BeEmpty)
-			assert.Loosely(t, r.GetInvocations(), should.BeEmpty)
+	t.Run("Empty with huge pagesize", func(t *testing.T) {
+		ctx, fakeEng, ss := setup(t)
+		fakeEng.mockJob("proj/job")
+		fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
+			assert.Loosely(t, opts, should.Match(engine.ListInvocationsOpts{
+				PageSize: 50,
+			}))
+			return nil, "", nil
+		}
+		r, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
+			JobRef:   &scheduler.JobRef{Project: "proj", Job: "job"},
+			PageSize: 1e9,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r.GetNextCursor(), should.BeEmpty)
+		assert.Loosely(t, r.GetInvocations(), should.BeEmpty)
+	})
 
-		t.Run("Some with custom pagesize and cursor", func(t *ftt.Test) {
-			started := time.Unix(123123123, 0).UTC()
-			finished := time.Unix(321321321, 0).UTC()
-			fakeEng.mockJob("proj/job")
-			fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
-				assert.Loosely(t, opts, should.Match(engine.ListInvocationsOpts{
-					PageSize: 5,
-					Cursor:   "cursor",
-				}))
-				return []*engine.Invocation{
-					{ID: 12, Revision: "deadbeef", Status: task.StatusRunning, Started: started,
-						TriggeredBy: identity.Identity("user:bot@example.com")},
-					{ID: 13, Revision: "deadbeef", Status: task.StatusAborted, Started: started, Finished: finished,
-						ViewURL: "https://example.com/13"},
-				}, "next", nil
-			}
-			r, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
-				JobRef:   &scheduler.JobRef{Project: "proj", Job: "job"},
+	t.Run("Some with custom pagesize and cursor", func(t *testing.T) {
+		ctx, fakeEng, ss := setup(t)
+		started := time.Unix(123123123, 0).UTC()
+		finished := time.Unix(321321321, 0).UTC()
+		fakeEng.mockJob("proj/job")
+		fakeEng.listInvocations = func(opts engine.ListInvocationsOpts) ([]*engine.Invocation, string, error) {
+			assert.Loosely(t, opts, should.Match(engine.ListInvocationsOpts{
 				PageSize: 5,
 				Cursor:   "cursor",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, r.GetNextCursor(), should.Equal("next"))
-			assert.Loosely(t, r.GetInvocations(), should.Match([]*scheduler.Invocation{
-				{
-					InvocationRef: &scheduler.InvocationRef{
-						JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-						InvocationId: 12,
-					},
-					ConfigRevision: "deadbeef",
-					Final:          false,
-					Status:         "RUNNING",
-					StartedTs:      started.UnixNano() / 1000,
-					TriggeredBy:    "user:bot@example.com",
-				},
-				{
-					InvocationRef: &scheduler.InvocationRef{
-						JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-						InvocationId: 13,
-					},
-					ConfigRevision: "deadbeef",
-					Final:          true,
-					Status:         "ABORTED",
-					StartedTs:      started.UnixNano() / 1000,
-					FinishedTs:     finished.UnixNano() / 1000,
-					ViewUrl:        "https://example.com/13",
-				},
 			}))
+			return []*engine.Invocation{
+				{ID: 12, Revision: "deadbeef", Status: task.StatusRunning, Started: started,
+					TriggeredBy: identity.Identity("user:bot@example.com")},
+				{ID: 13, Revision: "deadbeef", Status: task.StatusAborted, Started: started, Finished: finished,
+					ViewURL: "https://example.com/13"},
+			}, "next", nil
+		}
+		r, err := ss.GetInvocations(ctx, &scheduler.InvocationsRequest{
+			JobRef:   &scheduler.JobRef{Project: "proj", Job: "job"},
+			PageSize: 5,
+			Cursor:   "cursor",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r.GetNextCursor(), should.Equal("next"))
+		assert.Loosely(t, r.GetInvocations(), should.Match([]*scheduler.Invocation{
+			{
+				InvocationRef: &scheduler.InvocationRef{
+					JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+					InvocationId: 12,
+				},
+				ConfigRevision: "deadbeef",
+				Final:          false,
+				Status:         "RUNNING",
+				StartedTs:      started.UnixNano() / 1000,
+				TriggeredBy:    "user:bot@example.com",
+			},
+			{
+				InvocationRef: &scheduler.InvocationRef{
+					JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+					InvocationId: 13,
+				},
+				ConfigRevision: "deadbeef",
+				Final:          true,
+				Status:         "ABORTED",
+				StartedTs:      started.UnixNano() / 1000,
+				FinishedTs:     finished.UnixNano() / 1000,
+				ViewUrl:        "https://example.com/13",
+			},
+		}))
 	})
 }
 
 func TestGetInvocationApi(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *fakeEngine, SchedulerServer) {
 		ctx := gaetesting.TestingContext()
 		fakeEng, catalog := newTestEngine()
-		ss := SchedulerServer{Engine: fakeEng, Catalog: catalog}
+		return ctx, fakeEng, SchedulerServer{Engine: fakeEng, Catalog: catalog}
+	}
 
-		t.Run("OK", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.getInvocation = func(jobID string, invID int64) (*engine.Invocation, error) {
-				assert.Loosely(t, jobID, should.Equal("proj/job"))
-				assert.Loosely(t, invID, should.Equal(12))
-				return &engine.Invocation{
-					JobID:    jobID,
-					ID:       12,
-					Revision: "deadbeef",
-					Status:   task.StatusRunning,
-					Started:  time.Unix(123123123, 0).UTC(),
-				}, nil
-			}
-			inv, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
+	t.Run("OK", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.getInvocation = func(jobID string, invID int64) (*engine.Invocation, error) {
+			assert.Loosely(t, jobID, should.Equal("proj/job"))
+			assert.Loosely(t, invID, should.Equal(12))
+			return &engine.Invocation{
+				JobID:    jobID,
+				ID:       12,
+				Revision: "deadbeef",
+				Status:   task.StatusRunning,
+				Started:  time.Unix(123123123, 0).UTC(),
+			}, nil
+		}
+		inv, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, inv, should.Match(&scheduler.Invocation{
+			InvocationRef: &scheduler.InvocationRef{
 				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
 				InvocationId: 12,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, inv, should.Match(&scheduler.Invocation{
-				InvocationRef: &scheduler.InvocationRef{
-					JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-					InvocationId: 12,
-				},
-				ConfigRevision: "deadbeef",
-				Status:         "RUNNING",
-				StartedTs:      123123123000000,
-			}))
-		})
+			},
+			ConfigRevision: "deadbeef",
+			Status:         "RUNNING",
+			StartedTs:      123123123000000,
+		}))
+	})
 
-		t.Run("No job", func(t *ftt.Test) {
-			fakeEng.mockNoJob()
-			_, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	t.Run("No job", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockNoJob()
+		_, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	})
 
-		t.Run("No invocation", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.getInvocation = func(jobID string, invID int64) (*engine.Invocation, error) {
-				return nil, engine.ErrNoSuchInvocation
-			}
-			_, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	t.Run("No invocation", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.getInvocation = func(jobID string, invID int64) (*engine.Invocation, error) {
+			return nil, engine.ErrNoSuchInvocation
+		}
+		_, err := ss.GetInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
 	})
 }
 
@@ -325,104 +337,111 @@ func TestJobActionsApi(t *testing.T) {
 	// Note: PauseJob/ResumeJob/AbortJob are implemented identically, so test only
 	// PauseJob.
 
-	ftt.Run("works", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *fakeEngine, SchedulerServer) {
 		ctx := gaetesting.TestingContext()
 		fakeEng, catalog := newTestEngine()
-		ss := SchedulerServer{Engine: fakeEng, Catalog: catalog}
+		return ctx, fakeEng, SchedulerServer{Engine: fakeEng, Catalog: catalog}
+	}
 
-		t.Run("PermissionDenied", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.pauseJob = func(jobID string) error {
-				return engine.ErrNoPermission
-			}
-			_, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.PermissionDenied))
-		})
+	t.Run("PermissionDenied", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.pauseJob = func(jobID string) error {
+			return engine.ErrNoPermission
+		}
+		_, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.PermissionDenied))
+	})
 
-		t.Run("OK", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.pauseJob = func(jobID string) error {
-				assert.Loosely(t, jobID, should.Equal("proj/job"))
-				return nil
-			}
-			r, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, r, should.Match(&emptypb.Empty{}))
-		})
+	t.Run("OK", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.pauseJob = func(jobID string) error {
+			assert.Loosely(t, jobID, should.Equal("proj/job"))
+			return nil
+		}
+		r, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.Match(&emptypb.Empty{}))
+	})
 
-		t.Run("NotFound", func(t *ftt.Test) {
-			fakeEng.mockNoJob()
-			_, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
-		})
+	t.Run("NotFound", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockNoJob()
+		_, err := ss.PauseJob(ctx, &scheduler.JobRef{Project: "proj", Job: "job"})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
 	})
 }
 
 func TestAbortInvocationApi(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("works", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *fakeEngine, SchedulerServer) {
 		ctx := gaetesting.TestingContext()
 		fakeEng, catalog := newTestEngine()
-		ss := SchedulerServer{Engine: fakeEng, Catalog: catalog}
+		return ctx, fakeEng, SchedulerServer{Engine: fakeEng, Catalog: catalog}
+	}
 
-		t.Run("PermissionDenied", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.abortInvocation = func(jobID string, invID int64) error {
-				return engine.ErrNoPermission
-			}
-			_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.PermissionDenied))
+	t.Run("PermissionDenied", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.abortInvocation = func(jobID string, invID int64) error {
+			return engine.ErrNoPermission
+		}
+		_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.PermissionDenied))
+	})
 
-		t.Run("OK", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.abortInvocation = func(jobID string, invID int64) error {
-				assert.Loosely(t, jobID, should.Equal("proj/job"))
-				assert.Loosely(t, invID, should.Equal(12))
-				return nil
-			}
-			r, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, r, should.Match(&emptypb.Empty{}))
+	t.Run("OK", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.abortInvocation = func(jobID string, invID int64) error {
+			assert.Loosely(t, jobID, should.Equal("proj/job"))
+			assert.Loosely(t, invID, should.Equal(12))
+			return nil
+		}
+		r, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.Match(&emptypb.Empty{}))
+	})
 
-		t.Run("No job", func(t *ftt.Test) {
-			fakeEng.mockNoJob()
-			_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	t.Run("No job", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockNoJob()
+		_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	})
 
-		t.Run("No invocation", func(t *ftt.Test) {
-			fakeEng.mockJob("proj/job")
-			fakeEng.abortInvocation = func(jobID string, invID int64) error {
-				return engine.ErrNoSuchInvocation
-			}
-			_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
-				JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
-				InvocationId: 12,
-			})
-			s, ok := status.FromError(err)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
+	t.Run("No invocation", func(t *testing.T) {
+		ctx, fakeEng, ss := setup()
+		fakeEng.mockJob("proj/job")
+		fakeEng.abortInvocation = func(jobID string, invID int64) error {
+			return engine.ErrNoSuchInvocation
+		}
+		_, err := ss.AbortInvocation(ctx, &scheduler.InvocationRef{
+			JobRef:       &scheduler.JobRef{Project: "proj", Job: "job"},
+			InvocationId: 12,
 		})
+		s, ok := status.FromError(err)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, s.Code(), should.Equal(codes.NotFound))
 	})
 }
 

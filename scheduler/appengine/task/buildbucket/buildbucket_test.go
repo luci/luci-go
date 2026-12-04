@@ -35,7 +35,6 @@ import (
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -61,94 +60,93 @@ func TestValidateProtoMessage(t *testing.T) {
 	tm := TaskManager{}
 	c := context.Background()
 
-	ftt.Run("ValidateProtoMessage works", t, func(t *ftt.Test) {
+	validate := func(msg proto.Message) error {
 		ctx := &validation.Context{Context: c}
-		validate := func(msg proto.Message) error {
-			tm.ValidateProtoMessage(ctx, msg, "some-project:some-realm")
+		tm.ValidateProtoMessage(ctx, msg, "some-project:some-realm")
+		return ctx.Finalize()
+	}
+
+	t.Run("ValidateProtoMessage passes good msg", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server:     "blah.com",
+			Bucket:     "bucket",
+			Builder:    "builder",
+			Tags:       []string{"a:b", "c:d"},
+			Properties: []string{"a:b", "c:d"},
+		}), should.BeNil)
+	})
+
+	t.Run("ValidateProtoMessage passes good minimal msg", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server:  "blah.com",
+			Builder: "builder",
+		}), should.BeNil)
+	})
+
+	t.Run("ValidateProtoMessage wrong type", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.NoopTask{}), should.ErrLike("wrong type"))
+	})
+
+	t.Run("ValidateProtoMessage empty", func(t *testing.T) {
+		assert.Loosely(t, validate(tm.ProtoMessageType()), should.ErrLike("expecting a non-empty BuildbucketTask"))
+	})
+
+	t.Run("ValidateProtoMessage validates URL", func(t *testing.T) {
+		call := func(url string) error {
+			ctx := &validation.Context{Context: c}
+			tm.ValidateProtoMessage(ctx, &messages.BuildbucketTask{
+				Server:  url,
+				Bucket:  "bucket",
+				Builder: "builder",
+			}, "some-project:some-realm")
 			return ctx.Finalize()
 		}
+		assert.Loosely(t, call(""), should.ErrLike("field 'server' is required"))
+		assert.Loosely(t, call("foo.com"), should.ErrLike("unrecognized Buildbucket hostname"))
+		assert.Loosely(t, call("blah.com/abc"), should.ErrLike("unrecognized Buildbucket hostname"))
+	})
 
-		t.Run("ValidateProtoMessage passes good msg", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server:     "blah.com",
-				Bucket:     "bucket",
-				Builder:    "builder",
-				Tags:       []string{"a:b", "c:d"},
-				Properties: []string{"a:b", "c:d"},
-			}), should.BeNil)
-		})
+	t.Run("ValidateProtoMessage needs bucket", func(t *testing.T) {
+		ctx := &validation.Context{Context: c}
+		tm.ValidateProtoMessage(ctx, &messages.BuildbucketTask{
+			Server:  "blah.com",
+			Builder: "builder",
+		}, "some-project:@legacy")
+		assert.Loosely(t, ctx.Finalize(), should.ErrLike(`'bucket' field for jobs in "@legacy" realm is required`))
+	})
 
-		t.Run("ValidateProtoMessage passes good minimal msg", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server:  "blah.com",
-				Builder: "builder",
-			}), should.BeNil)
-		})
+	t.Run("ValidateProtoMessage needs builder", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server: "blah.com",
+			Bucket: "bucket",
+		}), should.ErrLike("'builder' field is required"))
+	})
 
-		t.Run("ValidateProtoMessage wrong type", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.NoopTask{}), should.ErrLike("wrong type"))
-		})
+	t.Run("ValidateProtoMessage validates properties", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server:     "blah.com",
+			Bucket:     "bucket",
+			Builder:    "builder",
+			Properties: []string{"not_kv_pair"},
+		}), should.ErrLike("bad property, not a 'key:value' pair"))
+	})
 
-		t.Run("ValidateProtoMessage empty", func(t *ftt.Test) {
-			assert.Loosely(t, validate(tm.ProtoMessageType()), should.ErrLike("expecting a non-empty BuildbucketTask"))
-		})
+	t.Run("ValidateProtoMessage validates tags", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server:  "blah.com",
+			Bucket:  "bucket",
+			Builder: "builder",
+			Tags:    []string{"not_kv_pair"},
+		}), should.ErrLike("bad tag, not a 'key:value' pair"))
+	})
 
-		t.Run("ValidateProtoMessage validates URL", func(t *ftt.Test) {
-			call := func(url string) error {
-				ctx = &validation.Context{Context: c}
-				tm.ValidateProtoMessage(ctx, &messages.BuildbucketTask{
-					Server:  url,
-					Bucket:  "bucket",
-					Builder: "builder",
-				}, "some-project:some-realm")
-				return ctx.Finalize()
-			}
-			assert.Loosely(t, call(""), should.ErrLike("field 'server' is required"))
-			assert.Loosely(t, call("foo.com"), should.ErrLike("unrecognized Buildbucket hostname"))
-			assert.Loosely(t, call("blah.com/abc"), should.ErrLike("unrecognized Buildbucket hostname"))
-		})
-
-		t.Run("ValidateProtoMessage needs bucket", func(t *ftt.Test) {
-			tm.ValidateProtoMessage(ctx, &messages.BuildbucketTask{
-				Server:  "blah.com",
-				Builder: "builder",
-			}, "some-project:@legacy")
-			assert.Loosely(t, ctx.Finalize(), should.ErrLike(`'bucket' field for jobs in "@legacy" realm is required`))
-		})
-
-		t.Run("ValidateProtoMessage needs builder", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server: "blah.com",
-				Bucket: "bucket",
-			}), should.ErrLike("'builder' field is required"))
-		})
-
-		t.Run("ValidateProtoMessage validates properties", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server:     "blah.com",
-				Bucket:     "bucket",
-				Builder:    "builder",
-				Properties: []string{"not_kv_pair"},
-			}), should.ErrLike("bad property, not a 'key:value' pair"))
-		})
-
-		t.Run("ValidateProtoMessage validates tags", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server:  "blah.com",
-				Bucket:  "bucket",
-				Builder: "builder",
-				Tags:    []string{"not_kv_pair"},
-			}), should.ErrLike("bad tag, not a 'key:value' pair"))
-		})
-
-		t.Run("ValidateProtoMessage forbids default tags overwrite", func(t *ftt.Test) {
-			assert.Loosely(t, validate(&messages.BuildbucketTask{
-				Server:  "blah.com",
-				Bucket:  "bucket",
-				Builder: "builder",
-				Tags:    []string{"scheduler_job_id:blah"},
-			}), should.ErrLike("tag \"scheduler_job_id\" is reserved"))
-		})
+	t.Run("ValidateProtoMessage forbids default tags overwrite", func(t *testing.T) {
+		assert.Loosely(t, validate(&messages.BuildbucketTask{
+			Server:  "blah.com",
+			Bucket:  "bucket",
+			Builder: "builder",
+			Tags:    []string{"scheduler_job_id:blah"},
+		}), should.ErrLike("tag \"scheduler_job_id\" is reserved"))
 	})
 }
 
@@ -234,157 +232,154 @@ func TestBuilderID(t *testing.T) {
 func TestFullFlow(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("LaunchTask and HandleNotification work", t, func(ctx *ftt.Test) {
-		scheduleRequest := make(chan *bbpb.ScheduleBuildRequest, 1)
+	scheduleRequest := make(chan *bbpb.ScheduleBuildRequest, 1)
 
-		buildStatus := atomic.Value{}
-		buildStatus.Store(bbpb.Status_STARTED)
+	buildStatus := atomic.Value{}
+	buildStatus.Store(bbpb.Status_STARTED)
 
-		srv := BuildbucketFake{
-			ScheduleBuild: func(req *bbpb.ScheduleBuildRequest) (*bbpb.Build, error) {
-				scheduleRequest <- req
-				return &bbpb.Build{
-					Id:     9025781602559305888,
-					Status: bbpb.Status_STARTED,
-				}, nil
-			},
-			GetBuild: func(req *bbpb.GetBuildRequest) (*bbpb.Build, error) {
-				if req.Id != 9025781602559305888 {
-					return nil, status.Errorf(codes.NotFound, "wrong build ID")
-				}
-				return &bbpb.Build{
-					Id:     req.Id,
-					Status: buildStatus.Load().(bbpb.Status),
-				}, nil
-			},
-		}
-		srv.Start()
-		defer srv.Stop()
+	srv := BuildbucketFake{
+		ScheduleBuild: func(req *bbpb.ScheduleBuildRequest) (*bbpb.Build, error) {
+			scheduleRequest <- req
+			return &bbpb.Build{
+				Id:     9025781602559305888,
+				Status: bbpb.Status_STARTED,
+			}, nil
+		},
+		GetBuild: func(req *bbpb.GetBuildRequest) (*bbpb.Build, error) {
+			if req.Id != 9025781602559305888 {
+				return nil, status.Errorf(codes.NotFound, "wrong build ID")
+			}
+			return &bbpb.Build{
+				Id:     req.Id,
+				Status: buildStatus.Load().(bbpb.Status),
+			}, nil
+		},
+	}
+	srv.Start()
+	defer srv.Stop()
 
-		c := memory.Use(context.Background())
-		c = mathrand.Set(c, rand.New(rand.NewSource(1000)))
-		mgr := TaskManager{}
-		ctl := fakeController(srv.URL())
+	c := memory.Use(context.Background())
+	c = mathrand.Set(c, rand.New(rand.NewSource(1000)))
+	mgr := TaskManager{}
+	ctl := fakeController(srv.URL())
 
-		// Launch.
-		assert.Loosely(ctx, mgr.LaunchTask(c, ctl), should.BeNil)
-		assert.Loosely(ctx, ctl.TaskState, should.Match(task.State{
-			Status:   task.StatusRunning,
-			TaskData: []byte(`{"build_id":"9025781602559305888"}`),
-			ViewURL:  srv.URL() + "/build/9025781602559305888",
-		}))
+	// Launch.
+	assert.Loosely(t, mgr.LaunchTask(c, ctl), should.BeNil)
+	assert.Loosely(t, ctl.TaskState, should.Match(task.State{
+		Status:   task.StatusRunning,
+		TaskData: []byte(`{"build_id":"9025781602559305888"}`),
+		ViewURL:  srv.URL() + "/build/9025781602559305888",
+	}))
 
-		assert.Loosely(ctx, <-scheduleRequest, should.Match(&bbpb.ScheduleBuildRequest{
-			RequestId: "1",
-			Builder: &bbpb.BuilderID{
-				Project: "some-project",
-				Bucket:  "test-bucket",
-				Builder: "builder",
-			},
-			GitilesCommit: &bbpb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "chromium/src",
-				Id:      "deadbeef",
-				Ref:     "refs/heads/master",
-			},
-			Properties: structFromJSON(`{
-				"$recipe_engine/scheduler": {
-					"hostname": "app.example.com",
-					"job": "some-project/some-job",
-					"invocation": "1",
-					"triggers": [
-						{
-							"id": "trigger",
-							"title": "Trigger",
-							"url": "https://trigger.example.com",
-							"gitiles": {
-								"repo":     "https://chromium.googlesource.com/chromium/src",
-								"ref":      "refs/heads/master",
-								"revision": "deadbeef"
-							}
+	assert.Loosely(t, <-scheduleRequest, should.Match(&bbpb.ScheduleBuildRequest{
+		RequestId: "1",
+		Builder: &bbpb.BuilderID{
+			Project: "some-project",
+			Bucket:  "test-bucket",
+			Builder: "builder",
+		},
+		GitilesCommit: &bbpb.GitilesCommit{
+			Host:    "chromium.googlesource.com",
+			Project: "chromium/src",
+			Id:      "deadbeef",
+			Ref:     "refs/heads/master",
+		},
+		Properties: structFromJSON(`{
+			"$recipe_engine/scheduler": {
+				"hostname": "app.example.com",
+				"job": "some-project/some-job",
+				"invocation": "1",
+				"triggers": [
+					{
+						"id": "trigger",
+						"title": "Trigger",
+						"url": "https://trigger.example.com",
+						"gitiles": {
+							"repo":     "https://chromium.googlesource.com/chromium/src",
+							"ref":      "refs/heads/master",
+							"revision": "deadbeef"
 						}
-					]
-				}
-			}`),
-			Tags: []*bbpb.StringPair{
-				{Key: "scheduler_invocation_id", Value: "1"},
-				{Key: "scheduler_job_id", Value: "some-project/some-job"},
-				{Key: "user_agent", Value: "app"},
-				{Key: "a", Value: "from-task-def"},
-				{Key: "b", Value: "from-task-def"},
-			},
-			Notify: &bbpb.NotificationConfig{
-				PubsubTopic: "topic",
-				UserData:    []byte("auth_token"),
-			},
-		}))
+					}
+				]
+			}
+		}`),
+		Tags: []*bbpb.StringPair{
+			{Key: "scheduler_invocation_id", Value: "1"},
+			{Key: "scheduler_job_id", Value: "some-project/some-job"},
+			{Key: "user_agent", Value: "app"},
+			{Key: "a", Value: "from-task-def"},
+			{Key: "b", Value: "from-task-def"},
+		},
+		Notify: &bbpb.NotificationConfig{
+			PubsubTopic: "topic",
+			UserData:    []byte("auth_token"),
+		},
+	}))
 
-		// Added the timer.
-		assert.Loosely(ctx, ctl.Timers, should.Match([]tasktest.TimerSpec{
-			{
-				Delay: 224 * time.Second, // random
-				Name:  statusCheckTimerName,
-			},
-		}))
-		ctl.Timers = nil
+	// Added the timer.
+	assert.Loosely(t, ctl.Timers, should.Match([]tasktest.TimerSpec{
+		{
+			Delay: 224 * time.Second, // random
+			Name:  statusCheckTimerName,
+		},
+	}))
+	ctl.Timers = nil
 
-		// The timer is called. Checks the state, reschedules itself.
-		assert.Loosely(ctx, mgr.HandleTimer(c, ctl, statusCheckTimerName, nil), should.BeNil)
-		assert.Loosely(ctx, ctl.Timers, should.Match([]tasktest.TimerSpec{
-			{
-				Delay: 157 * time.Second, // random
-				Name:  statusCheckTimerName,
-			},
-		}))
+	// The timer is called. Checks the state, reschedules itself.
+	assert.Loosely(t, mgr.HandleTimer(c, ctl, statusCheckTimerName, nil), should.BeNil)
+	assert.Loosely(t, ctl.Timers, should.Match([]tasktest.TimerSpec{
+		{
+			Delay: 157 * time.Second, // random
+			Name:  statusCheckTimerName,
+		},
+	}))
 
-		// Process finish notification.
-		buildStatus.Store(bbpb.Status_SUCCESS)
-		assert.Loosely(ctx, mgr.HandleNotification(c, ctl, &pubsub.PubsubMessage{}), should.BeNil)
-		assert.Loosely(ctx, ctl.TaskState.Status, should.Equal(task.StatusSucceeded))
-	})
+	// Process finish notification.
+	buildStatus.Store(bbpb.Status_SUCCESS)
+	assert.Loosely(t, mgr.HandleNotification(c, ctl, &pubsub.PubsubMessage{}), should.BeNil)
+	assert.Loosely(t, ctl.TaskState.Status, should.Equal(task.StatusSucceeded))
 }
 
 func TestAbort(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("LaunchTask and AbortTask work", t, func(ctx *ftt.Test) {
-		srv := BuildbucketFake{
-			ScheduleBuild: func(req *bbpb.ScheduleBuildRequest) (*bbpb.Build, error) {
-				return &bbpb.Build{
-					Id:     9025781602559305888,
-					Status: bbpb.Status_STARTED,
-				}, nil
-			},
-			CancelBuild: func(req *bbpb.CancelBuildRequest) (*bbpb.Build, error) {
-				if req.Id != 9025781602559305888 {
-					return nil, status.Errorf(codes.NotFound, "wrong build ID")
-				}
-				return &bbpb.Build{
-					Id:     req.Id,
-					Status: bbpb.Status_CANCELED,
-				}, nil
-			},
-		}
-		srv.Start()
-		defer srv.Stop()
+	srv := BuildbucketFake{
+		ScheduleBuild: func(req *bbpb.ScheduleBuildRequest) (*bbpb.Build, error) {
+			return &bbpb.Build{
+				Id:     9025781602559305888,
+				Status: bbpb.Status_STARTED,
+			}, nil
+		},
+		CancelBuild: func(req *bbpb.CancelBuildRequest) (*bbpb.Build, error) {
+			if req.Id != 9025781602559305888 {
+				return nil, status.Errorf(codes.NotFound, "wrong build ID")
+			}
+			return &bbpb.Build{
+				Id:     req.Id,
+				Status: bbpb.Status_CANCELED,
+			}, nil
+		},
+	}
+	srv.Start()
+	defer srv.Stop()
 
-		c := memory.Use(context.Background())
-		mgr := TaskManager{}
-		ctl := fakeController(srv.URL())
+	c := memory.Use(context.Background())
+	mgr := TaskManager{}
+	ctl := fakeController(srv.URL())
 
-		// Launch and kill.
-		assert.Loosely(ctx, mgr.LaunchTask(c, ctl), should.BeNil)
-		assert.Loosely(ctx, mgr.AbortTask(c, ctl), should.BeNil)
-	})
+	// Launch and kill.
+	assert.Loosely(t, mgr.LaunchTask(c, ctl), should.BeNil)
+	assert.Loosely(t, mgr.AbortTask(c, ctl), should.BeNil)
 }
 
 func TestTriggeredFlow(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("LaunchTask with GitilesTrigger works", t, func(ctx *ftt.Test) {
+	setup := func(t *testing.T) func(triggers []*internal.Trigger) *bbpb.ScheduleBuildRequest {
+		t.Helper()
 		scheduleRequest := make(chan *bbpb.ScheduleBuildRequest, 1)
 
-		srv := BuildbucketFake{
+		srv := &BuildbucketFake{
 			ScheduleBuild: func(req *bbpb.ScheduleBuildRequest) (*bbpb.Build, error) {
 				scheduleRequest <- req
 				return &bbpb.Build{
@@ -403,13 +398,14 @@ func TestTriggeredFlow(t *testing.T) {
 			},
 		}
 		srv.Start()
-		defer srv.Stop()
+		t.Cleanup(srv.Stop)
 
 		c := memory.Use(context.Background())
 		mgr := TaskManager{}
 		ctl := fakeController(srv.URL())
 
-		schedule := func(triggers []*internal.Trigger) *bbpb.ScheduleBuildRequest {
+		return func(triggers []*internal.Trigger) *bbpb.ScheduleBuildRequest {
+			t.Helper()
 			// Prepare the request the same way the engine does using RequestBuilder.
 			req := policy.RequestBuilder{}
 			req.FromTrigger(triggers[len(triggers)-1])
@@ -417,8 +413,8 @@ func TestTriggeredFlow(t *testing.T) {
 			ctl.Req = req.Request
 
 			// Launch with triggers,
-			assert.Loosely(ctx, mgr.LaunchTask(c, ctl), should.BeNil)
-			assert.Loosely(ctx, ctl.TaskState, should.Match(task.State{
+			assert.Loosely(t, mgr.LaunchTask(c, ctl), should.BeNil)
+			assert.Loosely(t, ctl.TaskState, should.Match(task.State{
 				Status:   task.StatusRunning,
 				TaskData: []byte(`{"build_id":"9025781602559305888"}`),
 				ViewURL:  srv.URL() + "/build/9025781602559305888",
@@ -426,272 +422,275 @@ func TestTriggeredFlow(t *testing.T) {
 
 			return <-scheduleRequest
 		}
+	}
 
-		ctx.Run("Gitiles triggers", func(ctx *ftt.Test) {
-			req := schedule([]*internal.Trigger{
-				{
-					Id: "1",
-					Payload: &internal.Trigger_Gitiles{
-						Gitiles: &api.GitilesTrigger{
-							Repo:     "https://r.googlesource.com/repo",
-							Ref:      "refs/heads/master",
-							Revision: "baadcafe",
-						},
+	t.Run("Gitiles triggers", func(t *testing.T) {
+		schedule := setup(t)
+		req := schedule([]*internal.Trigger{
+			{
+				Id: "1",
+				Payload: &internal.Trigger_Gitiles{
+					Gitiles: &api.GitilesTrigger{
+						Repo:     "https://r.googlesource.com/repo",
+						Ref:      "refs/heads/master",
+						Revision: "baadcafe",
 					},
 				},
-				{
-					Id: "2",
-					Payload: &internal.Trigger_Gitiles{
-						Gitiles: &api.GitilesTrigger{
-							Repo:       "https://r.googlesource.com/repo",
-							Ref:        "refs/heads/master",
-							Revision:   "deadbeef",
-							Tags:       []string{"extra:tag", "gitiles_ref:refs/heads/master"},
-							Properties: structFromJSON(`{"extra_prop": "val", "branch": "ignored"}`),
-						},
+			},
+			{
+				Id: "2",
+				Payload: &internal.Trigger_Gitiles{
+					Gitiles: &api.GitilesTrigger{
+						Repo:       "https://r.googlesource.com/repo",
+						Ref:        "refs/heads/master",
+						Revision:   "deadbeef",
+						Tags:       []string{"extra:tag", "gitiles_ref:refs/heads/master"},
+						Properties: structFromJSON(`{"extra_prop": "val", "branch": "ignored"}`),
 					},
 				},
-			})
-
-			// Used the last trigger to get the commit.
-			assert.Loosely(ctx, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
-				Host:    "r.googlesource.com",
-				Project: "repo",
-				Id:      "deadbeef",
-				Ref:     "refs/heads/master",
-			}))
-
-			// Properties are sanitized.
-			assert.Loosely(ctx, structKeys(req.Properties), should.Match([]string{
-				"$recipe_engine/scheduler",
-				"extra_prop",
-			}))
-
-			// Tags are sanitized too.
-			assert.Loosely(ctx, req.Tags, should.Match([]*bbpb.StringPair{
-				{Key: "scheduler_invocation_id", Value: "1"},
-				{Key: "scheduler_job_id", Value: "some-project/some-job"},
-				{Key: "user_agent", Value: "app"},
-				{Key: "a", Value: "from-task-def"},
-				{Key: "b", Value: "from-task-def"},
-				{Key: "extra", Value: "tag"},
-			}))
+			},
 		})
 
-		ctx.Run("Reconstructs gitiles commit from generic trigger", func(ctx *ftt.Test) {
-			req := schedule([]*internal.Trigger{
-				{
-					Id: "1",
-					Payload: &internal.Trigger_Buildbucket{
-						Buildbucket: &api.BuildbucketTrigger{
-							Properties: structFromJSON(`{
-								"repository": "https://r.googlesource.com/repo",
-								"branch": "master",
-								"revision": "deadbeef",
-								"extra_prop": "val"
-							}`),
-							Tags: []string{
-								"buildset:commit/git/deadbeef",
-								"buildset:commit/gitiles/r.googlesource.com/repo/+/deadbeef",
-								"gitiles_ref:ignored",
-								"gitiles_ref:master",
-								"extra:tag",
-							},
+		// Used the last trigger to get the commit.
+		assert.Loosely(t, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
+			Host:    "r.googlesource.com",
+			Project: "repo",
+			Id:      "deadbeef",
+			Ref:     "refs/heads/master",
+		}))
+
+		// Properties are sanitized.
+		assert.Loosely(t, structKeys(req.Properties), should.Match([]string{
+			"$recipe_engine/scheduler",
+			"extra_prop",
+		}))
+
+		// Tags are sanitized too.
+		assert.Loosely(t, req.Tags, should.Match([]*bbpb.StringPair{
+			{Key: "scheduler_invocation_id", Value: "1"},
+			{Key: "scheduler_job_id", Value: "some-project/some-job"},
+			{Key: "user_agent", Value: "app"},
+			{Key: "a", Value: "from-task-def"},
+			{Key: "b", Value: "from-task-def"},
+			{Key: "extra", Value: "tag"},
+		}))
+	})
+
+	t.Run("Reconstructs gitiles commit from generic trigger", func(t *testing.T) {
+		schedule := setup(t)
+		req := schedule([]*internal.Trigger{
+			{
+				Id: "1",
+				Payload: &internal.Trigger_Buildbucket{
+					Buildbucket: &api.BuildbucketTrigger{
+						Properties: structFromJSON(`{
+							"repository": "https://r.googlesource.com/repo",
+							"branch": "master",
+							"revision": "deadbeef",
+							"extra_prop": "val"
+						}`),
+						Tags: []string{
+							"buildset:commit/git/deadbeef",
+							"buildset:commit/gitiles/r.googlesource.com/repo/+/deadbeef",
+							"gitiles_ref:ignored",
+							"gitiles_ref:master",
+							"extra:tag",
 						},
 					},
 				},
-			})
-
-			// Reconstructed gitiles commit from properties.
-			assert.Loosely(ctx, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
-				Host:    "r.googlesource.com",
-				Project: "repo",
-				Id:      "deadbeef",
-				Ref:     "refs/heads/master",
-			}))
-
-			// Properties are sanitized.
-			assert.Loosely(ctx, structKeys(req.Properties), should.Match([]string{
-				"$recipe_engine/scheduler",
-				"extra_prop",
-			}))
-
-			// Tags are sanitized too.
-			assert.Loosely(ctx, req.Tags, should.Match([]*bbpb.StringPair{
-				{Key: "scheduler_invocation_id", Value: "1"},
-				{Key: "scheduler_job_id", Value: "some-project/some-job"},
-				{Key: "user_agent", Value: "app"},
-				{Key: "a", Value: "from-task-def"},
-				{Key: "b", Value: "from-task-def"},
-				{Key: "extra", Value: "tag"},
-			}))
+			},
 		})
 
-		ctx.Run("Branch is optional when reconstructing", func(ctx *ftt.Test) {
-			req := schedule([]*internal.Trigger{
-				{
-					Id: "1",
-					Payload: &internal.Trigger_Buildbucket{
-						Buildbucket: &api.BuildbucketTrigger{
-							Properties: structFromJSON(`{
-								"repository": "https://r.googlesource.com/repo",
-								"revision": "deadbeef"
-							}`),
-							Tags: []string{
-								"buildset:commit/gitiles/r.googlesource.com/repo/+/deadbeef",
-							},
+		// Reconstructed gitiles commit from properties.
+		assert.Loosely(t, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
+			Host:    "r.googlesource.com",
+			Project: "repo",
+			Id:      "deadbeef",
+			Ref:     "refs/heads/master",
+		}))
+
+		// Properties are sanitized.
+		assert.Loosely(t, structKeys(req.Properties), should.Match([]string{
+			"$recipe_engine/scheduler",
+			"extra_prop",
+		}))
+
+		// Tags are sanitized too.
+		assert.Loosely(t, req.Tags, should.Match([]*bbpb.StringPair{
+			{Key: "scheduler_invocation_id", Value: "1"},
+			{Key: "scheduler_job_id", Value: "some-project/some-job"},
+			{Key: "user_agent", Value: "app"},
+			{Key: "a", Value: "from-task-def"},
+			{Key: "b", Value: "from-task-def"},
+			{Key: "extra", Value: "tag"},
+		}))
+	})
+
+	t.Run("Branch is optional when reconstructing", func(t *testing.T) {
+		schedule := setup(t)
+		req := schedule([]*internal.Trigger{
+			{
+				Id: "1",
+				Payload: &internal.Trigger_Buildbucket{
+					Buildbucket: &api.BuildbucketTrigger{
+						Properties: structFromJSON(`{
+							"repository": "https://r.googlesource.com/repo",
+							"revision": "deadbeef"
+						}`),
+						Tags: []string{
+							"buildset:commit/gitiles/r.googlesource.com/repo/+/deadbeef",
 						},
 					},
 				},
-			})
-			assert.Loosely(ctx, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
-				Host:    "r.googlesource.com",
-				Project: "repo",
-				Id:      "deadbeef",
-			}))
-			assert.Loosely(ctx, countTags(req.Tags, "buildset"), should.BeZero)
-			assert.Loosely(ctx, countTags(req.Tags, "gitiles_ref"), should.BeZero)
+			},
 		})
+		assert.Loosely(t, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
+			Host:    "r.googlesource.com",
+			Project: "repo",
+			Id:      "deadbeef",
+		}))
+		assert.Loosely(t, countTags(req.Tags, "buildset"), should.BeZero)
+		assert.Loosely(t, countTags(req.Tags, "gitiles_ref"), should.BeZero)
+	})
 
-		ctx.Run("Properties are ignored if buildset tag is missing", func(ctx *ftt.Test) {
-			req := schedule([]*internal.Trigger{
-				{
-					Id: "1",
-					Payload: &internal.Trigger_Buildbucket{
-						Buildbucket: &api.BuildbucketTrigger{
-							Properties: structFromJSON(`{
-								"repository": "https://r.googlesource.com/repo",
-								"branch": "main",
-								"revision": "deadbeef"
-							}`),
-							Tags: []string{
-								"gitiles_ref:ignored",
-							},
+	t.Run("Properties are ignored if buildset tag is missing", func(t *testing.T) {
+		schedule := setup(t)
+		req := schedule([]*internal.Trigger{
+			{
+				Id: "1",
+				Payload: &internal.Trigger_Buildbucket{
+					Buildbucket: &api.BuildbucketTrigger{
+						Properties: structFromJSON(`{
+							"repository": "https://r.googlesource.com/repo",
+							"branch": "main",
+							"revision": "deadbeef"
+						}`),
+						Tags: []string{
+							"gitiles_ref:ignored",
 						},
 					},
 				},
-			})
-			assert.Loosely(ctx, req.GitilesCommit, should.BeNil)
-			assert.Loosely(ctx, structKeys(req.Properties), should.Match([]string{
-				"$recipe_engine/scheduler",
-			}))
-			assert.Loosely(ctx, countTags(req.Tags, "buildset"), should.BeZero)
-			assert.Loosely(ctx, countTags(req.Tags, "gitiles_ref"), should.BeZero)
+			},
 		})
+		assert.Loosely(t, req.GitilesCommit, should.BeNil)
+		assert.Loosely(t, structKeys(req.Properties), should.Match([]string{
+			"$recipe_engine/scheduler",
+		}))
+		assert.Loosely(t, countTags(req.Tags, "buildset"), should.BeZero)
+		assert.Loosely(t, countTags(req.Tags, "gitiles_ref"), should.BeZero)
+	})
 
-		ctx.Run("Tags are authoritative over properties", func(ctx *ftt.Test) {
-			req := schedule([]*internal.Trigger{
-				{
-					Id: "1",
-					Payload: &internal.Trigger_Buildbucket{
-						Buildbucket: &api.BuildbucketTrigger{
-							Properties: structFromJSON(`{
-								"repository": "https://prop.googlesource.com/repo-prop",
-								"branch": "main-prop",
-								"revision": "aaaa"
-							}`),
-							Tags: []string{
-								"buildset:commit/gitiles/tag.googlesource.com/repo-tag/+/bbbb",
-								"gitiles_ref:main-tag",
-							},
+	t.Run("Tags are authoritative over properties", func(t *testing.T) {
+		schedule := setup(t)
+		req := schedule([]*internal.Trigger{
+			{
+				Id: "1",
+				Payload: &internal.Trigger_Buildbucket{
+					Buildbucket: &api.BuildbucketTrigger{
+						Properties: structFromJSON(`{
+							"repository": "https://prop.googlesource.com/repo-prop",
+							"branch": "main-prop",
+							"revision": "aaaa"
+						}`),
+						Tags: []string{
+							"buildset:commit/gitiles/tag.googlesource.com/repo-tag/+/bbbb",
+							"gitiles_ref:main-tag",
 						},
 					},
 				},
-			})
-			assert.Loosely(ctx, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
-				Host:    "tag.googlesource.com",
-				Project: "repo-tag",
-				Id:      "bbbb",
-				Ref:     "refs/heads/main-tag",
-			}))
-			assert.Loosely(ctx, structKeys(req.Properties), should.Match([]string{
-				"$recipe_engine/scheduler",
-			}))
-			assert.Loosely(ctx, countTags(req.Tags, "buildset"), should.BeZero)
-			assert.Loosely(ctx, countTags(req.Tags, "gitiles_ref"), should.BeZero)
+			},
 		})
+		assert.Loosely(t, req.GitilesCommit, should.Match(&bbpb.GitilesCommit{
+			Host:    "tag.googlesource.com",
+			Project: "repo-tag",
+			Id:      "bbbb",
+			Ref:     "refs/heads/main-tag",
+		}))
+		assert.Loosely(t, structKeys(req.Properties), should.Match([]string{
+			"$recipe_engine/scheduler",
+		}))
+		assert.Loosely(t, countTags(req.Tags, "buildset"), should.BeZero)
+		assert.Loosely(t, countTags(req.Tags, "gitiles_ref"), should.BeZero)
 	})
 }
 
 func TestPassedTriggers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(fmt.Sprintf("Passed to buildbucket triggers are capped at %d", maxTriggersAsSchedulerProperty), t, func(ctx *ftt.Test) {
-		c := memory.Use(context.Background())
-		ctl := fakeController("doesn't matter")
-		triggers := make([]*internal.Trigger, 0, maxTriggersAsSchedulerProperty+10)
-		add := func(i int) {
-			triggers = append(triggers, &internal.Trigger{
-				Id: fmt.Sprintf("id=%d", i),
-				Payload: &internal.Trigger_Gitiles{
-					Gitiles: &api.GitilesTrigger{
-						Repo:     "https://r.googlesource.com/repo",
-						Ref:      "refs/heads/master",
-						Revision: fmt.Sprintf("sha1=%d", i),
-					},
+	c := memory.Use(context.Background())
+	ctl := fakeController("doesn't matter")
+	triggers := make([]*internal.Trigger, 0, maxTriggersAsSchedulerProperty+10)
+	add := func(i int) {
+		triggers = append(triggers, &internal.Trigger{
+			Id: fmt.Sprintf("id=%d", i),
+			Payload: &internal.Trigger_Gitiles{
+				Gitiles: &api.GitilesTrigger{
+					Repo:     "https://r.googlesource.com/repo",
+					Ref:      "refs/heads/master",
+					Revision: fmt.Sprintf("sha1=%d", i),
 				},
-			})
-		}
-		for i := range maxTriggersAsSchedulerProperty {
-			add(i)
-		}
+			},
+		})
+	}
+	for i := range maxTriggersAsSchedulerProperty {
+		add(i)
+	}
 
-		propertiesString := func() string {
-			ctl.Req = task.Request{IncomingTriggers: triggers}
-			v, err := schedulerProperty(c, ctl)
-			assert.Loosely(ctx, err, should.BeNil)
-			return v.String()
-		}
+	propertiesString := func() string {
+		ctl.Req = task.Request{IncomingTriggers: triggers}
+		v, err := schedulerProperty(c, ctl)
+		assert.Loosely(t, err, should.BeNil)
+		return v.String()
+	}
 
-		s := propertiesString()
-		assert.Loosely(ctx, s, should.ContainSubstring("sha1=0"))
-		assert.Loosely(ctx, s, should.ContainSubstring(fmt.Sprintf("sha1=%d", maxTriggersAsSchedulerProperty-1)))
+	s := propertiesString()
+	assert.Loosely(t, s, should.ContainSubstring("sha1=0"))
+	assert.Loosely(t, s, should.ContainSubstring(fmt.Sprintf("sha1=%d", maxTriggersAsSchedulerProperty-1)))
 
-		add(maxTriggersAsSchedulerProperty)
-		s = propertiesString()
-		assert.Loosely(ctx, s, should.ContainSubstring(fmt.Sprintf("sha1=%d", maxTriggersAsSchedulerProperty)))
-		assert.Loosely(ctx, s, should.NotContainSubstring("sha1=0"))
-	})
+	add(maxTriggersAsSchedulerProperty)
+	s = propertiesString()
+	assert.Loosely(t, s, should.ContainSubstring(fmt.Sprintf("sha1=%d", maxTriggersAsSchedulerProperty)))
+	assert.Loosely(t, s, should.NotContainSubstring("sha1=0"))
 }
 
 func TestExamineNotification(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	mgr := TaskManager{}
+
+	t.Run("v1 builds", func(t *testing.T) {
 		c := memory.Use(context.Background())
-		mgr := TaskManager{}
-
-		t.Run("v1 builds", func(t *ftt.Test) {
-			tok := mgr.ExamineNotification(c, &pubsub.PubsubMessage{
-				Attributes: map[string]string{"auth_token": "blah"},
-			})
-			assert.Loosely(t, tok, should.Equal("blah"))
+		tok := mgr.ExamineNotification(c, &pubsub.PubsubMessage{
+			Attributes: map[string]string{"auth_token": "blah"},
 		})
+		assert.Loosely(t, tok, should.Equal("blah"))
+	})
 
-		t.Run("v2 builds", func(t *ftt.Test) {
-			t.Run("old pubsub message", func(t *ftt.Test) {
-				call := func(data string) string {
-					return mgr.ExamineNotification(c, &pubsub.PubsubMessage{
-						Data: data,
-					})
-				}
-				assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`{"user_data": "blah"}`))), should.Equal("blah"))
-				assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`not json`))), should.BeEmpty)
-				assert.Loosely(t, call("not base64"), should.BeEmpty)
-			})
-			t.Run("new pubsub message", func(t *ftt.Test) {
-				call := func(data string) string {
-					return mgr.ExamineNotification(c, &pubsub.PubsubMessage{
-						Data:       data,
-						Attributes: map[string]string{"version": "v2"},
-					})
-				}
+	t.Run("v2 builds", func(t *testing.T) {
+		t.Run("old pubsub message", func(t *testing.T) {
+			c := memory.Use(context.Background())
+			call := func(data string) string {
+				return mgr.ExamineNotification(c, &pubsub.PubsubMessage{
+					Data: data,
+				})
+			}
+			assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`{"user_data": "blah"}`))), should.Equal("blah"))
+			assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`not json`))), should.BeEmpty)
+			assert.Loosely(t, call("not base64"), should.BeEmpty)
+		})
+		t.Run("new pubsub message", func(t *testing.T) {
+			c := memory.Use(context.Background())
+			call := func(data string) string {
+				return mgr.ExamineNotification(c, &pubsub.PubsubMessage{
+					Data:       data,
+					Attributes: map[string]string{"version": "v2"},
+				})
+			}
 
-				ud := base64.StdEncoding.EncodeToString([]byte("blah"))
-				assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf(`{"userData": "%s"}`, ud)))), should.Equal("blah"))
-				assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`not json`))), should.BeEmpty)
-				assert.Loosely(t, call("not base64"), should.BeEmpty)
-			})
+			ud := base64.StdEncoding.EncodeToString([]byte("blah"))
+			assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf(`{"userData": "%s"}`, ud)))), should.Equal("blah"))
+			assert.Loosely(t, call(base64.StdEncoding.EncodeToString([]byte(`not json`))), should.BeEmpty)
+			assert.Loosely(t, call("not base64"), should.BeEmpty)
 		})
 	})
 }

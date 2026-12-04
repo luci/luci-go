@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -34,7 +33,7 @@ func TestMachine(t *testing.T) {
 	each10min, _ := schedule.Parse("with 10m interval", 0)
 	never, _ := schedule.Parse("triggered", 0)
 
-	ftt.Run("Absolute schedule", t, func(t *ftt.Test) {
+	t.Run("Absolute schedule", func(t *testing.T) {
 		tm := testMachine{
 			Now:      parseTime("00:15"),
 			Schedule: at0min,
@@ -114,7 +113,7 @@ func TestMachine(t *testing.T) {
 		assert.Loosely(t, tm.Actions, should.BeNil)
 	})
 
-	ftt.Run("Relative schedule", t, func(t *ftt.Test) {
+	t.Run("Relative schedule", func(t *testing.T) {
 		tm := testMachine{
 			Now:      parseTime("00:00"),
 			Schedule: each30min,
@@ -166,7 +165,7 @@ func TestMachine(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Relative schedule, distant future", t, func(t *ftt.Test) {
+	t.Run("Relative schedule, distant future", func(t *testing.T) {
 		tm := testMachine{
 			Now:      parseTime("00:00"),
 			Schedule: never,
@@ -194,7 +193,7 @@ func TestMachine(t *testing.T) {
 		assert.Loosely(t, tm.Actions, should.BeNil)
 	})
 
-	ftt.Run("Schedule changes", t, func(t *ftt.Test) {
+	t.Run("Schedule changes", func(t *testing.T) {
 		// Start with absolute.
 		tm := testMachine{
 			Now:      parseTime("00:00"),
@@ -329,7 +328,7 @@ func TestMachine(t *testing.T) {
 		assert.Loosely(t, tm.Actions, should.BeNil)
 	})
 
-	ftt.Run("Equals uses time.Equal", t, func(t *ftt.Test) {
+	t.Run("Equals uses time.Equal", func(t *testing.T) {
 		s1 := State{
 			Enabled:    true,
 			Generation: 123,
@@ -343,7 +342,7 @@ func TestMachine(t *testing.T) {
 		assert.Loosely(t, s1.Equal(&s2), should.BeTrue)
 	})
 
-	ftt.Run("Petty code coverage", t, func(t *ftt.Test) {
+	t.Run("Petty code coverage", func(t *testing.T) {
 		// Just to get 100% code coverage...
 		assert.Loosely(t, (StartInvocationAction{}).IsAction(), should.BeTrue)
 		assert.Loosely(t, (TickLaterAction{}).IsAction(), should.BeTrue)

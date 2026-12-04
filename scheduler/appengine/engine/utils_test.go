@@ -22,7 +22,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -32,107 +31,109 @@ import (
 func TestRunTxn(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mock context", t, func(t *ftt.Test) {
+	setup := func() context.Context {
 		c := memory.Use(context.Background())
-		c = clock.Set(c, testclock.New(epoch))
+		return clock.Set(c, testclock.New(epoch))
+	}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			calls := 0
-			err := runTxn(c, func(ctx context.Context) error {
-				calls++
-				job := Job{JobID: "123", Revision: "abc"}
-				inner := datastore.Put(ctx, &job)
-				assert.Loosely(t, inner, should.BeNil)
-				return nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, calls, should.Equal(1)) // one successful attempt
-
-			// Committed.
-			job := Job{JobID: "123"}
-			assert.Loosely(t, datastore.Get(c, &job), should.BeNil)
-			assert.Loosely(t, job.Revision, should.Equal("abc"))
+	t.Run("Happy path", func(t *testing.T) {
+		c := setup()
+		calls := 0
+		err := runTxn(c, func(ctx context.Context) error {
+			calls++
+			job := Job{JobID: "123", Revision: "abc"}
+			inner := datastore.Put(ctx, &job)
+			assert.Loosely(t, inner, should.BeNil)
+			return nil
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, calls, should.Equal(1)) // one successful attempt
 
-		t.Run("Transient error", func(t *ftt.Test) {
-			calls := 0
-			transient := errors.New("transient error", transient.Tag)
-			err := runTxn(c, func(ctx context.Context) error {
-				calls++
-				job := Job{JobID: "123", Revision: "abc"}
-				inner := datastore.Put(ctx, &job)
-				assert.Loosely(t, inner, should.BeNil)
-				return transient
-			})
-			assert.Loosely(t, err, should.Equal(transient))
-			assert.Loosely(t, calls, should.Equal(defaultTransactionOptions.Attempts)) // all attempts
+		// Committed.
+		job := Job{JobID: "123"}
+		assert.Loosely(t, datastore.Get(c, &job), should.BeNil)
+		assert.Loosely(t, job.Revision, should.Equal("abc"))
+	})
 
-			// Not committed.
-			job := Job{JobID: "123"}
-			assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
+	t.Run("Transient error", func(t *testing.T) {
+		c := setup()
+		calls := 0
+		transient := errors.New("transient error", transient.Tag)
+		err := runTxn(c, func(ctx context.Context) error {
+			calls++
+			job := Job{JobID: "123", Revision: "abc"}
+			inner := datastore.Put(ctx, &job)
+			assert.Loosely(t, inner, should.BeNil)
+			return transient
 		})
+		assert.Loosely(t, err, should.Equal(transient))
+		assert.Loosely(t, calls, should.Equal(defaultTransactionOptions.Attempts)) // all attempts
 
-		t.Run("Fatal error", func(t *ftt.Test) {
-			calls := 0
-			fatal := errors.New("fatal error")
-			err := runTxn(c, func(ctx context.Context) error {
-				calls++
-				job := Job{JobID: "123", Revision: "abc"}
-				inner := datastore.Put(ctx, &job)
-				assert.Loosely(t, inner, should.BeNil)
-				return fatal
-			})
-			assert.Loosely(t, err, should.Equal(fatal))
-			assert.Loosely(t, calls, should.Equal(1)) // one failed attempt
+		// Not committed.
+		job := Job{JobID: "123"}
+		assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
+	})
 
-			// Not committed.
-			job := Job{JobID: "123"}
-			assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
+	t.Run("Fatal error", func(t *testing.T) {
+		c := setup()
+		calls := 0
+		fatal := errors.New("fatal error")
+		err := runTxn(c, func(ctx context.Context) error {
+			calls++
+			job := Job{JobID: "123", Revision: "abc"}
+			inner := datastore.Put(ctx, &job)
+			assert.Loosely(t, inner, should.BeNil)
+			return fatal
 		})
+		assert.Loosely(t, err, should.Equal(fatal))
+		assert.Loosely(t, calls, should.Equal(1)) // one failed attempt
 
-		t.Run("Transient error, but marked as abortTransaction", func(t *ftt.Test) {
-			calls := 0
-			transient := errors.New("transient error", transient.Tag, abortTransaction)
-			err := runTxn(c, func(ctx context.Context) error {
-				calls++
-				job := Job{JobID: "123", Revision: "abc"}
-				inner := datastore.Put(ctx, &job)
-				assert.Loosely(t, inner, should.BeNil)
-				return transient
-			})
-			assert.Loosely(t, err, should.Equal(transient))
-			assert.Loosely(t, calls, should.Equal(1)) // one failed attempt
+		// Not committed.
+		job := Job{JobID: "123"}
+		assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
+	})
 
-			// Not committed.
-			job := Job{JobID: "123"}
-			assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
+	t.Run("Transient error, but marked as abortTransaction", func(t *testing.T) {
+		c := setup()
+		calls := 0
+		transient := errors.New("transient error", transient.Tag, abortTransaction)
+		err := runTxn(c, func(ctx context.Context) error {
+			calls++
+			job := Job{JobID: "123", Revision: "abc"}
+			inner := datastore.Put(ctx, &job)
+			assert.Loosely(t, inner, should.BeNil)
+			return transient
 		})
+		assert.Loosely(t, err, should.Equal(transient))
+		assert.Loosely(t, calls, should.Equal(1)) // one failed attempt
+
+		// Not committed.
+		job := Job{JobID: "123"}
+		assert.Loosely(t, datastore.Get(c, &job), should.Equal(datastore.ErrNoSuchEntity))
 	})
 }
 
 func TestOpsCache(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
+	c := memory.Use(context.Background())
 
-		calls := 0
-		cb := func() error {
-			calls++
-			return nil
-		}
+	calls := 0
+	cb := func() error {
+		calls++
+		return nil
+	}
 
-		ops := opsCache{}
-		assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
-		assert.Loosely(t, calls, should.Equal(1))
+	ops := opsCache{}
+	assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
+	assert.Loosely(t, calls, should.Equal(1))
 
-		// Second call is skipped.
-		assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
-		assert.Loosely(t, calls, should.Equal(1))
+	// Second call is skipped.
+	assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
+	assert.Loosely(t, calls, should.Equal(1))
 
-		// Make sure memcache-based deduplication also works.
-		ops.doneFlags = nil
-		assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
-		assert.Loosely(t, calls, should.Equal(1))
-	})
+	// Make sure memcache-based deduplication also works.
+	ops.doneFlags = nil
+	assert.Loosely(t, ops.Do(c, "key", cb), should.BeNil)
+	assert.Loosely(t, calls, should.Equal(1))
 }

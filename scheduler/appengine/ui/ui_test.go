@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/user"
@@ -41,7 +40,7 @@ import (
 func TestUIHandlers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("UI handlers", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *fakeEngine, *router.Router, func(method, target string) *httptest.ResponseRecorder) {
 		ctx := gaetesting.TestingContext()
 		ctx = auth.ModifyConfig(ctx, func(cfg auth.Config) auth.Config {
 			cfg.AnonymousTransport = func(context.Context) http.RoundTripper {
@@ -85,115 +84,127 @@ func TestUIHandlers(t *testing.T) {
 			r.ServeHTTP(rec, req)
 			return rec
 		}
+		return ctx, eng, r, serve
+	}
 
-		t.Run("Anonymous GET on empty index renders without redirect", func(t *ftt.Test) {
-			rec := serve(http.MethodGet, "/")
-			assert.That(t, rec.Code, should.Equal(http.StatusOK))
-		})
+	t.Run("Anonymous GET on empty index renders without redirect", func(t *testing.T) {
+		_, _, _, serve := setup()
+		rec := serve(http.MethodGet, "/")
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
+	})
 
-		t.Run("Anonymous GET on empty or restricted project redirects to login", func(t *ftt.Test) {
-			rec := serve(http.MethodGet, "/jobs/chrome?filter=running")
-			assert.That(t, rec.Code, should.Equal(http.StatusFound))
-			assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%3Ffilter%3Drunning"))
-			assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
-		})
+	t.Run("Anonymous GET on empty or restricted project redirects to login", func(t *testing.T) {
+		_, _, _, serve := setup()
+		rec := serve(http.MethodGet, "/jobs/chrome?filter=running")
+		assert.That(t, rec.Code, should.Equal(http.StatusFound))
+		assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%3Ffilter%3Drunning"))
+		assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
+	})
 
-		t.Run("Authenticated GET on empty or restricted project renders empty page without redirect", func(t *ftt.Test) {
-			user.GetTestable(ctx).Login("user@example.com", "", false)
-			rec := serve(http.MethodGet, "/jobs/chrome")
-			assert.That(t, rec.Code, should.Equal(http.StatusOK))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No jobs in this project or no READER permission to view them."))
-			assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/logout?redirect=%2F"`))
-		})
+	t.Run("Authenticated GET on empty or restricted project renders empty page without redirect", func(t *testing.T) {
+		ctx, _, _, serve := setup()
+		user.GetTestable(ctx).Login("user@example.com", "", false)
+		rec := serve(http.MethodGet, "/jobs/chrome")
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No jobs in this project or no READER permission to view them."))
+		assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/logout?redirect=%2F"`))
+	})
 
-		t.Run("Anonymous GET on project with public jobs renders without redirect", func(t *ftt.Test) {
-			eng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
-				return []*engine.Job{
-					{
-						JobID:     projectID + "/pub-job",
-						ProjectID: projectID,
-						Enabled:   true,
-						Schedule:  "with 10m interval",
-					},
-				}, nil
-			}
-			rec := serve(http.MethodGet, "/jobs/chromium")
-			assert.That(t, rec.Code, should.Equal(http.StatusOK))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("pub-job"))
-
-			rec = serve(http.MethodGet, "/jobs/chromium?filter=running")
-			assert.That(t, rec.Code, should.Equal(http.StatusOK))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No running jobs"))
-			assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchromium%3Ffilter%3Drunning"`))
-		})
-
-		t.Run("Anonymous GET on missing or restricted job redirects to login", func(t *ftt.Test) {
-			rec := serve(http.MethodGet, "/jobs/chrome/secret-job?c=cursor1")
-			assert.That(t, rec.Code, should.Equal(http.StatusFound))
-			assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%2Fsecret-job%3Fc%3Dcursor1"))
-			assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
-		})
-
-		t.Run("Anonymous GET on missing or restricted invocation redirects to login", func(t *ftt.Test) {
-			rec := serve(http.MethodGet, "/jobs/chrome/secret-job/12345")
-			assert.That(t, rec.Code, should.Equal(http.StatusFound))
-			assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%2Fsecret-job%2F12345"))
-			assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
-		})
-
-		t.Run("Anonymous GET on missing invocation of public job returns 404 without redirect", func(t *ftt.Test) {
-			eng.getVisibleJob = func(jobID string) (*engine.Job, error) {
-				return &engine.Job{
-					JobID:     jobID,
-					ProjectID: "chromium",
+	t.Run("Anonymous GET on project with public jobs renders without redirect", func(t *testing.T) {
+		_, eng, _, serve := setup()
+		eng.getVisibleProjectJobs = func(projectID string) ([]*engine.Job, error) {
+			return []*engine.Job{
+				{
+					JobID:     projectID + "/pub-job",
+					ProjectID: projectID,
 					Enabled:   true,
 					Schedule:  "with 10m interval",
-				}, nil
-			}
-			rec := serve(http.MethodGet, "/jobs/chromium/pub-job/99999")
-			assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("The requested invocation is not found."))
-		})
+				},
+			}, nil
+		}
+		rec := serve(http.MethodGet, "/jobs/chromium")
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("pub-job"))
 
-		t.Run("Anonymous POST action on missing or restricted job returns 404 without redirect", func(t *ftt.Test) {
-			tok, err := xsrf.Token(auth.WithState(ctx, &authtest.FakeState{}))
-			assert.NoErr(t, err)
-			form := url.Values{"xsrf_token": {tok}}
-			req := httptest.NewRequest(http.MethodPost, "/actions/triggerJob/chrome/secret-job", strings.NewReader(form.Encode()))
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
-			assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
-			assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2F"`))
-		})
+		rec = serve(http.MethodGet, "/jobs/chromium?filter=running")
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No running jobs"))
+		assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchromium%3Ffilter%3Drunning"`))
+	})
 
-		t.Run("Anonymous POST action on missing or restricted invocation returns 404 without redirect", func(t *ftt.Test) {
-			tok, err := xsrf.Token(auth.WithState(ctx, &authtest.FakeState{}))
-			assert.NoErr(t, err)
-			form := url.Values{"xsrf_token": {tok}}
-			req := httptest.NewRequest(http.MethodPost, "/actions/abortInvocation/chrome/secret-job/12345", strings.NewReader(form.Encode()))
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
-			assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
-			assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2F"`))
-		})
+	t.Run("Anonymous GET on missing or restricted job redirects to login", func(t *testing.T) {
+		_, _, _, serve := setup()
+		rec := serve(http.MethodGet, "/jobs/chrome/secret-job?c=cursor1")
+		assert.That(t, rec.Code, should.Equal(http.StatusFound))
+		assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%2Fsecret-job%3Fc%3Dcursor1"))
+		assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
+	})
 
-		t.Run("Authenticated GET on missing or restricted job returns 404 without redirect", func(t *ftt.Test) {
-			user.GetTestable(ctx).Login("user@example.com", "", false)
-			rec := serve(http.MethodGet, "/jobs/chrome/secret-job")
-			assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
-		})
+	t.Run("Anonymous GET on missing or restricted invocation redirects to login", func(t *testing.T) {
+		_, _, _, serve := setup()
+		rec := serve(http.MethodGet, "/jobs/chrome/secret-job/12345")
+		assert.That(t, rec.Code, should.Equal(http.StatusFound))
+		assert.That(t, rec.Header().Get("Location"), should.Equal("https://fakeapp.example.com/_ah/login?redirect=%2Fjobs%2Fchrome%2Fsecret-job%2F12345"))
+		assert.That(t, rec.Body.String(), should.NotContainSubstring("<!DOCTYPE html>"))
+	})
 
-		t.Run("Authenticated GET on missing or restricted invocation returns 404 without redirect", func(t *ftt.Test) {
-			user.GetTestable(ctx).Login("user@example.com", "", false)
-			rec := serve(http.MethodGet, "/jobs/chrome/secret-job/12345")
-			assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
-			assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
-		})
+	t.Run("Anonymous GET on missing invocation of public job returns 404 without redirect", func(t *testing.T) {
+		_, eng, _, serve := setup()
+		eng.getVisibleJob = func(jobID string) (*engine.Job, error) {
+			return &engine.Job{
+				JobID:     jobID,
+				ProjectID: "chromium",
+				Enabled:   true,
+				Schedule:  "with 10m interval",
+			}, nil
+		}
+		rec := serve(http.MethodGet, "/jobs/chromium/pub-job/99999")
+		assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("The requested invocation is not found."))
+	})
+
+	t.Run("Anonymous POST action on missing or restricted job returns 404 without redirect", func(t *testing.T) {
+		ctx, _, r, _ := setup()
+		tok, err := xsrf.Token(auth.WithState(ctx, &authtest.FakeState{}))
+		assert.NoErr(t, err)
+		form := url.Values{"xsrf_token": {tok}}
+		req := httptest.NewRequest(http.MethodPost, "/actions/triggerJob/chrome/secret-job", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
+		assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2F"`))
+	})
+
+	t.Run("Anonymous POST action on missing or restricted invocation returns 404 without redirect", func(t *testing.T) {
+		ctx, _, r, _ := setup()
+		tok, err := xsrf.Token(auth.WithState(ctx, &authtest.FakeState{}))
+		assert.NoErr(t, err)
+		form := url.Values{"xsrf_token": {tok}}
+		req := httptest.NewRequest(http.MethodPost, "/actions/abortInvocation/chrome/secret-job/12345", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
+		assert.That(t, rec.Body.String(), should.ContainSubstring(`href="https://fakeapp.example.com/_ah/login?redirect=%2F"`))
+	})
+
+	t.Run("Authenticated GET on missing or restricted job returns 404 without redirect", func(t *testing.T) {
+		ctx, _, _, serve := setup()
+		user.GetTestable(ctx).Login("user@example.com", "", false)
+		rec := serve(http.MethodGet, "/jobs/chrome/secret-job")
+		assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
+	})
+
+	t.Run("Authenticated GET on missing or restricted invocation returns 404 without redirect", func(t *testing.T) {
+		ctx, _, _, serve := setup()
+		user.GetTestable(ctx).Login("user@example.com", "", false)
+		rec := serve(http.MethodGet, "/jobs/chrome/secret-job/12345")
+		assert.That(t, rec.Code, should.Equal(http.StatusNotFound))
+		assert.That(t, rec.Body.String(), should.ContainSubstring("No such job or no permission to view it."))
 	})
 }
 

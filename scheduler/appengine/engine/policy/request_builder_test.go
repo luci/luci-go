@@ -19,7 +19,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,7 +30,7 @@ import (
 func TestRequestBuilder(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("FromCronTrigger", t, func(t *ftt.Test) {
+	t.Run("FromCronTrigger", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Cron{},
@@ -39,7 +38,7 @@ func TestRequestBuilder(t *testing.T) {
 		assert.Loosely(t, r.Request, should.Match(task.Request{}))
 	})
 
-	ftt.Run("FromWebUITrigger", t, func(t *ftt.Test) {
+	t.Run("FromWebUITrigger", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Webui{},
@@ -47,7 +46,7 @@ func TestRequestBuilder(t *testing.T) {
 		assert.Loosely(t, r.Request, should.Match(task.Request{}))
 	})
 
-	ftt.Run("FromNoopTrigger", t, func(t *ftt.Test) {
+	t.Run("FromNoopTrigger", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Noop{Noop: &api.NoopTrigger{Data: "abc"}},
@@ -62,7 +61,7 @@ func TestRequestBuilder(t *testing.T) {
 		assert.Loosely(t, r.Request.Tags, should.BeEmpty)
 	})
 
-	ftt.Run("FromGitilesTrigger good", t, func(t *ftt.Test) {
+	t.Run("FromGitilesTrigger good", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Gitiles{Gitiles: &api.GitilesTrigger{
@@ -90,7 +89,7 @@ func TestRequestBuilder(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("FromGitilesTrigger with extra properties and tags", t, func(t *ftt.Test) {
+	t.Run("FromGitilesTrigger with extra properties and tags", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Gitiles{Gitiles: &api.GitilesTrigger{
@@ -132,7 +131,7 @@ func TestRequestBuilder(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("FromGitilesTrigger bad", t, func(t *ftt.Test) {
+	t.Run("FromGitilesTrigger bad", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Gitiles{Gitiles: &api.GitilesTrigger{
@@ -147,7 +146,7 @@ func TestRequestBuilder(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("FromBuildbucketTrigger", t, func(t *ftt.Test) {
+	t.Run("FromBuildbucketTrigger", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{
 			Payload: &internal.Trigger_Buildbucket{Buildbucket: &api.BuildbucketTrigger{
@@ -165,7 +164,7 @@ func TestRequestBuilder(t *testing.T) {
 		assert.Loosely(t, r.Request.Tags, should.Match([]string{"c:d"}))
 	})
 
-	ftt.Run("From unknown", t, func(t *ftt.Test) {
+	t.Run("From unknown", func(t *testing.T) {
 		r := RequestBuilder{}
 		r.FromTrigger(&internal.Trigger{})
 		assert.Loosely(t, r.Request, should.Match(task.Request{

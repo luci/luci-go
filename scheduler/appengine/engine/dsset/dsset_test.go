@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -60,7 +59,7 @@ func pop(c context.Context, s *Set, listing *Listing, ids []string) (popped []st
 func TestSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("item one lifecycle", t, func(t *ftt.Test) {
+	t.Run("item one lifecycle", func(t *testing.T) {
 		c := testingContext()
 
 		set := Set{
@@ -184,7 +183,7 @@ func TestSet(t *testing.T) {
 		assert.Loosely(t, listing.Garbage, should.BeNil)
 	})
 
-	ftt.Run("stress", t, func(t *ftt.Test) {
+	t.Run("stress", func(t *testing.T) {
 		// Add 1000 items in parallel from N goroutines, and (also in parallel),
 		// run N instances of "List and pop all", collecting the result in single
 		// list. There should be no duplicates in the final list!

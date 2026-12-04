@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -37,12 +36,12 @@ import (
 func TestLoadSave(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("storeState/loadState work", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		repo := "https://example.googlesource.com/what/ever.git"
-		cfg := &messages.GitilesTask{Repo: repo}
-		jobID := "job"
+	const repo = "https://example.googlesource.com/what/ever.git"
+	const jobID = "job"
 
+	setup := func() (context.Context, *messages.GitilesTask, func(string) map[string]string) {
+		c := memory.Use(context.Background())
+		cfg := &messages.GitilesTask{Repo: repo}
 		loadNoError := func(repo string) map[string]string {
 			r, _, err := loadState(c, jobID, repo)
 			if err != nil {
@@ -50,75 +49,78 @@ func TestLoadSave(t *testing.T) {
 			}
 			return r
 		}
+		return c, cfg, loadNoError
+	}
 
-		t.Run("load first time ever", func(t *ftt.Test) {
-			assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{}))
-			assert.Loosely(t, loadNoError(repo), should.NotBeNil)
-		})
+	t.Run("load first time ever", func(t *testing.T) {
+		_, _, loadNoError := setup()
+		assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{}))
+		assert.Loosely(t, loadNoError(repo), should.NotBeNil)
+	})
 
-		t.Run("save/load/save/load", func(t *ftt.Test) {
-			assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/heads/master": "beefcafe"}), should.BeNil)
-			assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{"refs/heads/master": "beefcafe"}))
-			assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/tails/master": "efacfeeb"}), should.BeNil)
-			assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{"refs/tails/master": "efacfeeb"}))
-		})
+	t.Run("save/load/save/load", func(t *testing.T) {
+		c, cfg, loadNoError := setup()
+		assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/heads/master": "beefcafe"}), should.BeNil)
+		assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{"refs/heads/master": "beefcafe"}))
+		assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/tails/master": "efacfeeb"}), should.BeNil)
+		assert.Loosely(t, loadNoError(repo), should.Match(map[string]string{"refs/tails/master": "efacfeeb"}))
+	})
 
-		t.Run("save/change repo name/load", func(t *ftt.Test) {
-			assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/heads/master": "beefcafe"}), should.BeNil)
-			assert.Loosely(t, loadNoError("https://some-other.googlesource.com/repo"), should.Match(map[string]string{}))
-		})
+	t.Run("save/change repo name/load", func(t *testing.T) {
+		c, cfg, loadNoError := setup()
+		assert.Loosely(t, saveState(c, jobID, cfg, map[string]string{"refs/heads/master": "beefcafe"}), should.BeNil)
+		assert.Loosely(t, loadNoError("https://some-other.googlesource.com/repo"), should.Match(map[string]string{}))
+	})
 
-		t.Run("save/load with deeply nested refs", func(t *ftt.Test) {
-			nested := map[string]string{
-				"refs/weirdo":                  "00",
-				"refs/heads/master":            "11",
-				"refs/heads/branch":            "22",
-				"refs/heads/infra/config":      "33",
-				"refs/heads/infra/deploy":      "44",
-				"refs/heads/infra/configs/why": "55",
-				"refs/heads/infra/configs/not": "66",
-			}
-			assert.Loosely(t, saveState(c, jobID, cfg, nested), should.BeNil)
-			assert.Loosely(t, loadNoError(repo), should.Match(nested))
-		})
+	t.Run("save/load with deeply nested refs", func(t *testing.T) {
+		c, cfg, loadNoError := setup()
+		nested := map[string]string{
+			"refs/weirdo":                  "00",
+			"refs/heads/master":            "11",
+			"refs/heads/branch":            "22",
+			"refs/heads/infra/config":      "33",
+			"refs/heads/infra/deploy":      "44",
+			"refs/heads/infra/configs/why": "55",
+			"refs/heads/infra/configs/not": "66",
+		}
+		assert.Loosely(t, saveState(c, jobID, cfg, nested), should.BeNil)
+		assert.Loosely(t, loadNoError(repo), should.Match(nested))
 	})
 }
 
 func TestLoadSaveCompression(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Compress lots of similar refs", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		c, _, _ = tsmon.WithFakes(c)
-		tsmon.GetState(c).SetStore(store.NewInMemory(&target.Task{}))
+	c := memory.Use(context.Background())
+	c, _, _ = tsmon.WithFakes(c)
+	tsmon.GetState(c).SetStore(store.NewInMemory(&target.Task{}))
 
-		repo := "https://example.googlesource.com/what/ever.git"
-		cfg := &messages.GitilesTask{Repo: repo}
-		jobID := "job"
+	repo := "https://example.googlesource.com/what/ever.git"
+	cfg := &messages.GitilesTask{Repo: repo}
+	jobID := "job"
 
-		many16Ki := 16 * 1024
-		tags := make(map[string]string, many16Ki)
-		for i := range many16Ki {
-			ref := "refs/tags/" + strconv.FormatInt(int64(i), 20)
-			hsh := fmt.Sprintf("%x", sha256.Sum256([]byte(ref)))[:40]
-			tags[ref] = hsh
-		}
+	many16Ki := 16 * 1024
+	tags := make(map[string]string, many16Ki)
+	for i := range many16Ki {
+		ref := "refs/tags/" + strconv.FormatInt(int64(i), 20)
+		hsh := fmt.Sprintf("%x", sha256.Sum256([]byte(ref)))[:40]
+		tags[ref] = hsh
+	}
 
-		assert.Loosely(t, saveState(c, jobID, cfg, tags), should.BeNil)
-		id, err := repositoryID(jobID, repo)
-		assert.Loosely(t, err, should.BeNil)
-		stored := Repository{ID: id}
-		assert.Loosely(t, ds.Get(c, &stored), should.BeNil)
-		// Given that SHA1 must have high entropy and hence shouldn't be
-		// compressible. Thus, we can't go below 20 bytes (len of SHA1) per ref,
-		// hence 20*many16Ki = 320 KiB.
-		assert.Loosely(t, len(stored.CompressedState), should.BeGreaterThan(20*many16Ki))
-		// But refs themselves should be quite compressible.
-		assert.Loosely(t, len(stored.CompressedState), should.BeLessThan(20*many16Ki*5/4))
+	assert.Loosely(t, saveState(c, jobID, cfg, tags), should.BeNil)
+	id, err := repositoryID(jobID, repo)
+	assert.Loosely(t, err, should.BeNil)
+	stored := Repository{ID: id}
+	assert.Loosely(t, ds.Get(c, &stored), should.BeNil)
+	// Given that SHA1 must have high entropy and hence shouldn't be
+	// compressible. Thus, we can't go below 20 bytes (len of SHA1) per ref,
+	// hence 20*many16Ki = 320 KiB.
+	assert.Loosely(t, len(stored.CompressedState), should.BeGreaterThan(20*many16Ki))
+	// But refs themselves should be quite compressible.
+	assert.Loosely(t, len(stored.CompressedState), should.BeLessThan(20*many16Ki*5/4))
 
-		assert.Loosely(t, getSentMetric(c, metricTaskGitilesStoredRefs, jobID), should.Equal(many16Ki))
-		assert.Loosely(t, getSentMetric(c, metricTaskGitilesStoredSize, jobID), should.Equal(len(stored.CompressedState)))
-	})
+	assert.Loosely(t, getSentMetric(c, metricTaskGitilesStoredRefs, jobID), should.Equal(many16Ki))
+	assert.Loosely(t, getSentMetric(c, metricTaskGitilesStoredSize, jobID), should.Equal(len(stored.CompressedState)))
 }
 
 // getSentMetric returns sent value or nil if value wasn't sent.
