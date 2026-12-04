@@ -17,9 +17,11 @@ package resultdb
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
+	"cloud.google.com/go/spanner"
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc/codes"
 
@@ -461,21 +463,146 @@ func TestQueryArtifacts(t *testing.T) {
 				req.Parent = "rootInvocations/invx"
 				_, err := srv.QueryArtifacts(ctx, req)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`caller does not have permission resultdb.artifacts.list in realm of root invocation "rootInvocations/invx"`))
+				assert.Loosely(t, err, should.ErrLike(`caller does not have permission resultdb.artifacts.list (or resultdb.artifacts.listLimited) in realm of root invocation "rootInvocations/invx" (project "secretproject")`))
 			})
 
-			t.Run(`Limited permission denied`, func(t *ftt.Test) {
-				ctxLimited := auth.WithState(ctx, &authtest.FakeState{
-					Identity: "user:someone@example.com",
-					IdentityPermissions: []authtest.RealmPermission{
-						{Realm: "testproject:testrealm", Permission: rdbperms.PermListLimitedArtifacts},
-					},
-				})
+			t.Run(`Limited permission`, func(t *ftt.Test) {
+				testutil.MustApply(ctx, t,
+					insert.WorkUnit(&workunits.WorkUnitRow{
+						ID: workunits.ID{
+							RootInvocationID: "inv1",
+							WorkUnitID:       "wu_allowed",
+						},
+						ParentWorkUnitID:  spanner.NullString{StringVal: "wu1", Valid: true},
+						FinalizationState: pb.WorkUnit_ACTIVE,
+						Realm:             "testproject2:allowedrealm",
+					})...)
+				testutil.MustApply(ctx, t,
+					insert.WorkUnit(&workunits.WorkUnitRow{
+						ID: workunits.ID{
+							RootInvocationID: "inv1",
+							WorkUnitID:       "wu_allowed2",
+						},
+						ParentWorkUnitID:  spanner.NullString{StringVal: "wu1", Valid: true},
+						FinalizationState: pb.WorkUnit_ACTIVE,
+						Realm:             "testproject2:allowedrealm",
+					})...)
+				testutil.MustApply(ctx, t,
+					insert.WorkUnit(&workunits.WorkUnitRow{
+						ID: workunits.ID{
+							RootInvocationID: "inv1",
+							WorkUnitID:       "wu_denied",
+						},
+						ParentWorkUnitID:  spanner.NullString{StringVal: "wu1", Valid: true},
+						FinalizationState: pb.WorkUnit_ACTIVE,
+						Realm:             "testproject:deniedrealm",
+					})...)
+				testutil.MustApply(ctx, t,
+					insert.Artifact(invocations.ID("workunit:inv1:wu_allowed"), "", "allowed_wu_art", map[string]any{"GcsURI": "gs://bucket2/allowed.txt"}),
+					insert.Artifact(invocations.ID("workunit:inv1:wu_allowed"), "tr/t t/r", "allowed_tr_art", nil),
+					insert.Artifact(invocations.ID("workunit:inv1:wu_allowed2"), "", "allowed_wu_art2", nil),
+					insert.Artifact(invocations.ID("workunit:inv1:wu_denied"), "", "denied_wu_art", nil),
+					insert.Artifact(invocations.ID("workunit:inv1:wu_denied"), "tr/t t/r", "denied_tr_art", nil),
+				)
+
 				req.Invocations = nil
 				req.Parent = "rootInvocations/inv1"
-				_, err := srv.QueryArtifacts(ctxLimited, req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`caller does not have permission resultdb.artifacts.list in realm of root invocation "rootInvocations/inv1"`))
+
+				t.Run(`without PermGetArtifact on any work unit returns empty`, func(t *ftt.Test) {
+					ctxLimited := auth.WithState(ctx, &authtest.FakeState{
+						Identity: "user:someone@example.com",
+						IdentityPermissions: []authtest.RealmPermission{
+							{Realm: "testproject:testrealm", Permission: rdbperms.PermListLimitedArtifacts},
+						},
+					})
+					ctxLimited = context.WithValue(ctxLimited, &gsutil.MockedGSClientKey, &gsutil.MockClient{})
+					res, err := srv.QueryArtifacts(ctxLimited, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.Artifacts, should.BeEmpty)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+				})
+
+				t.Run(`with PermGetArtifact on child work unit realm only without root listLimited is denied`, func(t *ftt.Test) {
+					ctxChildOnly := auth.WithState(ctx, &authtest.FakeState{
+						Identity: "user:someone@example.com",
+						IdentityPermissions: []authtest.RealmPermission{
+							{Realm: "testproject2:allowedrealm", Permission: rdbperms.PermGetArtifact},
+						},
+					})
+					_, err := srv.QueryArtifacts(ctxChildOnly, req)
+					assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+					assert.Loosely(t, err, should.ErrLike(`caller does not have permission resultdb.artifacts.list (or resultdb.artifacts.listLimited) in realm of root invocation "rootInvocations/inv1" (project "testproject")`))
+				})
+
+				t.Run(`with PermListLimitedArtifacts on root and PermGetArtifact on subset of work units`, func(t *ftt.Test) {
+					ctxLimited := auth.WithState(ctx, &authtest.FakeState{
+						Identity: "user:someone@example.com",
+						IdentityPermissions: []authtest.RealmPermission{
+							{Realm: "testproject:testrealm", Permission: rdbperms.PermListLimitedArtifacts},
+							{Realm: "testproject2:allowedrealm", Permission: rdbperms.PermGetArtifact},
+						},
+					})
+					ctxLimited = context.WithValue(ctxLimited, &gsutil.MockedGSClientKey, &gsutil.MockClient{})
+
+					t.Run(`returns only artifacts from upgraded work units`, func(t *ftt.Test) {
+						res, err := srv.QueryArtifacts(ctxLimited, req)
+						assert.Loosely(t, err, should.BeNil)
+						assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+
+						names := make([]string, len(res.Artifacts))
+						var gcsFetchURL string
+						for i, a := range res.Artifacts {
+							names[i] = a.Name
+							if a.Name == "rootInvocations/inv1/workUnits/wu_allowed/artifacts/allowed_wu_art" {
+								gcsFetchURL = a.FetchUrl
+							}
+						}
+						slices.Sort(names)
+						assert.Loosely(t, names, should.Match([]string{
+							"rootInvocations/inv1/workUnits/wu_allowed/artifacts/allowed_wu_art",
+							"rootInvocations/inv1/workUnits/wu_allowed/tests/t%20t/results/r/artifacts/allowed_tr_art",
+							"rootInvocations/inv1/workUnits/wu_allowed2/artifacts/allowed_wu_art2",
+						}))
+						assert.Loosely(t, gcsFetchURL, should.Equal("https://fake-signed-url/bucket2/allowed.txt?x-project=testproject2"))
+					})
+
+					t.Run(`respects ArtifactKind=WORK_UNIT`, func(t *ftt.Test) {
+						req.Predicate.ArtifactKind = pb.ArtifactPredicate_WORK_UNIT
+						res, err := srv.QueryArtifacts(ctxLimited, req)
+						assert.Loosely(t, err, should.BeNil)
+						names := make([]string, len(res.Artifacts))
+						for i, a := range res.Artifacts {
+							names[i] = a.Name
+						}
+						slices.Sort(names)
+						assert.Loosely(t, names, should.Match([]string{
+							"rootInvocations/inv1/workUnits/wu_allowed/artifacts/allowed_wu_art",
+							"rootInvocations/inv1/workUnits/wu_allowed2/artifacts/allowed_wu_art2",
+						}))
+					})
+
+					t.Run(`paginates only upgraded work unit artifacts`, func(t *ftt.Test) {
+						req.PageSize = 1
+						var allNames []string
+						for {
+							res, err := srv.QueryArtifacts(ctxLimited, req)
+							assert.Loosely(t, err, should.BeNil)
+							for _, a := range res.Artifacts {
+								allNames = append(allNames, a.Name)
+							}
+							if res.NextPageToken == "" {
+								break
+							}
+							req.PageToken = res.NextPageToken
+						}
+						slices.Sort(allNames)
+						assert.Loosely(t, allNames, should.Match([]string{
+							"rootInvocations/inv1/workUnits/wu_allowed/artifacts/allowed_wu_art",
+							"rootInvocations/inv1/workUnits/wu_allowed/tests/t%20t/results/r/artifacts/allowed_tr_art",
+							"rootInvocations/inv1/workUnits/wu_allowed2/artifacts/allowed_wu_art2",
+						}))
+					})
+				})
 			})
 
 			t.Run(`Limited permission upgraded to full access with WorkUnits filter`, func(t *ftt.Test) {

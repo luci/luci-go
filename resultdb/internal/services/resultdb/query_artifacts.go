@@ -72,38 +72,50 @@ func validateQueryArtifactsRequest(req *pb.QueryArtifactsRequest) error {
 
 // verifyQueryArtifactsPermissions verifies the caller has access to query
 // artifacts from the invocations or root invocation specified in the request.
-func verifyQueryArtifactsPermissions(ctx context.Context, in *pb.QueryArtifactsRequest) error {
+//
+// For root invocation queries without predicate.work_units, it returns a
+// WorkUnitAccessChecker that callers must use to filter reachable invocations
+// when the caller only has LimitedAccess to the root invocation. For all other
+// queries (legacy invocations or root invocation queries with explicit
+// predicate.work_units), full access has already been verified and the returned
+// checker is nil.
+func verifyQueryArtifactsPermissions(ctx context.Context, in *pb.QueryArtifactsRequest) (*permissions.WorkUnitAccessChecker, error) {
 	// Flow 1: Legacy invocations.
 	if in.Parent == "" {
-		return permissions.VerifyInvocationsByName(ctx, in.Invocations, rdbperms.PermListArtifacts)
+		return nil, permissions.VerifyInvocationsByName(ctx, in.Invocations, rdbperms.PermListArtifacts)
 	}
 
 	// Flow 2: Root invocation.
 	rootInvID, err := rootinvocations.ParseName(in.Parent)
 	if err != nil {
-		return appstatus.BadRequest(errors.Fmt("parent: %w", err))
+		return nil, appstatus.BadRequest(errors.Fmt("parent: %w", err))
 	}
 	if len(in.GetPredicate().GetWorkUnits()) > 0 {
 		wuIDs := make([]workunits.ID, 0, len(in.Predicate.WorkUnits))
 		for _, name := range in.Predicate.WorkUnits {
 			wuID, err := workunits.ParseName(name)
 			if err != nil {
-				return appstatus.BadRequest(errors.Fmt("predicate: work_units: %q: %w", name, err))
+				return nil, appstatus.BadRequest(errors.Fmt("predicate: work_units: %q: %w", name, err))
 			}
 			if wuID.RootInvocationID != rootInvID {
-				return appstatus.BadRequest(errors.Fmt("predicate.work_units: %q is not in parent root invocation %q", name, in.Parent))
+				return nil, appstatus.BadRequest(errors.Fmt("predicate.work_units: %q is not in parent root invocation %q", name, in.Parent))
 			}
 			wuIDs = append(wuIDs, wuID)
 		}
 		if _, err := permissions.VerifyWorkUnitsAccess(ctx, wuIDs, permissions.ListArtifactsAccessModel, permissions.FullAccess); err != nil {
-			return err
+			return nil, err
 		}
-		return nil
+		return nil, nil
 	}
-	if _, err = permissions.VerifyAllWorkUnitsAccess(ctx, rootInvID, permissions.ListArtifactsAccessModel, permissions.FullAccess); err != nil {
-		return err
+
+	accessChecker, err := permissions.NewWorkUnitAccessChecker(ctx, rootInvID, permissions.ListArtifactsAccessModel)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if accessChecker.RootInvovcationAccess == permissions.NoAccess {
+		return nil, permissions.NoRootInvocationAccessError(rootInvID, accessChecker.RootInvocationRealm, permissions.ListArtifactsAccessModel)
+	}
+	return accessChecker, nil
 }
 
 // QueryArtifacts implements pb.ResultDBServer.
@@ -114,7 +126,8 @@ func (s *resultDBServer) QueryArtifacts(ctx context.Context, in *pb.QueryArtifac
 	ctx, cancel := span.ReadOnlyTransaction(ctx)
 	defer cancel()
 
-	if err := verifyQueryArtifactsPermissions(ctx, in); err != nil {
+	accessChecker, err := verifyQueryArtifactsPermissions(ctx, in)
+	if err != nil {
 		return nil, err
 	}
 
@@ -134,7 +147,7 @@ func (s *resultDBServer) QueryArtifacts(ctx context.Context, in *pb.QueryArtifac
 	var reachableInvs graph.ReachableInvocations
 	if in.Parent != "" {
 		// For the root invocation.
-		reachableInvIDs, reachableInvs, err = resolveRootInvocation(ctx, in)
+		reachableInvIDs, reachableInvs, err = resolveRootInvocation(ctx, in, accessChecker)
 	} else {
 		// For the legacy invocations.
 		reachableInvIDs, reachableInvs, err = resolveLegacyInvocations(ctx, in)
@@ -185,10 +198,14 @@ func (s *resultDBServer) QueryArtifacts(ctx context.Context, in *pb.QueryArtifac
 		return nil, err
 	}
 
-	if includeFetchURL == mask.IncludeEntirely {
-		workUnitIDToProject := make(map[workunits.ID]string, len(reachableInvs.Invocations))
-		invocationIDToProject := make(map[invocations.ID]string, len(reachableInvs.Invocations))
-		for invID, ri := range reachableInvs.Invocations {
+	if includeFetchURL == mask.IncludeEntirely && len(arts) > 0 {
+		workUnitIDToProject := make(map[workunits.ID]string, len(reachableInvIDs))
+		invocationIDToProject := make(map[invocations.ID]string, len(reachableInvIDs))
+		for invID := range reachableInvIDs {
+			ri, ok := reachableInvs.Invocations[invID]
+			if !ok {
+				continue
+			}
 			p, _ := realms.Split(ri.Realm)
 			invocationIDToProject[invID] = p
 			if invID.IsWorkUnit() {
@@ -219,7 +236,10 @@ func QueryMask(readMask *field_mask.FieldMask) (*mask.Mask, error) {
 // specifies a parent root invocation.
 // If work units are specified in the predicate, it filters the reachable
 // invocations to only those work units.
-func resolveRootInvocation(ctx context.Context, in *pb.QueryArtifactsRequest) (invocations.IDSet, graph.ReachableInvocations, error) {
+// Otherwise, if the caller only has LimitedAccess to the root invocation,
+// reachable invocations are filtered to those whose realm grants FullAccess
+// (i.e. resultdb.artifacts.get).
+func resolveRootInvocation(ctx context.Context, in *pb.QueryArtifactsRequest, accessChecker *permissions.WorkUnitAccessChecker) (invocations.IDSet, graph.ReachableInvocations, error) {
 	rootInvID, err := rootinvocations.ParseName(in.Parent)
 	if err != nil {
 		return nil, graph.ReachableInvocations{}, appstatus.BadRequest(errors.Fmt("parent: %q: %w", in.Parent, err))
@@ -257,9 +277,44 @@ func resolveRootInvocation(ctx context.Context, in *pb.QueryArtifactsRequest) (i
 
 	// Traverse the graph to find all reachable invocations from the root.
 	invs := invocations.NewIDSet(rootInvID.LegacyInvocationID())
-	reachableInvIDs, reachableInvs, err := graph.ReachableWithArtifacts(ctx, invs)
+	if accessChecker == nil {
+		return nil, graph.ReachableInvocations{}, errors.New("accessChecker must be provided when predicate.work_units is empty")
+	}
+	if accessChecker.RootInvovcationAccess == permissions.FullAccess {
+		reachableInvIDs, reachableInvs, err := graph.ReachableWithArtifacts(ctx, invs)
+		if err != nil {
+			return nil, graph.ReachableInvocations{}, err
+		}
+		return reachableInvIDs, reachableInvs, nil
+	}
+	if accessChecker.RootInvovcationAccess != permissions.LimitedAccess {
+		return nil, graph.ReachableInvocations{}, errors.Fmt("unexpected root invocation access level: %v", accessChecker.RootInvovcationAccess)
+	}
+
+	reachableInvs, err := graph.Reachable(ctx, invs)
 	if err != nil {
 		return nil, graph.ReachableInvocations{}, err
+	}
+	realmAccess := make(map[string]permissions.AccessLevel)
+	reachableInvIDs := invocations.NewIDSet()
+	for id, inv := range reachableInvs.Invocations {
+		if !inv.HasArtifacts || inv.Realm == "" {
+			continue
+		}
+		level, ok := realmAccess[inv.Realm]
+		if !ok {
+			level, err = accessChecker.Check(ctx, inv.Realm)
+			if err != nil {
+				return nil, graph.ReachableInvocations{}, err
+			}
+			realmAccess[inv.Realm] = level
+		}
+		if level == permissions.FullAccess {
+			reachableInvIDs.Add(id)
+		}
+	}
+	if len(reachableInvIDs) > graph.MaxNodes {
+		return nil, reachableInvs, graph.TooManyTag.Apply(errors.Fmt("more than %d invocations match", graph.MaxNodes))
 	}
 	return reachableInvIDs, reachableInvs, nil
 }
