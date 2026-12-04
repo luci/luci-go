@@ -20,7 +20,6 @@ import (
 	"cloud.google.com/go/spanner"
 
 	"go.chromium.org/luci/common/data/aip160"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -29,63 +28,110 @@ import (
 )
 
 func TestList(t *testing.T) {
-	ftt.Run("List", t, func(t *ftt.Test) {
-		ctx := testutil.SpannerTestContext(t)
+	ctx := testutil.SpannerTestContext(t)
 
-		// Pre-insert some builders.
-		m1 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-			"BuilderKey":      "chromium/ci/builder-1",
-			"Project":         "chromium",
-			"Bucket":          "ci",
-			"Builder":         "builder-1",
-			"Realm":           "chromium:ci",
-			"Status":          "FAILURE",
-			"UpdateTime":      spanner.CommitTimestamp,
-			"BuildId":         int64(100),
-			"OnCallRotations": []string{"angle"},
-		})
-		m2 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-			"BuilderKey":      "chromium/ci/builder-2",
-			"Project":         "chromium",
-			"Bucket":          "ci",
-			"Builder":         "builder-2",
-			"Realm":           "chromium:ci",
-			"Status":          "SUCCESS",
-			"UpdateTime":      spanner.CommitTimestamp,
-			"BuildId":         int64(200),
-			"OnCallRotations": []string{"gardener"},
-		})
-		m3 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
-			"BuilderKey":      "fuchsia/ci/builder-3",
-			"Project":         "fuchsia",
-			"Bucket":          "ci",
-			"Builder":         "builder-3",
-			"Realm":           "fuchsia:ci",
-			"Status":          "FAILURE",
-			"UpdateTime":      spanner.CommitTimestamp,
-			"BuildId":         int64(300),
-			"OnCallRotations": []string{"fuchsia"},
-		})
-		_, err := span.Apply(ctx, []*spanner.Mutation{m1, m2, m3})
+	// Pre-insert some builders.
+	m1 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+		"BuilderKey":      "chromium/ci/builder-1",
+		"Project":         "chromium",
+		"Bucket":          "ci",
+		"Builder":         "builder-1",
+		"Realm":           "chromium:ci",
+		"Status":          "FAILURE",
+		"UpdateTime":      spanner.CommitTimestamp,
+		"BuildId":         int64(100),
+		"OnCallRotations": []string{"angle"},
+	})
+	m2 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+		"BuilderKey":      "chromium/ci/builder-2",
+		"Project":         "chromium",
+		"Bucket":          "ci",
+		"Builder":         "builder-2",
+		"Realm":           "chromium:ci",
+		"Status":          "SUCCESS",
+		"UpdateTime":      spanner.CommitTimestamp,
+		"BuildId":         int64(200),
+		"OnCallRotations": []string{"gardener"},
+	})
+	m3 := spanner.InsertOrUpdateMap("BuilderStatuses", map[string]any{
+		"BuilderKey":      "fuchsia/ci/builder-3",
+		"Project":         "fuchsia",
+		"Bucket":          "ci",
+		"Builder":         "builder-3",
+		"Realm":           "fuchsia:ci",
+		"Status":          "FAILURE",
+		"UpdateTime":      spanner.CommitTimestamp,
+		"BuildId":         int64(300),
+		"OnCallRotations": []string{"fuchsia"},
+	})
+	_, err := span.Apply(ctx, []*spanner.Mutation{m1, m2, m3})
+	assert.Loosely(t, err, should.BeNil)
+
+	t.Run("List all", func(t *testing.T) {
+		opts := ListOptions{
+			FullRealms: []string{"chromium:ci", "fuchsia:ci"},
+		}
+		builders, nextPageToken, err := List(span.Single(ctx), opts)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(builders), should.Equal(3))
+		assert.Loosely(t, nextPageToken, should.Equal(""))
+	})
+
+	t.Run("Filter by project", func(t *testing.T) {
+		filter, err := aip160.ParseFilter(`project = "chromium"`)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("List all", func(t *ftt.Test) {
-			opts := ListOptions{
-				FullRealms: []string{"chromium:ci", "fuchsia:ci"},
-			}
-			builders, nextPageToken, err := List(span.Single(ctx), opts)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(builders), should.Equal(3))
-			assert.Loosely(t, nextPageToken, should.Equal(""))
-		})
+		opts := ListOptions{
+			FullRealms: []string{"chromium:ci", "fuchsia:ci"},
+			Filter:     filter,
+		}
+		builders, _, err := List(span.Single(ctx), opts)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(builders), should.Equal(2))
+		assert.Loosely(t, builders[0].Project, should.Equal("chromium"))
+		assert.Loosely(t, builders[1].Project, should.Equal("chromium"))
+	})
 
-		t.Run("Filter by project", func(t *ftt.Test) {
-			filter, err := aip160.ParseFilter(`project = "chromium"`)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Filter by status", func(t *testing.T) {
+		filter, err := aip160.ParseFilter(`status = "FAILURE"`)
+		assert.Loosely(t, err, should.BeNil)
 
+		opts := ListOptions{
+			FullRealms: []string{"chromium:ci", "fuchsia:ci"},
+			Filter:     filter,
+		}
+		builders, _, err := List(span.Single(ctx), opts)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(builders), should.Equal(2))
+		assert.Loosely(t, builders[0].Status, should.Equal("FAILURE"))
+		assert.Loosely(t, builders[1].Status, should.Equal("FAILURE"))
+	})
+
+	t.Run("Pagination", func(t *testing.T) {
+		opts := ListOptions{
+			FullRealms: []string{"chromium:ci", "fuchsia:ci"},
+			PageSize:   1,
+		}
+		builders, nextPageToken, err := List(span.Single(ctx), opts)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(builders), should.Equal(1))
+		assert.Loosely(t, nextPageToken, should.NotEqual(""))
+
+		opts2 := ListOptions{
+			FullRealms: []string{"chromium:ci", "fuchsia:ci"},
+			PageSize:   1,
+			PageToken:  nextPageToken,
+		}
+		builders2, _, err := List(span.Single(ctx), opts2)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(builders2), should.Equal(1))
+		assert.Loosely(t, builders2[0].BuilderKey, should.NotEqual(builders[0].BuilderKey))
+	})
+
+	t.Run("ACL Filtering", func(t *testing.T) {
+		t.Run("Specific realm", func(t *testing.T) {
 			opts := ListOptions{
-				FullRealms: []string{"chromium:ci", "fuchsia:ci"},
-				Filter:     filter,
+				FullRealms: []string{"chromium:ci"},
 			}
 			builders, _, err := List(span.Single(ctx), opts)
 			assert.Loosely(t, err, should.BeNil)
@@ -94,62 +140,13 @@ func TestList(t *testing.T) {
 			assert.Loosely(t, builders[1].Project, should.Equal("chromium"))
 		})
 
-		t.Run("Filter by status", func(t *ftt.Test) {
-			filter, err := aip160.ParseFilter(`status = "FAILURE"`)
-			assert.Loosely(t, err, should.BeNil)
-
+		t.Run("Wildcard project", func(t *testing.T) {
 			opts := ListOptions{
-				FullRealms: []string{"chromium:ci", "fuchsia:ci"},
-				Filter:     filter,
+				WildcardProjects: []string{"chromium"},
 			}
 			builders, _, err := List(span.Single(ctx), opts)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(builders), should.Equal(2))
-			assert.Loosely(t, builders[0].Status, should.Equal("FAILURE"))
-			assert.Loosely(t, builders[1].Status, should.Equal("FAILURE"))
-		})
-
-		t.Run("Pagination", func(t *ftt.Test) {
-			opts := ListOptions{
-				FullRealms: []string{"chromium:ci", "fuchsia:ci"},
-				PageSize:   1,
-			}
-			builders, nextPageToken, err := List(span.Single(ctx), opts)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(builders), should.Equal(1))
-			assert.Loosely(t, nextPageToken, should.NotEqual(""))
-
-			opts2 := ListOptions{
-				FullRealms: []string{"chromium:ci", "fuchsia:ci"},
-				PageSize:   1,
-				PageToken:  nextPageToken,
-			}
-			builders2, _, err := List(span.Single(ctx), opts2)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(builders2), should.Equal(1))
-			assert.Loosely(t, builders2[0].BuilderKey, should.NotEqual(builders[0].BuilderKey))
-		})
-
-		t.Run("ACL Filtering", func(t *ftt.Test) {
-			t.Run("Specific realm", func(t *ftt.Test) {
-				opts := ListOptions{
-					FullRealms: []string{"chromium:ci"},
-				}
-				builders, _, err := List(span.Single(ctx), opts)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(builders), should.Equal(2))
-				assert.Loosely(t, builders[0].Project, should.Equal("chromium"))
-				assert.Loosely(t, builders[1].Project, should.Equal("chromium"))
-			})
-
-			t.Run("Wildcard project", func(t *ftt.Test) {
-				opts := ListOptions{
-					WildcardProjects: []string{"chromium"},
-				}
-				builders, _, err := List(span.Single(ctx), opts)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(builders), should.Equal(2))
-			})
 		})
 	})
 }

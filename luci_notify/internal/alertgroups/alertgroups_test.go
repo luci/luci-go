@@ -21,7 +21,6 @@ import (
 
 	"cloud.google.com/go/spanner"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -32,86 +31,84 @@ import (
 
 func TestValidation(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
-			err := Validate(NewAlertGroupBuilder().Build())
+	t.Run("valid", func(t *testing.T) {
+		err := Validate(NewAlertGroupBuilder().Build())
+		assert.Loosely(t, err, should.BeNil)
+	})
+	t.Run("Rotation", func(t *testing.T) {
+		t.Run("must not be empty", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithRotation("").Build())
+			assert.Loosely(t, err, should.ErrLike("rotation: must not be empty"))
+		})
+		t.Run("must use valid characters", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithRotation("!invalid!").Build())
+			assert.Loosely(t, err, should.ErrLike("rotation: must contain only lowercase letters, numbers, and dashes"))
+		})
+	})
+	t.Run("AlertGroupId", func(t *testing.T) {
+		t.Run("must not be empty", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithAlertGroupId("").Build())
+			assert.Loosely(t, err, should.ErrLike("alert_group_id: must not be empty"))
+		})
+		t.Run("must use valid characters", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithAlertGroupId("!invalid!").Build())
+			assert.Loosely(t, err, should.ErrLike("alert_group_id: must contain only lowercase letters, numbers, and dashes"))
+		})
+	})
+	t.Run("DisplayName", func(t *testing.T) {
+		t.Run("must not be empty", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithDisplayName("").Build())
+			assert.Loosely(t, err, should.ErrLike("display_name: must not be empty"))
+		})
+		t.Run("must not be too long", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithDisplayName(RandomString(1025)).Build())
+			assert.Loosely(t, err, should.ErrLike("display_name: must not be longer than 1024 characters"))
+		})
+	})
+	t.Run("StatusMessage", func(t *testing.T) {
+		t.Run("empty is valid", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithStatusMessage("").Build())
 			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("Rotation", func(t *ftt.Test) {
-			t.Run("must not be empty", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithRotation("").Build())
-				assert.Loosely(t, err, should.ErrLike("rotation: must not be empty"))
-			})
-			t.Run("must use valid characters", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithRotation("!invalid!").Build())
-				assert.Loosely(t, err, should.ErrLike("rotation: must contain only lowercase letters, numbers, and dashes"))
-			})
+		t.Run("must not be too long", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithStatusMessage(RandomString(1024*1024 + 1)).Build())
+			assert.Loosely(t, err, should.ErrLike("status_message: must not be longer than 1048576 bytes"))
 		})
-		t.Run("AlertGroupId", func(t *ftt.Test) {
-			t.Run("must not be empty", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithAlertGroupId("").Build())
-				assert.Loosely(t, err, should.ErrLike("alert_group_id: must not be empty"))
-			})
-			t.Run("must use valid characters", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithAlertGroupId("!invalid!").Build())
-				assert.Loosely(t, err, should.ErrLike("alert_group_id: must contain only lowercase letters, numbers, and dashes"))
-			})
+	})
+	t.Run("AlertKeys", func(t *testing.T) {
+		t.Run("empty is valid", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithAlertKeys(nil).Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("DisplayName", func(t *ftt.Test) {
-			t.Run("must not be empty", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithDisplayName("").Build())
-				assert.Loosely(t, err, should.ErrLike("display_name: must not be empty"))
-			})
-			t.Run("must not be too long", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithDisplayName(RandomString(1025)).Build())
-				assert.Loosely(t, err, should.ErrLike("display_name: must not be longer than 1024 characters"))
-			})
+		t.Run("invalid alert key", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/invalid/key"}).Build())
+			assert.Loosely(t, err, should.ErrLike("alert_keys[0]: expected format: ^alerts/([^/]+)$"))
 		})
-		t.Run("StatusMessage", func(t *ftt.Test) {
-			t.Run("empty is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithStatusMessage("").Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("must not be too long", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithStatusMessage(RandomString(1024*1024 + 1)).Build())
-				assert.Loosely(t, err, should.ErrLike("status_message: must not be longer than 1048576 bytes"))
-			})
+	})
+	t.Run("Bugs", func(t *testing.T) {
+		t.Run("empty is valid", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithBugs(nil).Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("AlertKeys", func(t *ftt.Test) {
-			t.Run("empty is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithAlertKeys(nil).Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("invalid alert key", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/invalid/key"}).Build())
-				assert.Loosely(t, err, should.ErrLike("alert_keys[0]: expected format: ^alerts/([^/]+)$"))
-			})
+		t.Run("negative bug", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithBugs([]int64{-1}).Build())
+			assert.Loosely(t, err, should.ErrLike("bugs[0]: must be zero or positive"))
 		})
-		t.Run("Bugs", func(t *ftt.Test) {
-			t.Run("empty is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithBugs(nil).Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("negative bug", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithBugs([]int64{-1}).Build())
-				assert.Loosely(t, err, should.ErrLike("bugs[0]: must be zero or positive"))
-			})
+	})
+	t.Run("UpdatedBy", func(t *testing.T) {
+		t.Run("must not be empty", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithUpdatedBy("").Build())
+			assert.Loosely(t, err, should.ErrLike("updated_by: must not be empty"))
 		})
-		t.Run("UpdatedBy", func(t *ftt.Test) {
-			t.Run("must not be empty", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithUpdatedBy("").Build())
-				assert.Loosely(t, err, should.ErrLike("updated_by: must not be empty"))
-			})
-			t.Run("must not be too long", func(t *ftt.Test) {
-				err := Validate(NewAlertGroupBuilder().WithUpdatedBy(RandomString(257)).Build())
-				assert.Loosely(t, err, should.ErrLike("updated_by: must not be longer than 256 characters"))
-			})
+		t.Run("must not be too long", func(t *testing.T) {
+			err := Validate(NewAlertGroupBuilder().WithUpdatedBy(RandomString(257)).Build())
+			assert.Loosely(t, err, should.ErrLike("updated_by: must not be longer than 256 characters"))
 		})
 	})
 }
 
 func TestAlertGroups(t *testing.T) {
-	ftt.Run("Create", t, func(t *ftt.Test) {
+	t.Run("Create", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		alert := NewAlertGroupBuilder().Build()
 
@@ -126,7 +123,7 @@ func TestAlertGroups(t *testing.T) {
 		assert.Loosely(t, fetched, should.Match(alert))
 	})
 
-	ftt.Run("Update", t, func(t *ftt.Test) {
+	t.Run("Update", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		NewAlertGroupBuilder().CreateInDB(ctx, t)
 		updated := NewAlertGroupBuilder().WithDisplayName("updated").WithStatusMessage("updated").Build()
@@ -141,19 +138,19 @@ func TestAlertGroups(t *testing.T) {
 		assert.Loosely(t, fetched, should.Match(updated))
 	})
 
-	ftt.Run("ReadNotFound", t, func(t *ftt.Test) {
+	t.Run("ReadNotFound", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		_, err := Read(span.Single(ctx), "non-existent-rotation", "non-existent-group")
 		assert.Loosely(t, err, should.ErrLike("not found"))
 	})
 
-	ftt.Run("List", t, func(t *ftt.Test) {
+	t.Run("List", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		NewAlertGroupBuilder().WithRotation("rotation1").WithAlertGroupId("group1").CreateInDB(ctx, t)
 		NewAlertGroupBuilder().WithRotation("rotation1").WithAlertGroupId("group2").CreateInDB(ctx, t)
 		NewAlertGroupBuilder().WithRotation("rotation2").WithAlertGroupId("group3").CreateInDB(ctx, t)
 
-		t.Run("List all for a rotation", func(t *ftt.Test) {
+		t.Run("List all for a rotation", func(t *testing.T) {
 			groups, nextPageToken, err := List(span.Single(ctx), "rotation1", 100, "")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(groups), should.Equal(2))
@@ -162,7 +159,7 @@ func TestAlertGroups(t *testing.T) {
 			assert.Loosely(t, nextPageToken, should.BeEmpty)
 		})
 
-		t.Run("Pagination", func(t *ftt.Test) {
+		t.Run("Pagination", func(t *testing.T) {
 			groups, nextPageToken, err := List(span.Single(ctx), "rotation1", 1, "")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(groups), should.Equal(1))
@@ -177,7 +174,7 @@ func TestAlertGroups(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Delete", t, func(t *ftt.Test) {
+	t.Run("Delete", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		group := NewAlertGroupBuilder().CreateInDB(ctx, t)
 
@@ -192,22 +189,20 @@ func TestAlertGroups(t *testing.T) {
 
 func TestEtag(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Etag", t, func(t *ftt.Test) {
-		t.Run("different display name", func(t *ftt.Test) {
-			ag1 := NewAlertGroupBuilder().WithDisplayName("name1").Build()
-			ag2 := NewAlertGroupBuilder().WithDisplayName("name2").Build()
-			assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
-		})
-		t.Run("different status message", func(t *ftt.Test) {
-			ag1 := NewAlertGroupBuilder().WithStatusMessage("status1").Build()
-			ag2 := NewAlertGroupBuilder().WithStatusMessage("status2").Build()
-			assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
-		})
-		t.Run("different alert keys", func(t *ftt.Test) {
-			ag1 := NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/key1"}).Build()
-			ag2 := NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/key2"}).Build()
-			assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
-		})
+	t.Run("different display name", func(t *testing.T) {
+		ag1 := NewAlertGroupBuilder().WithDisplayName("name1").Build()
+		ag2 := NewAlertGroupBuilder().WithDisplayName("name2").Build()
+		assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
+	})
+	t.Run("different status message", func(t *testing.T) {
+		ag1 := NewAlertGroupBuilder().WithStatusMessage("status1").Build()
+		ag2 := NewAlertGroupBuilder().WithStatusMessage("status2").Build()
+		assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
+	})
+	t.Run("different alert keys", func(t *testing.T) {
+		ag1 := NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/key1"}).Build()
+		ag2 := NewAlertGroupBuilder().WithAlertKeys([]string{"alerts/key2"}).Build()
+		assert.Loosely(t, ag1.Etag(), should.NotEqual(ag2.Etag()))
 	})
 }
 

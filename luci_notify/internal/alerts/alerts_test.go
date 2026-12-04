@@ -21,7 +21,6 @@ import (
 
 	"cloud.google.com/go/spanner"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -31,46 +30,44 @@ import (
 )
 
 func TestValidation(t *testing.T) {
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
-			err := Validate(NewAlertBuilder().Build())
+	t.Run("valid", func(t *testing.T) {
+		err := Validate(NewAlertBuilder().Build())
+		assert.Loosely(t, err, should.BeNil)
+	})
+	t.Run("Bug", func(t *testing.T) {
+		t.Run("must not be negative", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithBug(-1).Build())
+			assert.Loosely(t, err, should.ErrLike("bug: must be zero or positive"))
+		})
+		t.Run("zero is valid", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithBug(0).Build())
 			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("Bug", func(t *ftt.Test) {
-			t.Run("must not be negative", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithBug(-1).Build())
-				assert.Loosely(t, err, should.ErrLike("bug: must be zero or positive"))
-			})
-			t.Run("zero is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithBug(0).Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
+	})
+	t.Run("GerritCL", func(t *testing.T) {
+		t.Run("must not be negative", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithGerritCL(-1).Build())
+			assert.Loosely(t, err, should.ErrLike("gerrit_cl: must be zero or positive"))
 		})
-		t.Run("GerritCL", func(t *ftt.Test) {
-			t.Run("must not be negative", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithGerritCL(-1).Build())
-				assert.Loosely(t, err, should.ErrLike("gerrit_cl: must be zero or positive"))
-			})
-			t.Run("zero is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithGerritCL(0).Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("zero is valid", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithGerritCL(0).Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
-		t.Run("SilenceUntil", func(t *ftt.Test) {
-			t.Run("must not be negative", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithSilenceUntil(-1).Build())
-				assert.Loosely(t, err, should.ErrLike("silence_until: must be zero or positive"))
-			})
-			t.Run("zero is valid", func(t *ftt.Test) {
-				err := Validate(NewAlertBuilder().WithSilenceUntil(0).Build())
-				assert.Loosely(t, err, should.BeNil)
-			})
+	})
+	t.Run("SilenceUntil", func(t *testing.T) {
+		t.Run("must not be negative", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithSilenceUntil(-1).Build())
+			assert.Loosely(t, err, should.ErrLike("silence_until: must be zero or positive"))
+		})
+		t.Run("zero is valid", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithSilenceUntil(0).Build())
+			assert.Loosely(t, err, should.BeNil)
 		})
 	})
 }
 
 func TestAlerts(t *testing.T) {
-	ftt.Run("Put", t, func(t *ftt.Test) {
+	t.Run("Put", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		alert := NewAlertBuilder().WithBug(10).WithGerritCL(15).Build()
 
@@ -84,7 +81,7 @@ func TestAlerts(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, fetched, should.Match([]*Alert{alert}))
 	})
-	ftt.Run("Put deletes when all info is zero", t, func(t *ftt.Test) {
+	t.Run("Put deletes when all info is zero", func(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		alert := NewAlertBuilder().CreateInDB(ctx, t)
 
@@ -102,8 +99,8 @@ func TestAlerts(t *testing.T) {
 		assert.Loosely(t, fetched[0].ModifyTime, should.Match(time.Time{}))
 	})
 
-	ftt.Run("ReadBatch", t, func(t *ftt.Test) {
-		t.Run("Single", func(t *ftt.Test) {
+	t.Run("ReadBatch", func(t *testing.T) {
+		t.Run("Single", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			alert := NewAlertBuilder().CreateInDB(ctx, t)
 
@@ -113,7 +110,7 @@ func TestAlerts(t *testing.T) {
 			assert.Loosely(t, fetched, should.Match([]*Alert{alert}))
 		})
 
-		t.Run("NotPresent returns empty fields", func(t *ftt.Test) {
+		t.Run("NotPresent returns empty fields", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			_ = NewAlertBuilder().CreateInDB(ctx, t)
 
@@ -128,7 +125,7 @@ func TestAlerts(t *testing.T) {
 				ModifyTime:   time.Time{},
 			}}))
 		})
-		t.Run("Multiple returned in order", func(t *ftt.Test) {
+		t.Run("Multiple returned in order", func(t *testing.T) {
 			ctx := testutil.SpannerTestContext(t)
 			alert1 := NewAlertBuilder().WithAlertKey("alert1").WithBug(1).CreateInDB(ctx, t)
 			alert2 := NewAlertBuilder().WithAlertKey("alert2").WithBug(2).CreateInDB(ctx, t)

@@ -23,7 +23,6 @@ import (
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -39,14 +38,16 @@ import (
 func TestConfigIngestion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`updateProjects`, t, func(t *ftt.Test) {
-		c := mem_ds.Use(context.Background())
-		c = logging.SetLevel(c, logging.Debug)
-		c = common.SetAppIDForTest(c, "luci-notify")
+	t.Run(`updateProjects`, func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, map[config.Set]memory.Files, []*Builder, []*TreeCloser) {
+			t.Helper()
+			c := mem_ds.Use(context.Background())
+			c = logging.SetLevel(c, logging.Debug)
+			c = common.SetAppIDForTest(c, "luci-notify")
 
-		cfg := map[config.Set]memory.Files{
-			"projects/chromium": {
-				"luci-notify.cfg": `
+			cfg := map[config.Set]memory.Files{
+				"projects/chromium": {
+					"luci-notify.cfg": `
 					notifiers {
 						name: "chromium-notifier"
 						notifications {
@@ -67,11 +68,11 @@ func TestConfigIngestion(t *testing.T) {
 							repository: "https://chromium.googlesource.com/chromium/src"
 						}
 					}`,
-				"luci-notify/email-templates/a.template": "a\n\nchromium",
-				"luci-notify/email-templates/b.template": "b\n\nchromium",
-			},
-			"projects/v8": {
-				"luci-notify.cfg": `
+					"luci-notify/email-templates/a.template": "a\n\nchromium",
+					"luci-notify/email-templates/b.template": "b\n\nchromium",
+				},
+				"projects/v8": {
+					"luci-notify.cfg": `
 					tree_closing_enabled: true
 					notifiers {
 						name: "v8-notifier"
@@ -90,16 +91,27 @@ func TestConfigIngestion(t *testing.T) {
 						}
 					}
 				`,
-				"luci-notify/email-templates/a.template": "a\n\nv8",
-				"luci-notify/email-templates/b.template": "b\n\nv8",
-			},
+					"luci-notify/email-templates/a.template": "a\n\nv8",
+					"luci-notify/email-templates/b.template": "b\n\nv8",
+				},
+			}
+			c = cfgclient.Use(c, memory.New(cfg))
+
+			err := updateProjects(c)
+			assert.Loosely(t, err, should.BeNil)
+
+			datastore.GetTestable(c).CatchupIndexes()
+
+			builders, err := datastore.RunQuery[*Builder](c, datastore.NewQuery("Builder")).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+
+			treeClosers, err := datastore.RunQuery[*TreeCloser](c, datastore.NewQuery("TreeCloser")).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+
+			return c, cfg, builders, treeClosers
 		}
-		c = cfgclient.Use(c, memory.New(cfg))
 
-		err := updateProjects(c)
-		assert.Loosely(t, err, should.BeNil)
-
-		datastore.GetTestable(c).CatchupIndexes()
+		c, _, builders, treeClosers := setup(t)
 
 		projects, err := datastore.RunQuery[*Project](c, datastore.NewQuery("Project")).AsSlice()
 		assert.Loosely(t, err, should.BeNil)
@@ -108,9 +120,6 @@ func TestConfigIngestion(t *testing.T) {
 		assert.That(t, projects[0].TreeClosingEnabled, should.BeFalse)
 		assert.That(t, projects[1].Name, should.Equal("v8"))
 		assert.That(t, projects[1].TreeClosingEnabled, should.BeTrue)
-
-		builders, err := datastore.RunQuery[*Builder](c, datastore.NewQuery("Builder")).AsSlice()
-		assert.Loosely(t, err, should.BeNil)
 
 		// Can't test 'builders' using ShouldResembleProto, as the base object
 		// isn't a proto, it just contains one. Can't test it using
@@ -186,9 +195,6 @@ func TestConfigIngestion(t *testing.T) {
 			},
 		}))
 
-		treeClosers, err := datastore.RunQuery[*TreeCloser](c, datastore.NewQuery("TreeCloser")).AsSlice()
-		assert.Loosely(t, err, should.BeNil)
-
 		// As above, can't use ShouldResemble or ShouldResembleProto directly.
 		assert.Loosely(t, treeClosers, should.HaveLength(1))
 		tc := treeClosers[0]
@@ -203,13 +209,14 @@ func TestConfigIngestion(t *testing.T) {
 
 		// Regression test for a bug where we would incorrectly delete entities
 		// that are still live in the config.
-		t.Run("Entities remain after no-op update", func(t *ftt.Test) {
+		t.Run("Entities remain after no-op update", func(t *testing.T) {
+			c, cfg, _, _ := setup(t)
 			// Add a space - this won't change the contents of the config, but
 			// it will update the hash, hence forcing a reingestion of the same
 			// config, which should be a no-op.
 			cfg["projects/chromium"]["luci-notify.cfg"] += " "
 			cfg["projects/v8"]["luci-notify.cfg"] += " "
-			c := cfgclient.Use(c, memory.New(cfg))
+			c = cfgclient.Use(c, memory.New(cfg))
 
 			err := updateProjects(c)
 			assert.Loosely(t, err, should.BeNil)
@@ -229,7 +236,8 @@ func TestConfigIngestion(t *testing.T) {
 			assert.Loosely(t, treeClosers, should.HaveLength(1))
 		})
 
-		t.Run("preserve updated fields", func(t *ftt.Test) {
+		t.Run("preserve updated fields", func(t *testing.T) {
+			c, cfg, builders, treeClosers := setup(t)
 			// Update the Chromium builder in the datastore, simulating that some request was handled.
 			chromiumBuilder := builders[0]
 			chromiumBuilder.Status = buildbucketpb.Status_FAILURE
@@ -255,7 +263,7 @@ func TestConfigIngestion(t *testing.T) {
 
 			// Force a new config revision by slightly changing the config.
 			cfg["projects/chromium"]["luci-notify.cfg"] += " "
-			c := cfgclient.Use(c, memory.New(cfg))
+			c = cfgclient.Use(c, memory.New(cfg))
 
 			assert.Loosely(t, updateProjects(c), should.BeNil)
 
@@ -279,7 +287,9 @@ func TestConfigIngestion(t *testing.T) {
 			µs, _ := time.ParseDuration("1µs")
 			assert.That(t, newTreeClosers[0].Timestamp, should.Match(treeCloser.Timestamp.Round(µs)))
 		})
-		t.Run("Large project", func(t *ftt.Test) {
+
+		t.Run("Large project", func(t *testing.T) {
+			c, cfg, _, _ := setup(t)
 			const configTemplate = `notifiers {
 				name: "%v-notifier"
 				notifications {
@@ -309,7 +319,7 @@ func TestConfigIngestion(t *testing.T) {
 			cfg["projects/chromeos"] = memory.Files{
 				"luci-notify.cfg": config.String(),
 			}
-			c := cfgclient.Use(c, memory.New(cfg))
+			c = cfgclient.Use(c, memory.New(cfg))
 
 			assert.Loosely(t, updateProjects(c), should.BeNil)
 
@@ -328,7 +338,9 @@ func TestConfigIngestion(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.That(t, len(treeClosers), should.Equal(1000))
 		})
-		t.Run("delete project", func(t *ftt.Test) {
+
+		t.Run("delete project", func(t *testing.T) {
+			c, cfg, _, _ := setup(t)
 			delete(cfg, "projects/v8")
 			assert.Loosely(t, updateProjects(c), should.BeNil)
 
@@ -347,7 +359,8 @@ func TestConfigIngestion(t *testing.T) {
 			assert.Loosely(t, emailTemplates, should.BeEmpty)
 		})
 
-		t.Run("rename email template", func(t *ftt.Test) {
+		t.Run("rename email template", func(t *testing.T) {
+			c, cfg, _, _ := setup(t)
 			oldName := "luci-notify/email-templates/a.template"
 			newName := "luci-notify/email-templates/c.template"
 			chromiumCfg := cfg["projects/chromium"]
@@ -366,11 +379,14 @@ func TestConfigIngestion(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`UpdateHandler`, t, func(t *ftt.Test) {
-		c := mem_ds.Use(context.Background())
-		c = common.SetAppIDForTest(c, "luci-notify")
+	t.Run(`UpdateHandler`, func(t *testing.T) {
+		setup := func() context.Context {
+			c := mem_ds.Use(context.Background())
+			return common.SetAppIDForTest(c, "luci-notify")
+		}
 
-		t.Run("ingests settings and project configs without outbound tree lookups", func(t *ftt.Test) {
+		t.Run("ingests settings and project configs without outbound tree lookups", func(t *testing.T) {
+			c := setup()
 			cfg := map[config.Set]memory.Files{
 				"services/${appid}": {
 					"settings.cfg": `luci_tree_status_host: "treestatus.api.luci.app"`,
@@ -404,7 +420,8 @@ func TestConfigIngestion(t *testing.T) {
 			assert.That(t, treeClosers[0].TreeName, should.Equal("retired-tree"))
 		})
 
-		t.Run("updates settings before project configs", func(t *ftt.Test) {
+		t.Run("updates settings before project configs", func(t *testing.T) {
+			c := setup()
 			cfg := map[config.Set]memory.Files{
 				"services/${appid}": {
 					"settings.cfg": `luci_tree_status_host: "treestatus.api.luci.app"`,

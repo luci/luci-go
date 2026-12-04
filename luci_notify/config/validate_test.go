@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -43,9 +42,9 @@ import (
 func TestValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Test Environment for validateProjectConfig`, t, func(t *ftt.Test) {
+	t.Run(`Test Environment for validateProjectConfig`, func(t *testing.T) {
 		testValidation := func(env, config, expectFormat string, expectArgs ...any) {
-			t.Run(env, func(t *ftt.Test) {
+			t.Run(env, func(t *testing.T) {
 				cfg, err := testutil.ParseProjectConfig(config)
 				assert.Loosely(t, err, should.BeNil)
 				ctx := &validation.Context{Context: context.Background()}
@@ -278,9 +277,9 @@ func TestValidation(t *testing.T) {
 			"")
 	})
 
-	ftt.Run(`Test Environment for validateSettings`, t, func(t *ftt.Test) {
+	t.Run(`Test Environment for validateSettings`, func(t *testing.T) {
 		testValidation := func(env, config, expectFormat string, expectArgs ...any) {
-			t.Run(env, func(t *ftt.Test) {
+			t.Run(env, func(t *testing.T) {
 				cfg, err := testutil.ParseSettings(config)
 				assert.Loosely(t, err, should.BeNil)
 				ctx := &validation.Context{Context: context.Background()}
@@ -299,69 +298,89 @@ func TestValidation(t *testing.T) {
 		testValidation(`good`, `luci_tree_status_host: "luci-tree-status.example.com"`, "")
 	})
 
-	ftt.Run("email template filename validation", t, func(t *ftt.Test) {
-		c := common.SetAppIDForTest(context.Background(), "luci-notify")
-		ctx := &validation.Context{Context: c}
+	t.Run("email template filename validation", func(t *testing.T) {
+		setup := func() *validation.Context {
+			c := common.SetAppIDForTest(context.Background(), "luci-notify")
+			return &validation.Context{Context: c}
+		}
 		validFileContent := []byte("a\n\nb")
 
-		t.Run("valid", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			ctx := setup()
 			validateEmailTemplateFile(ctx, "projects/x", "luci-notify/email-templates/a.template", validFileContent)
 			assert.Loosely(t, ctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("invalid char", func(t *ftt.Test) {
+		t.Run("invalid char", func(t *testing.T) {
+			ctx := setup()
 			validateEmailTemplateFile(ctx, "projects/x", "luci-notify/email-templates/A.template", validFileContent)
 			assert.Loosely(t, ctx.Finalize(), should.ErrLike("does not match"))
 		})
 	})
 
-	ftt.Run("Tree ownership validation in validateProjectConfigFile", t, func(t *ftt.Test) {
-		trees := map[string]*tspb.Tree{
-			"chromium": {
-				Name:     "trees/chromium",
-				Projects: []string{"chromium"},
-			},
-			"infra": {
-				Name:     "trees/infra",
-				Projects: []string{"infra", "infra-internal"},
-			},
-			"devtools": {
-				Name:     "trees/devtools",
-				Projects: []string{"devtools-frontend"},
-			},
-			"v8": {
-				Name:     "trees/v8",
-				Projects: []string{"v8", "v8-internal"},
-			},
-			"empty-tree": {
-				Name: "trees/empty-tree",
-			},
+	t.Run("Tree ownership validation in validateProjectConfigFile", func(t *testing.T) {
+		type env struct {
+			trees       map[string]*tspb.Tree
+			treeErrors  map[string]error
+			callsByTree map[string]int
+			runValidate func(configSet, cfgContent string) (opErr, valErr error)
 		}
-		treeErrors := map[string]error{}
-		callsByTree := map[string]int{}
-
-		getter := func(ctx context.Context, treeName string) (*tspb.Tree, error) {
-			callsByTree[treeName]++
-			if err, ok := treeErrors[treeName]; ok {
-				return nil, err
+		setup := func() *env {
+			trees := map[string]*tspb.Tree{
+				"chromium": {
+					Name:     "trees/chromium",
+					Projects: []string{"chromium"},
+				},
+				"infra": {
+					Name:     "trees/infra",
+					Projects: []string{"infra", "infra-internal"},
+				},
+				"devtools": {
+					Name:     "trees/devtools",
+					Projects: []string{"devtools-frontend"},
+				},
+				"v8": {
+					Name:     "trees/v8",
+					Projects: []string{"v8", "v8-internal"},
+				},
+				"empty-tree": {
+					Name: "trees/empty-tree",
+				},
 			}
-			if tree, ok := trees[treeName]; ok {
-				return tree, nil
+			treeErrors := map[string]error{}
+			callsByTree := map[string]int{}
+
+			getter := func(ctx context.Context, treeName string) (*tspb.Tree, error) {
+				callsByTree[treeName]++
+				if err, ok := treeErrors[treeName]; ok {
+					return nil, err
+				}
+				if tree, ok := trees[treeName]; ok {
+					return tree, nil
+				}
+				return nil, grpcstatus.Errorf(codes.NotFound, "tree %q not found", treeName)
 			}
-			return nil, grpcstatus.Errorf(codes.NotFound, "tree %q not found", treeName)
+
+			runValidate := func(configSet, cfgContent string) (opErr error, valErr error) {
+				c := withTreeGetter(context.Background(), getter)
+				vctx := &validation.Context{Context: c}
+				vctx.SetFile("luci-notify.cfg")
+				opErr = validateProjectConfigFile(vctx, configSet, "luci-notify.cfg", []byte(cfgContent))
+				valErr = vctx.Finalize()
+				return opErr, valErr
+			}
+
+			return &env{
+				trees:       trees,
+				treeErrors:  treeErrors,
+				callsByTree: callsByTree,
+				runValidate: runValidate,
+			}
 		}
 
-		runValidate := func(configSet, cfgContent string) (opErr error, valErr error) {
-			c := withTreeGetter(context.Background(), getter)
-			vctx := &validation.Context{Context: c}
-			vctx.SetFile("luci-notify.cfg")
-			opErr = validateProjectConfigFile(vctx, configSet, "luci-notify.cfg", []byte(cfgContent))
-			valErr = vctx.Finalize()
-			return opErr, valErr
-		}
-
-		t.Run("authorized primary project", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("authorized primary project", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "chromium-closer"
 					tree_closers {
@@ -376,8 +395,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.BeNil)
 		})
 
-		t.Run("authorized secondary project on multi-project tree", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/infra-internal", `
+		t.Run("authorized secondary project on multi-project tree", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/infra-internal", `
 				notifiers {
 					name: "infra-internal-closer"
 					tree_closers {
@@ -392,8 +412,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.BeNil)
 		})
 
-		t.Run("authorized project whose name differs from tree name", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/devtools-frontend", `
+		t.Run("authorized project whose name differs from tree name", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/devtools-frontend", `
 				notifiers {
 					name: "devtools-closer"
 					tree_closers {
@@ -408,8 +429,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.BeNil)
 		})
 
-		t.Run("unauthorized cross-project tree_name rejected", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/hostile-x", `
+		t.Run("unauthorized cross-project tree_name rejected", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/hostile-x", `
 				notifiers {
 					name: "hostile-closer"
 					tree_closers {
@@ -424,8 +446,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.ErrLike(`project "hostile-x" is not authorized to close tree "chromium"; check the tree's "projects" list in the LUCI Tree Status service config (config.cfg)`))
 		})
 
-		t.Run("unauthorized cross-project legacy tree_status_host rejected", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/hostile-x", `
+		t.Run("unauthorized cross-project legacy tree_status_host rejected", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/hostile-x", `
 				notifiers {
 					name: "hostile-closer"
 					tree_closers {
@@ -440,8 +463,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.ErrLike(`project "hostile-x" is not authorized to close tree "chromium"`))
 		})
 
-		t.Run("tree with empty projects list rejects all projects", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("tree with empty projects list rejects all projects", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "empty-tree-closer"
 					tree_closers {
@@ -456,8 +480,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.ErrLike(`project "chromium" is not authorized to close tree "empty-tree"`))
 		})
 
-		t.Run("unknown tree rejected", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("unknown tree rejected", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "unknown-tree-closer"
 					tree_closers {
@@ -472,9 +497,10 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.ErrLike(`tree "nonexistent" is not configured in LUCI Tree Status`))
 		})
 
-		t.Run("permission denied tree rejected", func(t *ftt.Test) {
-			treeErrors["secret-tree"] = grpcstatus.Errorf(codes.PermissionDenied, "access denied")
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("permission denied tree rejected", func(t *testing.T) {
+			e := setup()
+			e.treeErrors["secret-tree"] = grpcstatus.Errorf(codes.PermissionDenied, "access denied")
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "secret-tree-closer"
 					tree_closers {
@@ -492,8 +518,9 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.ErrLike(`luci-tree-status-access`))
 		})
 
-		t.Run("memoizes GetTree lookups across notifiers in same config", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/v8", `
+		t.Run("memoizes GetTree lookups across notifiers in same config", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/v8", `
 				notifiers {
 					name: "closer-1"
 					tree_closers {
@@ -526,11 +553,12 @@ func TestValidation(t *testing.T) {
 				}`)
 			assert.Loosely(t, opErr, should.BeNil)
 			assert.Loosely(t, valErr, should.BeNil)
-			assert.Loosely(t, callsByTree["v8"], should.Equal(1))
+			assert.Loosely(t, e.callsByTree["v8"], should.Equal(1))
 		})
 
-		t.Run("does not fetch trees when both tree_name and tree_status_host are set", func(t *ftt.Test) {
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("does not fetch trees when both tree_name and tree_status_host are set", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "ambiguous-closer"
 					tree_closers {
@@ -545,10 +573,11 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, opErr, should.BeNil)
 			assert.Loosely(t, valErr, should.ErrLike(onlyTreeNameOrHostError))
 			assert.Loosely(t, valErr.Error(), should.NotContainSubstring("not configured in LUCI Tree Status"))
-			assert.Loosely(t, len(callsByTree), should.Equal(0))
+			assert.Loosely(t, len(e.callsByTree), should.Equal(0))
 		})
 
-		t.Run("does not fetch settings or trees when no tree_closers configured", func(t *ftt.Test) {
+		t.Run("does not fetch settings or trees when no tree_closers configured", func(t *testing.T) {
+			e := setup()
 			// Context without treeGetter or Datastore settings still succeeds when
 			// there are no tree_closers.
 			vctx := &validation.Context{Context: context.Background()}
@@ -568,12 +597,13 @@ func TestValidation(t *testing.T) {
 				}`))
 			assert.Loosely(t, opErr, should.BeNil)
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
-			assert.Loosely(t, len(callsByTree), should.Equal(0))
+			assert.Loosely(t, len(e.callsByTree), should.Equal(0))
 		})
 
-		t.Run("transient RPC error propagates as operational error for retry", func(t *ftt.Test) {
-			treeErrors["chromium"] = grpcstatus.Errorf(codes.Unavailable, "backend unavailable")
-			opErr, valErr := runValidate("projects/chromium", `
+		t.Run("transient RPC error propagates as operational error for retry", func(t *testing.T) {
+			e := setup()
+			e.treeErrors["chromium"] = grpcstatus.Errorf(codes.Unavailable, "backend unavailable")
+			opErr, valErr := e.runValidate("projects/chromium", `
 				notifiers {
 					name: "chromium-closer"
 					tree_closers {
@@ -588,13 +618,14 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, valErr, should.BeNil)
 		})
 
-		t.Run("non-project config set rejected", func(t *ftt.Test) {
-			opErr, valErr := runValidate("services/luci-notify", ``)
+		t.Run("non-project config set rejected", func(t *testing.T) {
+			e := setup()
+			opErr, valErr := e.runValidate("services/luci-notify", ``)
 			assert.Loosely(t, opErr, should.BeNil)
 			assert.Loosely(t, valErr, should.ErrLike(`invalid project config set "services/luci-notify"`))
 		})
 
-		t.Run("missing service settings fails closed when tree_closers present", func(t *ftt.Test) {
+		t.Run("missing service settings fails closed when tree_closers present", func(t *testing.T) {
 			c := memory.Use(context.Background())
 			vctx := &validation.Context{Context: c}
 			vctx.SetFile("luci-notify.cfg")
@@ -613,7 +644,7 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("empty luci_tree_status_host fails closed when tree_closers present", func(t *ftt.Test) {
+		t.Run("empty luci_tree_status_host fails closed when tree_closers present", func(t *testing.T) {
 			c := memory.Use(context.Background())
 			assert.Loosely(t, datastore.Put(c, &Settings{
 				Revision: "rev1",
@@ -637,11 +668,12 @@ func TestValidation(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("end-to-end pRPC tree lookup via Settings in datastore", func(t *ftt.Test) {
+		t.Run("end-to-end pRPC tree lookup via Settings in datastore", func(t *testing.T) {
+			e := setup()
 			r := router.New()
 			prpcSrv := &prpc.Server{}
 			tspb.RegisterTreesServer(prpcSrv, &fakeTreesServer{
-				trees: trees,
+				trees: e.trees,
 			})
 			prpcSrv.InstallHandlers(r, nil)
 			httpSrv := httptest.NewServer(r)
