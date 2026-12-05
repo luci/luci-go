@@ -18,19 +18,18 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestValidateTags(t *testing.T) {
-	ftt.Run("ValidateTags ok", t, func(t *ftt.Test) {
+	t.Run("ValidateTags ok", func(t *testing.T) {
 		assert.Loosely(t, ValidateTags(nil), should.BeNil)
 		assert.Loosely(t, ValidateTags([]string{"k1:v1", "k2:v2"}), should.BeNil)
 		assert.Loosely(t, ValidateTags([]string{"k1:v1:more:stuff"}), should.BeNil)
 	})
 
-	ftt.Run("ValidateTags errors", t, func(t *ftt.Test) {
+	t.Run("ValidateTags errors", func(t *testing.T) {
 		var many []string
 		for range maxTagCount + 1 {
 			many = append(many, "k:v")

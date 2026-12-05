@@ -17,13 +17,12 @@ package utils
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestZip(t *testing.T) {
-	ftt.Run("ZlibCompress/ZlibDecompress roundtrip", t, func(t *ftt.Test) {
+	t.Run("ZlibCompress/ZlibDecompress roundtrip", func(t *testing.T) {
 		data := "blah-blah"
 		for range 10 {
 			data += data
@@ -38,7 +37,7 @@ func TestZip(t *testing.T) {
 		assert.Loosely(t, back, should.Match([]byte(data)))
 	})
 
-	ftt.Run("ZlibDecompress garbage", t, func(t *ftt.Test) {
+	t.Run("ZlibDecompress garbage", func(t *testing.T) {
 		_, err := ZlibDecompress([]byte("garbage"))
 		assert.Loosely(t, err, should.NotBeNil)
 	})

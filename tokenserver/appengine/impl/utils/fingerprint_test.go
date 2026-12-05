@@ -19,7 +19,6 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,10 +26,8 @@ import (
 func TestTokenFingerprint(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("TokenFingerprint", t, func(t *ftt.Test) {
-		raw := "some-token-string"
-		digest := sha256.Sum256([]byte(raw))
-		expected := hex.EncodeToString(digest[:16])
-		assert.Loosely(t, TokenFingerprint(raw), should.Equal(expected))
-	})
+	raw := "some-token-string"
+	digest := sha256.Sum256([]byte(raw))
+	expected := hex.EncodeToString(digest[:16])
+	assert.Loosely(t, TokenFingerprint(raw), should.Equal(expected))
 }

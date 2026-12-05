@@ -17,26 +17,25 @@ package utils
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestPem(t *testing.T) {
-	ftt.Run("DumpPEM/ParsePEM roundtrip", t, func(t *ftt.Test) {
+	t.Run("DumpPEM/ParsePEM roundtrip", func(t *testing.T) {
 		data := []byte("blah-blah")
 		back, err := ParsePEM(DumpPEM(data, "DATA"), "DATA")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, back, should.Match(data))
 	})
 
-	ftt.Run("ParsePEM wrong header", t, func(t *ftt.Test) {
+	t.Run("ParsePEM wrong header", func(t *testing.T) {
 		data := []byte("blah-blah")
 		_, err := ParsePEM(DumpPEM(data, "DATA"), "NOT DATA")
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("ParsePEM not a PEM", t, func(t *ftt.Test) {
+	t.Run("ParsePEM not a PEM", func(t *testing.T) {
 		_, err := ParsePEM("blah-blah", "NOT DATA")
 		assert.Loosely(t, err, should.NotBeNil)
 	})
