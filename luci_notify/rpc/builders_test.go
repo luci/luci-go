@@ -16,13 +16,13 @@ package rpc
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"cloud.google.com/go/spanner"
 
 	"go.chromium.org/luci/buildbucket/bbperms"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -37,8 +37,8 @@ import (
 )
 
 func TestBuilders(t *testing.T) {
-	testingT := t
-	ftt.Run("With a Builders server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *pb.DecoratedBuilders) {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 		ctx = memlogger.Use(ctx)
@@ -49,15 +49,22 @@ func TestBuilders(t *testing.T) {
 
 		server := NewBuildersServer()
 
-		defer func() {
-			if testingT.Failed() {
+		t.Cleanup(func() {
+			if t.Failed() {
 				buf := new(bytes.Buffer)
 				_, _ = memlogger.Dump(ctx, buf)
-				testingT.Logf("Captured Logs:\n%s", buf.String())
+				t.Logf("Captured Logs:\n%s", buf.String())
 			}
-		}()
+		})
 
-		t.Run("List", func(t *ftt.Test) {
+		return ctx, server
+	}
+
+	t.Run("List", func(t *testing.T) {
+		setupList := func(t *testing.T) (context.Context, *pb.DecoratedBuilders) {
+			t.Helper()
+			ctx, server := setup(t)
+
 			// Grant access to all test projects by default in tests.
 			perms := []authtest.RealmPermission{
 				{Realm: "chromium:ci", Permission: bbperms.BuildersList},
@@ -106,112 +113,122 @@ func TestBuilders(t *testing.T) {
 			_, err := span.Apply(ctx, []*spanner.Mutation{m1, m2, m3})
 			assert.Loosely(t, err, should.BeNil)
 
-			t.Run("List all", func(t *ftt.Test) {
+			return ctx, server
+		}
+
+		t.Run("List all", func(t *testing.T) {
+			ctx, server := setupList(t)
+			request := &pb.ListBuildersRequest{}
+			response, err := server.List(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Builders), should.Equal(3))
+		})
+
+		t.Run("Filter by project", func(t *testing.T) {
+			ctx, server := setupList(t)
+			request := &pb.ListBuildersRequest{
+				Filter: `project = "chromium"`,
+			}
+			response, err := server.List(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Builders), should.Equal(2))
+			assert.Loosely(t, response.Builders[0].Project, should.Equal("chromium"))
+			assert.Loosely(t, response.Builders[1].Project, should.Equal("chromium"))
+		})
+
+		t.Run("Filter by status", func(t *testing.T) {
+			ctx, server := setupList(t)
+			request := &pb.ListBuildersRequest{
+				Filter: `status = "FAILURE"`,
+			}
+			response, err := server.List(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Builders), should.Equal(2))
+			assert.Loosely(t, response.Builders[0].Status, should.Equal("FAILURE"))
+			assert.Loosely(t, response.Builders[1].Status, should.Equal("FAILURE"))
+		})
+
+		t.Run("Filter by rotation", func(t *testing.T) {
+			ctx, server := setupList(t)
+			request := &pb.ListBuildersRequest{
+				Filter: `on_call_rotations : "angle"`,
+			}
+			response, err := server.List(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Builders), should.Equal(1))
+			assert.Loosely(t, response.Builders[0].Name, should.Equal("chromium/ci/builder-1"))
+		})
+
+		t.Run("Pagination", func(t *testing.T) {
+			ctx, server := setupList(t)
+			request := &pb.ListBuildersRequest{
+				PageSize: 1,
+			}
+			response, err := server.List(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Builders), should.Equal(1))
+			assert.Loosely(t, response.NextPageToken, should.NotEqual(""))
+
+			request2 := &pb.ListBuildersRequest{
+				PageSize:  1,
+				PageToken: response.NextPageToken,
+			}
+			response2, err := server.List(ctx, request2)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response2.Builders), should.Equal(1))
+			assert.Loosely(t, response2.Builders[0].Name, should.NotEqual(response.Builders[0].Name))
+		})
+
+		t.Run("ACL Enforcement", func(t *testing.T) {
+			t.Run("No access returns empty", func(t *testing.T) {
+				ctx, server := setupList(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity:            "user:someone@example.com",
+					IdentityGroups:      []string{luciNotifyAccessGroup},
+					IdentityPermissions: []authtest.RealmPermission{},
+				})
 				request := &pb.ListBuildersRequest{}
 				response, err := server.List(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response.Builders), should.Equal(3))
+				assert.Loosely(t, response.Builders, should.HaveLength(0))
 			})
 
-			t.Run("Filter by project", func(t *ftt.Test) {
-				request := &pb.ListBuildersRequest{
-					Filter: `project = "chromium"`,
+			t.Run("Access to specific realm returns filtered list", func(t *testing.T) {
+				ctx, server := setupList(t)
+				perms := []authtest.RealmPermission{
+					{
+						Realm:      "chromium:ci",
+						Permission: bbperms.BuildersList,
+					},
 				}
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity:            "user:someone@example.com",
+					IdentityGroups:      []string{luciNotifyAccessGroup},
+					IdentityPermissions: perms,
+				})
+				request := &pb.ListBuildersRequest{}
+				response, err := server.List(ctx, request)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, len(response.Builders), should.Equal(2)) // builder-1 and builder-2
+			})
+
+			t.Run("Access to project root returns all in project", func(t *testing.T) {
+				ctx, server := setupList(t)
+				perms := []authtest.RealmPermission{
+					{
+						Realm:      "chromium:@root",
+						Permission: bbperms.BuildersList,
+					},
+				}
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity:            "user:someone@example.com",
+					IdentityGroups:      []string{luciNotifyAccessGroup},
+					IdentityPermissions: perms,
+				})
+				request := &pb.ListBuildersRequest{}
 				response, err := server.List(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, len(response.Builders), should.Equal(2))
-				assert.Loosely(t, response.Builders[0].Project, should.Equal("chromium"))
-				assert.Loosely(t, response.Builders[1].Project, should.Equal("chromium"))
-			})
-
-			t.Run("Filter by status", func(t *ftt.Test) {
-				request := &pb.ListBuildersRequest{
-					Filter: `status = "FAILURE"`,
-				}
-				response, err := server.List(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response.Builders), should.Equal(2))
-				assert.Loosely(t, response.Builders[0].Status, should.Equal("FAILURE"))
-				assert.Loosely(t, response.Builders[1].Status, should.Equal("FAILURE"))
-			})
-
-			t.Run("Filter by rotation", func(t *ftt.Test) {
-				request := &pb.ListBuildersRequest{
-					Filter: `on_call_rotations : "angle"`,
-				}
-				response, err := server.List(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response.Builders), should.Equal(1))
-				assert.Loosely(t, response.Builders[0].Name, should.Equal("chromium/ci/builder-1"))
-			})
-
-			t.Run("Pagination", func(t *ftt.Test) {
-				request := &pb.ListBuildersRequest{
-					PageSize: 1,
-				}
-				response, err := server.List(ctx, request)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response.Builders), should.Equal(1))
-				assert.Loosely(t, response.NextPageToken, should.NotEqual(""))
-
-				request2 := &pb.ListBuildersRequest{
-					PageSize:  1,
-					PageToken: response.NextPageToken,
-				}
-				response2, err := server.List(ctx, request2)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response2.Builders), should.Equal(1))
-				assert.Loosely(t, response2.Builders[0].Name, should.NotEqual(response.Builders[0].Name))
-			})
-
-			t.Run("ACL Enforcement", func(t *ftt.Test) {
-				t.Run("No access returns empty", func(t *ftt.Test) {
-					ctx = auth.WithState(ctx, &authtest.FakeState{
-						Identity:            "user:someone@example.com",
-						IdentityGroups:      []string{luciNotifyAccessGroup},
-						IdentityPermissions: []authtest.RealmPermission{},
-					})
-					request := &pb.ListBuildersRequest{}
-					response, err := server.List(ctx, request)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, response.Builders, should.HaveLength(0))
-				})
-
-				t.Run("Access to specific realm returns filtered list", func(t *ftt.Test) {
-					perms := []authtest.RealmPermission{
-						{
-							Realm:      "chromium:ci",
-							Permission: bbperms.BuildersList,
-						},
-					}
-					ctx = auth.WithState(ctx, &authtest.FakeState{
-						Identity:            "user:someone@example.com",
-						IdentityGroups:      []string{luciNotifyAccessGroup},
-						IdentityPermissions: perms,
-					})
-					request := &pb.ListBuildersRequest{}
-					response, err := server.List(ctx, request)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, len(response.Builders), should.Equal(2)) // builder-1 and builder-2
-				})
-
-				t.Run("Access to project root returns all in project", func(t *ftt.Test) {
-					perms := []authtest.RealmPermission{
-						{
-							Realm:      "chromium:@root",
-							Permission: bbperms.BuildersList,
-						},
-					}
-					ctx = auth.WithState(ctx, &authtest.FakeState{
-						Identity:            "user:someone@example.com",
-						IdentityGroups:      []string{luciNotifyAccessGroup},
-						IdentityPermissions: perms,
-					})
-					request := &pb.ListBuildersRequest{}
-					response, err := server.List(ctx, request)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, len(response.Builders), should.Equal(2))
-				})
 			})
 		})
 	})

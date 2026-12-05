@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -41,7 +40,8 @@ import (
 )
 
 func TestAlertGroups(t *testing.T) {
-	ftt.Run("With an AlertGroups server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *pb.DecoratedAlertGroups) {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 
@@ -49,170 +49,189 @@ func TestAlertGroups(t *testing.T) {
 		ctx = authtest.MockAuthConfig(ctx)
 		ctx = secrets.Use(ctx, &testsecrets.Store{})
 
-		server := NewAlertGroupsServer()
+		return ctx, NewAlertGroupsServer()
+	}
 
-		t.Run("GetAlertGroup", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
-				_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("No read access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().setInContext(ctx)
-				_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("Read when no info present returns not found", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			})
-
-			t.Run("Read by name", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("1234").CreateInDB(ctx, t))
-
-				res, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: ag.Name})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(ag))
-			})
+	t.Run("GetAlertGroup", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+			_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("ListAlertGroups", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
-				_, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("No read access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().setInContext(ctx)
-				_, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("List empty", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				res, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.AlertGroups, should.BeEmpty)
-				assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-			})
-
-			t.Run("List multiple", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				ag1 := NewAlertGroupBuilder().WithRotation("rotation-name").WithAlertGroupId("1").CreateInDB(ctx, t)
-				ag2 := NewAlertGroupBuilder().WithRotation("rotation-name").WithAlertGroupId("2").CreateInDB(ctx, t)
-
-				res, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.AlertGroups, should.Match([]*pb.AlertGroup{toAlertGroupProto(ag1), toAlertGroupProto(ag2)}))
-			})
+		t.Run("No read access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().setInContext(ctx)
+			_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("CreateAlertGroup", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
-				_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroup: &pb.AlertGroup{}})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("No write access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroup: &pb.AlertGroup{}})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("Successful create", func(t *ftt.Test) {
-				ctx = fakeAuth().withWriteAccess().setInContext(ctx)
-				ag := &pb.AlertGroup{DisplayName: "my-group"}
-				res, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroupId: "new-group", AlertGroup: ag})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.Name, should.Equal("rotations/rotation-name/alertGroups/new-group"))
-				assert.Loosely(t, res.DisplayName, should.Equal("my-group"))
-				assert.Loosely(t, res.UpdatedBy, should.Equal("someone@example.com"))
-
-				fetched, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/new-group"})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, fetched.DisplayName, should.Equal("my-group"))
-				assert.Loosely(t, fetched.UpdatedBy, should.Equal("someone@example.com"))
-			})
-
-			t.Run("Already exists", func(t *ftt.Test) {
-				ctx = fakeAuth().withWriteAccess().setInContext(ctx)
-				ag := NewAlertGroupBuilder().WithAlertGroupId("existing-group").CreateInDB(ctx, t)
-				_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: fmt.Sprintf("rotations/%s", ag.Rotation), AlertGroupId: ag.AlertGroupId, AlertGroup: &pb.AlertGroup{
-					DisplayName: "my-group",
-				}})
-				assert.Loosely(t, err, should.NotBeNil)
-				// TODO: This isn't working
-				// assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
-			})
-		})
-		t.Run("UpdateAlertGroup", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
-				_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: &pb.AlertGroup{Name: "rotations/rotation-name/alertGroups/1234"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("No write access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: &pb.AlertGroup{Name: "rotations/rotation-name/alertGroups/1234"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
-
-			t.Run("Successful update", func(t *ftt.Test) {
-				ctx = fakeAuth().withWriteAccess().setInContext(ctx)
-				ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("update-me").CreateInDB(ctx, t))
-
-				ag.DisplayName = "new-display-name"
-				res, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: ag, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.DisplayName, should.Equal("new-display-name"))
-				assert.Loosely(t, res.Etag, should.NotEqual(ag.Etag))
-
-				fetched, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: ag.Name})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, fetched.DisplayName, should.Equal("new-display-name"))
-				assert.Loosely(t, fetched.Etag, should.Equal(res.Etag))
-			})
-
-			t.Run("Etag mismatch", func(t *ftt.Test) {
-				ctx = fakeAuth().withWriteAccess().setInContext(ctx)
-				ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("etag-mismatch").CreateInDB(ctx, t))
-				ag.Etag = "wrong-etag"
-				_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: ag, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
-				assert.Loosely(t, err, should.ErrLike("etag"))
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
+		t.Run("Read when no info present returns not found", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			_, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 
-		t.Run("DeleteAlertGroup", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
-				_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
+		t.Run("Read by name", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("1234").CreateInDB(ctx, t))
 
-			t.Run("No write access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
+			res, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: ag.Name})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(ag))
+		})
+	})
 
-			t.Run("Successful delete", func(t *ftt.Test) {
-				ctx = fakeAuth().withWriteAccess().setInContext(ctx)
-				g := NewAlertGroupBuilder().WithAlertGroupId("delete-me").CreateInDB(ctx, t)
-				_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: toAlertGroupProto(g).Name})
-				assert.Loosely(t, err, should.BeNil)
+	t.Run("ListAlertGroups", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+			_, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
 
-				// Verify it's gone.
-				_, err = server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/delete-me"})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			})
+		t.Run("No read access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().setInContext(ctx)
+			_, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("List empty", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			res, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.AlertGroups, should.BeEmpty)
+			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+		})
+
+		t.Run("List multiple", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			ag1 := NewAlertGroupBuilder().WithRotation("rotation-name").WithAlertGroupId("1").CreateInDB(ctx, t)
+			ag2 := NewAlertGroupBuilder().WithRotation("rotation-name").WithAlertGroupId("2").CreateInDB(ctx, t)
+
+			res, err := server.ListAlertGroups(ctx, &pb.ListAlertGroupsRequest{Parent: "rotations/rotation-name"})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.AlertGroups, should.Match([]*pb.AlertGroup{toAlertGroupProto(ag1), toAlertGroupProto(ag2)}))
+		})
+	})
+
+	t.Run("CreateAlertGroup", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+			_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroup: &pb.AlertGroup{}})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("No write access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroup: &pb.AlertGroup{}})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("Successful create", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withWriteAccess().setInContext(ctx)
+			ag := &pb.AlertGroup{DisplayName: "my-group"}
+			res, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: "rotations/rotation-name", AlertGroupId: "new-group", AlertGroup: ag})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.Name, should.Equal("rotations/rotation-name/alertGroups/new-group"))
+			assert.Loosely(t, res.DisplayName, should.Equal("my-group"))
+			assert.Loosely(t, res.UpdatedBy, should.Equal("someone@example.com"))
+
+			fetched, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/new-group"})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fetched.DisplayName, should.Equal("my-group"))
+			assert.Loosely(t, fetched.UpdatedBy, should.Equal("someone@example.com"))
+		})
+
+		t.Run("Already exists", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withWriteAccess().setInContext(ctx)
+			ag := NewAlertGroupBuilder().WithAlertGroupId("existing-group").CreateInDB(ctx, t)
+			_, err := server.CreateAlertGroup(ctx, &pb.CreateAlertGroupRequest{Parent: fmt.Sprintf("rotations/%s", ag.Rotation), AlertGroupId: ag.AlertGroupId, AlertGroup: &pb.AlertGroup{
+				DisplayName: "my-group",
+			}})
+			assert.Loosely(t, err, should.NotBeNil)
+			// TODO: This isn't working
+			// assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
+		})
+	})
+	t.Run("UpdateAlertGroup", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+			_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: &pb.AlertGroup{Name: "rotations/rotation-name/alertGroups/1234"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("No write access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: &pb.AlertGroup{Name: "rotations/rotation-name/alertGroups/1234"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("Successful update", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withWriteAccess().setInContext(ctx)
+			ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("update-me").CreateInDB(ctx, t))
+
+			ag.DisplayName = "new-display-name"
+			res, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: ag, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.DisplayName, should.Equal("new-display-name"))
+			assert.Loosely(t, res.Etag, should.NotEqual(ag.Etag))
+
+			fetched, err := server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: ag.Name})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fetched.DisplayName, should.Equal("new-display-name"))
+			assert.Loosely(t, fetched.Etag, should.Equal(res.Etag))
+		})
+
+		t.Run("Etag mismatch", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withWriteAccess().setInContext(ctx)
+			ag := toAlertGroupProto(NewAlertGroupBuilder().WithAlertGroupId("etag-mismatch").CreateInDB(ctx, t))
+			ag.Etag = "wrong-etag"
+			_, err := server.UpdateAlertGroup(ctx, &pb.UpdateAlertGroupRequest{AlertGroup: ag, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}})
+			assert.Loosely(t, err, should.ErrLike("etag"))
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+	})
+
+	t.Run("DeleteAlertGroup", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+			_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("No write access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/1234"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run("Successful delete", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withWriteAccess().setInContext(ctx)
+			g := NewAlertGroupBuilder().WithAlertGroupId("delete-me").CreateInDB(ctx, t)
+			_, err := server.DeleteAlertGroup(ctx, &pb.DeleteAlertGroupRequest{Name: toAlertGroupProto(g).Name})
+			assert.Loosely(t, err, should.BeNil)
+
+			// Verify it's gone.
+			_, err = server.GetAlertGroup(ctx, &pb.GetAlertGroupRequest{Name: "rotations/rotation-name/alertGroups/delete-me"})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 	})
 }

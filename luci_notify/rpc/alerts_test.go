@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -40,7 +39,8 @@ import (
 )
 
 func TestAlerts(t *testing.T) {
-	ftt.Run("With an Alerts server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *pb.DecoratedAlerts) {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx)
 
@@ -49,300 +49,315 @@ func TestAlerts(t *testing.T) {
 		ctx = fakeAuth().withReadAccess().setInContext(ctx)
 		ctx = secrets.Use(ctx, &testsecrets.Store{})
 
-		server := NewAlertsServer()
-		t.Run("BatchGetAlerts", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
+		return ctx, NewAlertsServer()
+	}
+	t.Run("BatchGetAlerts", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
 
-				request := &pb.BatchGetAlertsRequest{
-					Names: []string{"alerts/1234"},
-				}
-				response, err := server.BatchGetAlerts(ctx, request)
+			request := &pb.BatchGetAlertsRequest{
+				Names: []string{"alerts/1234"},
+			}
+			response, err := server.BatchGetAlerts(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, response, should.BeNil)
-			})
-			t.Run("No read access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().setInContext(ctx)
-
-				request := &pb.BatchGetAlertsRequest{
-					Names: []string{"alerts/1234"},
-				}
-				response, err := server.BatchGetAlerts(ctx, request)
-
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("not a member of luci-notify-access"))
-				assert.Loosely(t, response, should.BeNil)
-			})
-			t.Run("Read when no info present returns fallback", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-
-				request := &pb.BatchGetAlertsRequest{
-					Names: []string{"alerts/1234"},
-				}
-				response, err := server.BatchGetAlerts(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(response.Alerts), should.Equal(1))
-				assert.Loosely(t, response.Alerts[0].Name, should.Equal("alerts/1234"))
-				assert.Loosely(t, response.Alerts[0].Bug, should.BeZero)
-				assert.Loosely(t, response.Alerts[0].SilenceUntil, should.BeZero)
-			})
-			t.Run("Read by name", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-				first := NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
-				second := NewAlertBuilder().WithAlertKey("2").WithBug(2).CreateInDB(ctx, t)
-
-				request := &pb.BatchGetAlertsRequest{
-					Names: []string{"alerts/1", "alerts/2"},
-				}
-				response, err := server.BatchGetAlerts(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.BatchGetAlertsResponse{
-					Alerts: []*pb.Alert{
-						{
-							Name:         "alerts/1",
-							Bug:          1,
-							SilenceUntil: 0,
-							ModifyTime:   timestamppb.New(first.ModifyTime),
-							Etag:         first.Etag(),
-						},
-						{
-							Name:         "alerts/2",
-							Bug:          2,
-							SilenceUntil: 0,
-							ModifyTime:   timestamppb.New(second.ModifyTime),
-							Etag:         second.Etag(),
-						},
-					},
-				}))
-			})
-			t.Run("Read of invalid id", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
-
-				request := &pb.BatchGetAlertsRequest{
-					Names: []string{"alerts/non-existing"},
-				}
-				response, err := server.BatchGetAlerts(ctx, request)
-
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.BatchGetAlertsResponse{
-					Alerts: []*pb.Alert{
-						{
-							Name:         "alerts/non-existing",
-							Bug:          0,
-							SilenceUntil: 0,
-							ModifyTime:   timestamppb.New(time.Time{}),
-							Etag:         (&alerts.Alert{}).Etag(),
-						},
-					},
-				}))
-			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, response, should.BeNil)
 		})
+		t.Run("No read access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().setInContext(ctx)
 
-		t.Run("BatchUpdateAlerts", func(t *ftt.Test) {
-			t.Run("Anonymous rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().anonymous().setInContext(ctx)
+			request := &pb.BatchGetAlertsRequest{
+				Names: []string{"alerts/1234"},
+			}
+			response, err := server.BatchGetAlerts(ctx, request)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("not a member of luci-notify-access"))
+			assert.Loosely(t, response, should.BeNil)
+		})
+		t.Run("Read when no info present returns fallback", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("log in"))
-				assert.Loosely(t, response, should.BeNil)
-			})
-			t.Run("No access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().setInContext(ctx)
+			request := &pb.BatchGetAlertsRequest{
+				Names: []string{"alerts/1234"},
+			}
+			response, err := server.BatchGetAlerts(ctx, request)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(response.Alerts), should.Equal(1))
+			assert.Loosely(t, response.Alerts[0].Name, should.Equal("alerts/1234"))
+			assert.Loosely(t, response.Alerts[0].Bug, should.BeZero)
+			assert.Loosely(t, response.Alerts[0].SilenceUntil, should.BeZero)
+		})
+		t.Run("Read by name", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			first := NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
+			second := NewAlertBuilder().WithAlertKey("2").WithBug(2).CreateInDB(ctx, t)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("not a member of luci-notify-access"))
-				assert.Loosely(t, response, should.BeNil)
-			})
-			t.Run("No write access rejected", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().setInContext(ctx)
+			request := &pb.BatchGetAlertsRequest{
+				Names: []string{"alerts/1", "alerts/2"},
+			}
+			response, err := server.BatchGetAlerts(ctx, request)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.BatchGetAlertsResponse{
+				Alerts: []*pb.Alert{
+					{
+						Name:         "alerts/1",
+						Bug:          1,
+						SilenceUntil: 0,
+						ModifyTime:   timestamppb.New(first.ModifyTime),
+						Etag:         first.Etag(),
+					},
+					{
+						Name:         "alerts/2",
+						Bug:          2,
+						SilenceUntil: 0,
+						ModifyTime:   timestamppb.New(second.ModifyTime),
+						Etag:         second.Etag(),
+					},
+				},
+			}))
+		})
+		t.Run("Read of invalid id", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("you do not have permission to update alerts"))
-				assert.Loosely(t, response, should.BeNil)
-			})
-			t.Run("Successful Create", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			request := &pb.BatchGetAlertsRequest{
+				Names: []string{"alerts/non-existing"},
+			}
+			response, err := server.BatchGetAlerts(ctx, request)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name:         "alerts/1",
-								Bug:          1,
-								SilenceUntil: 2,
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.BatchGetAlertsResponse{
+				Alerts: []*pb.Alert{
+					{
+						Name:         "alerts/non-existing",
+						Bug:          0,
+						SilenceUntil: 0,
+						ModifyTime:   timestamppb.New(time.Time{}),
+						Etag:         (&alerts.Alert{}).Etag(),
+					},
+				},
+			}))
+		})
+	})
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response, should.Match(&pb.BatchUpdateAlertsResponse{
-					Alerts: []*pb.Alert{
-						{
+	t.Run("BatchUpdateAlerts", func(t *testing.T) {
+		t.Run("Anonymous rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().anonymous().setInContext(ctx)
+
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("log in"))
+			assert.Loosely(t, response, should.BeNil)
+		})
+		t.Run("No access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().setInContext(ctx)
+
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("not a member of luci-notify-access"))
+			assert.Loosely(t, response, should.BeNil)
+		})
+		t.Run("No write access rejected", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().setInContext(ctx)
+
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("you do not have permission to update alerts"))
+			assert.Loosely(t, response, should.BeNil)
+		})
+		t.Run("Successful Create", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
 							Name:         "alerts/1",
 							Bug:          1,
 							SilenceUntil: 2,
-							ModifyTime:   response.Alerts[0].ModifyTime,
-							Etag:         (&alerts.Alert{Bug: 1, SilenceUntil: 2}).Etag(),
 						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
+
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response, should.Match(&pb.BatchUpdateAlertsResponse{
+				Alerts: []*pb.Alert{
+					{
+						Name:         "alerts/1",
+						Bug:          1,
+						SilenceUntil: 2,
+						ModifyTime:   response.Alerts[0].ModifyTime,
+						Etag:         (&alerts.Alert{Bug: 1, SilenceUntil: 2}).Etag(),
 					},
-				}))
-				assert.Loosely(t, time.Since(response.Alerts[0].ModifyTime.AsTime()), should.BeLessThan(time.Minute))
+				},
+			}))
+			assert.Loosely(t, time.Since(response.Alerts[0].ModifyTime.AsTime()), should.BeLessThan(time.Minute))
 
-				// Check it was actually written to the DB.
-				s, err := alerts.ReadBatch(span.Single(ctx), []string{"1"})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s, should.Match([]*alerts.Alert{{
-					AlertKey:     "1",
-					Bug:          1,
-					SilenceUntil: 2,
-					ModifyTime:   response.Alerts[0].ModifyTime.AsTime(),
-				}}))
-			})
-			t.Run("Invalid Name", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			// Check it was actually written to the DB.
+			s, err := alerts.ReadBatch(span.Single(ctx), []string{"1"})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, s, should.Match([]*alerts.Alert{{
+				AlertKey:     "1",
+				Bug:          1,
+				SilenceUntil: 2,
+				ModifyTime:   response.Alerts[0].ModifyTime.AsTime(),
+			}}))
+		})
+		t.Run("Invalid Name", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1/2",
-								Bug:  1,
-							},
-						}},
-				}
-				_, err := server.BatchUpdateAlerts(ctx, request)
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1/2",
+							Bug:  1,
+						},
+					}},
+			}
+			_, err := server.BatchUpdateAlerts(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("name: expected format:"))
-			})
-			t.Run("invalid bug", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("name: expected format:"))
+		})
+		t.Run("invalid bug", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-								Bug:  -1,
-							},
-						}},
-				}
-				_, err := server.BatchUpdateAlerts(ctx, request)
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+							Bug:  -1,
+						},
+					}},
+			}
+			_, err := server.BatchUpdateAlerts(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bug: must be zero or positive"))
-			})
-			t.Run("invalid silence_until", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bug: must be zero or positive"))
+		})
+		t.Run("invalid silence_until", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name:         "alerts/1",
-								SilenceUntil: -1,
-							},
-						}},
-				}
-				_, err := server.BatchUpdateAlerts(ctx, request)
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name:         "alerts/1",
+							SilenceUntil: -1,
+						},
+					}},
+			}
+			_, err := server.BatchUpdateAlerts(ctx, request)
 
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("silence_until: must be zero or positive"))
-			})
-			t.Run("Time ignored", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("silence_until: must be zero or positive"))
+		})
+		t.Run("Time ignored", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
 
-				oldTime, err := time.Parse(time.RFC3339, "2000-01-01T13:57:02Z")
-				assert.Loosely(t, err, should.BeNil)
-				oldTimePB := timestamppb.New(oldTime)
+			oldTime, err := time.Parse(time.RFC3339, "2000-01-01T13:57:02Z")
+			assert.Loosely(t, err, should.BeNil)
+			oldTimePB := timestamppb.New(oldTime)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name:       "alerts/1",
-								Bug:        1,
-								ModifyTime: oldTimePB,
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name:       "alerts/1",
+							Bug:        1,
+							ModifyTime: oldTimePB,
+						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, time.Since(response.Alerts[0].ModifyTime.AsTime()), should.BeLessThan(time.Minute))
-			})
-			t.Run("With correct Etag", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
-				alert := NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, time.Since(response.Alerts[0].ModifyTime.AsTime()), should.BeLessThan(time.Minute))
+		})
+		t.Run("With correct Etag", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			alert := NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-								Bug:  2,
-								Etag: alert.Etag(),
-							},
-						}},
-				}
-				response, err := server.BatchUpdateAlerts(ctx, request)
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+							Bug:  2,
+							Etag: alert.Etag(),
+						},
+					}},
+			}
+			response, err := server.BatchUpdateAlerts(ctx, request)
 
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, response.Alerts[0].Bug, should.Equal(2))
-			})
-			t.Run("With wrong Etag", func(t *ftt.Test) {
-				ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
-				_ = NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, response.Alerts[0].Bug, should.Equal(2))
+		})
+		t.Run("With wrong Etag", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+			_ = NewAlertBuilder().WithAlertKey("1").WithBug(1).CreateInDB(ctx, t)
 
-				request := &pb.BatchUpdateAlertsRequest{
-					Requests: []*pb.UpdateAlertRequest{
-						{
-							Alert: &pb.Alert{
-								Name: "alerts/1",
-								Bug:  2,
-								Etag: "W/\"1234\"",
-							},
-						}},
-				}
-				_, err := server.BatchUpdateAlerts(ctx, request)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
-				assert.Loosely(t, err, should.ErrLike("etag"))
-			})
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/1",
+							Bug:  2,
+							Etag: "W/\"1234\"",
+						},
+					}},
+			}
+			_, err := server.BatchUpdateAlerts(ctx, request)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
+			assert.Loosely(t, err, should.ErrLike("etag"))
 		})
 	})
 }
