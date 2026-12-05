@@ -25,7 +25,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	ds "go.chromium.org/luci/gae/service/datastore"
@@ -35,7 +34,7 @@ import (
 )
 
 func TestCRL(t *testing.T) {
-	ftt.Run("CRL storage works", t, func(t *ftt.Test) {
+	t.Run("CRL storage works", func(t *testing.T) {
 		caName := "CA"
 		shardCount := 4
 		cachingTime := 10 * time.Second
@@ -102,7 +101,7 @@ func TestCRL(t *testing.T) {
 		assert.Loosely(t, revoked, should.Equal((sn%3) == 0))
 	})
 
-	ftt.Run("Rollback Protection works", t, func(t *ftt.Test) {
+	t.Run("Rollback Protection works", func(t *testing.T) {
 		caName := "CA"
 		shardCount := 1
 
@@ -149,7 +148,7 @@ func TestCRL(t *testing.T) {
 		assert.Loosely(t, revoked, should.BeTrue)
 	})
 
-	ftt.Run("CRL freshness warnings work", t, func(t *ftt.Test) {
+	t.Run("CRL freshness warnings work", func(t *testing.T) {
 		caName := "CA"
 		shardCount := 1
 		cachingTime := 10 * time.Second

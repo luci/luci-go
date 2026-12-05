@@ -32,7 +32,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	ds "go.chromium.org/luci/gae/service/datastore"
@@ -43,7 +42,14 @@ import (
 )
 
 func TestFetchCRLRPC(t *testing.T) {
-	ftt.Run("with mock context", t, func(t *ftt.Test) {
+	type testFixture struct {
+		ctx          context.Context
+		importConfig func(cfg string)
+		callFetchCRL func(cn string, force bool) error
+	}
+
+	setup := func(t *testing.T) testFixture {
+		t.Helper()
 		ctx := gaetesting.TestingContext()
 		ctx, _ = testclock.UseTime(ctx, time.Date(2016, 3, 16, 0, 0, 0, 0, time.UTC))
 		ctx = auth.ModifyConfig(ctx, func(cfg auth.Config) auth.Config {
@@ -72,120 +78,130 @@ func TestFetchCRLRPC(t *testing.T) {
 			return err
 		}
 
-		t.Run("FetchCRL not configured", func(t *ftt.Test) {
-			// Prepare config (with empty crl_url).
-			importConfig(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-				}
-			`)
-			// Use it, must succeed without doing anything.
-			err := callFetchCRL("Puppet CA: fake.ca", false)
-			assert.Loosely(t, err, should.BeNil)
-		})
+		return testFixture{
+			ctx:          ctx,
+			importConfig: importConfig,
+			callFetchCRL: callFetchCRL,
+		}
+	}
 
-		t.Run("FetchCRL works (der, no etags)", func(t *ftt.Test) {
-			ts := serveCRL()
-			defer ts.Close()
-
-			// Prepare config.
-			importConfig(fmt.Sprintf(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: %q
-				}
-			`, ts.URL))
-
-			// Import works.
-			ts.CRL = fakeCACrl
-			err := callFetchCRL("Puppet CA: fake.ca", true)
-			assert.Loosely(t, err, should.BeNil)
-
-			// CRL is there.
-			crl := CRL{
-				Parent: ds.NewKey(ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+	t.Run("FetchCRL not configured", func(t *testing.T) {
+		f := setup(t)
+		// Prepare config (with empty crl_url).
+		f.importConfig(`
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
 			}
-			err = ds.Get(ctx, &crl)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, crl.RevokedCertsCount, should.Equal(1)) // fakeCACrl has only 1 SN
-		})
+		`)
+		// Use it, must succeed without doing anything.
+		err := f.callFetchCRL("Puppet CA: fake.ca", false)
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		t.Run("FetchCRL works (pem, no etags)", func(t *ftt.Test) {
-			ts := serveCRL()
-			defer ts.Close()
+	t.Run("FetchCRL works (der, no etags)", func(t *testing.T) {
+		f := setup(t)
+		ts := serveCRL()
+		defer ts.Close()
 
-			// Prepare config.
-			importConfig(fmt.Sprintf(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: %q
-				}
-			`, ts.URL))
-
-			// Import works.
-			ts.CRL = fakeCACrl
-			ts.ServePEM = true
-			err := callFetchCRL("Puppet CA: fake.ca", true)
-			assert.Loosely(t, err, should.BeNil)
-
-			// CRL is there.
-			crl := CRL{
-				Parent: ds.NewKey(ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+		// Prepare config.
+		f.importConfig(fmt.Sprintf(`
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: %q
 			}
-			err = ds.Get(ctx, &crl)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, crl.RevokedCertsCount, should.Equal(1)) // fakeCACrl has only 1 SN
-		})
+		`, ts.URL))
 
-		t.Run("FetchCRL works (der, with etags)", func(t *ftt.Test) {
-			ts := serveCRL()
-			defer ts.Close()
+		// Import works.
+		ts.CRL = fakeCACrl
+		err := f.callFetchCRL("Puppet CA: fake.ca", true)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Prepare config.
-			importConfig(fmt.Sprintf(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: %q
-				}
-			`, ts.URL))
+		// CRL is there.
+		crl := CRL{
+			Parent: ds.NewKey(f.ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+		}
+		err = ds.Get(f.ctx, &crl)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, crl.RevokedCertsCount, should.Equal(1)) // fakeCACrl has only 1 SN
+	})
 
-			// Initial import works.
-			ts.CRL = fakeCACrl
-			ts.Etag = `"etag1"`
-			assert.Loosely(t, callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+	t.Run("FetchCRL works (pem, no etags)", func(t *testing.T) {
+		f := setup(t)
+		ts := serveCRL()
+		defer ts.Close()
 
-			// CRL is there.
-			crl := CRL{
-				Parent: ds.NewKey(ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+		// Prepare config.
+		f.importConfig(fmt.Sprintf(`
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: %q
 			}
-			err := ds.Get(ctx, &crl)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag1"`))
-			assert.Loosely(t, crl.EntityVersion, should.Equal(1))
+		`, ts.URL))
 
-			// Refetch. No etag change.
-			assert.Loosely(t, callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+		// Import works.
+		ts.CRL = fakeCACrl
+		ts.ServePEM = true
+		err := f.callFetchCRL("Puppet CA: fake.ca", true)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Entity isn't touched.
-			err = ds.Get(ctx, &crl)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag1"`))
-			assert.Loosely(t, crl.EntityVersion, should.Equal(1))
+		// CRL is there.
+		crl := CRL{
+			Parent: ds.NewKey(f.ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+		}
+		err = ds.Get(f.ctx, &crl)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, crl.RevokedCertsCount, should.Equal(1)) // fakeCACrl has only 1 SN
+	})
 
-			// Refetch. Etag changes.
-			ts.Etag = `"etag2"`
-			assert.Loosely(t, callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+	t.Run("FetchCRL works (der, with etags)", func(t *testing.T) {
+		f := setup(t)
+		ts := serveCRL()
+		defer ts.Close()
 
-			// Entity is updated.
-			err = ds.Get(ctx, &crl)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag2"`))
-			assert.Loosely(t, crl.EntityVersion, should.Equal(2))
-		})
+		// Prepare config.
+		f.importConfig(fmt.Sprintf(`
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: %q
+			}
+		`, ts.URL))
+
+		// Initial import works.
+		ts.CRL = fakeCACrl
+		ts.Etag = `"etag1"`
+		assert.Loosely(t, f.callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+
+		// CRL is there.
+		crl := CRL{
+			Parent: ds.NewKey(f.ctx, "CA", "Puppet CA: fake.ca", 0, nil),
+		}
+		err := ds.Get(f.ctx, &crl)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag1"`))
+		assert.Loosely(t, crl.EntityVersion, should.Equal(1))
+
+		// Refetch. No etag change.
+		assert.Loosely(t, f.callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+
+		// Entity isn't touched.
+		err = ds.Get(f.ctx, &crl)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag1"`))
+		assert.Loosely(t, crl.EntityVersion, should.Equal(1))
+
+		// Refetch. Etag changes.
+		ts.Etag = `"etag2"`
+		assert.Loosely(t, f.callFetchCRL("Puppet CA: fake.ca", false), should.BeNil)
+
+		// Entity is updated.
+		err = ds.Get(f.ctx, &crl)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, crl.LastFetchETag, should.Equal(`"etag2"`))
+		assert.Loosely(t, crl.EntityVersion, should.Equal(2))
 	})
 }
 
@@ -249,80 +265,78 @@ func serveCRL() *crlServer {
 }
 
 func TestCRLRollback(t *testing.T) {
-	ftt.Run("CRL Rollback Protection", t, func(t *ftt.Test) {
-		ctx := gaetesting.TestingContext()
-		ctx, _ = testclock.UseTime(ctx, time.Date(2020, 6, 1, 12, 0, 0, 0, time.UTC))
+	ctx := gaetesting.TestingContext()
+	ctx, _ = testclock.UseTime(ctx, time.Date(2020, 6, 1, 12, 0, 0, 0, time.UTC))
 
-		// Generate CA
-		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		assert.Loosely(t, err, should.BeNil)
+	// Generate CA
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	assert.Loosely(t, err, should.BeNil)
 
-		template := x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject: pkix.Name{
-				CommonName: "Test CA",
-			},
-			NotBefore:             time.Now().Add(-1 * time.Hour),
-			NotAfter:              time.Now().Add(24 * time.Hour),
-			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-			BasicConstraintsValid: true,
-			IsCA:                  true,
-		}
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{
+			CommonName: "Test CA",
+		},
+		NotBefore:             time.Now().Add(-1 * time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
 
-		caBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
-		assert.Loosely(t, err, should.BeNil)
+	caBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	assert.Loosely(t, err, should.BeNil)
 
-		caCert, err := x509.ParseCertificate(caBytes)
-		assert.Loosely(t, err, should.BeNil)
+	caCert, err := x509.ParseCertificate(caBytes)
+	assert.Loosely(t, err, should.BeNil)
 
-		caEntity := &CA{
-			CN:   "Test CA",
-			Cert: caBytes,
-		}
-		err = ds.Put(ctx, caEntity)
-		assert.Loosely(t, err, should.BeNil)
+	caEntity := &CA{
+		CN:   "Test CA",
+		Cert: caBytes,
+	}
+	err = ds.Put(ctx, caEntity)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Helper to sign CRL
-		signCRL := func(thisUpdate, nextUpdate time.Time, revokedSerialNumbers []int64) []byte {
-			revoked := make([]pkix.RevokedCertificate, len(revokedSerialNumbers))
-			for i, sn := range revokedSerialNumbers {
-				revoked[i] = pkix.RevokedCertificate{
-					SerialNumber:   big.NewInt(sn),
-					RevocationTime: thisUpdate,
-				}
+	// Helper to sign CRL
+	signCRL := func(thisUpdate, nextUpdate time.Time, revokedSerialNumbers []int64) []byte {
+		revoked := make([]pkix.RevokedCertificate, len(revokedSerialNumbers))
+		for i, sn := range revokedSerialNumbers {
+			revoked[i] = pkix.RevokedCertificate{
+				SerialNumber:   big.NewInt(sn),
+				RevocationTime: thisUpdate,
 			}
-
-			crlBytes, err := caCert.CreateCRL(rand.Reader, priv, revoked, thisUpdate, nextUpdate)
-			if err != nil {
-				panic(err)
-			}
-			return crlBytes
 		}
 
-		// 1. Store a "new" CRL (ThisUpdate = 2020-06-01)
-		t1 := time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC)
-		crlNew := signCRL(t1, t1.Add(24*time.Hour), []int64{42})
+		crlBytes, err := caCert.CreateCRL(rand.Reader, priv, revoked, thisUpdate, nextUpdate)
+		if err != nil {
+			panic(err)
+		}
+		return crlBytes
+	}
 
-		prev := &CRL{Parent: ds.KeyForObj(ctx, caEntity)}
-		crlEntity, err := validateAndStoreCRL(ctx, crlNew, "etag-new", caEntity, prev)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, crlEntity.RevokedCertsCount, should.Equal(1))
-		assert.Loosely(t, crlEntity.LastUpdateTime, should.Match(t1))
+	// 1. Store a "new" CRL (ThisUpdate = 2020-06-01)
+	t1 := time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC)
+	crlNew := signCRL(t1, t1.Add(24*time.Hour), []int64{42})
 
-		// Verify SN 42 is revoked in datastore shards
-		checker := NewCRLChecker("Test CA", CRLShardCount, time.Minute)
-		revoked, err := checker.IsRevokedSN(ctx, big.NewInt(42))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, revoked, should.BeTrue)
+	prev := &CRL{Parent: ds.KeyForObj(ctx, caEntity)}
+	crlEntity, err := validateAndStoreCRL(ctx, crlNew, "etag-new", caEntity, prev)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, crlEntity.RevokedCertsCount, should.Equal(1))
+	assert.Loosely(t, crlEntity.LastUpdateTime, should.Match(t1))
 
-		// 2. Try to store an "old" CRL (ThisUpdate = 2020-01-01)
-		t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-		crlOld := signCRL(t0, t0.Add(24*time.Hour), []int64{}) // no revocations
+	// Verify SN 42 is revoked in datastore shards
+	checker := NewCRLChecker("Test CA", CRLShardCount, time.Minute)
+	revoked, err := checker.IsRevokedSN(ctx, big.NewInt(42))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, revoked, should.BeTrue)
 
-		_, err = validateAndStoreCRL(ctx, crlOld, "etag-old", caEntity, crlEntity)
+	// 2. Try to store an "old" CRL (ThisUpdate = 2020-01-01)
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	crlOld := signCRL(t0, t0.Add(24*time.Hour), []int64{}) // no revocations
 
-		// We expect this to fail.
-		assert.Loosely(t, err, should.NotBeNil)
-		assert.Loosely(t, err.Error(), should.ContainSubstring("CRL rollback rejected"))
-	})
+	_, err = validateAndStoreCRL(ctx, crlOld, "etag-old", caEntity, crlEntity)
+
+	// We expect this to fail.
+	assert.Loosely(t, err, should.NotBeNil)
+	assert.Loosely(t, err.Error(), should.ContainSubstring("CRL rollback rejected"))
 }

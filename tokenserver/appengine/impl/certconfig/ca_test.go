@@ -20,7 +20,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	ds "go.chromium.org/luci/gae/service/datastore"
@@ -28,76 +27,70 @@ import (
 )
 
 func TestListCAs(t *testing.T) {
-	ftt.Run("ListCAs works", t, func(t *ftt.Test) {
-		ctx := gaetesting.TestingContext()
+	ctx := gaetesting.TestingContext()
 
-		// Empty.
-		cas, err := ListCAs(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(cas), should.BeZero)
+	// Empty.
+	cas, err := ListCAs(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(cas), should.BeZero)
 
-		// Add some.
-		err = ds.Put(ctx, &CA{CN: "abc", Removed: true}, &CA{CN: "def"})
-		assert.Loosely(t, err, should.BeNil)
-		ds.GetTestable(ctx).CatchupIndexes()
+	// Add some.
+	err = ds.Put(ctx, &CA{CN: "abc", Removed: true}, &CA{CN: "def"})
+	assert.Loosely(t, err, should.BeNil)
+	ds.GetTestable(ctx).CatchupIndexes()
 
-		cas, err = ListCAs(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, cas, should.Match([]string{"def"}))
-	})
+	cas, err = ListCAs(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, cas, should.Match([]string{"def"}))
 }
 
 func TestCAUniqueIDToCNMapLoadStore(t *testing.T) {
-	ftt.Run("CAUniqueIDToCNMap Load and Store works", t, func(t *ftt.Test) {
-		ctx := gaetesting.TestingContext()
+	ctx := gaetesting.TestingContext()
 
-		// Empty.
-		mapping, err := LoadCAUniqueIDToCNMap(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(mapping), should.BeZero)
+	// Empty.
+	mapping, err := LoadCAUniqueIDToCNMap(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(mapping), should.BeZero)
 
-		// Store some.
-		toStore := map[int64]string{
-			1: "abc",
-			2: "def",
-		}
-		err = StoreCAUniqueIDToCNMap(ctx, toStore)
-		assert.Loosely(t, err, should.BeNil)
+	// Store some.
+	toStore := map[int64]string{
+		1: "abc",
+		2: "def",
+	}
+	err = StoreCAUniqueIDToCNMap(ctx, toStore)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Not empty now.
-		mapping, err = LoadCAUniqueIDToCNMap(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, mapping, should.Match(toStore))
-	})
+	// Not empty now.
+	mapping, err = LoadCAUniqueIDToCNMap(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, mapping, should.Match(toStore))
 }
 
 func TestGetCAByUniqueID(t *testing.T) {
-	ftt.Run("GetCAByUniqueID works", t, func(t *ftt.Test) {
-		ctx := gaetesting.TestingContext()
-		ctx = caching.WithEmptyProcessCache(ctx)
-		ctx, clk := testclock.UseTime(ctx, testclock.TestTimeUTC)
+	ctx := gaetesting.TestingContext()
+	ctx = caching.WithEmptyProcessCache(ctx)
+	ctx, clk := testclock.UseTime(ctx, testclock.TestTimeUTC)
 
-		// Empty now.
-		val, err := GetCAByUniqueID(ctx, 1)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, val, should.BeEmpty)
+	// Empty now.
+	val, err := GetCAByUniqueID(ctx, 1)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, val, should.BeEmpty)
 
-		// Add some.
-		err = StoreCAUniqueIDToCNMap(ctx, map[int64]string{
-			1: "abc",
-			2: "def",
-		})
-		assert.Loosely(t, err, should.BeNil)
-
-		// Still empty (cached old value).
-		val, err = GetCAByUniqueID(ctx, 1)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, val, should.BeEmpty)
-
-		// Updated after cache expires.
-		clk.Add(2 * time.Minute)
-		val, err = GetCAByUniqueID(ctx, 1)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, val, should.Equal("abc"))
+	// Add some.
+	err = StoreCAUniqueIDToCNMap(ctx, map[int64]string{
+		1: "abc",
+		2: "def",
 	})
+	assert.Loosely(t, err, should.BeNil)
+
+	// Still empty (cached old value).
+	val, err = GetCAByUniqueID(ctx, 1)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, val, should.BeEmpty)
+
+	// Updated after cache expires.
+	clk.Add(2 * time.Minute)
+	val, err = GetCAByUniqueID(ctx, 1)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, val, should.Equal("abc"))
 }

@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -34,174 +33,187 @@ import (
 func TestImportCAConfigsRPC(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("with mock context", t, func(t *ftt.Test) {
+	callImport := func(ctx context.Context, cfg string) (*admin.ImportedConfigs, error) {
+		impl := ImportCAConfigsRPC{}
+		return impl.ImportCAConfigs(prepareCfg(ctx, cfg), nil)
+	}
+
+	getCA := func(ctx context.Context, cn string) *admin.GetCAStatusResponse {
+		impl := GetCAStatusRPC{}
+		resp, err := impl.GetCAStatus(ctx, &admin.GetCAStatusRequest{
+			Cn: cn,
+		})
+		if err != nil {
+			panic(err)
+		}
+		return resp
+	}
+
+	listCAs := func(ctx context.Context) []string {
+		impl := ListCAsRPC{}
+		resp, err := impl.ListCAs(ctx, nil)
+		if err != nil {
+			panic(err)
+		}
+		return resp.Cn
+	}
+
+	t.Run("dry run", func(t *testing.T) {
 		ctx := gaetesting.TestingContext()
+		_, err := callImport(ctx, "")
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		callImport := func(cfg string) (*admin.ImportedConfigs, error) {
-			impl := ImportCAConfigsRPC{}
-			return impl.ImportCAConfigs(prepareCfg(ctx, cfg), nil)
-		}
+	t.Run("import one CA, update it", func(t *testing.T) {
+		ctx := gaetesting.TestingContext()
+		// Nothing there.
+		assert.Loosely(t, getCA(ctx, "Puppet CA: fake.ca").Config, should.BeNil)
 
-		getCA := func(cn string) *admin.GetCAStatusResponse {
-			impl := GetCAStatusRPC{}
-			resp, err := impl.GetCAStatus(ctx, &admin.GetCAStatusRequest{
-				Cn: cn,
-			})
-			if err != nil {
-				panic(err)
+		// Import.
+		out, err := callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
 			}
-			return resp
-		}
+		`)
+		assert.Loosely(t, err, should.BeNil)
+		firstRev := out.Revision
 
-		listCAs := func() []string {
-			impl := ListCAsRPC{}
-			resp, err := impl.ListCAs(ctx, nil)
-			if err != nil {
-				panic(err)
+		// Appears.
+		resp := getCA(ctx, "Puppet CA: fake.ca")
+		assert.Loosely(t, resp.Config, should.NotBeNil)
+		assert.Loosely(t, resp.Cert, should.Equal(fakeCACrt))
+		assert.Loosely(t, resp.AddedRev, should.Equal(firstRev))
+		assert.Loosely(t, resp.UpdatedRev, should.Equal(firstRev))
+
+		// Noop import.
+		out, err = callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				# some comment
+				cert_path: "certs/fake.ca.crt"
+			 }
+		`)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, out.Revision, should.NotEqual(firstRev))
+
+		// UpdateRev stays as it was, no significant changes made.
+		resp = getCA(ctx, "Puppet CA: fake.ca")
+		assert.Loosely(t, resp.UpdatedRev, should.Equal(firstRev))
+
+		// Change config for real now.
+		out, err = callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: "https://blah"
+			 }
+		`)
+		assert.Loosely(t, err, should.BeNil)
+		secondRev := out.Revision
+
+		// Assert it is updated.
+		resp = getCA(ctx, "Puppet CA: fake.ca")
+		assert.Loosely(t, resp.UpdatedRev, should.Equal(secondRev))
+		assert.Loosely(t, resp.Config.CrlUrl, should.Equal("https://blah"))
+	})
+
+	t.Run("add one, replace with another", func(t *testing.T) {
+		ctx := gaetesting.TestingContext()
+		// Nothing there.
+		assert.Loosely(t, listCAs(ctx), should.BeEmpty)
+
+		// Import fake.ca first.
+		_, err := callImport(ctx, `
+			 certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				unique_id: 1
+				cert_path: "certs/fake.ca.crt"
 			}
-			return resp.Cn
+		`)
+		assert.Loosely(t, err, should.BeNil)
+
+		ds.GetTestable(ctx).CatchupIndexes()
+
+		// Appears.
+		assert.Loosely(t, listCAs(ctx), should.Match([]string{"Puppet CA: fake.ca"}))
+
+		// Replace it with another-fake.ca.
+		out, err := callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: another-fake.ca"
+				unique_id: 2
+				cert_path: "certs/another-fake.ca.crt"
+			}
+		`)
+		assert.Loosely(t, err, should.BeNil)
+		rev := out.Revision
+
+		ds.GetTestable(ctx).CatchupIndexes()
+
+		// fake.ca is removed.
+		resp := getCA(ctx, "Puppet CA: fake.ca")
+		assert.Loosely(t, resp.Removed, should.BeTrue)
+		assert.Loosely(t, resp.RemovedRev, should.Equal(rev))
+
+		// another-fake.ca is added.
+		resp = getCA(ctx, "Puppet CA: another-fake.ca")
+		assert.Loosely(t, resp.AddedRev, should.Equal(rev))
+
+		// Listing shows only active CAs.
+		assert.Loosely(t, listCAs(ctx), should.Match([]string{"Puppet CA: another-fake.ca"}))
+	})
+
+	t.Run("rejects duplicates", func(t *testing.T) {
+		ctx := gaetesting.TestingContext()
+		_, err := callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+			}
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: "https://blah"
+			}
+		`)
+		assert.Loosely(t, err, should.ErrLike("duplicate entries in the config"))
+	})
+
+	t.Run("rejects insecure crl_url", func(t *testing.T) {
+		ctx := gaetesting.TestingContext()
+		_, err := callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/fake.ca.crt"
+				crl_url: "http://insecure.example.com/crl.der"
+			}
+		`)
+		assert.Loosely(t, err, should.ErrLike("crl_url must have 'https' scheme"))
+	})
+
+	t.Run("rejects wrong CN", func(t *testing.T) {
+		ctx := gaetesting.TestingContext()
+		_, err := callImport(ctx, `
+			certificate_authority {
+				cn: "Puppet CA: fake.ca"
+				cert_path: "certs/another-fake.ca.crt"
+			}
+		`)
+		assert.Loosely(t, err, should.ErrLike("bad CN in the certificate"))
+	})
+
+	t.Run("validation rules", func(t *testing.T) {
+		type validationFixture struct {
+			ctx         context.Context
+			rules       *validation.RuleSet
+			vctx        *validation.Context
+			validateCfg func(body string) error
 		}
 
-		t.Run("dry run", func(t *ftt.Test) {
-			_, err := callImport("")
-			assert.Loosely(t, err, should.BeNil)
-		})
-
-		t.Run("import one CA, update it", func(t *ftt.Test) {
-			// Nothing there.
-			assert.Loosely(t, getCA("Puppet CA: fake.ca").Config, should.BeNil)
-
-			// Import.
-			out, err := callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-				}
-			`)
-			assert.Loosely(t, err, should.BeNil)
-			firstRev := out.Revision
-
-			// Appears.
-			resp := getCA("Puppet CA: fake.ca")
-			assert.Loosely(t, resp.Config, should.NotBeNil)
-			assert.Loosely(t, resp.Cert, should.Equal(fakeCACrt))
-			assert.Loosely(t, resp.AddedRev, should.Equal(firstRev))
-			assert.Loosely(t, resp.UpdatedRev, should.Equal(firstRev))
-
-			// Noop import.
-			out, err = callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					# some comment
-					cert_path: "certs/fake.ca.crt"
-				 }
-			`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, out.Revision, should.NotEqual(firstRev))
-
-			// UpdateRev stays as it was, no significant changes made.
-			resp = getCA("Puppet CA: fake.ca")
-			assert.Loosely(t, resp.UpdatedRev, should.Equal(firstRev))
-
-			// Change config for real now.
-			out, err = callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: "https://blah"
-				 }
-			`)
-			assert.Loosely(t, err, should.BeNil)
-			secondRev := out.Revision
-
-			// Assert it is updated.
-			resp = getCA("Puppet CA: fake.ca")
-			assert.Loosely(t, resp.UpdatedRev, should.Equal(secondRev))
-			assert.Loosely(t, resp.Config.CrlUrl, should.Equal("https://blah"))
-		})
-
-		t.Run("add one, replace with another", func(t *ftt.Test) {
-			// Nothing there.
-			assert.Loosely(t, listCAs(), should.BeEmpty)
-
-			// Import fake.ca first.
-			_, err := callImport(`
-				 certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					unique_id: 1
-					cert_path: "certs/fake.ca.crt"
-				}
-			`)
-			assert.Loosely(t, err, should.BeNil)
-
-			ds.GetTestable(ctx).CatchupIndexes()
-
-			// Appears.
-			assert.Loosely(t, listCAs(), should.Match([]string{"Puppet CA: fake.ca"}))
-
-			// Replace it with another-fake.ca.
-			out, err := callImport(`
-				certificate_authority {
-					cn: "Puppet CA: another-fake.ca"
-					unique_id: 2
-					cert_path: "certs/another-fake.ca.crt"
-				}
-			`)
-			assert.Loosely(t, err, should.BeNil)
-			rev := out.Revision
-
-			ds.GetTestable(ctx).CatchupIndexes()
-
-			// fake.ca is removed.
-			resp := getCA("Puppet CA: fake.ca")
-			assert.Loosely(t, resp.Removed, should.BeTrue)
-			assert.Loosely(t, resp.RemovedRev, should.Equal(rev))
-
-			// another-fake.ca is added.
-			resp = getCA("Puppet CA: another-fake.ca")
-			assert.Loosely(t, resp.AddedRev, should.Equal(rev))
-
-			// Listing shows only active CAs.
-			assert.Loosely(t, listCAs(), should.Match([]string{"Puppet CA: another-fake.ca"}))
-		})
-
-		t.Run("rejects duplicates", func(t *ftt.Test) {
-			_, err := callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-				}
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: "https://blah"
-				}
-			`)
-			assert.Loosely(t, err, should.ErrLike("duplicate entries in the config"))
-		})
-
-		t.Run("rejects insecure crl_url", func(t *ftt.Test) {
-			_, err := callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/fake.ca.crt"
-					crl_url: "http://insecure.example.com/crl.der"
-				}
-			`)
-			assert.Loosely(t, err, should.ErrLike("crl_url must have 'https' scheme"))
-		})
-
-		t.Run("rejects wrong CN", func(t *ftt.Test) {
-			_, err := callImport(`
-				certificate_authority {
-					cn: "Puppet CA: fake.ca"
-					cert_path: "certs/another-fake.ca.crt"
-				}
-			`)
-			assert.Loosely(t, err, should.ErrLike("bad CN in the certificate"))
-		})
-
-		t.Run("validation rules", func(t *ftt.Test) {
+		setupValidation := func(t *testing.T) validationFixture {
+			t.Helper()
+			ctx := gaetesting.TestingContext()
 			rules := validation.NewRuleSet()
 			rules.Vars.Register("appid", func(context.Context) (string, error) {
 				return "appid", nil
@@ -209,94 +221,108 @@ func TestImportCAConfigsRPC(t *testing.T) {
 			rpc := ImportCAConfigsRPC{}
 			rpc.SetupConfigValidation(rules)
 
-			vctx := validation.Context{Context: ctx}
-
+			vctx := &validation.Context{Context: ctx}
 			validateCfg := func(body string) error {
-				return rules.ValidateConfig(&vctx, "services/appid", "tokenserver.cfg", []byte(body))
+				return rules.ValidateConfig(vctx, "services/appid", "tokenserver.cfg", []byte(body))
 			}
 
-			t.Run("malformed config", func(t *ftt.Test) {
-				err := validateCfg(`bad_proto{}`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.ErrLike("not a valid TokenServerConfig proto message"))
-			})
+			return validationFixture{
+				ctx:         ctx,
+				rules:       rules,
+				vctx:        vctx,
+				validateCfg: validateCfg,
+			}
+		}
 
-			t.Run("good config", func(t *ftt.Test) {
-				// Pretend we have already imported CA with ID 0.
-				StoreCAUniqueIDToCNMap(ctx, map[int64]string{0: "Some CA: abc.example.com"})
-				err := validateCfg(`
-					certificate_authority {
-						unique_id: 0
-						cn: "Some CA: abc.example.com"
-					}
-					certificate_authority {
-						unique_id: 1
-						cn: "Another CA: abc.example.com"
-					}
-				`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.BeNil)
-			})
+		t.Run("malformed config", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.validateCfg(`bad_proto{}`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.ErrLike("not a valid TokenServerConfig proto message"))
+		})
 
-			t.Run("bad config (unique ID reuse)", func(t *ftt.Test) {
-				StoreCAUniqueIDToCNMap(ctx, map[int64]string{10: "known CA"})
-				err := validateCfg(`
-					certificate_authority {
-						unique_id: 10
-						cn: "Some CA: abc.example.com"
-					}
-				`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.ErrLike("unique_id 10 has already been used"))
-			})
+		t.Run("good config", func(t *testing.T) {
+			f := setupValidation(t)
+			// Pretend we have already imported CA with ID 0.
+			StoreCAUniqueIDToCNMap(f.ctx, map[int64]string{0: "Some CA: abc.example.com"})
+			err := f.validateCfg(`
+				certificate_authority {
+					unique_id: 0
+					cn: "Some CA: abc.example.com"
+				}
+				certificate_authority {
+					unique_id: 1
+					cn: "Another CA: abc.example.com"
+				}
+			`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.BeNil)
+		})
 
-			t.Run("bad config (http CRL URL)", func(t *ftt.Test) {
-				err := validateCfg(`
-					certificate_authority {
-						unique_id: 20
-						cn: "Some CA: http.example.com"
-						crl_url: "http://example.com/crl.der"
-					}
-				`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.ErrLike("crl_url must have 'https' scheme"))
-			})
+		t.Run("bad config (unique ID reuse)", func(t *testing.T) {
+			f := setupValidation(t)
+			StoreCAUniqueIDToCNMap(f.ctx, map[int64]string{10: "known CA"})
+			err := f.validateCfg(`
+				certificate_authority {
+					unique_id: 10
+					cn: "Some CA: abc.example.com"
+				}
+			`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.ErrLike("unique_id 10 has already been used"))
+		})
 
-			t.Run("bad config (no host CRL URL)", func(t *ftt.Test) {
-				err := validateCfg(`
-					certificate_authority {
-						unique_id: 21
-						cn: "Some CA: nohost.example.com"
-						crl_url: "https://"
-					}
-				`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.ErrLike("crl_url must have a host"))
-			})
+		t.Run("bad config (http CRL URL)", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.validateCfg(`
+				certificate_authority {
+					unique_id: 20
+					cn: "Some CA: http.example.com"
+					crl_url: "http://example.com/crl.der"
+				}
+			`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.ErrLike("crl_url must have 'https' scheme"))
+		})
 
-			t.Run("good config with https CRL URL", func(t *ftt.Test) {
-				err := validateCfg(`
-					certificate_authority {
-						unique_id: 22
-						cn: "Some CA: https.example.com"
-						crl_url: "https://example.com/crl.der"
-					}
-				`)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.BeNil)
-			})
+		t.Run("bad config (no host CRL URL)", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.validateCfg(`
+				certificate_authority {
+					unique_id: 21
+					cn: "Some CA: nohost.example.com"
+					crl_url: "https://"
+				}
+			`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.ErrLike("crl_url must have a host"))
+		})
 
-			t.Run("good cert", func(t *ftt.Test) {
-				err := rules.ValidateConfig(&vctx, "services/appid", "certs/fake.ca.pem", []byte(fakeCACrt))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.BeNil)
-			})
+		t.Run("good config with https CRL URL", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.validateCfg(`
+				certificate_authority {
+					unique_id: 22
+					cn: "Some CA: https.example.com"
+					crl_url: "https://example.com/crl.der"
+				}
+			`)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.BeNil)
+		})
 
-			t.Run("bad cert", func(t *ftt.Test) {
-				err := rules.ValidateConfig(&vctx, "services/appid", "certs/fake.ca.pem", []byte("?????"))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, vctx.Finalize(), should.ErrLike("bad CA certificate file - bad PEM"))
-			})
+		t.Run("good cert", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.rules.ValidateConfig(f.vctx, "services/appid", "certs/fake.ca.pem", []byte(fakeCACrt))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.BeNil)
+		})
+
+		t.Run("bad cert", func(t *testing.T) {
+			f := setupValidation(t)
+			err := f.rules.ValidateConfig(f.vctx, "services/appid", "certs/fake.ca.pem", []byte("?????"))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.vctx.Finalize(), should.ErrLike("bad CA certificate file - bad PEM"))
 		})
 	})
 }
