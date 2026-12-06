@@ -30,8 +30,6 @@ import { useMemo, useState } from 'react';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import { useFeatureFlag } from '@/common/feature_flags';
-import { AdminAccessRequiredDialog } from '@/fleet/components/actions/shared/admin_access_required_dialog';
-import { useAdminTaskPermission } from '@/fleet/components/actions/shared/use_admin_task_permission';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { enablePhysicalSites } from '@/fleet/features';
@@ -51,16 +49,15 @@ import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
   HostingType,
-  PhysicalSite,
   Platform,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { DeleteSiteDialog } from './delete_site_dialog';
 import { SiteCard } from './site_card';
-import { SiteFormDialog, SitePhotosDialog } from './site_form_dialog';
 import { filterAndSortSites, SUPPORTED_SITE_PLATFORMS } from './site_helpers';
 import { SiteHostingFilter } from './site_hosting_controls';
+import { SiteCrudDialogs } from './site_shared';
 import { PLATFORM_LOGOS, usePhysicalSites } from './use_physical_sites';
+import { useSiteCrudDialogs } from './use_site_crud_dialogs';
 
 const headerWrapSx = {
   ...actionRowSx,
@@ -97,86 +94,15 @@ const chipLogoSx = { width: 14, height: 14, ml: 0.75 } as const;
 export const SitesPage = () => {
   const api = usePhysicalSites();
   const { sites, isLoading, isError, error } = api;
-  const { createSiteMutation, updateSiteMutation, deleteSiteMutation } = api;
-  const { hasPermission, fetchPermissions } = useAdminTaskPermission();
+  const crud = useSiteCrudDialogs(api);
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState<Platform | null>(null);
   const [hostingFilter, setHostingFilter] = useState<HostingType | null>(null);
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [editingSite, setEditingSite] = useState<PhysicalSite | null>(null);
-  const [photosSite, setPhotosSite] = useState<PhysicalSite | null>(null);
-  const [deletingSite, setDeletingSite] = useState<PhysicalSite | null>(null);
-  const [isAdminDialogOpen, setIsAdminDialogOpen] = useState(false);
 
   const filteredSites = useMemo(
     () => filterAndSortSites(sites, searchQuery, platformFilter, hostingFilter),
     [hostingFilter, platformFilter, searchQuery, sites],
   );
-
-  const runWithAdmin = async (action: () => void) => {
-    if (hasPermission === true) return action();
-    if (hasPermission === false) return setIsAdminDialogOpen(true);
-    try {
-      const res = await fetchPermissions();
-      if (res.hasPermission) action();
-      else setIsAdminDialogOpen(true);
-    } catch {
-      setIsAdminDialogOpen(true);
-    }
-  };
-
-  const openForm = (site: PhysicalSite | null) =>
-    void runWithAdmin(() => {
-      createSiteMutation.reset();
-      updateSiteMutation.reset();
-      setEditingSite(site);
-      setIsFormOpen(true);
-    });
-
-  const closeForm = () => {
-    setIsFormOpen(false);
-    setEditingSite(null);
-  };
-
-  const handleSaveSite = async (site: PhysicalSite) => {
-    try {
-      if (editingSite) await updateSiteMutation.mutateAsync(site);
-      else await createSiteMutation.mutateAsync(site);
-      closeForm();
-    } catch {
-      // Surfaced inside SiteFormDialog.
-    }
-  };
-
-  const openPhotosDialog = (site: PhysicalSite) =>
-    void runWithAdmin(() => {
-      updateSiteMutation.reset();
-      setPhotosSite(site);
-    });
-
-  const handleSavePhotos = async (site: PhysicalSite) => {
-    try {
-      await updateSiteMutation.mutateAsync(site);
-      setPhotosSite(null);
-    } catch {
-      // Surfaced inside SitePhotosDialog.
-    }
-  };
-
-  const handleOpenDelete = (site: PhysicalSite) =>
-    void runWithAdmin(() => {
-      deleteSiteMutation.reset();
-      setDeletingSite(site);
-    });
-
-  const handleConfirmDelete = async (id: string) => {
-    try {
-      await deleteSiteMutation.mutateAsync(id);
-      setDeletingSite(null);
-    } catch {
-      // Surfaced inside DeleteSiteDialog.
-    }
-  };
 
   const searchSlotProps = {
     input: {
@@ -201,12 +127,6 @@ export const SitesPage = () => {
     },
   };
   const countTxt = `${filteredSites.length} ${filteredSites.length === 1 ? 'site' : 'sites'}`;
-  const isSaving = createSiteMutation.isPending || updateSiteMutation.isPending;
-  const saveErr = editingSite
-    ? updateSiteMutation.error
-    : createSiteMutation.error;
-  const formKey =
-    editingSite?.id ?? (isFormOpen ? 'create-open' : 'create-closed');
 
   return (
     <Box component="main" sx={{ ...canvasBackdropSx, minHeight: '100%' }}>
@@ -279,7 +199,7 @@ export const SitesPage = () => {
             <Button
               variant="contained"
               startIcon={<AddIcon sx={ctrlIconSx} />}
-              onClick={() => openForm(null)}
+              onClick={() => crud.openForm(null)}
             >
               Add site
             </Button>
@@ -334,44 +254,16 @@ export const SitesPage = () => {
                 key={site.id}
                 site={site}
                 searchQuery={searchQuery}
-                onEdit={openForm}
-                onManagePhotos={openPhotosDialog}
-                onDelete={handleOpenDelete}
+                onEdit={crud.openForm}
+                onManagePhotos={crud.openPhotosDialog}
+                onDelete={crud.openDeleteDialog}
               />
             ))}
           </Box>
         )}
       </Box>
 
-      <SiteFormDialog
-        key={formKey}
-        open={isFormOpen}
-        editingSite={editingSite}
-        existingSites={sites}
-        isSaving={isSaving}
-        error={saveErr}
-        onClose={closeForm}
-        onSave={handleSaveSite}
-      />
-      <SitePhotosDialog
-        key={photosSite ? `photos-${photosSite.id}` : 'photos-closed'}
-        site={photosSite}
-        isSaving={updateSiteMutation.isPending}
-        error={updateSiteMutation.error}
-        onClose={() => !updateSiteMutation.isPending && setPhotosSite(null)}
-        onSave={handleSavePhotos}
-      />
-      <DeleteSiteDialog
-        site={deletingSite}
-        isDeleting={deleteSiteMutation.isPending}
-        error={deleteSiteMutation.error}
-        onClose={() => !deleteSiteMutation.isPending && setDeletingSite(null)}
-        onConfirmDelete={handleConfirmDelete}
-      />
-      <AdminAccessRequiredDialog
-        open={isAdminDialogOpen}
-        onClose={() => setIsAdminDialogOpen(false)}
-      />
+      <SiteCrudDialogs sites={sites} crud={crud} />
     </Box>
   );
 };
