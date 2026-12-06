@@ -139,17 +139,19 @@ type CountSt = Omit<
   sh.RawPlatformCountInput,
   'platform' | 'filter' | 'hostingType' | 'supportedBy'
 >;
+type CountExtras = Partial<
+  Omit<CountSt, 'total' | 'healthyCount' | 'isLoading' | 'isError'>
+>;
 const mkSt = (
   total: number | null,
   healthyCount: number | null,
-  brokenCount: number | null,
   q: { isLoading: boolean; isError: boolean },
-  isHealthTbd = false,
+  extras: CountExtras = {},
 ): CountSt => ({
   total,
   healthyCount,
-  brokenCount,
-  isHealthTbd,
+  isHealthTbd: false,
+  ...extras,
   isLoading: q.isLoading,
   isError: q.isError,
 });
@@ -186,30 +188,49 @@ export function useSitePlatformMetrics(
 
   return useMemo(() => {
     const cTot = cD ? (cD.total ?? 0) : null;
-    const cMetrics =
+    const cM =
       cD && cTot !== null
         ? parseChromeosDeviceMetrics(cD.deviceState, cTot)
         : null;
+    const aStatus = aD?.healthCategoryInService?.statusCounts;
     const byPlat: Partial<Record<rpc.Platform, CountSt>> = {
-      [P.CHROMEOS]: mkSt(
-        cTot,
-        cMetrics ? cMetrics.healthy : null,
-        cMetrics ? cMetrics.unhealthy : null,
-        crosQ,
-      ),
+      [P.CHROMEOS]: mkSt(cTot, cM ? cM.healthy : null, crosQ, {
+        brokenCount: cM ? cM.unhealthy : null,
+        readyCount: cM ? cM.ready : null,
+        recoveringCount: cM ? cM.recovering : null,
+        needManualRepairCount: cM ? cM.needManualRepair : null,
+        busyCount: cD ? (cD.taskState?.busy ?? 0) : null,
+        idleCount: cD ? (cD.taskState?.idle ?? 0) : null,
+      }),
       [P.ANDROID]: mkSt(
         aD ? (aD.totalDevices ?? 0) : null,
         aD ? (aD.healthCategoryInService?.total ?? 0) : null,
-        aD ? (aD.healthCategoryNeedManualRepair?.total ?? 0) : null,
         androidQ,
+        {
+          brokenCount: aD
+            ? (aD.healthCategoryNeedManualRepair?.total ?? 0)
+            : null,
+          recoveringCount: aD
+            ? (aD.healthCategoryInAutoRecovery?.total ?? 0) +
+              (aD.healthCategoryInTransition?.total ?? 0) +
+              (aD.healthCategoryUnspecified?.total ?? 0)
+            : null,
+          needManualRepairCount: aD
+            ? (aD.healthCategoryNeedManualRepair?.total ?? 0)
+            : null,
+          busyCount: aStatus ? (aStatus.BUSY ?? 0) : null,
+          idleCount: aStatus ? (aStatus.IDLE ?? 0) : null,
+          totalHosts: aD ? (aD.totalHosts ?? 0) : null,
+          runningHosts: aD ? (aD.labRunningHosts ?? null) : null,
+          missingHosts: aD ? (aD.labMissingHosts ?? 0) : null,
+        },
       ),
-      [P.CHROMIUM]: mkSt(
-        bD ? (bD.total ?? 0) : null,
-        null,
-        null,
-        browserQ,
-        true,
-      ),
+      // TODO(b/570719011): Replace Browser TBD health once a unified Browser
+      // health definition is established.
+      [P.CHROMIUM]: mkSt(bD ? (bD.total ?? 0) : null, null, browserQ, {
+        brokenCount: null,
+        isHealthTbd: true,
+      }),
     };
     return sh.computeSitePlatformRollup(
       (platformFilters ?? []).flatMap((e) => {

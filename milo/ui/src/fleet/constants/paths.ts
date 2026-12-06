@@ -39,6 +39,10 @@ export const HEALTH_PATH = `${PLATFORM_PATH}/${HEALTH_SUBROUTE}`;
 
 export const REQUESTS_PATH = `${FLEET_CONSOLE_BASE_URL}/${REQUESTS_SUBROUTE}`;
 export const SITES_PATH = `${FLEET_CONSOLE_BASE_URL}/${SITES_SUBROUTE}`;
+export const SITES_DETAILS_PATH = `${SITES_PATH}/:siteId`;
+
+export const generateSiteDetailsURL = (siteId: string) =>
+  `${SITES_PATH}/${encodeURIComponent(siteId)}`;
 
 export const CATALOG_PATH = `${FLEET_CONSOLE_BASE_URL}/catalog`;
 export const CATALOG_DETAILS_PATH = `${CATALOG_PATH}/:id`;

@@ -17,6 +17,7 @@ import * as paths from '@/fleet/constants/paths';
 import { ANDROID_REPAIR_VIEW_PARAM_KEY } from '@/fleet/pages/android/repairs/repair_view';
 import { StatusTone } from '@/fleet/theme/tokens';
 import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
+import { combineAipFiltersWithParentheses } from '@/fleet/utils/search_param';
 import {
   HostingType,
   PhysicalSite,
@@ -25,6 +26,10 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 export const SNIPIT_UPLOAD_URL = 'https://screenshot.googleplex.com/';
+
+// TODO(b/570719011): Replace Browser TBD health once a unified Browser health
+// definition is established across Swarming and UFS.
+export const BROWSER_HEALTH_TRACKING_BUG_URL = 'http://b/570719011';
 
 export interface SitePlatformConfig {
   readonly platform: Platform;
@@ -145,6 +150,14 @@ export interface RawPlatformCountInput {
   readonly total: number | null;
   readonly healthyCount: number | null;
   readonly brokenCount?: number | null;
+  readonly readyCount?: number | null;
+  readonly recoveringCount?: number | null;
+  readonly needManualRepairCount?: number | null;
+  readonly busyCount?: number | null;
+  readonly idleCount?: number | null;
+  readonly totalHosts?: number | null;
+  readonly runningHosts?: number | null;
+  readonly missingHosts?: number | null;
   readonly isHealthTbd?: boolean;
   readonly isLoading: boolean;
   readonly isError: boolean;
@@ -442,4 +455,122 @@ export function resolvePlatformRepairSites(
       return { id: s.id, displayName, label, filter, brokenCount };
     })
     .sort((a, b) => (b.brokenCount ?? -1) - (a.brokenCount ?? -1));
+}
+
+export function findPhysicalSiteById(
+  sites: readonly PhysicalSite[],
+  siteId: string | undefined,
+): PhysicalSite | undefined {
+  const id = siteId?.trim();
+  if (!id) return undefined;
+  const lowerId = id.toLowerCase();
+  return (
+    sites.find((s) => s.id === id) ??
+    sites.find((s) => s.id?.toLowerCase() === lowerId)
+  );
+}
+
+export type SitePlatformRollupRow = SitePlatformRollupSummary['rows'][number];
+
+interface PlatformOverviewBreakdown {
+  readonly healthyLabel: string;
+  readonly healthyCount: number;
+  readonly healthySubText: string;
+  readonly repairCount: number;
+  readonly repairSubText: string | null;
+  readonly repairUrl: string | null;
+}
+
+export interface PlatformOverviewCapacity {
+  readonly kind: 'hosts' | 'lease';
+  readonly label: string;
+  readonly primaryCount: number;
+  readonly totalHosts: number | null;
+  readonly missingHosts: number;
+  readonly primaryUrl: string | null;
+  readonly secondaryText: string;
+  readonly secondaryUrl: string | null;
+}
+
+const combinedPlatformUrl = (p: Platform, siteFilter: string, extra: string) =>
+  getPlatformDevicesUrl(p, combineAipFiltersWithParentheses(siteFilter, extra));
+
+export function getPlatformOverviewBreakdown(
+  row: SitePlatformRollupRow,
+): PlatformOverviewBreakdown | null {
+  const isCros = row.platform === Platform.CHROMEOS;
+  if (!isCros && row.platform !== Platform.ANDROID) return null;
+  const healthyCount = row.healthyCount ?? 0;
+  const ready = row.readyCount ?? 0;
+  const recovering = row.recoveringCount ?? 0;
+  const repairCount = row.needManualRepairCount ?? 0;
+  const rowTotal = row.total ?? 0;
+  const repairPct =
+    rowTotal > 0 ? formatHealthyPercentage((repairCount / rowTotal) * 100) : '';
+  const repairClause = isCros
+    ? 'labels."dut_state" = "needs_manual_repair"'
+    : '"health_category" = "HEALTH_CATEGORY_NEED_MANUAL_REPAIR"';
+  return {
+    healthyLabel: isCros ? 'Healthy' : 'In service',
+    healthyCount,
+    healthySubText: isCros
+      ? `${ready.toLocaleString()} ready · ${recovering.toLocaleString()} recovering`
+      : `${recovering.toLocaleString()} auto-maintenance`,
+    repairCount,
+    repairSubText: repairPct ? `${repairPct} of ${row.label}` : null,
+    repairUrl:
+      repairCount > 0
+        ? combinedPlatformUrl(row.platform, row.filter, repairClause)
+        : null,
+  };
+}
+
+export function getPlatformOverviewCapacity(
+  row: SitePlatformRollupRow,
+): PlatformOverviewCapacity | null {
+  if (row.platform === Platform.ANDROID && (row.totalHosts ?? 0) > 0) {
+    const total = row.totalHosts ?? 0;
+    const missing = row.missingHosts ?? 0;
+    const running = row.runningHosts ?? Math.max(0, total - missing);
+    return {
+      kind: 'hosts',
+      label: 'Hosts running',
+      primaryCount: running,
+      totalHosts: total,
+      missingHosts: missing,
+      primaryUrl: combinedPlatformUrl(
+        Platform.ANDROID,
+        row.filter,
+        '"fc_machine_type" = "host" AND "state" = "LAB_RUNNING"',
+      ),
+      secondaryText:
+        missing > 0
+          ? `${missing.toLocaleString()} missing ${missing === 1 ? 'host' : 'hosts'}`
+          : 'All hosts online',
+      secondaryUrl:
+        missing > 0
+          ? combinedPlatformUrl(
+              Platform.ANDROID,
+              row.filter,
+              '"fc_machine_type" = "host" AND "state" = "LAB_MISSING"',
+            )
+          : null,
+    };
+  }
+  const busy = row.busyCount ?? 0;
+  const idle = row.idleCount ?? 0;
+  if (busy + idle === 0) return null;
+  const pct = row.total
+    ? formatHealthyPercentage((busy / row.total) * 100)
+    : '';
+  return {
+    kind: 'lease',
+    label: 'Leased',
+    primaryCount: busy,
+    totalHosts: null,
+    missingHosts: 0,
+    primaryUrl: null,
+    secondaryText: `${pct ? `${pct} · ` : ''}${idle.toLocaleString()} idle`,
+    secondaryUrl: null,
+  };
 }

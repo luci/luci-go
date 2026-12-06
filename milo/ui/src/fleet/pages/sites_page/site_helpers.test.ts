@@ -24,11 +24,14 @@ import {
   buildPlatformFilters,
   computeSitePlatformRollup,
   filterAndSortSites,
+  findPhysicalSiteById,
   formatHealthyPercentage,
   formatHostingBadge,
   formatSiteUpdatedAt,
   getCampusMapsUrl,
   getPlatformDevicesUrl,
+  getPlatformOverviewBreakdown,
+  getPlatformOverviewCapacity,
   getPlatformRepairsUrl,
   getSharedHostingBadge,
   getSnipItShortlinkLabel,
@@ -393,6 +396,91 @@ describe('site_helpers', () => {
         'data:image/svg+xml;charset=utf-8,%3Csvg%20onload%3Dalert(1)%2F%3E',
       ),
     ).toBeNull();
+  });
+
+  it('formats per-platform overview breakdown and host/lease capacity with deep links', () => {
+    const rollup = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels."ufs_zone" = "ZONE_TEST_OS"',
+        total: 100,
+        healthyCount: 90,
+        readyCount: 80,
+        recoveringCount: 10,
+        needManualRepairCount: 6,
+        busyCount: 40,
+        idleCount: 60,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.ANDROID,
+        filter: '"lab_name" = "lab-wear-test"',
+        total: 50,
+        healthyCount: 45,
+        recoveringCount: 2,
+        needManualRepairCount: 3,
+        totalHosts: 10,
+        missingHosts: 1,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    const crosB = getPlatformOverviewBreakdown(rollup.rows[0]);
+    expect(crosB).toMatchObject({
+      healthyLabel: 'Healthy',
+      healthyCount: 90,
+      healthySubText: '80 ready · 10 recovering',
+      repairCount: 6,
+      repairSubText: '6.0% of ChromeOS',
+    });
+    expect(crosB?.repairUrl).toContain('needs_manual_repair');
+    const crosCap = getPlatformOverviewCapacity(rollup.rows[0]);
+    expect(crosCap).toMatchObject({
+      kind: 'lease',
+      label: 'Leased',
+      primaryCount: 40,
+      secondaryText: '40.0% · 60 idle',
+    });
+
+    const andB = getPlatformOverviewBreakdown(rollup.rows[1]);
+    expect(andB).toMatchObject({
+      healthyLabel: 'In service',
+      healthyCount: 45,
+      healthySubText: '2 auto-maintenance',
+      repairCount: 3,
+      repairSubText: '6.0% of Android',
+    });
+    const andCap = getPlatformOverviewCapacity(rollup.rows[1]);
+    expect(andCap).toMatchObject({
+      kind: 'hosts',
+      label: 'Hosts running',
+      primaryCount: 9,
+      totalHosts: 10,
+      missingHosts: 1,
+      secondaryText: '1 missing host',
+    });
+    expect(andCap?.secondaryUrl).toContain('LAB_MISSING');
+  });
+
+  it('finds a physical site by exact or case-insensitive site ID', () => {
+    const sites = [
+      PhysicalSite.fromPartial({ id: 'US-PAO-EM25', name: 'Palo Alto EM25' }),
+      PhysicalSite.fromPartial({ id: 'MTV', name: 'Mountain View MTV' }),
+    ];
+    expect(findPhysicalSiteById(sites, 'US-PAO-EM25')?.name).toBe(
+      'Palo Alto EM25',
+    );
+    expect(findPhysicalSiteById(sites, 'us-pao-em25')?.id).toBe('US-PAO-EM25');
+    expect(findPhysicalSiteById(sites, '  mtv  ')?.id).toBe('MTV');
+    expect(findPhysicalSiteById(sites, 'UNKNOWN')).toBeUndefined();
+    expect(findPhysicalSiteById(sites, undefined)).toBeUndefined();
+    expect(
+      findPhysicalSiteById(
+        [{ name: 'Incomplete' } as unknown as PhysicalSite, ...sites],
+        'us-pao-em25',
+      )?.id,
+    ).toBe('US-PAO-EM25');
   });
 
   it('formats SLaaS hosting badges and promotes shared multi-platform badges', () => {

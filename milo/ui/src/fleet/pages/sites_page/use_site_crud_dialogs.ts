@@ -21,11 +21,18 @@ import { usePhysicalSites } from './use_physical_sites';
 
 export type PhysicalSitesApi = ReturnType<typeof usePhysicalSites>;
 
+export interface UseSiteCrudDialogsOptions {
+  readonly onDeleted?: (id: string) => void;
+}
+
 /**
  * Shared state and admin-permission-gated handlers for creating, editing,
  * managing facility photos, and deleting PhysicalSites.
  */
-export function useSiteCrudDialogs(api: PhysicalSitesApi) {
+export function useSiteCrudDialogs(
+  api: PhysicalSitesApi,
+  options?: UseSiteCrudDialogsOptions,
+) {
   const { createSiteMutation, updateSiteMutation, deleteSiteMutation } = api;
   const { hasPermission, fetchPermissions } = useAdminTaskPermission();
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -102,6 +109,7 @@ export function useSiteCrudDialogs(api: PhysicalSitesApi) {
     try {
       await deleteSiteMutation.mutateAsync(id);
       setDeletingSite(null);
+      options?.onDeleted?.(id);
     } catch {
       // Surfaced inside DeleteSiteDialog.
     }
