@@ -474,9 +474,10 @@ const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
         ? `${row.total.toLocaleString()} devices`
         : '—';
   const showHostingControls =
-    (cfg.platform === Platform.ANDROID && Boolean(draft.filter.trim())) ||
-    draft.hostingType === HostingType.HOSTING_TYPE_SLAAS ||
-    Boolean(draft.supportedBy.trim());
+    Boolean(draft.filter.trim()) &&
+    (cfg.platform === Platform.ANDROID ||
+      draft.hostingType === HostingType.HOSTING_TYPE_SLAAS ||
+      Boolean(draft.supportedBy.trim()));
 
   return (
     <Box data-testid={`site-filter-bar-${cfg.slug}`} sx={filterCardSx}>

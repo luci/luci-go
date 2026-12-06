@@ -71,6 +71,15 @@ export const when = {
     await getUser().click(checkbox);
   },
 
+  async userRemovesPlatformFilterChip(
+    platformSlug: 'chromeos' | 'android' | 'chromium',
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const row = within(dialog).getByTestId(`site-filter-bar-${platformSlug}`);
+    const removeIcon = within(row).getByTestId('CancelIcon');
+    await getUser().click(removeIcon);
+  },
+
   async userOpensAddSiteDialog() {
     await genericWhen.userClicksButton('Add site');
   },

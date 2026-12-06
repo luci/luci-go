@@ -67,6 +67,8 @@ export function StatusPill({
         lineHeight: 1,
         whiteSpace: 'nowrap',
         width: 'fit-content',
+        maxWidth: '100%',
+        overflow: 'hidden',
       }}
     >
       {dot && (

@@ -51,7 +51,13 @@ const badgeWrapSx = {
   flexShrink: 1,
   minWidth: 0,
   maxWidth: '100%',
+  overflow: 'hidden',
   borderRadius: tk.radii.pill,
+} as const;
+const badgeLabelSx = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  minWidth: 0,
 } as const;
 const hostingSelectBaseSx = {
   height: 28,
@@ -87,7 +93,9 @@ export const HostingBadgePill = ({
   <Tooltip title={badge.tooltip}>
     <Box component="span" tabIndex={0} sx={badgeWrapSx}>
       <StatusPill tone={badge.tone} dot={false} size="compact">
-        {badge.label}
+        <Box component="span" sx={badgeLabelSx}>
+          {badge.label}
+        </Box>
       </StatusPill>
     </Box>
   </Tooltip>

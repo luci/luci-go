@@ -598,4 +598,29 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     });
     await then.siteCardDoesNotShowHostingBadge('DEMO-CORE', /SLaaS/i);
   });
+
+  it('hides the Android SLaaS checkbox when the filter is cleared in the edit dialog', async () => {
+    const H = HostingType;
+    given.sites([
+      {
+        id: 'DEMO-SLAAS',
+        name: 'Demo SLaaS Lab',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "slaas-demo")',
+            hostingType: H.HOSTING_TYPE_SLAAS,
+            supportedBy: 'OmniLab',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+    await then.siteCardIsVisible('Demo SLaaS Lab', 'DEMO-SLAAS');
+    await when.userOpensEditSiteDialog('Demo SLaaS Lab');
+    await when.userRemovesPlatformFilterChip('android');
+
+    await then.platformSlaasControlIsHidden('android');
+  });
 });
