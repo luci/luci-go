@@ -307,4 +307,12 @@ describe('legacy labs redirects', () => {
     expect(sitesRoute).toBeDefined();
     expect(sitesRoute?.lazy).toBeInstanceOf(Function);
   });
+
+  it('registers the physical site detail route', () => {
+    const siteDetailRoute = fleetRoutes[0].children?.find(
+      (r) => r.path === 'sites/:siteId',
+    );
+    expect(siteDetailRoute).toBeDefined();
+    expect(siteDetailRoute?.lazy).toBeInstanceOf(Function);
+  });
 });

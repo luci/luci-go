@@ -1,0 +1,169 @@
+// Copyright 2026 The LUCI Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import {
+  Alert,
+  Box,
+  Button,
+  IconButton,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router';
+
+import CentralizedProgress from '@/clusters/components/centralized_progress/centralized_progress';
+import { RecoverableErrorBoundary } from '@/common/components/error_handling';
+import { useFeatureFlag } from '@/common/feature_flags';
+import AlertWithFeedback from '@/fleet/components/feedback/alert_with_feedback';
+import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
+import { SITES_PATH } from '@/fleet/constants/paths';
+import { enablePhysicalSites } from '@/fleet/features';
+import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
+import { PageNotFoundPage } from '@/fleet/pages/not_found_page';
+import { actionRowSx, iconButtonSx, pageHeaderSx } from '@/fleet/theme/recipes';
+import * as tk from '@/fleet/theme/tokens';
+import { getErrorMessage } from '@/fleet/utils/errors';
+import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
+
+import { findPhysicalSiteById, formatSiteUpdatedAt } from './site_helpers';
+import { SitePlatformSummary } from './site_platform_summary';
+import { SiteCodeBadge, SiteCrudDialogs, SiteMoreMenu } from './site_shared';
+import * as st from './site_styles';
+import { usePhysicalSites, useSitePlatformMetrics } from './use_physical_sites';
+import { useSiteCrudDialogs } from './use_site_crud_dialogs';
+
+export const SiteDetailPage = () => {
+  const { siteId = '' } = useParams();
+  const navigate = useNavigate();
+  const api = usePhysicalSites();
+  const site = findPhysicalSiteById(api.sites, siteId);
+  const crud = useSiteCrudDialogs(api, {
+    onDeleted: () => navigate(SITES_PATH, { replace: true }),
+  });
+  const rollup = useSitePlatformMetrics(site?.platformFilters, site?.id);
+  const updated = formatSiteUpdatedAt(site?.updatedAt);
+
+  return (
+    <Box
+      component="main"
+      sx={{
+        backgroundColor: tk.fleetColors.canvas,
+        minHeight: '100%',
+        pb: 3,
+      }}
+    >
+      <Box
+        sx={{
+          ...pageHeaderSx,
+          py: 1.5,
+          borderBottom: tk.borders.default,
+        }}
+      >
+        <Box sx={st.headerRowSx}>
+          <Box sx={{ ...actionRowSx, gap: 1, minWidth: 0 }}>
+            <Tooltip title="Back to physical sites">
+              <IconButton
+                component={RouterLink}
+                to={SITES_PATH}
+                aria-label="Back to physical sites"
+                sx={iconButtonSx}
+              >
+                <ArrowBackIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Typography variant="h5" component="h1" noWrap>
+              {site ? site.name : siteId || 'Site details'}
+            </Typography>
+            {site && <SiteCodeBadge siteId={site.id} />}
+            {updated && (
+              <Typography variant="caption" color="text.secondary">
+                {`Updated ${updated}`}
+              </Typography>
+            )}
+            {site &&
+              rollup.rows.length > 1 &&
+              rollup.totalDevices !== null &&
+              !rollup.isAnyLoading && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid="site-total-devices"
+                  sx={st.tnumSx}
+                >
+                  {`· ${rollup.totalDevices.toLocaleString()} total devices`}
+                </Typography>
+              )}
+          </Box>
+          {site && (
+            <Box sx={{ ...actionRowSx, gap: 0.75, flexShrink: 0 }}>
+              <Button
+                variant="toolbar"
+                color="inherit"
+                startIcon={<EditOutlinedIcon sx={st.ctrlIconSx} />}
+                aria-label={`Edit ${site.name}`}
+                onClick={() => crud.openForm(site)}
+              >
+                Edit site
+              </Button>
+              <SiteMoreMenu site={site} onDelete={crud.openDeleteDialog} />
+            </Box>
+          )}
+        </Box>
+      </Box>
+
+      <Box sx={st.detailBodySx}>
+        {api.isError ? (
+          <Alert severity="error">
+            {getErrorMessage(api.error, 'load physical site')}
+          </Alert>
+        ) : api.isLoading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+            <CentralizedProgress />
+          </Box>
+        ) : !site ? (
+          <AlertWithFeedback
+            title={`Physical site "${siteId}" was not found.`}
+            bugErrorMessage={`Physical site not found: ${siteId}`}
+          />
+        ) : (
+          <SitePlatformSummary
+            site={site}
+            rollup={rollup}
+            onManagePhotos={crud.openPhotosDialog}
+            onAddFilters={() => crud.openForm(site)}
+          />
+        )}
+      </Box>
+      <SiteCrudDialogs sites={api.sites} crud={crud} />
+    </Box>
+  );
+};
+
+export function Component() {
+  const showPhysicalSites = useFeatureFlag(enablePhysicalSites);
+  const { siteId } = useParams();
+  if (!showPhysicalSites) return <PageNotFoundPage />;
+  return (
+    <TrackLeafRoutePageView contentGroup="fleet-console-site-detail">
+      <FleetHelmet pageTitle={siteId ? `${siteId} · Sites` : 'Site details'} />
+      <RecoverableErrorBoundary key="fleet-site-detail-page">
+        <LoggedInBoundary>
+          <SiteDetailPage />
+        </LoggedInBoundary>
+      </RecoverableErrorBoundary>
+    </TrackLeafRoutePageView>
+  );
+}

@@ -233,6 +233,12 @@ export const fleetRoutes: RouteObject[] = [
           () => import('@/fleet/pages/sites_page'),
         ),
       },
+      {
+        path: `${SITES_SUBROUTE}/:siteId`,
+        lazy: loadRouteForGooglersOnly(
+          () => import('@/fleet/pages/sites_page/site_detail_page'),
+        ),
+      },
       { path: 'sandbox', lazy: () => import('@/fleet/pages/sandbox_page') },
 
       // Redirects we added for locations where pages used to live.

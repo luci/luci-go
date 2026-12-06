@@ -145,6 +145,23 @@ const pillChevronSx = {
 const emptyRowSx = { ...betweenSx, minHeight: 30, py: 0.375 } as const;
 const filterCardSx = { ...colSx, py: 0.5, gap: 0.75 } as const;
 
+// TODO(b/570719011): Replace Browser TBD links once a unified Browser health
+// definition is established across Swarming and UFS.
+const BrowserHealthTbdLink = () => (
+  <Tooltip title="Browser health definition is TBD (b/570719011)">
+    <Link
+      href={sh.BROWSER_HEALTH_TRACKING_BUG_URL}
+      target="_blank"
+      rel="noreferrer"
+      underline="hover"
+      aria-label="Browser health TBD (b/570719011)"
+      sx={{ fontSize: fs, fontWeight: 500, color: c.primary }}
+    >
+      TBD
+    </Link>
+  </Tooltip>
+);
+
 export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
   const pct = state.healthyPercent ?? state.overallHealthyPercent ?? null;
   const isTbd = Boolean(state.isHealthTbd ?? state.isAllHealthTbd);
@@ -160,19 +177,7 @@ export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
       </Box>
     );
   }
-  if (isTbd) {
-    return (
-      <Tooltip title="Browser readiness metric is TBD">
-        <Box
-          component="span"
-          tabIndex={0}
-          sx={{ fontSize: fs, color: c.textTertiary, cursor: 'help' }}
-        >
-          TBD
-        </Box>
-      </Tooltip>
-    );
-  }
+  if (isTbd) return <BrowserHealthTbdLink />;
   const t = pct! >= 85 ? st.success : pct! >= 70 ? st.warning : st.error;
   const sx = {
     ...inlineSx,
