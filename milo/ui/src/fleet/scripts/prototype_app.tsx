@@ -37,14 +37,13 @@ import { FeatureFlagsProvider } from '@/common/feature_flags/provider';
 import { theme } from '@/common/themes/base';
 import { FleetLayout } from '@/fleet/layouts';
 import { fleetRoutes } from '@/fleet/routes';
-import { FleetConsoleMockAPI } from '@/fleet/testing_tools/mock_api';
-import { SingletonStoreProvider } from '@/generic_libs/hooks/singleton';
-import { SyncedSearchParamsProvider } from '@/generic_libs/hooks/synced_search_params';
-
 import {
   installPrototypeNavigationInterceptor,
   resolveInitialPrototypeUrl,
-} from './prototype_routing';
+} from '@/fleet/scripts/prototype_routing';
+import { FleetConsoleMockAPI } from '@/fleet/testing_tools/mock_api';
+import { SingletonStoreProvider } from '@/generic_libs/hooks/singleton';
+import { SyncedSearchParamsProvider } from '@/generic_libs/hooks/synced_search_params';
 
 const MOCK_AUTH_STATE = {
   email: 'user@google.com',

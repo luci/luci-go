@@ -80,4 +80,33 @@ describe('Android Devices Table Filtering', () => {
     expect(activeCategories).toHaveLength(1);
     expect(activeCategories[0].label).toBe('Offline Since');
   });
+
+  it('registers canonical HealthCategory options and Blank in health_category filter even with zero matching devices', () => {
+    (useDeviceDimensions as jest.Mock).mockReturnValue({
+      data: {
+        baseDimensions: {},
+        labels: {},
+      },
+      isLoading: false,
+    });
+
+    const { result } = renderHook(() => useAndroidFilters('Android'), {
+      wrapper: ({ children }) => (
+        <FakeContextProvider
+          mountedPath="/ui/fleet/p/android/devices"
+          routerOptions={{
+            initialEntries: [
+              '/ui/fleet/p/android/devices?filters=health_category+%3D+%22HEALTH_CATEGORY_IN_TRANSITION%22',
+            ],
+          }}
+        >
+          {children}
+        </FakeContextProvider>
+      ),
+    });
+
+    const filterValues = result.current.filterValues ?? {};
+    expect(filterValues['"health_category"']).toBeDefined();
+    expect(result.current.warnings).toEqual([]);
+  });
 });

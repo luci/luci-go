@@ -133,6 +133,18 @@ export const enableAndroidWorkforceActivity = createFleetFeatureFlag({
   allowedEnvironments: ['dev', 'prod'],
 });
 
+export const enableAndroidHealth = createFleetFeatureFlag({
+  description:
+    'Displays the Android & Pixel Health dashboard and Health sidebar link.',
+  name: 'android-health',
+  percentage: {
+    dev: 100,
+    prod: 0,
+  },
+  trackingBug: '525089400',
+  allowedEnvironments: ['dev'],
+});
+
 export const enableProductCatalogRevamp = createFleetFeatureFlag({
   description:
     'Enables the revamped Product Catalog card view, hardware reference photos, and unified details view.',

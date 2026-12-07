@@ -17,6 +17,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 import * as FeatureFlagsModule from '@/common/feature_flags';
 import {
+  enableAndroidHealth,
   enableAndroidRepairQueue,
   enableAndroidWorkforceActivity,
 } from '@/fleet/features';
@@ -25,6 +26,10 @@ import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetco
 import { useIsInPlatformScope, usePlatform } from './usePlatform';
 
 describe('usePlatform', () => {
+  beforeEach(() => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(false);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -115,5 +120,35 @@ describe('usePlatform', () => {
       result.current.platform.setPlatform(Platform.PIXEL);
     });
     expect(result.current.location.pathname).toBe('/ui/fleet/p/pixel/repairs');
+  });
+
+  it('preserves /health when switching between ChromeOS, Android, and Pixel only when enableAndroidHealth is enabled', () => {
+    window.history.replaceState(null, '', '/ui/fleet/p/chromeos/health');
+    const flagSpy = jest
+      .spyOn(FeatureFlagsModule, 'getFeatureFlagValue')
+      .mockImplementation((flag) => flag === enableAndroidHealth);
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <MemoryRouter initialEntries={['/ui/fleet/p/chromeos/health']}>
+        <Routes>
+          <Route path="/ui/fleet/p/:platform/*" element={children} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const { result } = renderHook(
+      () => ({ platform: usePlatform(), location: useLocation() }),
+      { wrapper },
+    );
+
+    act(() => {
+      result.current.platform.setPlatform(Platform.ANDROID);
+    });
+    expect(result.current.location.pathname).toBe('/ui/fleet/p/android/health');
+
+    flagSpy.mockReturnValue(false);
+    act(() => {
+      result.current.platform.setPlatform(Platform.PIXEL);
+    });
+    expect(result.current.location.pathname).toBe('/ui/fleet/p/pixel/devices');
   });
 });

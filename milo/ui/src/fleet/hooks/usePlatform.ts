@@ -16,6 +16,7 @@ import { useNavigate, useParams } from 'react-router';
 
 import { getFeatureFlagValue } from '@/common/feature_flags';
 import {
+  enableAndroidHealth,
   enableAndroidRepairQueue,
   enableAndroidWorkforceActivity,
 } from '@/fleet/features';
@@ -58,9 +59,11 @@ export function usePlatform(): PlatformDetails {
     const isAndroidWorkforceEnabled =
       getFeatureFlagValue(enableAndroidRepairQueue) &&
       getFeatureFlagValue(enableAndroidWorkforceActivity);
+    const isAndroidHealthEnabled = getFeatureFlagValue(enableAndroidHealth);
     navigate(
       generateAnotherPlatformCorrespondingURL(platform, newPlatform, {
         isAndroidWorkforceEnabled,
+        isAndroidHealthEnabled,
       }),
     );
   };

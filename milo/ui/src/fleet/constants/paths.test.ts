@@ -119,20 +119,43 @@ describe('generateAnotherPlatformCorrespondingURL', () => {
     expect(androidResult).toBe('/ui/fleet/p/android/devices');
   });
 
-  it('routes to health for ChromeOS and devices list for non-ChromeOS', () => {
+  it('routes to health for ChromeOS and preserves health for Android/Pixel when flag enabled', () => {
     setUrl('/ui/fleet/p/android/health');
-    const crosResult = generateAnotherPlatformCorrespondingURL(
-      Platform.ANDROID,
-      Platform.CHROMEOS,
-    );
-    expect(crosResult).toBe('/ui/fleet/p/chromeos/health');
+    expect(
+      generateAnotherPlatformCorrespondingURL(
+        Platform.ANDROID,
+        Platform.CHROMEOS,
+      ),
+    ).toBe('/ui/fleet/p/chromeos/health');
+    expect(
+      generateAnotherPlatformCorrespondingURL(
+        Platform.ANDROID,
+        Platform.PIXEL,
+        { isAndroidHealthEnabled: true },
+      ),
+    ).toBe('/ui/fleet/p/pixel/health');
 
     setUrl('/ui/fleet/p/chromeos/health');
-    const androidResult = generateAnotherPlatformCorrespondingURL(
-      Platform.CHROMEOS,
-      Platform.ANDROID,
-    );
-    expect(androidResult).toBe('/ui/fleet/p/android/devices');
+    expect(
+      generateAnotherPlatformCorrespondingURL(
+        Platform.CHROMEOS,
+        Platform.ANDROID,
+      ),
+    ).toBe('/ui/fleet/p/android/devices');
+    expect(
+      generateAnotherPlatformCorrespondingURL(
+        Platform.CHROMEOS,
+        Platform.ANDROID,
+        { isAndroidHealthEnabled: true },
+      ),
+    ).toBe('/ui/fleet/p/android/health');
+    expect(
+      generateAnotherPlatformCorrespondingURL(
+        Platform.CHROMEOS,
+        Platform.CHROMIUM,
+        { isAndroidHealthEnabled: true },
+      ),
+    ).toBe('/ui/fleet/p/chromium/devices');
   });
 
   it('falls back to replacing platform in pathname for unknown subroutes', () => {

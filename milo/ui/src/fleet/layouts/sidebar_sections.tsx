@@ -27,7 +27,7 @@ import WarningIcon from '@mui/icons-material/Warning';
 import React from 'react';
 
 import { getFeatureFlagValue } from '@/common/feature_flags';
-import { enablePhysicalSites } from '@/fleet/features';
+import { enableAndroidHealth, enablePhysicalSites } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
@@ -55,13 +55,18 @@ export interface SidebarSection {
   readonly pages: SidebarPage[];
 }
 
+export interface SidebarSectionFlags {
+  readonly isAndroidHealthEnabled?: boolean;
+}
+
 export function generateSidebarSections(
   platform?: Platform,
   pendingAdminTasksCount?: number,
+  flags?: SidebarSectionFlags,
 ): SidebarSection[] {
   return [
     generateOverviewSection(),
-    generateLabHealthSection(platform, pendingAdminTasksCount),
+    generateLabHealthSection(platform, pendingAdminTasksCount, flags),
     generateResourceRequestsSection(),
     generateOtherToolsSection(),
   ];
@@ -98,6 +103,7 @@ function generateOverviewSection(): SidebarSection {
 function generateLabHealthSection(
   platform?: Platform,
   pendingAdminTasksCount?: number,
+  flags?: SidebarSectionFlags,
 ): SidebarSection {
   const isRepairsEnabled =
     !platform ||
@@ -105,7 +111,13 @@ function generateLabHealthSection(
     platform === Platform.PIXEL ||
     platform === Platform.CHROMEOS;
   const isAdminTasksEnabled = !platform || platform === Platform.CHROMEOS;
-  const isHealthEnabled = !platform || platform === Platform.CHROMEOS;
+  const isAndroidHealthEnabled =
+    flags?.isAndroidHealthEnabled ?? getFeatureFlagValue(enableAndroidHealth);
+  const isHealthEnabled =
+    !platform ||
+    platform === Platform.CHROMEOS ||
+    ((platform === Platform.ANDROID || platform === Platform.PIXEL) &&
+      isAndroidHealthEnabled);
   return {
     title: 'Lab Health',
     pages: [

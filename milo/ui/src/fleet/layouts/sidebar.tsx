@@ -26,6 +26,8 @@ import Toolbar from '@mui/material/Toolbar';
 import { Fragment, useMemo } from 'react';
 import { Link, useLocation } from 'react-router';
 
+import { useFeatureFlag } from '@/common/feature_flags';
+import { enableAndroidHealth } from '@/fleet/features';
 import { shellBackdropSx } from '@/fleet/theme/recipes';
 import { fleetColors } from '@/fleet/theme/tokens';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
@@ -58,9 +60,12 @@ export const Sidebar = ({ open }: { open: boolean }) => {
   const pendingAdminTasksCount = usePendingAdminTasksCount({
     enabled: isAdminTasksEnabled,
   });
+  const isAndroidHealthEnabled = useFeatureFlag(enableAndroidHealth);
   const sidebarSections = useMemo(() => {
-    return generateSidebarSections(platform, pendingAdminTasksCount);
-  }, [platform, pendingAdminTasksCount]);
+    return generateSidebarSections(platform, pendingAdminTasksCount, {
+      isAndroidHealthEnabled,
+    });
+  }, [platform, pendingAdminTasksCount, isAndroidHealthEnabled]);
 
   return (
     <Drawer

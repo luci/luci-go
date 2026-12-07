@@ -112,6 +112,12 @@ export interface FleetConsoleMockFixtures {
   UpdateHealthSlice: unknown;
   DeleteHealthSlice: unknown;
   ReorderHealthSlices: unknown;
+  GetAndroidUtilizationTrends: unknown;
+  ListAndroidHealthSlices: unknown;
+  CreateAndroidHealthSlice: unknown;
+  UpdateAndroidHealthSlice: unknown;
+  DeleteAndroidHealthSlice: unknown;
+  ReorderAndroidHealthSlices: unknown;
   ListPhysicalSites: unknown;
   CreatePhysicalSite: unknown;
   UpdatePhysicalSite: unknown;
@@ -138,6 +144,13 @@ import sampleChromeosDevices from './data/chromeos_devices.json';
 import sampleProductCatalog from './data/product_catalog.json';
 import sampleRepairMetrics from './data/repair_metrics.json';
 import sampleResourceRequests from './data/resource_requests.json';
+import {
+  ANDROID_HEALTH_DEFAULT_FIXTURES,
+  applyAndroidHealthSliceMutation,
+  buildMockAndroidDeviceDimensions,
+  buildMockAndroidUtilizationTrends,
+  listMockAndroidHealthSlices,
+} from './mock_android_health';
 import {
   applyHealthSliceMutation,
   buildDynamicGetBuild,
@@ -827,6 +840,7 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
     ],
   },
   ...HEALTH_AND_TASK_DEFAULT_FIXTURES,
+  ...ANDROID_HEALTH_DEFAULT_FIXTURES,
   ...REPAIR_QUEUE_DEFAULT_FIXTURES,
 };
 
@@ -1341,11 +1355,17 @@ export class FleetConsoleMockAPI {
           typeof fixture !== 'function' &&
           !FleetConsoleMockAPI.overriddenMethods.has(method)
         ) {
-          const sliceMutation = applyHealthSliceMutation(
-            method,
-            reqPayload,
-            FleetConsoleMockAPI.fixtures,
-          );
+          const sliceMutation =
+            applyHealthSliceMutation(
+              method,
+              reqPayload,
+              FleetConsoleMockAPI.fixtures,
+            ) ??
+            applyAndroidHealthSliceMutation(
+              method,
+              reqPayload,
+              FleetConsoleMockAPI.fixtures,
+            );
           if (sliceMutation !== null) {
             responseData = sliceMutation;
             if (
@@ -1364,6 +1384,19 @@ export class FleetConsoleMockAPI {
             }
           } else if (method === 'GetFleetAvailabilityTrends') {
             responseData = buildMockAvailabilityTrends(reqPayload);
+          } else if (method === 'ListAndroidHealthSlices') {
+            responseData = listMockAndroidHealthSlices(
+              reqPayload,
+              FleetConsoleMockAPI.fixtures,
+            );
+          } else if (method === 'GetAndroidUtilizationTrends') {
+            responseData = buildMockAndroidUtilizationTrends(reqPayload);
+          } else if (
+            method === 'GetDeviceDimensions' &&
+            (reqPayload.platform === 'ANDROID' ||
+              reqPayload.platform === 1) /* Platform.ANDROID */
+          ) {
+            responseData = buildMockAndroidDeviceDimensions();
           } else if (method === 'GetDevice') {
             const requestedId =
               typeof reqPayload.id === 'string'
@@ -1475,7 +1508,9 @@ export class FleetConsoleMockAPI {
         // In-memory AIP-160 filter evaluation & pagination simulation (for static object fixtures)
         if (
           typeof fixture !== 'function' &&
-          method !== 'GetFleetAvailabilityTrends'
+          method !== 'GetFleetAvailabilityTrends' &&
+          method !== 'GetAndroidUtilizationTrends' &&
+          method !== 'ListAndroidHealthSlices'
         ) {
           const filterStr =
             typeof reqPayload.filter === 'string' ? reqPayload.filter : '';

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { getFeatureFlagValue } from '@/common/feature_flags';
-import { enablePhysicalSites } from '@/fleet/features';
+import { enableAndroidHealth, enablePhysicalSites } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { generateSidebarSections } from './sidebar_sections';
@@ -205,11 +205,38 @@ describe('generateSidebarSections', () => {
       expect(healthPage?.url).toBe('/ui/fleet/p/chromeos/health');
     });
 
-    it('is hidden for non-ChromeOS platforms', () => {
-      const sections = generateSidebarSections(Platform.ANDROID);
-      const labHealth = sections.find((s) => s.title === 'Lab Health');
-      const healthPage = labHealth?.pages.find((p) => p.label === 'Health');
-      expect(healthPage).toBeUndefined();
+    it('is hidden for Android, Pixel, and Chromium when flag is disabled', () => {
+      for (const platform of [
+        Platform.ANDROID,
+        Platform.PIXEL,
+        Platform.CHROMIUM,
+      ]) {
+        const sections = generateSidebarSections(platform);
+        const labHealth = sections.find((s) => s.title === 'Lab Health');
+        const healthPage = labHealth?.pages.find((p) => p.label === 'Health');
+        expect(healthPage).toBeUndefined();
+      }
+    });
+
+    it('is shown for Android and Pixel (but hidden for Chromium) when enableAndroidHealth is enabled', () => {
+      mockGetFeatureFlagValue.mockImplementation(
+        (flag) => flag === enableAndroidHealth,
+      );
+
+      const androidHealth = generateSidebarSections(Platform.ANDROID)
+        .find((s) => s.title === 'Lab Health')
+        ?.pages.find((p) => p.label === 'Health');
+      expect(androidHealth?.url).toBe('/ui/fleet/p/android/health');
+
+      const pixelHealth = generateSidebarSections(Platform.PIXEL)
+        .find((s) => s.title === 'Lab Health')
+        ?.pages.find((p) => p.label === 'Health');
+      expect(pixelHealth?.url).toBe('/ui/fleet/p/pixel/health');
+
+      const chromiumHealth = generateSidebarSections(Platform.CHROMIUM)
+        .find((s) => s.title === 'Lab Health')
+        ?.pages.find((p) => p.label === 'Health');
+      expect(chromiumHealth).toBeUndefined();
     });
   });
 });

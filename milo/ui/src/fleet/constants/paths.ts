@@ -103,6 +103,7 @@ export const getCurrentFleetPathname = () =>
 
 export interface CorrespondingURLOptions {
   isAndroidWorkforceEnabled?: boolean;
+  isAndroidHealthEnabled?: boolean;
 }
 
 export const generateAnotherPlatformCorrespondingURL = (
@@ -151,7 +152,11 @@ export const generateAnotherPlatformCorrespondingURL = (
     currentPathname.includes(`/${HEALTH_SUBROUTE}/`) ||
     currentPathname.endsWith(`/${HEALTH_SUBROUTE}`)
   ) {
-    if (newPlatform === Platform.CHROMEOS) {
+    if (
+      newPlatform === Platform.CHROMEOS ||
+      ((newPlatform === Platform.ANDROID || newPlatform === Platform.PIXEL) &&
+        Boolean(options?.isAndroidHealthEnabled))
+    ) {
       return generateHealthURL(targetPlatformUrl);
     }
     return generateDeviceListURL(targetPlatformUrl);

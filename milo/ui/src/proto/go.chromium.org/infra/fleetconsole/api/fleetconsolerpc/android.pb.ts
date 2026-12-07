@@ -14,13 +14,14 @@ import {
   healthCategoryToJSON,
 } from "../../internal/infra/ext/omnilab/omnilab-device.pb";
 import { MonitoredRecord } from "../../internal/infra/ext/omnilab/omnilab-pubsub.pb";
-import { Column, DeviceSpec } from "./common_types.pb";
+import { Column, CountRecord, DeviceSpec } from "./common_types.pb";
 
 /**
- * Identifies which repair queue an Android task, rule or incident belongs to.
- * Both workspaces are backed by the same `android_repair_tasks` table and are
- * split by the device's `host_group`: tasks whose `host_group` contains
- * `pte_labs` belong to PIXEL, every other task belongs to ANDROID.
+ * Identifies which workspace an Android repair queue task, rule, incident,
+ * utilization query, or saved health slice belongs to.
+ * Both workspaces share the underlying Android tables and are split by
+ * `host_group`: devices whose `host_group` includes `pte_labs` belong to PIXEL,
+ * and all other eligible devices belong to ANDROID.
  */
 export enum AndroidWorkspace {
   ANDROID_WORKSPACE_UNSPECIFIED = 0,
@@ -96,6 +97,52 @@ export function androidMachineTypeToJSON(object: AndroidMachineType): string {
   }
 }
 
+/** Grouping dimension for Android & Pixel fleet utilization trendlines. */
+export enum AndroidUtilizationGrouping {
+  /** ANDROID_UTILIZATION_GROUPING_UNSPECIFIED - Rejected with INVALID_ARGUMENT; a grouping must be chosen explicitly. */
+  ANDROID_UTILIZATION_GROUPING_UNSPECIFIED = 0,
+  /** ANDROID_UTILIZATION_GROUPING_OVERALL - Aggregate across the entire workspace into a single "Overall" series. */
+  ANDROID_UTILIZATION_GROUPING_OVERALL = 1,
+  /** ANDROID_UTILIZATION_GROUPING_RUN_TARGET - Group series by trimmed device run_target. */
+  ANDROID_UTILIZATION_GROUPING_RUN_TARGET = 2,
+  /** ANDROID_UTILIZATION_GROUPING_HOST_GROUP - Group series by each trimmed host_group value. */
+  ANDROID_UTILIZATION_GROUPING_HOST_GROUP = 3,
+}
+
+export function androidUtilizationGroupingFromJSON(object: any): AndroidUtilizationGrouping {
+  switch (object) {
+    case 0:
+    case "ANDROID_UTILIZATION_GROUPING_UNSPECIFIED":
+      return AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_UNSPECIFIED;
+    case 1:
+    case "ANDROID_UTILIZATION_GROUPING_OVERALL":
+      return AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_OVERALL;
+    case 2:
+    case "ANDROID_UTILIZATION_GROUPING_RUN_TARGET":
+      return AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_RUN_TARGET;
+    case 3:
+    case "ANDROID_UTILIZATION_GROUPING_HOST_GROUP":
+      return AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_HOST_GROUP;
+    default:
+      throw new globalThis.Error("Unrecognized enum value " + object + " for enum AndroidUtilizationGrouping");
+  }
+}
+
+export function androidUtilizationGroupingToJSON(object: AndroidUtilizationGrouping): string {
+  switch (object) {
+    case AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_UNSPECIFIED:
+      return "ANDROID_UTILIZATION_GROUPING_UNSPECIFIED";
+    case AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_OVERALL:
+      return "ANDROID_UTILIZATION_GROUPING_OVERALL";
+    case AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_RUN_TARGET:
+      return "ANDROID_UTILIZATION_GROUPING_RUN_TARGET";
+    case AndroidUtilizationGrouping.ANDROID_UTILIZATION_GROUPING_HOST_GROUP:
+      return "ANDROID_UTILIZATION_GROUPING_HOST_GROUP";
+    default:
+      throw new globalThis.Error("Unrecognized enum value " + object + " for enum AndroidUtilizationGrouping");
+  }
+}
+
 export interface AndroidDevice {
   readonly id: string;
   readonly omnilabSpec: DeviceSpec | undefined;
@@ -153,7 +200,13 @@ export interface CountAndroidDevicesResponse {
   readonly healthCategoryInTransition: HealthCategoryBucket | undefined;
   readonly healthCategoryInAutoRecovery: HealthCategoryBucket | undefined;
   readonly healthCategoryNeedManualRepair: HealthCategoryBucket | undefined;
-  readonly healthCategoryUnspecified: HealthCategoryBucket | undefined;
+  readonly healthCategoryUnspecified:
+    | HealthCategoryBucket
+    | undefined;
+  /** Multi-dimensional breakdown records. Populated when group_by is requested. */
+  readonly records: readonly CountRecord[];
+  /** Token to retrieve the next page of results. Empty if there are no more pages. */
+  readonly nextPageToken: string;
 }
 
 export interface HealthCategoryBucket {
@@ -294,19 +347,17 @@ export interface ListAndroidRepairQueueRequest {
   readonly pageSize: number;
   readonly pageToken: string;
   /**
-   * AIP-160 filter over the queue columns (device_id, fc_machine_type,
-   * host_group, run_target, state, lab_name, claimed_by, ...). It is AND-ed
-   * with the workspace scope. `host_groups` is accepted as an alias of
-   * `host_group`, matching the field name of AndroidRepairQueueItem;
-   * `fc_machine_type` is filtered as a string ("device" or "host").
+   * Unsupported; non-empty values are rejected with INVALID_ARGUMENT. Use
+   * site_id to scope the repair queue to a PhysicalSite.
    */
   readonly filter: string;
   /** Required. UNSPECIFIED is rejected with INVALID_ARGUMENT. */
   readonly workspace: AndroidWorkspace;
   /**
-   * Optional PhysicalSite ID (`physical_sites.id`) selecting which priority
-   * ruleset scores the repair queue. Empty evaluates workspace-wide rules
-   * (`site_id = ""`).
+   * Optional PhysicalSite ID (`physical_sites.id`) scoping queue items (via
+   * the site's ANDROID PlatformDeviceFilter), counts, and priority rules to a
+   * physical site. Empty returns the workspace-wide queue and evaluates
+   * workspace-wide rules (`site_id = ""`).
    */
   readonly siteId: string;
 }
@@ -314,11 +365,11 @@ export interface ListAndroidRepairQueueRequest {
 export interface ListAndroidRepairQueueResponse {
   readonly repairQueueItems: readonly AndroidRepairQueueItem[];
   readonly nextPageToken: string;
-  /** Number of open tasks matching `filter` in the workspace. */
+  /** Number of open tasks in the requested (workspace, site_id) scope. */
   readonly totalSize: number;
   /**
-   * Number of claimed open tasks in the whole workspace. Ignores `filter`
-   * and paging.
+   * Number of claimed open tasks in the requested (workspace, site_id) scope.
+   * Ignores paging.
    */
   readonly inProgressCount: number;
 }
@@ -357,9 +408,10 @@ export interface UnclaimAndroidRepairTaskResponse {
 export interface AndroidPriorityRule {
   readonly id: string;
   /**
-   * AIP-160 expression over the queue columns (same fields as
-   * ListAndroidRepairQueueRequest.filter, plus effective_host_group_health_pct
-   * and effective_run_target_health_pct).
+   * AIP-160 expression over the queue columns (device_id, fc_machine_type,
+   * host_group / host_groups, run_target, state, lab_name, claimed_by, ...,
+   * plus effective_host_group_health_pct and effective_run_target_health_pct).
+   * `fc_machine_type` is filtered as a string ("device" or "host").
    */
   readonly expressionAip160: string;
   readonly weight: string;
@@ -523,6 +575,145 @@ export interface GetAndroidWorkforceActivityResponse {
   readonly inProgressRepairs: number;
   readonly avgRepairTime: Duration | undefined;
   readonly technicians: readonly AndroidTechnicianActivity[];
+}
+
+/**
+ * Four-state time-weighted utilization breakdown in Device-Hours for an hour.
+ * Each observed device contributes exactly 1.0 Device-Hour split proportionally
+ * across the four mutually exclusive states.
+ */
+export interface AndroidUtilizationBreakdown {
+  /** In service and actively executing tests (HEALTH_CATEGORY_IN_SERVICE + BUSY). */
+  readonly testing: number;
+  /** In service and idle (HEALTH_CATEGORY_IN_SERVICE + non-BUSY / blank). */
+  readonly idle: number;
+  /**
+   * Running automated recovery or transitioning states
+   * (HEALTH_CATEGORY_IN_AUTO_RECOVERY or HEALTH_CATEGORY_IN_TRANSITION).
+   */
+  readonly fleetTask: number;
+  /** Needs manual repair, unspecified, blank, or unknown health category. */
+  readonly broken: number;
+}
+
+/** A single hourly data point in an Android/Pixel utilization trendline series. */
+export interface AndroidUtilizationPoint {
+  /** UTC hour boundary representing the metric hour for this data point. */
+  readonly timestamp:
+    | string
+    | undefined;
+  /** Time-weighted 4-state Device-Hours breakdown for this hour. */
+  readonly breakdown: AndroidUtilizationBreakdown | undefined;
+}
+
+/** A named hourly utilization series (e.g. "Overall", a run_target, or a host_group). */
+export interface AndroidUtilizationSeries {
+  readonly name: string;
+  readonly points: readonly AndroidUtilizationPoint[];
+}
+
+export interface GetAndroidUtilizationTrendsRequest {
+  /** Required. ANDROID_WORKSPACE_UNSPECIFIED is rejected with INVALID_ARGUMENT. */
+  readonly workspace: AndroidWorkspace;
+  /** Required. ANDROID_UTILIZATION_GROUPING_UNSPECIFIED is rejected with INVALID_ARGUMENT. */
+  readonly grouping: AndroidUtilizationGrouping;
+  /**
+   * Optional inclusive window bounds (UTC hour aligned; defaults to last 72h).
+   * Max span is 336 inclusive hourly buckets (14 days).
+   */
+  readonly startTime: string | undefined;
+  readonly endTime:
+    | string
+    | undefined;
+  /**
+   * Optional AIP-160 filter over id, run_target, host_group, lab_name,
+   * hostname, realm, and labels.<key>.
+   */
+  readonly filter: string;
+}
+
+export interface GetAndroidUtilizationTrendsResponse {
+  readonly series: readonly AndroidUtilizationSeries[];
+}
+
+/** A workspace-scoped saved filter card on the Android / Pixel Activity Monitor. */
+export interface AndroidHealthSlice {
+  /** Server-generated numeric ID. */
+  readonly id: string;
+  /** Immutable workspace this slice belongs to. Required on write. */
+  readonly workspace: AndroidWorkspace;
+  /**
+   * Human-readable slice name (1-100 runes, NFC-normalized, case-insensitively
+   * unique within its workspace).
+   */
+  readonly name: string;
+  /** AIP-160 filter expression (max 2000 runes; empty matches the full workspace). */
+  readonly filter: string;
+  /**
+   * Server-managed 0-based contiguous display order within the workspace.
+   * Ignored on CreateAndroidHealthSlice and UpdateAndroidHealthSlice; use
+   * ReorderAndroidHealthSlices to change ordering.
+   */
+  readonly displayOrder: number;
+}
+
+export interface ListAndroidHealthSlicesRequest {
+  /** Required. UNSPECIFIED is rejected with INVALID_ARGUMENT. */
+  readonly workspace: AndroidWorkspace;
+}
+
+export interface ListAndroidHealthSlicesResponse {
+  readonly healthSlices: readonly AndroidHealthSlice[];
+}
+
+export interface CreateAndroidHealthSliceRequest {
+  /**
+   * `health_slice.workspace` and `health_slice.name` are required.
+   * `health_slice.id` and `health_slice.display_order` are server-managed and
+   * ignored on write.
+   */
+  readonly healthSlice: AndroidHealthSlice | undefined;
+}
+
+export interface CreateAndroidHealthSliceResponse {
+  readonly healthSlice: AndroidHealthSlice | undefined;
+}
+
+export interface UpdateAndroidHealthSliceRequest {
+  /**
+   * `health_slice.id`, `health_slice.workspace`, and `health_slice.name` are
+   * required. Only `name` and `filter` are updated; `workspace` is immutable
+   * and `display_order` is server-managed and ignored on write.
+   */
+  readonly healthSlice: AndroidHealthSlice | undefined;
+}
+
+export interface UpdateAndroidHealthSliceResponse {
+  readonly healthSlice: AndroidHealthSlice | undefined;
+}
+
+export interface DeleteAndroidHealthSliceRequest {
+  /** Required. */
+  readonly id: string;
+  /** Required. Scopes lookup to this workspace. */
+  readonly workspace: AndroidWorkspace;
+}
+
+export interface DeleteAndroidHealthSliceResponse {
+}
+
+export interface ReorderAndroidHealthSlicesRequest {
+  /** Required. */
+  readonly workspace: AndroidWorkspace;
+  /**
+   * Ordered list of slice IDs in this workspace. Non-empty, positive,
+   * duplicate-free, and every ID must exist in the workspace.
+   */
+  readonly sliceIds: readonly string[];
+}
+
+export interface ReorderAndroidHealthSlicesResponse {
+  readonly healthSlices: readonly AndroidHealthSlice[];
 }
 
 function createBaseAndroidDevice(): AndroidDevice {
@@ -1430,6 +1621,8 @@ function createBaseCountAndroidDevicesResponse(): CountAndroidDevicesResponse {
     healthCategoryInAutoRecovery: undefined,
     healthCategoryNeedManualRepair: undefined,
     healthCategoryUnspecified: undefined,
+    records: [],
+    nextPageToken: "",
   };
 }
 
@@ -1467,6 +1660,12 @@ export const CountAndroidDevicesResponse: MessageFns<CountAndroidDevicesResponse
     }
     if (message.healthCategoryUnspecified !== undefined) {
       HealthCategoryBucket.encode(message.healthCategoryUnspecified, writer.uint32(90).fork()).join();
+    }
+    for (const v of message.records) {
+      CountRecord.encode(v!, writer.uint32(98).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(106).string(message.nextPageToken);
     }
     return writer;
   },
@@ -1572,6 +1771,22 @@ export const CountAndroidDevicesResponse: MessageFns<CountAndroidDevicesResponse
             message.healthCategoryUnspecified = HealthCategoryBucket.decode(reader, reader.uint32());
             continue;
           }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.records.push(CountRecord.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1641,6 +1856,14 @@ export const CountAndroidDevicesResponse: MessageFns<CountAndroidDevicesResponse
         : isSet(object.health_category_unspecified)
         ? HealthCategoryBucket.fromJSON(object.health_category_unspecified)
         : undefined,
+      records: globalThis.Array.isArray(object?.records)
+        ? object.records.map((e: any) => CountRecord.fromJSON(e))
+        : [],
+      nextPageToken: isSet(object.nextPageToken)
+        ? globalThis.String(object.nextPageToken)
+        : isSet(object.next_page_token)
+        ? globalThis.String(object.next_page_token)
+        : "",
     };
   },
 
@@ -1679,6 +1902,12 @@ export const CountAndroidDevicesResponse: MessageFns<CountAndroidDevicesResponse
     if (message.healthCategoryUnspecified !== undefined) {
       obj.healthCategoryUnspecified = HealthCategoryBucket.toJSON(message.healthCategoryUnspecified);
     }
+    if (message.records?.length) {
+      obj.records = message.records.map((e) => CountRecord.toJSON(e));
+    }
+    if (message.nextPageToken !== "") {
+      obj.nextPageToken = message.nextPageToken;
+    }
     return obj;
   },
 
@@ -1713,6 +1942,8 @@ export const CountAndroidDevicesResponse: MessageFns<CountAndroidDevicesResponse
       (object.healthCategoryUnspecified !== undefined && object.healthCategoryUnspecified !== null)
         ? HealthCategoryBucket.fromPartial(object.healthCategoryUnspecified)
         : undefined;
+    message.records = object.records?.map((e) => CountRecord.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
     return message;
   },
 };
@@ -5125,6 +5356,1401 @@ export const GetAndroidWorkforceActivityResponse: MessageFns<GetAndroidWorkforce
       ? Duration.fromPartial(object.avgRepairTime)
       : undefined;
     message.technicians = object.technicians?.map((e) => AndroidTechnicianActivity.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseAndroidUtilizationBreakdown(): AndroidUtilizationBreakdown {
+  return { testing: 0, idle: 0, fleetTask: 0, broken: 0 };
+}
+
+export const AndroidUtilizationBreakdown: MessageFns<AndroidUtilizationBreakdown> = {
+  encode(message: AndroidUtilizationBreakdown, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.testing !== 0) {
+      writer.uint32(9).double(message.testing);
+    }
+    if (message.idle !== 0) {
+      writer.uint32(17).double(message.idle);
+    }
+    if (message.fleetTask !== 0) {
+      writer.uint32(25).double(message.fleetTask);
+    }
+    if (message.broken !== 0) {
+      writer.uint32(33).double(message.broken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AndroidUtilizationBreakdown {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAndroidUtilizationBreakdown() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 9) {
+              break;
+            }
+
+            message.testing = reader.double();
+            continue;
+          }
+          case 2: {
+            if (tag !== 17) {
+              break;
+            }
+
+            message.idle = reader.double();
+            continue;
+          }
+          case 3: {
+            if (tag !== 25) {
+              break;
+            }
+
+            message.fleetTask = reader.double();
+            continue;
+          }
+          case 4: {
+            if (tag !== 33) {
+              break;
+            }
+
+            message.broken = reader.double();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AndroidUtilizationBreakdown {
+    return {
+      testing: isSet(object.testing) ? globalThis.Number(object.testing) : 0,
+      idle: isSet(object.idle) ? globalThis.Number(object.idle) : 0,
+      fleetTask: isSet(object.fleetTask)
+        ? globalThis.Number(object.fleetTask)
+        : isSet(object.fleet_task)
+        ? globalThis.Number(object.fleet_task)
+        : 0,
+      broken: isSet(object.broken) ? globalThis.Number(object.broken) : 0,
+    };
+  },
+
+  toJSON(message: AndroidUtilizationBreakdown): unknown {
+    const obj: any = {};
+    if (message.testing !== 0) {
+      obj.testing = message.testing;
+    }
+    if (message.idle !== 0) {
+      obj.idle = message.idle;
+    }
+    if (message.fleetTask !== 0) {
+      obj.fleetTask = message.fleetTask;
+    }
+    if (message.broken !== 0) {
+      obj.broken = message.broken;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<AndroidUtilizationBreakdown>): AndroidUtilizationBreakdown {
+    return AndroidUtilizationBreakdown.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<AndroidUtilizationBreakdown>): AndroidUtilizationBreakdown {
+    const message = createBaseAndroidUtilizationBreakdown() as any;
+    message.testing = object.testing ?? 0;
+    message.idle = object.idle ?? 0;
+    message.fleetTask = object.fleetTask ?? 0;
+    message.broken = object.broken ?? 0;
+    return message;
+  },
+};
+
+function createBaseAndroidUtilizationPoint(): AndroidUtilizationPoint {
+  return { timestamp: undefined, breakdown: undefined };
+}
+
+export const AndroidUtilizationPoint: MessageFns<AndroidUtilizationPoint> = {
+  encode(message: AndroidUtilizationPoint, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.timestamp !== undefined) {
+      Timestamp.encode(toTimestamp(message.timestamp), writer.uint32(10).fork()).join();
+    }
+    if (message.breakdown !== undefined) {
+      AndroidUtilizationBreakdown.encode(message.breakdown, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AndroidUtilizationPoint {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAndroidUtilizationPoint() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.timestamp = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.breakdown = AndroidUtilizationBreakdown.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AndroidUtilizationPoint {
+    return {
+      timestamp: isSet(object.timestamp) ? globalThis.String(object.timestamp) : undefined,
+      breakdown: isSet(object.breakdown) ? AndroidUtilizationBreakdown.fromJSON(object.breakdown) : undefined,
+    };
+  },
+
+  toJSON(message: AndroidUtilizationPoint): unknown {
+    const obj: any = {};
+    if (message.timestamp !== undefined) {
+      obj.timestamp = message.timestamp;
+    }
+    if (message.breakdown !== undefined) {
+      obj.breakdown = AndroidUtilizationBreakdown.toJSON(message.breakdown);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<AndroidUtilizationPoint>): AndroidUtilizationPoint {
+    return AndroidUtilizationPoint.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<AndroidUtilizationPoint>): AndroidUtilizationPoint {
+    const message = createBaseAndroidUtilizationPoint() as any;
+    message.timestamp = object.timestamp ?? undefined;
+    message.breakdown = (object.breakdown !== undefined && object.breakdown !== null)
+      ? AndroidUtilizationBreakdown.fromPartial(object.breakdown)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAndroidUtilizationSeries(): AndroidUtilizationSeries {
+  return { name: "", points: [] };
+}
+
+export const AndroidUtilizationSeries: MessageFns<AndroidUtilizationSeries> = {
+  encode(message: AndroidUtilizationSeries, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    for (const v of message.points) {
+      AndroidUtilizationPoint.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AndroidUtilizationSeries {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAndroidUtilizationSeries() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.points.push(AndroidUtilizationPoint.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AndroidUtilizationSeries {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      points: globalThis.Array.isArray(object?.points)
+        ? object.points.map((e: any) => AndroidUtilizationPoint.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: AndroidUtilizationSeries): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.points?.length) {
+      obj.points = message.points.map((e) => AndroidUtilizationPoint.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<AndroidUtilizationSeries>): AndroidUtilizationSeries {
+    return AndroidUtilizationSeries.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<AndroidUtilizationSeries>): AndroidUtilizationSeries {
+    const message = createBaseAndroidUtilizationSeries() as any;
+    message.name = object.name ?? "";
+    message.points = object.points?.map((e) => AndroidUtilizationPoint.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGetAndroidUtilizationTrendsRequest(): GetAndroidUtilizationTrendsRequest {
+  return { workspace: 0, grouping: 0, startTime: undefined, endTime: undefined, filter: "" };
+}
+
+export const GetAndroidUtilizationTrendsRequest: MessageFns<GetAndroidUtilizationTrendsRequest> = {
+  encode(message: GetAndroidUtilizationTrendsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspace !== 0) {
+      writer.uint32(8).int32(message.workspace);
+    }
+    if (message.grouping !== 0) {
+      writer.uint32(16).int32(message.grouping);
+    }
+    if (message.startTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.startTime), writer.uint32(26).fork()).join();
+    }
+    if (message.endTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.endTime), writer.uint32(34).fork()).join();
+    }
+    if (message.filter !== "") {
+      writer.uint32(42).string(message.filter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAndroidUtilizationTrendsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetAndroidUtilizationTrendsRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.workspace = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.grouping = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.startTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.endTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.filter = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): GetAndroidUtilizationTrendsRequest {
+    return {
+      workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0,
+      grouping: isSet(object.grouping) ? androidUtilizationGroupingFromJSON(object.grouping) : 0,
+      startTime: isSet(object.startTime)
+        ? globalThis.String(object.startTime)
+        : isSet(object.start_time)
+        ? globalThis.String(object.start_time)
+        : undefined,
+      endTime: isSet(object.endTime)
+        ? globalThis.String(object.endTime)
+        : isSet(object.end_time)
+        ? globalThis.String(object.end_time)
+        : undefined,
+      filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
+    };
+  },
+
+  toJSON(message: GetAndroidUtilizationTrendsRequest): unknown {
+    const obj: any = {};
+    if (message.workspace !== 0) {
+      obj.workspace = androidWorkspaceToJSON(message.workspace);
+    }
+    if (message.grouping !== 0) {
+      obj.grouping = androidUtilizationGroupingToJSON(message.grouping);
+    }
+    if (message.startTime !== undefined) {
+      obj.startTime = message.startTime;
+    }
+    if (message.endTime !== undefined) {
+      obj.endTime = message.endTime;
+    }
+    if (message.filter !== "") {
+      obj.filter = message.filter;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetAndroidUtilizationTrendsRequest>): GetAndroidUtilizationTrendsRequest {
+    return GetAndroidUtilizationTrendsRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<GetAndroidUtilizationTrendsRequest>): GetAndroidUtilizationTrendsRequest {
+    const message = createBaseGetAndroidUtilizationTrendsRequest() as any;
+    message.workspace = object.workspace ?? 0;
+    message.grouping = object.grouping ?? 0;
+    message.startTime = object.startTime ?? undefined;
+    message.endTime = object.endTime ?? undefined;
+    message.filter = object.filter ?? "";
+    return message;
+  },
+};
+
+function createBaseGetAndroidUtilizationTrendsResponse(): GetAndroidUtilizationTrendsResponse {
+  return { series: [] };
+}
+
+export const GetAndroidUtilizationTrendsResponse: MessageFns<GetAndroidUtilizationTrendsResponse> = {
+  encode(message: GetAndroidUtilizationTrendsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.series) {
+      AndroidUtilizationSeries.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAndroidUtilizationTrendsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetAndroidUtilizationTrendsResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.series.push(AndroidUtilizationSeries.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): GetAndroidUtilizationTrendsResponse {
+    return {
+      series: globalThis.Array.isArray(object?.series)
+        ? object.series.map((e: any) => AndroidUtilizationSeries.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: GetAndroidUtilizationTrendsResponse): unknown {
+    const obj: any = {};
+    if (message.series?.length) {
+      obj.series = message.series.map((e) => AndroidUtilizationSeries.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetAndroidUtilizationTrendsResponse>): GetAndroidUtilizationTrendsResponse {
+    return GetAndroidUtilizationTrendsResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<GetAndroidUtilizationTrendsResponse>): GetAndroidUtilizationTrendsResponse {
+    const message = createBaseGetAndroidUtilizationTrendsResponse() as any;
+    message.series = object.series?.map((e) => AndroidUtilizationSeries.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseAndroidHealthSlice(): AndroidHealthSlice {
+  return { id: "0", workspace: 0, name: "", filter: "", displayOrder: 0 };
+}
+
+export const AndroidHealthSlice: MessageFns<AndroidHealthSlice> = {
+  encode(message: AndroidHealthSlice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "0") {
+      writer.uint32(8).int64(message.id);
+    }
+    if (message.workspace !== 0) {
+      writer.uint32(16).int32(message.workspace);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.filter !== "") {
+      writer.uint32(34).string(message.filter);
+    }
+    if (message.displayOrder !== 0) {
+      writer.uint32(40).int32(message.displayOrder);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AndroidHealthSlice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAndroidHealthSlice() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.int64().toString();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.workspace = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.filter = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.displayOrder = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AndroidHealthSlice {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "0",
+      workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0,
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
+      displayOrder: isSet(object.displayOrder)
+        ? globalThis.Number(object.displayOrder)
+        : isSet(object.display_order)
+        ? globalThis.Number(object.display_order)
+        : 0,
+    };
+  },
+
+  toJSON(message: AndroidHealthSlice): unknown {
+    const obj: any = {};
+    if (message.id !== "0") {
+      obj.id = message.id;
+    }
+    if (message.workspace !== 0) {
+      obj.workspace = androidWorkspaceToJSON(message.workspace);
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.filter !== "") {
+      obj.filter = message.filter;
+    }
+    if (message.displayOrder !== 0) {
+      obj.displayOrder = Math.round(message.displayOrder);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<AndroidHealthSlice>): AndroidHealthSlice {
+    return AndroidHealthSlice.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<AndroidHealthSlice>): AndroidHealthSlice {
+    const message = createBaseAndroidHealthSlice() as any;
+    message.id = object.id ?? "0";
+    message.workspace = object.workspace ?? 0;
+    message.name = object.name ?? "";
+    message.filter = object.filter ?? "";
+    message.displayOrder = object.displayOrder ?? 0;
+    return message;
+  },
+};
+
+function createBaseListAndroidHealthSlicesRequest(): ListAndroidHealthSlicesRequest {
+  return { workspace: 0 };
+}
+
+export const ListAndroidHealthSlicesRequest: MessageFns<ListAndroidHealthSlicesRequest> = {
+  encode(message: ListAndroidHealthSlicesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspace !== 0) {
+      writer.uint32(8).int32(message.workspace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListAndroidHealthSlicesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListAndroidHealthSlicesRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.workspace = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ListAndroidHealthSlicesRequest {
+    return { workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0 };
+  },
+
+  toJSON(message: ListAndroidHealthSlicesRequest): unknown {
+    const obj: any = {};
+    if (message.workspace !== 0) {
+      obj.workspace = androidWorkspaceToJSON(message.workspace);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ListAndroidHealthSlicesRequest>): ListAndroidHealthSlicesRequest {
+    return ListAndroidHealthSlicesRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ListAndroidHealthSlicesRequest>): ListAndroidHealthSlicesRequest {
+    const message = createBaseListAndroidHealthSlicesRequest() as any;
+    message.workspace = object.workspace ?? 0;
+    return message;
+  },
+};
+
+function createBaseListAndroidHealthSlicesResponse(): ListAndroidHealthSlicesResponse {
+  return { healthSlices: [] };
+}
+
+export const ListAndroidHealthSlicesResponse: MessageFns<ListAndroidHealthSlicesResponse> = {
+  encode(message: ListAndroidHealthSlicesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.healthSlices) {
+      AndroidHealthSlice.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListAndroidHealthSlicesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListAndroidHealthSlicesResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlices.push(AndroidHealthSlice.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ListAndroidHealthSlicesResponse {
+    return {
+      healthSlices: globalThis.Array.isArray(object?.healthSlices)
+        ? object.healthSlices.map((e: any) => AndroidHealthSlice.fromJSON(e))
+        : globalThis.Array.isArray(object?.health_slices)
+        ? object.health_slices.map((e: any) => AndroidHealthSlice.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ListAndroidHealthSlicesResponse): unknown {
+    const obj: any = {};
+    if (message.healthSlices?.length) {
+      obj.healthSlices = message.healthSlices.map((e) => AndroidHealthSlice.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ListAndroidHealthSlicesResponse>): ListAndroidHealthSlicesResponse {
+    return ListAndroidHealthSlicesResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ListAndroidHealthSlicesResponse>): ListAndroidHealthSlicesResponse {
+    const message = createBaseListAndroidHealthSlicesResponse() as any;
+    message.healthSlices = object.healthSlices?.map((e) => AndroidHealthSlice.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseCreateAndroidHealthSliceRequest(): CreateAndroidHealthSliceRequest {
+  return { healthSlice: undefined };
+}
+
+export const CreateAndroidHealthSliceRequest: MessageFns<CreateAndroidHealthSliceRequest> = {
+  encode(message: CreateAndroidHealthSliceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.healthSlice !== undefined) {
+      AndroidHealthSlice.encode(message.healthSlice, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateAndroidHealthSliceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateAndroidHealthSliceRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlice = AndroidHealthSlice.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CreateAndroidHealthSliceRequest {
+    return {
+      healthSlice: isSet(object.healthSlice)
+        ? AndroidHealthSlice.fromJSON(object.healthSlice)
+        : isSet(object.health_slice)
+        ? AndroidHealthSlice.fromJSON(object.health_slice)
+        : undefined,
+    };
+  },
+
+  toJSON(message: CreateAndroidHealthSliceRequest): unknown {
+    const obj: any = {};
+    if (message.healthSlice !== undefined) {
+      obj.healthSlice = AndroidHealthSlice.toJSON(message.healthSlice);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<CreateAndroidHealthSliceRequest>): CreateAndroidHealthSliceRequest {
+    return CreateAndroidHealthSliceRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<CreateAndroidHealthSliceRequest>): CreateAndroidHealthSliceRequest {
+    const message = createBaseCreateAndroidHealthSliceRequest() as any;
+    message.healthSlice = (object.healthSlice !== undefined && object.healthSlice !== null)
+      ? AndroidHealthSlice.fromPartial(object.healthSlice)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCreateAndroidHealthSliceResponse(): CreateAndroidHealthSliceResponse {
+  return { healthSlice: undefined };
+}
+
+export const CreateAndroidHealthSliceResponse: MessageFns<CreateAndroidHealthSliceResponse> = {
+  encode(message: CreateAndroidHealthSliceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.healthSlice !== undefined) {
+      AndroidHealthSlice.encode(message.healthSlice, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateAndroidHealthSliceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateAndroidHealthSliceResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlice = AndroidHealthSlice.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CreateAndroidHealthSliceResponse {
+    return {
+      healthSlice: isSet(object.healthSlice)
+        ? AndroidHealthSlice.fromJSON(object.healthSlice)
+        : isSet(object.health_slice)
+        ? AndroidHealthSlice.fromJSON(object.health_slice)
+        : undefined,
+    };
+  },
+
+  toJSON(message: CreateAndroidHealthSliceResponse): unknown {
+    const obj: any = {};
+    if (message.healthSlice !== undefined) {
+      obj.healthSlice = AndroidHealthSlice.toJSON(message.healthSlice);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<CreateAndroidHealthSliceResponse>): CreateAndroidHealthSliceResponse {
+    return CreateAndroidHealthSliceResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<CreateAndroidHealthSliceResponse>): CreateAndroidHealthSliceResponse {
+    const message = createBaseCreateAndroidHealthSliceResponse() as any;
+    message.healthSlice = (object.healthSlice !== undefined && object.healthSlice !== null)
+      ? AndroidHealthSlice.fromPartial(object.healthSlice)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateAndroidHealthSliceRequest(): UpdateAndroidHealthSliceRequest {
+  return { healthSlice: undefined };
+}
+
+export const UpdateAndroidHealthSliceRequest: MessageFns<UpdateAndroidHealthSliceRequest> = {
+  encode(message: UpdateAndroidHealthSliceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.healthSlice !== undefined) {
+      AndroidHealthSlice.encode(message.healthSlice, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateAndroidHealthSliceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateAndroidHealthSliceRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlice = AndroidHealthSlice.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): UpdateAndroidHealthSliceRequest {
+    return {
+      healthSlice: isSet(object.healthSlice)
+        ? AndroidHealthSlice.fromJSON(object.healthSlice)
+        : isSet(object.health_slice)
+        ? AndroidHealthSlice.fromJSON(object.health_slice)
+        : undefined,
+    };
+  },
+
+  toJSON(message: UpdateAndroidHealthSliceRequest): unknown {
+    const obj: any = {};
+    if (message.healthSlice !== undefined) {
+      obj.healthSlice = AndroidHealthSlice.toJSON(message.healthSlice);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<UpdateAndroidHealthSliceRequest>): UpdateAndroidHealthSliceRequest {
+    return UpdateAndroidHealthSliceRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<UpdateAndroidHealthSliceRequest>): UpdateAndroidHealthSliceRequest {
+    const message = createBaseUpdateAndroidHealthSliceRequest() as any;
+    message.healthSlice = (object.healthSlice !== undefined && object.healthSlice !== null)
+      ? AndroidHealthSlice.fromPartial(object.healthSlice)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateAndroidHealthSliceResponse(): UpdateAndroidHealthSliceResponse {
+  return { healthSlice: undefined };
+}
+
+export const UpdateAndroidHealthSliceResponse: MessageFns<UpdateAndroidHealthSliceResponse> = {
+  encode(message: UpdateAndroidHealthSliceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.healthSlice !== undefined) {
+      AndroidHealthSlice.encode(message.healthSlice, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateAndroidHealthSliceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateAndroidHealthSliceResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlice = AndroidHealthSlice.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): UpdateAndroidHealthSliceResponse {
+    return {
+      healthSlice: isSet(object.healthSlice)
+        ? AndroidHealthSlice.fromJSON(object.healthSlice)
+        : isSet(object.health_slice)
+        ? AndroidHealthSlice.fromJSON(object.health_slice)
+        : undefined,
+    };
+  },
+
+  toJSON(message: UpdateAndroidHealthSliceResponse): unknown {
+    const obj: any = {};
+    if (message.healthSlice !== undefined) {
+      obj.healthSlice = AndroidHealthSlice.toJSON(message.healthSlice);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<UpdateAndroidHealthSliceResponse>): UpdateAndroidHealthSliceResponse {
+    return UpdateAndroidHealthSliceResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<UpdateAndroidHealthSliceResponse>): UpdateAndroidHealthSliceResponse {
+    const message = createBaseUpdateAndroidHealthSliceResponse() as any;
+    message.healthSlice = (object.healthSlice !== undefined && object.healthSlice !== null)
+      ? AndroidHealthSlice.fromPartial(object.healthSlice)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDeleteAndroidHealthSliceRequest(): DeleteAndroidHealthSliceRequest {
+  return { id: "0", workspace: 0 };
+}
+
+export const DeleteAndroidHealthSliceRequest: MessageFns<DeleteAndroidHealthSliceRequest> = {
+  encode(message: DeleteAndroidHealthSliceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "0") {
+      writer.uint32(8).int64(message.id);
+    }
+    if (message.workspace !== 0) {
+      writer.uint32(16).int32(message.workspace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteAndroidHealthSliceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDeleteAndroidHealthSliceRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.int64().toString();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.workspace = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): DeleteAndroidHealthSliceRequest {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "0",
+      workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0,
+    };
+  },
+
+  toJSON(message: DeleteAndroidHealthSliceRequest): unknown {
+    const obj: any = {};
+    if (message.id !== "0") {
+      obj.id = message.id;
+    }
+    if (message.workspace !== 0) {
+      obj.workspace = androidWorkspaceToJSON(message.workspace);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<DeleteAndroidHealthSliceRequest>): DeleteAndroidHealthSliceRequest {
+    return DeleteAndroidHealthSliceRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<DeleteAndroidHealthSliceRequest>): DeleteAndroidHealthSliceRequest {
+    const message = createBaseDeleteAndroidHealthSliceRequest() as any;
+    message.id = object.id ?? "0";
+    message.workspace = object.workspace ?? 0;
+    return message;
+  },
+};
+
+function createBaseDeleteAndroidHealthSliceResponse(): DeleteAndroidHealthSliceResponse {
+  return {};
+}
+
+export const DeleteAndroidHealthSliceResponse: MessageFns<DeleteAndroidHealthSliceResponse> = {
+  encode(_: DeleteAndroidHealthSliceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteAndroidHealthSliceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDeleteAndroidHealthSliceResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): DeleteAndroidHealthSliceResponse {
+    return {};
+  },
+
+  toJSON(_: DeleteAndroidHealthSliceResponse): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create(base?: DeepPartial<DeleteAndroidHealthSliceResponse>): DeleteAndroidHealthSliceResponse {
+    return DeleteAndroidHealthSliceResponse.fromPartial(base ?? {});
+  },
+  fromPartial(_: DeepPartial<DeleteAndroidHealthSliceResponse>): DeleteAndroidHealthSliceResponse {
+    const message = createBaseDeleteAndroidHealthSliceResponse() as any;
+    return message;
+  },
+};
+
+function createBaseReorderAndroidHealthSlicesRequest(): ReorderAndroidHealthSlicesRequest {
+  return { workspace: 0, sliceIds: [] };
+}
+
+export const ReorderAndroidHealthSlicesRequest: MessageFns<ReorderAndroidHealthSlicesRequest> = {
+  encode(message: ReorderAndroidHealthSlicesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspace !== 0) {
+      writer.uint32(8).int32(message.workspace);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.sliceIds) {
+      writer.int64(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReorderAndroidHealthSlicesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReorderAndroidHealthSlicesRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.workspace = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag === 16) {
+              message.sliceIds.push(reader.int64().toString());
+
+              continue;
+            }
+
+            if (tag === 18) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.sliceIds.push(reader.int64().toString());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ReorderAndroidHealthSlicesRequest {
+    return {
+      workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0,
+      sliceIds: globalThis.Array.isArray(object?.sliceIds)
+        ? object.sliceIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.slice_ids)
+        ? object.slice_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ReorderAndroidHealthSlicesRequest): unknown {
+    const obj: any = {};
+    if (message.workspace !== 0) {
+      obj.workspace = androidWorkspaceToJSON(message.workspace);
+    }
+    if (message.sliceIds?.length) {
+      obj.sliceIds = message.sliceIds;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ReorderAndroidHealthSlicesRequest>): ReorderAndroidHealthSlicesRequest {
+    return ReorderAndroidHealthSlicesRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ReorderAndroidHealthSlicesRequest>): ReorderAndroidHealthSlicesRequest {
+    const message = createBaseReorderAndroidHealthSlicesRequest() as any;
+    message.workspace = object.workspace ?? 0;
+    message.sliceIds = object.sliceIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseReorderAndroidHealthSlicesResponse(): ReorderAndroidHealthSlicesResponse {
+  return { healthSlices: [] };
+}
+
+export const ReorderAndroidHealthSlicesResponse: MessageFns<ReorderAndroidHealthSlicesResponse> = {
+  encode(message: ReorderAndroidHealthSlicesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.healthSlices) {
+      AndroidHealthSlice.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReorderAndroidHealthSlicesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReorderAndroidHealthSlicesResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.healthSlices.push(AndroidHealthSlice.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ReorderAndroidHealthSlicesResponse {
+    return {
+      healthSlices: globalThis.Array.isArray(object?.healthSlices)
+        ? object.healthSlices.map((e: any) => AndroidHealthSlice.fromJSON(e))
+        : globalThis.Array.isArray(object?.health_slices)
+        ? object.health_slices.map((e: any) => AndroidHealthSlice.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ReorderAndroidHealthSlicesResponse): unknown {
+    const obj: any = {};
+    if (message.healthSlices?.length) {
+      obj.healthSlices = message.healthSlices.map((e) => AndroidHealthSlice.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ReorderAndroidHealthSlicesResponse>): ReorderAndroidHealthSlicesResponse {
+    return ReorderAndroidHealthSlicesResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ReorderAndroidHealthSlicesResponse>): ReorderAndroidHealthSlicesResponse {
+    const message = createBaseReorderAndroidHealthSlicesResponse() as any;
+    message.healthSlices = object.healthSlices?.map((e) => AndroidHealthSlice.fromPartial(e)) || [];
     return message;
   },
 };

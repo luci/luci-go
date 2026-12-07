@@ -257,6 +257,17 @@ export function stripProtoBinaryWireMethods(code: string): string {
 }
 
 /**
+ * Rewrites `getCurrentEnvironment()` in `feature_flags/context.ts` for static
+ * prototype bundles so `dev`-gated features render on static preview hosts.
+ */
+export function enablePrototypeDevEnvironment(code: string): string {
+  return code.replace(
+    /export function getCurrentEnvironment\(\): FeatureEnvironment \{[\s\S]*?return 'prod';\n\}/,
+    "export function getCurrentEnvironment(): FeatureEnvironment {\n  return 'dev';\n}",
+  );
+}
+
+/**
  * Replaces the 100-method `FleetClientImpl` class in `fleet.pb.ts` with a
  * dynamic Proxy-backed client so Rollup tree-shakes unreferenced UFS message
  * types while supporting any UFS RPC method at runtime.
@@ -467,6 +478,9 @@ export async function runPrototypeBuild(
       }
       if (norm.endsWith('/src/App.tsx')) {
         return fs.readFileSync(prototypeAppPath, 'utf-8');
+      }
+      if (norm.endsWith('/src/common/feature_flags/context.ts')) {
+        return enablePrototypeDevEnvironment(fs.readFileSync(id, 'utf-8'));
       }
       if (norm.includes('/src/proto/') && norm.endsWith('.pb.ts')) {
         const rawProto = fs.readFileSync(id, 'utf-8');

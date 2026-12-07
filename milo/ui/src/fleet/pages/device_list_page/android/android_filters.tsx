@@ -14,11 +14,44 @@
 
 import { DateFilterCategoryDataBuilder } from '@/fleet/components/filters/date_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
+import { BLANK_VALUE } from '@/fleet/constants/filters';
+import {
+  HealthCategory,
+  healthCategoryToJSON,
+} from '@/proto/go.chromium.org/infra/fleetconsole/internal/infra/ext/omnilab/omnilab-device.pb';
 
 import { formatDeviceStateLabel } from '../chromeos/dut_state';
 
 import { getAndroidColumnHeader } from './android_fields';
 import { androidState } from './android_state';
+
+const HEALTH_CATEGORY_FILTER_OPTIONS = [
+  { label: BLANK_VALUE, value: BLANK_VALUE },
+  {
+    label: 'In service',
+    value: healthCategoryToJSON(HealthCategory.HEALTH_CATEGORY_IN_SERVICE),
+  },
+  {
+    label: 'In auto recovery',
+    value: healthCategoryToJSON(
+      HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY,
+    ),
+  },
+  {
+    label: 'In transition',
+    value: healthCategoryToJSON(HealthCategory.HEALTH_CATEGORY_IN_TRANSITION),
+  },
+  {
+    label: 'Need manual repair',
+    value: healthCategoryToJSON(
+      HealthCategory.HEALTH_CATEGORY_NEED_MANUAL_REPAIR,
+    ),
+  },
+  {
+    label: 'Unspecified',
+    value: healthCategoryToJSON(HealthCategory.HEALTH_CATEGORY_UNSPECIFIED),
+  },
+];
 
 export const ANDROID_EXTRA_FILTERS = {
   ['"fc_offline_since"']: new DateFilterCategoryDataBuilder()
@@ -39,10 +72,13 @@ export const ANDROID_EXTRA_FILTERS = {
   ['"state"']: new StringListFilterCategoryBuilder()
     .setLabel(getAndroidColumnHeader('state'))
     .setOptions([
-      { label: '(Blank)', value: '(Blank)' },
+      { label: BLANK_VALUE, value: BLANK_VALUE },
       ...Object.values(androidState).map((val) => ({
         label: formatDeviceStateLabel(val),
         value: val,
       })),
     ]),
+  ['"health_category"']: new StringListFilterCategoryBuilder()
+    .setLabel(getAndroidColumnHeader('health_category'))
+    .setOptions(HEALTH_CATEGORY_FILTER_OPTIONS),
 };

@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import {
   buildPrototypeIndexHtml,
   buildPrototypeMetadata,
+  enablePrototypeDevEnvironment,
   formatUntrackedFileDiff,
   generatePrototypeSourceArtifacts,
   isExcludedFromPrototypePatch,
@@ -146,6 +147,21 @@ describe('build_prototype utilities', () => {
     expect(slimmed).not.toContain('HeavyType.fromJSON');
     expect(slimmed).toContain('new Proxy(this');
     expect(slimmed).toContain('interface Rpc {');
+  });
+
+  it('forces dev feature-flag environment for static prototype bundles', () => {
+    const sampleCtx = [
+      'export function getCurrentEnvironment(): FeatureEnvironment {',
+      "  if (typeof window !== 'undefined') {",
+      "    if (window.location.hostname === 'localhost') return 'dev';",
+      '  }',
+      "  return 'prod';",
+      '}',
+    ].join('\n');
+    const patched = enablePrototypeDevEnvironment(sampleCtx);
+    expect(patched).toBe(
+      "export function getCurrentEnvironment(): FeatureEnvironment {\n  return 'dev';\n}",
+    );
   });
 
   it('formats untracked new files with 40-char blob SHAs and excludes builder scripts from patches', () => {
