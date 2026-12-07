@@ -17,7 +17,6 @@ package rootinvocations
 
 import (
 	"fmt"
-	"maps"
 	"time"
 
 	"cloud.google.com/go/spanner"
@@ -366,28 +365,22 @@ func ResetFinalizerPending(id ID) *spanner.Mutation {
 
 // MutationBuilder is a helper to construct mutations to update a root invocation.
 type MutationBuilder struct {
-	id ID
 	// values represents a partially-constructed mutation for the root invocation.
 	values map[string]any
-	// legacyInvocationValues represents a partially-constructed mtuation for the
+	// legacyInvocationValues represents a partially-constructed mutation for the
 	// legacy invocation that corresponds to the root invocation.
 	legacyInvocationValues map[string]any
-	// shardValues represents a partially-constructed mutation for the
-	// root invocation shards.
-	shardValues map[string]any
 }
 
 // NewMutationBuilder creates a new MutationBuilder for the given root invocation.
 func NewMutationBuilder(id ID) *MutationBuilder {
 	return &MutationBuilder{
-		id: id,
 		values: map[string]any{
 			"RootInvocationId": id,
 		},
 		legacyInvocationValues: map[string]any{
 			"InvocationId": id.LegacyInvocationID(),
 		},
-		shardValues: map[string]any{},
 	}
 }
 
@@ -400,17 +393,6 @@ func (b *MutationBuilder) Build() []*spanner.Mutation {
 		b.values["LastUpdated"] = spanner.CommitTimestamp
 		mutations = append(mutations, spanutil.UpdateMap("RootInvocations", b.values))
 		mutations = append(mutations, spanutil.UpdateMap("Invocations", b.legacyInvocationValues))
-
-		// Check if any update is needed to the RootInvocationShards table.
-		if len(b.shardValues) > 0 {
-			// Update all records for this root invocation in RootInvocationShards table.
-			for shardID := range b.id.AllShardIDs() {
-				shardUpdate := make(map[string]any, len(b.shardValues)+1)
-				maps.Copy(shardUpdate, b.shardValues)
-				shardUpdate["RootInvocationShardId"] = shardID
-				mutations = append(mutations, spanutil.UpdateMap("RootInvocationShards", shardUpdate))
-			}
-		}
 	}
 	return mutations
 }
@@ -445,14 +427,6 @@ func (b *MutationBuilder) UpdateDefinition(definition *pb.RootInvocationDefiniti
 		b.values["DefinitionName"] = spanner.NullString{}
 		b.values["DefinitionProperties"] = ([]string)(nil)
 	}
-}
-
-// UpdateSources updates the sources of the root invocation.
-func (b *MutationBuilder) UpdateSources(sources *pb.Sources) {
-	compressedSources := spanutil.Compressed(pbutil.MustMarshal(sources))
-	b.values["Sources"] = compressedSources
-	b.legacyInvocationValues["Sources"] = compressedSources
-	b.shardValues["Sources"] = compressedSources
 }
 
 // UpdatePrimaryBuild updates the primary build of the root invocation.

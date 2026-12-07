@@ -112,6 +112,10 @@ func (FinalizeWorkUnitDescendantsRequest_FinalizationScope) EnumDescriptor() ([]
 //   - if the producer resource references a restricted system, such as
 //     "buildbucket", resultdb.rootInvocations.setProducerResource permission
 //     is required.
+//   - if `root_invocation.sources` sets `base_sources` or `changelists`,
+//     membership in the trusted invocation creators group is required;
+//     other callers may only set `sources.is_dirty = true` with no
+//     `base_sources` or `changelists`.
 //   - if a baseline is set,
 //     resultdb.baselines.put permission is required in the ":@project" realm
 //     of the LUCI project the root invocation is being created in, and the

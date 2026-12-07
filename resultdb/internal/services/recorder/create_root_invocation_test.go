@@ -181,6 +181,106 @@ func TestVerifyCreateRootInvocationPermissions(t *testing.T) {
 			})
 		})
 
+		t.Run("sources", func(t *ftt.Test) {
+			t.Run("nil or empty sources defers to request validation", func(t *ftt.Test) {
+				request.RootInvocation.Sources = nil
+				assert.Loosely(t, verifyCreateRootInvocationPermissions(ctx, request, cfg), should.BeNil)
+
+				request.RootInvocation.Sources = &pb.Sources{}
+				assert.Loosely(t, verifyCreateRootInvocationPermissions(ctx, request, cfg), should.BeNil)
+			})
+
+			t.Run("dirty only without base_sources or changelists is allowed for untrusted callers", func(t *ftt.Test) {
+				request.RootInvocation.Sources = &pb.Sources{
+					IsDirty: true,
+				}
+				err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+				assert.Loosely(t, err, should.BeNil)
+			})
+
+			t.Run("base_sources gitiles_commit", func(t *ftt.Test) {
+				request.RootInvocation.Sources = &pb.Sources{
+					BaseSources: &pb.Sources_GitilesCommit{
+						GitilesCommit: &pb.GitilesCommit{
+							Host:       "chromium.googlesource.com",
+							Project:    "chromium/src",
+							Ref:        "refs/heads/main",
+							CommitHash: "1234567890abcdef1234567890abcdef12345678",
+							Position:   12345,
+						},
+					},
+				}
+
+				t.Run("disallowed for untrusted caller", func(t *ftt.Test) {
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
+					assert.Loosely(t, err, should.ErrLike(`only root invocations created by trusted systems may set sources.base_sources or sources.changelists; untrusted callers may only set sources.is_dirty = true`))
+				})
+
+				t.Run("disallowed for untrusted caller even with is_dirty=true", func(t *ftt.Test) {
+					request.RootInvocation.Sources.IsDirty = true
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
+				})
+
+				t.Run("allowed with trusted group", func(t *ftt.Test) {
+					authState.IdentityGroups = []string{trustedCreatorGroup}
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, err, should.BeNil)
+				})
+			})
+
+			t.Run("base_sources submitted_android_build", func(t *ftt.Test) {
+				request.RootInvocation.Sources = &pb.Sources{
+					BaseSources: &pb.Sources_SubmittedAndroidBuild{
+						SubmittedAndroidBuild: &pb.SubmittedAndroidBuild{
+							DataRealm: "prod",
+							Branch:    "git_main",
+							BuildId:   12345678,
+						},
+					},
+				}
+
+				t.Run("disallowed for untrusted caller", func(t *ftt.Test) {
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
+					assert.Loosely(t, err, should.ErrLike(`only root invocations created by trusted systems may set sources.base_sources or sources.changelists; untrusted callers may only set sources.is_dirty = true`))
+				})
+
+				t.Run("allowed with trusted group", func(t *ftt.Test) {
+					authState.IdentityGroups = []string{trustedCreatorGroup}
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, err, should.BeNil)
+				})
+			})
+
+			t.Run("changelists", func(t *ftt.Test) {
+				request.RootInvocation.Sources = &pb.Sources{
+					IsDirty: true,
+					Changelists: []*pb.GerritChange{
+						{
+							Host:     "chromium-review.googlesource.com",
+							Project:  "chromium/src",
+							Change:   12345,
+							Patchset: 1,
+						},
+					},
+				}
+
+				t.Run("disallowed for untrusted caller", func(t *ftt.Test) {
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
+					assert.Loosely(t, err, should.ErrLike(`only root invocations created by trusted systems may set sources.base_sources or sources.changelists; untrusted callers may only set sources.is_dirty = true`))
+				})
+
+				t.Run("allowed with trusted group", func(t *ftt.Test) {
+					authState.IdentityGroups = []string{trustedCreatorGroup}
+					err := verifyCreateRootInvocationPermissions(ctx, request, cfg)
+					assert.Loosely(t, err, should.BeNil)
+				})
+			})
+		})
+
 		t.Run("baseline", func(t *ftt.Test) {
 			request.RootInvocation.BaselineId = "realm:linux-rel"
 
@@ -949,7 +1049,8 @@ func TestCreateRootInvocation(t *testing.T) {
 		assert.NoErr(t, err)
 
 		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: "user:someone@example.com",
+			Identity:       "user:someone@example.com",
+			IdentityGroups: []string{trustedCreatorGroup},
 			IdentityPermissions: []authtest.RealmPermission{
 				{Realm: "testproject:testrealm", Permission: permCreateRootInvocation},
 				{Realm: "testproject:testrealm", Permission: permCreateWorkUnit},

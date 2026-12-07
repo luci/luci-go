@@ -215,8 +215,13 @@ message RootInvocation {
   // This is used to index test results for test history, and for
   // related analyses (e.g. culprit analysis / changepoint analyses).
   //
+  // This field is immutable after creation. Setting `base_sources` or
+  // `changelists` requires membership in the trusted invocation creators
+  // group; other callers may only set `is_dirty` to true with no
+  // `base_sources` or `changelists`.
+  //
   // Required.
-  Sources sources = 11;
+  Sources sources = 11 [ (google.api.field_behavior) = IMMUTABLE ];
 
   // The primary build which was tested by this root invocation.
   BuildDescriptor primary_build = 23;
@@ -306,7 +311,6 @@ message RootInvocation {
   // Before METADATA_FINAL can be set, the following metadata fields on the
   // root invocation must have been populated with their final values:
   // - `definition`
-  // - `sources`
   // - `primary_build`
   // - `extra_builds`
   //

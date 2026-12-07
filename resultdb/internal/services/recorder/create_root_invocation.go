@@ -304,6 +304,20 @@ func verifyCreateRootInvocationPermissions(ctx context.Context, req *pb.CreateRo
 		}
 	}
 
+	// If sources specifies base_sources or changelists, membership in
+	// trustedCreatorGroup is required. Untrusted callers may only create root
+	// invocations with sources.is_dirty = true and no base_sources or
+	// changelists.
+	if inv.Sources.GetBaseSources() != nil || len(inv.Sources.GetChangelists()) > 0 {
+		isMember, err := auth.IsMember(ctx, trustedCreatorGroup)
+		if err != nil {
+			return err
+		}
+		if !isMember {
+			return appstatus.Errorf(codes.PermissionDenied, `only root invocations created by trusted systems may set sources.base_sources or sources.changelists; untrusted callers may only set sources.is_dirty = true`)
+		}
+	}
+
 	// If a baseline is set,
 	// resultdb.baselines.put permission is required in the ":@project" realm
 	// of the LUCI project the root invocation is being created in, and the

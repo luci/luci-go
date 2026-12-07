@@ -164,17 +164,6 @@ func updateRootInvocationInternal(in *pb.UpdateRootInvocationRequest, originalRo
 				updatedRootInvRow.Definition = definition
 			}
 
-		case "sources":
-			// Are we setting the field to a value other than its current value?
-			if !proto.Equal(originalRootInvRow.Sources, in.RootInvocation.Sources) {
-				// We can't set the field to a value other than its current value, if the metadata has been marked final.
-				if originalRootInvRow.StreamingExportState == pb.RootInvocation_METADATA_FINAL {
-					return nil, nil, appstatus.Errorf(codes.FailedPrecondition, "root_invocation: sources: cannot modify already finalized sources (streaming_export_state set to METADATA_FINAL)")
-				}
-				mb.UpdateSources(in.RootInvocation.Sources)
-				updatedRootInvRow.Sources = in.RootInvocation.Sources
-			}
-
 		case "primary_build":
 			// Are we setting the field to a value other than its current value?
 			if !proto.Equal(originalRootInvRow.PrimaryBuild, in.RootInvocation.PrimaryBuild) {
@@ -298,16 +287,6 @@ func validateUpdateRootInvocationRequest(req *pb.UpdateRootInvocationRequest, cf
 				}
 			}
 
-		case "sources":
-			if err := pbutil.ValidateSources(req.RootInvocation.Sources); err != nil {
-				return errors.Fmt("root_invocation: sources: %w", err)
-			}
-			if submittedAndroidBuild := req.RootInvocation.Sources.GetSubmittedAndroidBuild(); submittedAndroidBuild != nil {
-				if err := cfg.AndroidBuild.ValidateSubmittedBuild(submittedAndroidBuild); err != nil {
-					return errors.Fmt("root_invocation: sources: submitted_android_build: %w", err)
-				}
-			}
-
 		case "primary_build":
 			if req.RootInvocation.PrimaryBuild != nil {
 				if err := pbutil.ValidateBuildDescriptor(req.RootInvocation.PrimaryBuild); err != nil {
@@ -391,11 +370,6 @@ func verifyUpdateRootInvocationPermissions(ctx context.Context, req *pb.UpdateRo
 		return err // PermissionDenied appstatus error.
 	}
 
-	// Read the realms of the root invocation. Even though this read is occurring in
-	// a different transaction, it is not susceptible to TOC-TOU vulnerabilities as
-	// the realm is immutable.
-	realm, err := rootinvocations.ReadRealm(span.Single(ctx), rootInvocationID)
-
 	updateMask, err := mask.FromFieldMask(req.UpdateMask, req.RootInvocation, mask.ForUpdate())
 	if err != nil {
 		return appstatus.BadRequest(errors.Fmt("update_mask: %w", err))
@@ -404,6 +378,13 @@ func verifyUpdateRootInvocationPermissions(ctx context.Context, req *pb.UpdateRo
 	for path := range updateMask.Children() {
 		switch path {
 		case "baseline_id":
+			// Read the realm of the root invocation. Even though this read is occurring in
+			// a different transaction, it is not susceptible to TOC-TOU vulnerabilities as
+			// the realm is immutable.
+			realm, err := rootinvocations.ReadRealm(span.Single(ctx), rootInvocationID)
+			if err != nil {
+				return err
+			}
 			if err := validateUpdateBaselinePermissions(ctx, realm, req.RootInvocation.BaselineId); err != nil {
 				return err // PermissionDenied or InvalidArgument appstatus error.
 			}

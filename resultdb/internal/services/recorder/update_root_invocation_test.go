@@ -45,10 +45,10 @@ import (
 	"go.chromium.org/luci/resultdb/internal/permissions"
 	"go.chromium.org/luci/resultdb/internal/rootinvocations"
 	"go.chromium.org/luci/resultdb/internal/spanutil"
+	"go.chromium.org/luci/resultdb/internal/tasks/taskspb"
 	"go.chromium.org/luci/resultdb/internal/testutil"
 	"go.chromium.org/luci/resultdb/internal/testutil/insert"
 	"go.chromium.org/luci/resultdb/internal/workunits"
-	"go.chromium.org/luci/resultdb/internal/tasks/taskspb"
 	"go.chromium.org/luci/resultdb/pbutil"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
 )
@@ -122,9 +122,9 @@ func TestValidateUpdateRootInvocationRequest(t *testing.T) {
 		})
 
 		t.Run("submask in update mask", func(t *ftt.Test) {
-			req.UpdateMask.Paths = []string{"sources.gitiles_commit"}
+			req.UpdateMask.Paths = []string{"definition.name"}
 			err := validateUpdateRootInvocationRequest(req, cfg)
-			assert.Loosely(t, err, should.ErrLike(`update_mask: "sources" should not have any submask`))
+			assert.Loosely(t, err, should.ErrLike(`update_mask: "definition" should not have any submask`))
 		})
 
 		t.Run("definition", func(t *ftt.Test) {
@@ -151,37 +151,11 @@ func TestValidateUpdateRootInvocationRequest(t *testing.T) {
 			})
 		})
 
-		t.Run("sources", func(t *ftt.Test) {
+		t.Run("sources is immutable", func(t *ftt.Test) {
 			req.UpdateMask.Paths = []string{"sources"}
-			t.Run("valid", func(t *ftt.Test) {
-				req.RootInvocation.Sources = testutil.TestSources()
-				err := validateUpdateRootInvocationRequest(req, cfg)
-				assert.Loosely(t, err, should.BeNil)
-			})
-
-			t.Run("invalid with respect to baseline validation", func(t *ftt.Test) {
-				req.RootInvocation.Sources = &pb.Sources{
-					BaseSources: &pb.Sources_GitilesCommit{
-						GitilesCommit: &pb.GitilesCommit{Host: "invalid host"},
-					},
-				}
-				err := validateUpdateRootInvocationRequest(req, cfg)
-				assert.Loosely(t, err, should.ErrLike("root_invocation: sources: gitiles_commit: host: does not match"))
-			})
-
-			t.Run("invalid with respect to service configuration", func(t *ftt.Test) {
-				req.RootInvocation.Sources = &pb.Sources{
-					BaseSources: &pb.Sources_SubmittedAndroidBuild{
-						SubmittedAndroidBuild: &pb.SubmittedAndroidBuild{
-							DataRealm: "qual-invalid",
-							Branch:    "git_main",
-							BuildId:   12345678,
-						},
-					},
-				}
-				err := validateUpdateRootInvocationRequest(req, cfg)
-				assert.Loosely(t, err, should.ErrLike(`root_invocation: sources: submitted_android_build: data_realm: does not match pattern "^(prod|qual-staging)$"`))
-			})
+			req.RootInvocation.Sources = testutil.TestSources()
+			err := validateUpdateRootInvocationRequest(req, cfg)
+			assert.Loosely(t, err, should.ErrLike(`update_mask: unsupported path "sources"`))
 		})
 
 		t.Run("primary_build", func(t *ftt.Test) {
@@ -444,6 +418,17 @@ func TestUpdateRootInvocation(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike(`baseline_id: does not match`))
 				})
 
+				t.Run("non-existent root invocation", func(t *ftt.Test) {
+					nonexistRootInvocationID := rootinvocations.ID("nonexist")
+					req.RootInvocation.Name = nonexistRootInvocationID.Name()
+					token, err := generateWorkUnitUpdateToken(ctx, workunits.ID{RootInvocationID: nonexistRootInvocationID, WorkUnitID: workunits.RootWorkUnitID})
+					assert.Loosely(t, err, should.BeNil)
+					ctx := metadata.NewIncomingContext(ctx, metadata.Pairs(pb.UpdateTokenMetadataKey, token))
+					_, err = recorder.UpdateRootInvocation(ctx, req)
+					assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+					assert.Loosely(t, err, should.ErrLike(`"rootInvocations/nonexist" not found`))
+				})
+
 				t.Run("granted", func(t *ftt.Test) {
 					ctx := auth.WithState(ctx, &authtest.FakeState{
 						Identity: "user:baseliner@example.com",
@@ -641,18 +626,13 @@ func TestUpdateRootInvocation(t *testing.T) {
 						})
 					})
 
-					t.Run("update sources", func(t *ftt.Test) {
+					t.Run("cannot update sources", func(t *ftt.Test) {
 						req.UpdateMask.Paths = []string{"sources"}
 						req.RootInvocation.Sources = newSources
 
-						ri, err := recorder.UpdateRootInvocation(ctx, req)
-						assert.Loosely(t, err, should.BeNil)
-						expectedRootInv.Sources = newSources
-						assertResponse(ri, expectedRootInv)
-
-						// Validate spanner records are updated.
-						expectedRootInvRow.Sources = newSources
-						assertSpannerRows(expectedRootInvRow)
+						_, err := recorder.UpdateRootInvocation(ctx, req)
+						assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+						assert.Loosely(t, err, should.ErrLike(`update_mask: unsupported path "sources"`))
 					})
 
 					t.Run("update primary_build", func(t *ftt.Test) {
@@ -790,15 +770,6 @@ func TestUpdateRootInvocation(t *testing.T) {
 							assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
 							assert.Loosely(t, err, should.ErrLike("root_invocation: definition: cannot modify already finalized definition (streaming_export_state set to METADATA_FINAL)"))
 						})
-					})
-
-					t.Run("fail to update sources", func(t *ftt.Test) {
-						req.UpdateMask.Paths = []string{"sources"}
-						req.RootInvocation.Sources = newSources
-
-						_, err := recorder.UpdateRootInvocation(ctx, req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
-						assert.Loosely(t, err, should.ErrLike("root_invocation: sources: cannot modify already finalized sources (streaming_export_state set to METADATA_FINAL)"))
 					})
 
 					t.Run("fail to update primary_build", func(t *ftt.Test) {
