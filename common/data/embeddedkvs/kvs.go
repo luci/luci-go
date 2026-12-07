@@ -17,7 +17,7 @@ package embeddedkvs
 import (
 	"context"
 
-	"github.com/dgraph-io/badger/v3"
+	"github.com/dgraph-io/badger/v4"
 	"golang.org/x/sync/errgroup"
 
 	"go.chromium.org/luci/common/errors"
