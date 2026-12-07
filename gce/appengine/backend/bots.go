@@ -410,7 +410,8 @@ func deleteBot(c context.Context, payload proto.Message) error {
 		return errors.Fmt("delete bot: failed to fetch VM with id: %q: %w", task.GetId(), err)
 	case vm.Hostname != task.Hostname:
 		// Instance is already destroyed and replaced. Don't delete the new bot.
-		return errors.Fmt("delete bot %q: does not exist", task.Hostname)
+		logging.Debugf(c, "Delete bot %q: vm does not exist (replaced by %q). Skipping...", task.Hostname, vm.Hostname)
+		return nil
 	}
 	logging.Debugf(c, "Delete bot %q: on swarming %s.", vm.Hostname, vm.Swarming)
 	_, err := getSwarming(c, vm.Swarming).DeleteBot(c, &swarmingpb.BotRequest{

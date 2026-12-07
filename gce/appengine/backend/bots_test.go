@@ -84,6 +84,24 @@ func TestDeleteBot(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
+			t.Run("replaced", func(t *ftt.Test) {
+				assert.NoErr(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Hostname: "new",
+				}))
+				err := deleteBot(c, &tasks.DeleteBot{
+					Id:       "id",
+					Hostname: "old",
+				})
+				assert.NoErr(t, err)
+				assert.That(t, swr.calls, should.Equal(0))
+				v := &model.VM{
+					ID: "id",
+				}
+				assert.NoErr(t, datastore.Get(c, v))
+				assert.That(t, v.Hostname, should.Equal("new"))
+			})
+
 			t.Run("error", func(t *ftt.Test) {
 				swr.err = status.Errorf(codes.Internal, "boom")
 				assert.Loosely(t, datastore.Put(c, &model.VM{
