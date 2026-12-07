@@ -18,6 +18,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
+	"slices"
+	"strings"
 
 	"golang.org/x/oauth2"
 
@@ -273,6 +276,87 @@ func GetRealmData(ctx context.Context, realm string) (*protocol.RealmData, error
 	return s.DB().GetRealmData(ctx, realm)
 }
 
+var textFragmentReplacer = strings.NewReplacer("+", "%20", "-", "%2D")
+
+// escapeTextFragment percent-encodes s for a #:~:text= URL text fragment
+// directive, including encoding '-' as "%2D" per the WICG Text Fragments spec.
+func escapeTextFragment(s string) string {
+	return textFragmentReplacer.Replace(url.QueryEscape(s))
+}
+
+// RealmConfigURL returns a LUCI Config URL pointing to the definition of
+// `realm` (a globally scoped "<project>:<realm>" name) in the appropriate
+// realms config file ("realms.cfg" or "realms-dev.cfg" depending on the
+// configured Auth Service), including a text fragment highlighting the
+// subrealm.
+//
+// `cfgURL` is the root URL of the LUCI Config service (e.g. from
+// `cfgclient.ServiceURL(ctx)`). Returns an empty string and nil error if
+// `cfgURL` is unset, uses the "file" scheme, or `realm` is empty.
+//
+// WARNING: This function performs no authorization check. Callers MUST ensure
+// the end user is already authorized to know `realm` before exposing the
+// returned URL (authorization rules are service-specific, e.g. checking a
+// dedicated diagnose/ACL-inspection permission).
+//
+// TODO(b/567257598,b/568007359): Drive realms.cfg vs realms-dev.cfg from an
+// explicit server flag or an AuthDB snapshot field rather than inspecting the
+// Auth Service hostname.
+func RealmConfigURL(ctx context.Context, cfgURL *url.URL, realm string) (string, error) {
+	if cfgURL == nil || cfgURL.Scheme == "file" || realm == "" {
+		return "", nil
+	}
+	if err := realms.ValidateRealmName(realm, realms.GlobalScope); err != nil {
+		return "", err
+	}
+	s := GetState(ctx)
+	if s == nil {
+		return "", ErrNotConfigured
+	}
+	rawURL, err := s.DB().GetAuthServiceURL(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	// TODO(b/593785464): If/when CRIA moves off of appspot this will need to
+	// change.
+	authHost := ""
+	if u, err := url.Parse(rawURL); err == nil {
+		authHost = u.Hostname()
+	}
+	realmsCfgPath := "realms.cfg"
+	if authHost == "chrome-infra-auth-dev.appspot.com" {
+		realmsCfgPath = "realms-dev.cfg"
+	}
+
+	proj, subrealm := realms.Split(realm)
+	var u *url.URL
+	if proj == realms.InternalProject {
+		svc, ok := strings.CutSuffix(authHost, ".appspot.com")
+		if !ok || svc == "" {
+			return "", nil
+		}
+		u = cfgURL.JoinPath("config_set", "services", svc)
+	} else {
+		u = cfgURL.JoinPath("config_set", "projects", proj)
+	}
+	u.RawQuery = "path=" + url.QueryEscape(realmsCfgPath)
+	u.Fragment = ""
+	return fmt.Sprintf(
+		// FYI: This is a 'text fragment directive'; The browser will find text
+		// like:
+		//
+		//   name: "<realm>"
+		//
+		// And scroll to + highlight the `<realm>` bit.
+		//
+		// This cheekily assumes that the realm config file is well-formatted
+		// textproto, but that seems unlikely to change for the foreseeable future.
+		"%s#:~:text=name%%3A%%20%%22-,%s,-%%22",
+		u.String(), escapeTextFragment(subrealm),
+	), nil
+}
+
 // ShouldEnforceRealmACL is true if the service should enforce the realm's ACLs.
 //
 // Based on `enforce_in_service` realm data. Exists temporarily during the
@@ -295,12 +379,7 @@ func ShouldEnforceRealmACL(ctx context.Context, realm string) (bool, error) {
 		return false, errors.Fmt("failed to get our own service info: %w", err)
 	}
 
-	for _, id := range data.EnforceInService {
-		if id == info.AppID {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.Contains(data.EnforceInService, info.AppID), nil
 }
 
 // IsAllowedIP returns true if the current caller is in the given IP allowlist.

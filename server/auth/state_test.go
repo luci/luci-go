@@ -17,6 +17,7 @@ package auth
 import (
 	"context"
 	"net"
+	"net/url"
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
@@ -137,5 +138,93 @@ func TestState(t *testing.T) {
 		yes, err = ShouldEnforceRealmACL(ctx, "proj:no")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, yes, should.BeFalse)
+	})
+}
+
+func TestRealmConfigURL(t *testing.T) {
+	t.Parallel()
+
+	prodCfg := &url.URL{Scheme: "https", Host: "config.luci.app"}
+	relCfg := &url.URL{Path: "/_config"}
+
+	t.Run("Empty cfgURL, file scheme, or empty realm returns empty string", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+
+		got, err := RealmConfigURL(ctx, nil, "chromium:ci")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(""))
+
+		got, err = RealmConfigURL(ctx, &url.URL{Scheme: "file", Path: "/tmp/cfg"}, "chromium:ci")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(""))
+
+		got, err = RealmConfigURL(ctx, prodCfg, "")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(""))
+	})
+
+	t.Run("Invalid realm returns error", func(t *testing.T) {
+		t.Parallel()
+		_, err := RealmConfigURL(context.Background(), prodCfg, "not-a-global-realm")
+		assert.ErrIsLike(t, err, "bad global realm name")
+	})
+
+	t.Run("Unconfigured auth state", func(t *testing.T) {
+		t.Parallel()
+		_, err := RealmConfigURL(context.Background(), prodCfg, "chromium:ci")
+		assert.That(t, err, should.Equal(ErrNotConfigured))
+	})
+
+	t.Run("Prod auth service project realm with hyphen escaping", func(t *testing.T) {
+		t.Parallel()
+		ctx := injectTestDB(context.Background(), &fakeDB{
+			authServiceURL: "https://chrome-infra-auth.appspot.com",
+		})
+		got, err := RealmConfigURL(ctx, prodCfg, "chromium:refs-only")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(
+			`https://config.luci.app/config_set/projects/chromium?path=realms.cfg#:~:text=name%3A%20%22-,refs%2Donly,-%22`,
+		))
+	})
+
+	t.Run("Dev auth service project realm with relative config URL", func(t *testing.T) {
+		t.Parallel()
+		ctx := injectTestDB(context.Background(), &fakeDB{
+			authServiceURL: "https://chrome-infra-auth-dev.appspot.com",
+		})
+		got, err := RealmConfigURL(ctx, relCfg, "chromium:refs-only")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(
+			`/_config/config_set/projects/chromium?path=realms-dev.cfg#:~:text=name%3A%20%22-,refs%2Donly,-%22`,
+		))
+	})
+
+	t.Run("Internal realm links to auth service config set", func(t *testing.T) {
+		t.Parallel()
+		prodCtx := injectTestDB(context.Background(), &fakeDB{
+			authServiceURL: "https://chrome-infra-auth.appspot.com",
+		})
+		got, err := RealmConfigURL(prodCtx, prodCfg, "@internal:legacy-realm")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(
+			`https://config.luci.app/config_set/services/chrome-infra-auth?path=realms.cfg#:~:text=name%3A%20%22-,legacy%2Drealm,-%22`,
+		))
+
+		devCtx := injectTestDB(context.Background(), &fakeDB{
+			authServiceURL: "https://chrome-infra-auth-dev.appspot.com",
+		})
+		got, err = RealmConfigURL(devCtx, prodCfg, "@internal:@root")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(
+			`https://config.luci.app/config_set/services/chrome-infra-auth-dev?path=realms-dev.cfg#:~:text=name%3A%20%22-,%40root,-%22`,
+		))
+
+		otherCtx := injectTestDB(context.Background(), &fakeDB{
+			authServiceURL: "https://auth.example.com",
+		})
+		got, err = RealmConfigURL(otherCtx, prodCfg, "@internal:@root")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Equal(""))
 	})
 }
