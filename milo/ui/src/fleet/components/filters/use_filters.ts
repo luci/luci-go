@@ -105,6 +105,7 @@ export const formatTrackedFilterFields = (
 
 export const useTrackedFilterChange = (
   onFilterChange?: (searchParams: URLSearchParams) => URLSearchParams | void,
+  componentName = 'device_list_filter',
 ) => {
   const { trackEvent } = useFleetAnalytics();
   const [searchParams] = useSyncedSearchParams();
@@ -123,13 +124,13 @@ export const useTrackedFilterChange = (
           ? changedFields
           : extractActiveFilterFields(nextFilter);
       trackEvent('filter_changed', {
-        componentName: 'device_list_filter',
+        componentName,
         editedFields: formatTrackedFilterFields(fieldsToReport),
         fieldCount: fieldsToReport.length,
       });
       return onFilterChange?.(nextSearchParams) ?? nextSearchParams;
     },
-    [onFilterChange, trackEvent],
+    [componentName, onFilterChange, trackEvent],
   );
 };
 

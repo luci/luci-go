@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import { normalizeFilterKey } from '@/fleet/components/filters/normalize_filter_key';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
@@ -21,16 +21,135 @@ import {
   FilterCategory,
   useFilters,
   useFilterState,
+  useTrackedFilterChange,
 } from '@/fleet/components/filters/use_filters';
 import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { getFieldDefinition } from '@/fleet/pages/device_list_page/chromeos/chromeos_fields';
 import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns';
-import { useGoogleAnalytics } from '@/generic_libs/components/google_analytics';
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 
 import { HEALTH_FILTER_CONFIGS, HealthFilterKey } from './filter_constants';
 
 export { HEALTH_FILTER_CONFIGS, type HealthFilterKey };
+
+/**
+ * Adds loading placeholder builders for any filter keys present in `rawFilters`
+ * while dimensions are still fetching, so URL / saved-slice filters parse and
+ * stay active immediately during cold-cache loads.
+ */
+export const addColdCachePlaceholderBuilders = (
+  builders: Record<string, StringListFilterCategoryBuilder>,
+  rawFilters: string | null | undefined,
+  resolveBuilder: (
+    rawKey: string,
+    cleanKey: string,
+  ) => { readonly key: string; readonly label: string } | null,
+) => {
+  if (!rawFilters) return;
+  const parsed = constructFiltersFromAIP160(rawFilters);
+  if (parsed.isError) return;
+  const existingKeys = new Set(
+    Object.keys(builders).map((k) => normalizeFilterKey(k).toLowerCase()),
+  );
+  for (const rawKey of Object.keys(parsed.terms)) {
+    const cleanKey = normalizeFilterKey(rawKey);
+    const normKey = cleanKey.toLowerCase();
+    if (existingKeys.has(normKey)) continue;
+    const resolved = resolveBuilder(rawKey, cleanKey);
+    if (!resolved) continue;
+    builders[resolved.key] = new StringListFilterCategoryBuilder()
+      .setLabel(resolved.label)
+      .setOptions([])
+      .setIsLoading(true);
+    existingKeys.add(normKey);
+  }
+};
+
+/**
+ * Shared wrapper binding health filter builders to URL-synced `useFilters`
+ * with GA4 filter-change tracking.
+ */
+export const useHealthFiltersFromBuilders = <TKey extends string = string>(
+  filterBuilders: Record<TKey, StringListFilterCategoryBuilder>,
+  isLoading: boolean,
+  componentName: string,
+  onApply?: (searchParams: URLSearchParams) => URLSearchParams | void,
+): {
+  filterValues: Record<TKey, FilterCategory> | undefined;
+  aip160: () => string;
+  isLoading: boolean;
+  warnings: string[];
+  setFiltersBatch: (updates: Record<string, string[]>) => void;
+} => {
+  const onFilterChange = useTrackedFilterChange(onApply, componentName);
+  const { filterValues, aip160, warnings, setFiltersBatch } = useFilters(
+    filterBuilders,
+    {
+      areFilterValuesLoading: isLoading,
+      onFilterChange,
+    },
+  );
+
+  return useMemo(
+    () => ({
+      filterValues: filterValues as Record<TKey, FilterCategory> | undefined,
+      aip160,
+      isLoading,
+      warnings,
+      setFiltersBatch,
+    }),
+    [filterValues, aip160, isLoading, warnings, setFiltersBatch],
+  );
+};
+
+/**
+ * Shared wrapper binding health filter builders to controlled `useFilterState`
+ * (e.g. inside saved health slice dialogs).
+ */
+export const useHealthFilterStateFromBuilders = (
+  filterBuilders: Record<string, StringListFilterCategoryBuilder>,
+  isLoading: boolean,
+  initialAip160?: string | null,
+  onFilterChange?: (nextAip160: string) => void,
+): {
+  filterValues: Record<string, FilterCategory> | undefined;
+  filterCategoryDatas: FilterCategory[];
+  aip160: () => string;
+  isLoading: boolean;
+  warnings: string[];
+  setFiltersBatch: (updates: Record<string, string[]>) => void;
+} => {
+  const { filterValues, aip160, warnings, setFiltersBatch } = useFilterState(
+    filterBuilders,
+    initialAip160 ?? null,
+    onFilterChange,
+    { areFilterValuesLoading: isLoading },
+  );
+
+  const filterCategoryDatas = useMemo<FilterCategory[]>(
+    () => (filterValues ? Object.values(filterValues) : []),
+    [filterValues],
+  );
+
+  return useMemo(
+    () => ({
+      filterValues: filterValues as Record<string, FilterCategory> | undefined,
+      filterCategoryDatas,
+      aip160,
+      isLoading,
+      warnings,
+      setFiltersBatch,
+    }),
+    [
+      filterValues,
+      filterCategoryDatas,
+      aip160,
+      isLoading,
+      warnings,
+      setFiltersBatch,
+    ],
+  );
+};
 
 export const useHealthFilterBuilders = (
   currentFiltersAIP160?: string | null,
@@ -90,25 +209,11 @@ export const useHealthFilterBuilders = (
 
     // 3. While dimensions are loading, ensure any filter keys currently in the URL have a builder
     // so they are immediately parsed and active without waiting 10s for dimensions.
-    if (isLoading && rawFilters) {
-      const parsed = constructFiltersFromAIP160(rawFilters);
-      if (!parsed.isError) {
-        for (const rawKey of Object.keys(parsed.terms)) {
-          const matchKey = normalizeFilterKey(rawKey).toLowerCase();
-          const alreadyExists = Object.keys(builders).some(
-            (k) => normalizeFilterKey(k).toLowerCase() === matchKey,
-          );
-          if (!alreadyExists) {
-            const cleanKey = normalizeFilterKey(rawKey);
-            const def = getFieldDefinition(cleanKey);
-
-            builders[def.filterKey] = new StringListFilterCategoryBuilder()
-              .setLabel(def.header)
-              .setOptions([])
-              .setIsLoading(true);
-          }
-        }
-      }
+    if (isLoading) {
+      addColdCachePlaceholderBuilders(builders, rawFilters, (_, cleanKey) => {
+        const def = getFieldDefinition(cleanKey);
+        return { key: def.filterKey, label: def.header };
+      });
     }
 
     return builders;
@@ -125,86 +230,25 @@ export const useHealthFilterBuilders = (
 
 export const useHealthFilters = (
   onApply?: (searchParams: URLSearchParams) => URLSearchParams | void,
-): {
-  filterValues: Record<HealthFilterKey, FilterCategory> | undefined;
-  aip160: () => string;
-  isLoading: boolean;
-  warnings: string[];
-  setFiltersBatch: (updates: Record<string, string[]>) => void;
-} => {
+) => {
   const { filterBuilders, isLoading } = useHealthFilterBuilders();
-  const { trackEvent } = useGoogleAnalytics();
-
-  const onApplyFilter = useCallback(
-    (searchParams: URLSearchParams) => {
-      trackEvent('filter_changed', {
-        componentName: 'health_dashboard_filter',
-      });
-      return onApply?.(searchParams) ?? searchParams;
-    },
-    [onApply, trackEvent],
-  );
-
-  const { filterValues, aip160, warnings, setFiltersBatch } = useFilters(
+  return useHealthFiltersFromBuilders(
     filterBuilders,
-    {
-      areFilterValuesLoading: isLoading,
-      onFilterChange: onApplyFilter,
-    },
-  );
-
-  return useMemo(
-    () => ({
-      filterValues: filterValues as
-        | Record<HealthFilterKey, FilterCategory>
-        | undefined,
-      aip160,
-      isLoading,
-      warnings,
-      setFiltersBatch,
-    }),
-    [filterValues, aip160, isLoading, warnings, setFiltersBatch],
+    isLoading,
+    'health_dashboard_filter',
+    onApply,
   );
 };
 
 export const useHealthFilterState = (
   initialAip160?: string | null,
   onFilterChange?: (nextAip160: string) => void,
-): {
-  filterValues: Record<string, FilterCategory> | undefined;
-  filterCategoryDatas: FilterCategory[];
-  aip160: () => string;
-  isLoading: boolean;
-  warnings: string[];
-  setFiltersBatch: (updates: Record<string, string[]>) => void;
-} => {
+) => {
   const { filterBuilders, isLoading } = useHealthFilterBuilders(initialAip160);
-  const filterState = useFilterState(
+  return useHealthFilterStateFromBuilders(
     filterBuilders,
-    initialAip160 ?? null,
+    isLoading,
+    initialAip160,
     onFilterChange,
-    {
-      areFilterValuesLoading: isLoading,
-    },
-  );
-
-  const filterCategoryDatas = useMemo(
-    () =>
-      filterState.filterValues ? Object.values(filterState.filterValues) : [],
-    [filterState.filterValues],
-  );
-
-  return useMemo(
-    () => ({
-      filterValues: filterState.filterValues as
-        | Record<string, FilterCategory>
-        | undefined,
-      filterCategoryDatas,
-      aip160: filterState.aip160,
-      isLoading,
-      warnings: filterState.warnings,
-      setFiltersBatch: filterState.setFiltersBatch,
-    }),
-    [filterState, filterCategoryDatas, isLoading],
   );
 };

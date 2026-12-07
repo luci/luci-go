@@ -21,6 +21,7 @@ import {
   getLegacyFilterOrQuery,
   getVisibilityModel,
   quoteAipKey,
+  stripOuterParentheses,
 } from '@/fleet/utils/search_param';
 
 describe('data_table_search_param_utils', () => {
@@ -158,6 +159,27 @@ describe('data_table_search_param_utils', () => {
           ['column1', 'potato'],
         ),
       ).toEqual(newColumnVisibilityModel);
+    });
+  });
+
+  describe('stripOuterParentheses and combineAipFiltersWithParentheses', () => {
+    it('strips balanced outer parentheses without breaking compound clauses', () => {
+      expect(stripOuterParentheses('(model = "brya")')).toBe('model = "brya"');
+      expect(stripOuterParentheses('((model = "brya"))')).toBe(
+        'model = "brya"',
+      );
+      expect(stripOuterParentheses('(model = "a") AND (pool = "b")')).toBe(
+        '(model = "a") AND (pool = "b")',
+      );
+    });
+
+    it('short-circuits equivalent filters differing only by outer parentheses', () => {
+      expect(
+        combineAipFiltersWithParentheses('(model = "brya")', 'model = "brya"'),
+      ).toBe('(model = "brya")');
+      expect(
+        combineAipFiltersWithParentheses('model = "brya"', '(model = "brya")'),
+      ).toBe('model = "brya"');
     });
   });
 });

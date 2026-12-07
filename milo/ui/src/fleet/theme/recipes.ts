@@ -150,6 +150,40 @@ export const iconButtonSx = {
   },
 } as const satisfies SxProps<Theme>;
 
+/** Compact 28px outlined `<Select>` used in health chart and ranking card headers. */
+export const compactSelectSx = {
+  height: 28,
+  fontSize: '0.8125rem',
+  backgroundColor: fleetColors.surface,
+  '& .MuiSelect-select': {
+    py: '2px !important',
+    pl: 1.25,
+    pr: '28px !important',
+    fontSize: '0.8125rem',
+    lineHeight: '24px',
+    display: 'flex',
+    alignItems: 'center',
+  },
+  '& .MuiOutlinedInput-notchedOutline': {
+    borderColor: 'divider',
+  },
+  '& .MuiSvgIcon-root': {
+    fontSize: '1.1rem',
+  },
+} as const satisfies SxProps<Theme>;
+
+/** Compact 28px `<ToggleButtonGroup>` used in health chart card headers. */
+export const compactToggleGroupSx = {
+  height: 28,
+  '& .MuiToggleButton-root': {
+    textTransform: 'none',
+    px: 1.5,
+    py: 0.25,
+    fontSize: fontSizes.label,
+    height: 28,
+  },
+} as const satisfies SxProps<Theme>;
+
 /** Accessible WCAG 2.4.7 keyboard focus ring. Never set `outline: 'none'`. */
 export const focusRingSx = {
   '&:focus-visible, &.Mui-focusVisible': {

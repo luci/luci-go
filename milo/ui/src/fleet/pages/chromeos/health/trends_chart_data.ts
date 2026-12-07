@@ -194,9 +194,33 @@ export interface TrendsChartRow {
  * boundaries in zones offset by half an hour, splitting a single backend
  * bucket across two rows and inventing gaps that the data does not have.
  */
-const bucketOf = (isoString: string): number | undefined => {
+export const parseUtcHourBucketMs = (
+  isoString?: string,
+): number | undefined => {
+  if (!isoString) return undefined;
   const dt = DateTime.fromISO(isoString, { zone: 'utc' });
   return dt.isValid ? dt.startOf('hour').toMillis() : undefined;
+};
+
+/**
+ * Emits evenly spaced hourly timestamps from `earliest` to `latest` inclusive,
+ * falling back to sorted observed keys if the span exceeds `MAX_BUCKETS` (a
+ * guard against stray outlier timestamps exhausting memory).
+ */
+export const materializeHourlyBuckets = (
+  observedKeys: Iterable<number>,
+  earliest: number,
+  latest: number,
+): number[] => {
+  const bucketCount = Math.floor((latest - earliest) / BUCKET_INTERVAL_MS) + 1;
+  if (bucketCount > MAX_BUCKETS) {
+    return Array.from(observedKeys).sort((a, b) => a - b);
+  }
+  const timestamps: number[] = [];
+  for (let ts = earliest; ts <= latest; ts += BUCKET_INTERVAL_MS) {
+    timestamps.push(ts);
+  }
+  return timestamps;
 };
 
 /**
@@ -223,8 +247,7 @@ export const buildTrendsChartRows = (
 
   for (const s of series) {
     for (const point of s.points) {
-      if (!point.timestamp) continue;
-      const bucket = bucketOf(point.timestamp);
+      const bucket = parseUtcHourBucketMs(point.timestamp);
       if (bucket === undefined) continue;
 
       const row = byBucket.get(bucket) ?? {};
@@ -243,23 +266,12 @@ export const buildTrendsChartRows = (
 
   if (byBucket.size === 0) return [];
 
-  const bucketCount = (latest - earliest) / BUCKET_INTERVAL_MS + 1;
-  if (bucketCount > MAX_BUCKETS) {
-    // A timestamp this far outside the window is bad data. Materializing a row
-    // per hour across the whole span would exhaust memory, so only the buckets
-    // carrying data are emitted. This is a guard against hanging the tab, not
-    // an attempt to render the result sensibly: the outlier still sits at its
-    // true position on the time axis and squeezes the real data into a sliver.
-    return Array.from(byBucket.entries())
-      .sort(([a], [b]) => a - b)
-      .map(([timestampMs, values]) => ({ timestampMs, values }));
-  }
-
-  const rows: TrendsChartRow[] = [];
-  for (let ts = earliest; ts <= latest; ts += BUCKET_INTERVAL_MS) {
-    rows.push({ timestampMs: ts, values: byBucket.get(ts) ?? {} });
-  }
-  return rows;
+  return materializeHourlyBuckets(byBucket.keys(), earliest, latest).map(
+    (timestampMs) => ({
+      timestampMs,
+      values: byBucket.get(timestampMs) ?? {},
+    }),
+  );
 };
 
 /**

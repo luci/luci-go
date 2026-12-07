@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-const MS_IN_24_HOURS = 24 * 60 * 60 * 1000;
+export const MS_IN_24_HOURS = 24 * 60 * 60 * 1000;
 
 /**
  * Explanatory tooltip for health change (drop/gain) indicators:
@@ -32,6 +32,36 @@ export interface DeltaCalculationResult {
   readonly healthGain: number;
   readonly trend: 'up' | 'down' | 'flat';
 }
+
+/**
+ * Finds the point whose timestamp is closest to `anchorTimestampMs - 24h`,
+ * optionally bounded by `maxDiffMs` and filtered by `predicate`.
+ */
+export const findClosestPoint24hPrior = <T>(
+  points: readonly T[],
+  anchorTimestampMs: number,
+  getTimestampMs: (point: T) => number | undefined,
+  options?: {
+    readonly maxDiffMs?: number;
+    readonly predicate?: (point: T) => boolean;
+  },
+): T | undefined => {
+  const targetTime24hAgo = anchorTimestampMs - MS_IN_24_HOURS;
+  let closest: T | undefined;
+  let closestDiff = Number.POSITIVE_INFINITY;
+  for (const p of points) {
+    const pTime = getTimestampMs(p);
+    if (pTime === undefined || Number.isNaN(pTime)) continue;
+    const diff = Math.abs(pTime - targetTime24hAgo);
+    if (options?.maxDiffMs !== undefined && diff > options.maxDiffMs) continue;
+    if (options?.predicate && !options.predicate(p)) continue;
+    if (diff < closestDiff) {
+      closestDiff = diff;
+      closest = p;
+    }
+  }
+  return closest;
+};
 
 /**
  * Calculates current availability and 24h health delta by comparing
@@ -56,19 +86,11 @@ export const calculate24hDelta = (
   let prevPoint = latestPoint;
   if (latestPoint.timestamp) {
     const latestTime = new Date(latestPoint.timestamp).getTime();
-    if (!isNaN(latestTime)) {
-      const targetTime24hAgo = latestTime - MS_IN_24_HOURS;
-      let closestDiff = Infinity;
-      for (const p of points) {
-        if (!p.timestamp) continue;
-        const pTime = new Date(p.timestamp).getTime();
-        if (isNaN(pTime)) continue;
-        const diff = Math.abs(pTime - targetTime24hAgo);
-        if (diff < closestDiff) {
-          closestDiff = diff;
-          prevPoint = p;
-        }
-      }
+    if (!Number.isNaN(latestTime)) {
+      prevPoint =
+        findClosestPoint24hPrior(points, latestTime, (p) =>
+          p.timestamp ? new Date(p.timestamp).getTime() : undefined,
+        ) ?? latestPoint;
     }
   } else if (points.length >= 2) {
     prevPoint = points[0];

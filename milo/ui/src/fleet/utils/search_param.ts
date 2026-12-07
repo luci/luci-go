@@ -113,6 +113,47 @@ export function combineAipFilters(base: string, clause: string): string {
 }
 
 /**
+ * Strips redundant balanced outer parentheses so `(model = "brya")` and
+ * `model = "brya"` compare equal without breaking expressions like `(A) AND (B)`.
+ */
+export function stripOuterParentheses(raw: string): string {
+  let s = raw.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let inQuotes = false;
+    let escaped = false;
+    let wrapsWhole = true;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inQuotes) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) continue;
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) {
+          wrapsWhole = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsWhole || depth !== 0) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/**
  * Safely combines two AIP-160 filter expressions using AND, wrapping non-empty
  * expressions in parentheses to preserve boolean operator precedence (e.g. when
  * either side contains OR disjunctions).
@@ -127,11 +168,9 @@ export function combineAipFiltersWithParentheses(
   const b = base?.trim();
   const c = clause?.trim();
   if (b && c) {
-    // Note: We intentionally perform a simple string identity check here rather than
-    // attempting full boolean AST resolution or clause simplification, primarily to avoid
-    // visual duplicates like `(A) AND (A)` in URLs and queries when a slice filter matches
-    // the active global filter.
-    if (b === c) return b;
+    // Compare ignoring balanced outer parentheses so `(A)` and `A` short-circuit
+    // cleanly without emitting `(A) AND (A)` or splitting React Query cache keys.
+    if (stripOuterParentheses(b) === stripOuterParentheses(c)) return b;
     return `(${b}) AND (${c})`;
   }
   return b || c || '';
