@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -34,7 +33,8 @@ import (
 func TestUpdateBuilder(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`TestUpdateBuilder`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *BuilderSummary, []*BuildSummary, func(build *BuildSummary)) {
+		t.Helper()
 		c := gaetesting.TestingContextWithAppID("luci-milo-dev")
 
 		builder := &BuilderSummary{BuilderID: "fake"}
@@ -53,6 +53,7 @@ func TestUpdateBuilder(t *testing.T) {
 		c = caching.WithRequestCache(c)
 
 		updateBuilder := func(build *BuildSummary) {
+			t.Helper()
 			err := datastore.RunInTransaction(c, func(c context.Context) error {
 				return UpdateBuilderForBuild(c, build)
 			}, nil)
@@ -61,99 +62,117 @@ func TestUpdateBuilder(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 		}
 
-		t.Run("Updating appropriate builder having existing last finished build", func(t *ftt.Test) {
+		return c, builder, builds, updateBuilder
+	}
+
+	t.Run("Updating appropriate builder having existing last finished build", func(t *testing.T) {
+		setupWithLastFinished := func(t *testing.T) (*BuilderSummary, []*BuildSummary, func(build *BuildSummary)) {
+			t.Helper()
+			c, builder, builds, updateBuilder := setup(t)
 			builder.LastFinishedCreated = builds[5].Created
 			builder.LastFinishedStatus = milostatus.Success
 			builder.LastFinishedBuildID = builds[5].BuildID
 			err := datastore.Put(c, builder)
 			assert.Loosely(t, err, should.BeNil)
+			return builder, builds, updateBuilder
+		}
 
-			t.Run("with finished build should not update last finished build info", func(t *ftt.Test) {
-				builds[6].Summary.Status = milostatus.Failure
-				updateBuilder(builds[6])
-				assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Failure))
-				assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[6].BuildID))
-			})
-
-			t.Run("for build created earlier than last finished", func(t *ftt.Test) {
-				builds[4].Summary.Status = milostatus.Failure
-				updateBuilder(builds[4])
-				assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Success))
-				assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[5].BuildID))
-			})
-
-			t.Run("for build created later than last finished", func(t *ftt.Test) {
-				builds[6].Summary.Status = milostatus.NotRun
-				updateBuilder(builds[6])
-				assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Success))
-				assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[5].BuildID))
-			})
+		t.Run("with finished build should not update last finished build info", func(t *testing.T) {
+			builder, builds, updateBuilder := setupWithLastFinished(t)
+			builds[6].Summary.Status = milostatus.Failure
+			updateBuilder(builds[6])
+			assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Failure))
+			assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[6].BuildID))
 		})
 
-		t.Run("Updating appropriate builder with no last finished build should initialize it", func(t *ftt.Test) {
-			builds[5].Summary.Status = milostatus.Failure
-			updateBuilder(builds[5])
-			assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Failure))
+		t.Run("for build created earlier than last finished", func(t *testing.T) {
+			builder, builds, updateBuilder := setupWithLastFinished(t)
+			builds[4].Summary.Status = milostatus.Failure
+			updateBuilder(builds[4])
+			assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Success))
 			assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[5].BuildID))
 		})
+
+		t.Run("for build created later than last finished", func(t *testing.T) {
+			builder, builds, updateBuilder := setupWithLastFinished(t)
+			builds[6].Summary.Status = milostatus.NotRun
+			updateBuilder(builds[6])
+			assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Success))
+			assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[5].BuildID))
+		})
+	})
+
+	t.Run("Updating appropriate builder with no last finished build should initialize it", func(t *testing.T) {
+		_, builder, builds, updateBuilder := setup(t)
+		builds[5].Summary.Status = milostatus.Failure
+		updateBuilder(builds[5])
+		assert.Loosely(t, builder.LastFinishedStatus, should.Equal(milostatus.Failure))
+		assert.Loosely(t, builder.LastFinishedBuildID, should.Equal(builds[5].BuildID))
 	})
 }
 
 func TestBuildIDLink(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`TestLastFinishedBuildIDLink`, t, func(t *ftt.Test) {
-		t.Run("Buildbot build gets expected link", func(t *ftt.Test) {
-			t.Run("with valid BuildID", func(t *ftt.Test) {
-				buildID, project := "buildbot/buildergroup/builder/number", "proj"
-				assert.Loosely(t, buildIDLink(buildID, project), should.Equal("/buildbot/buildergroup/builder/number"))
-			})
+	cases := []struct {
+		name    string
+		buildID string
+		project string
+		want    string
+	}{
+		{
+			name:    "Buildbot with valid BuildID",
+			buildID: "buildbot/buildergroup/builder/number",
+			project: "proj",
+			want:    "/buildbot/buildergroup/builder/number",
+		},
+		{
+			name:    "Buildbot with too few tokens",
+			buildID: "buildbot/wat",
+			project: "proj",
+			want:    "#invalid-build-id",
+		},
+		{
+			name:    "Buildbot with too many tokens",
+			buildID: "buildbot/wat/wat/wat/wat",
+			project: "proj",
+			want:    "#invalid-build-id",
+		},
+		{
+			name:    "Buildbucket with bucket info",
+			buildID: "buildbucket/luci.proj.bucket/builder/123",
+			project: "",
+			want:    "/p/proj/builders/bucket/builder/123",
+		},
+		{
+			name:    "Buildbucket with only ID info",
+			buildID: "buildbucket/123",
+			project: "proj",
+			want:    "/b/123",
+		},
+		{
+			name:    "Buildbucket missing bucket info",
+			buildID: "buildbucket/",
+			project: "proj",
+			want:    "#invalid-build-id",
+		},
+		{
+			name:    "Invalid with unknown source",
+			buildID: "unknown/1",
+			project: "proj",
+			want:    "#invalid-build-id",
+		},
+		{
+			name:    "Invalid with too few tokens",
+			buildID: "source",
+			project: "proj",
+			want:    "#invalid-build-id",
+		},
+	}
 
-			t.Run("with invalid BuildID", func(t *ftt.Test) {
-				t.Run("with too few tokens", func(t *ftt.Test) {
-					buildID, project := "buildbot/wat", "proj"
-					assert.Loosely(t, buildIDLink(buildID, project), should.Equal("#invalid-build-id"))
-				})
-
-				t.Run("with too many tokens", func(t *ftt.Test) {
-					buildID, project := "buildbot/wat/wat/wat/wat", "proj"
-					assert.Loosely(t, buildIDLink(buildID, project), should.Equal("#invalid-build-id"))
-				})
-			})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Loosely(t, buildIDLink(tc.buildID, tc.project), should.Equal(tc.want))
 		})
-
-		t.Run("Buildbucket build gets expected link", func(t *ftt.Test) {
-			t.Run("with bucket info", func(t *ftt.Test) {
-				buildID, project := "buildbucket/luci.proj.bucket/builder/123", ""
-				assert.Loosely(t,
-					buildIDLink(buildID, project),
-					should.Equal(
-						"/p/proj/builders/bucket/builder/123"))
-			})
-
-			t.Run("with only ID info", func(t *ftt.Test) {
-				buildID, project := "buildbucket/123", "proj"
-				assert.Loosely(t, buildIDLink(buildID, project), should.Equal("/b/123"))
-			})
-
-			t.Run("with invalid BuildID", func(t *ftt.Test) {
-				t.Run("due to missing bucket info", func(t *ftt.Test) {
-					buildID, project := "buildbucket/", "proj"
-					assert.Loosely(t, buildIDLink(buildID, project), should.Equal("#invalid-build-id"))
-				})
-			})
-		})
-
-		t.Run("Invalid BuildID gets expected link", func(t *ftt.Test) {
-			t.Run("with unknown source gets expected link", func(t *ftt.Test) {
-				buildID, project := "unknown/1", "proj"
-				assert.Loosely(t, buildIDLink(buildID, project), should.Equal("#invalid-build-id"))
-			})
-
-			t.Run("with too few tokens", func(t *ftt.Test) {
-				buildID, project := "source", "proj"
-				assert.Loosely(t, buildIDLink(buildID, project), should.Equal("#invalid-build-id"))
-			})
-		})
-	})
+	}
 }

@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -28,86 +27,95 @@ import (
 func TestValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Environment", t, func(t *ftt.Test) {
+	const (
+		configSet = "projects/foobar"
+		path      = "${appid}.cfg"
+	)
+
+	setup := func(t *testing.T) *validation.Context {
+		t.Helper()
 		c := gaetesting.TestingContext()
 		datastore.GetTestable(c).Consistent(true)
+		return &validation.Context{
+			Context: c,
+		}
+	}
 
-		t.Run("Validation tests", func(t *ftt.Test) {
-			ctx := &validation.Context{
-				Context: c,
-			}
-			configSet := "projects/foobar"
-			path := "${appid}.cfg"
-			t.Run("Load a bad config", func(t *ftt.Test) {
-				content := []byte(badCfg)
-				validateProjectCfg(ctx, configSet, path, content)
-				assert.Loosely(t, ctx.Finalize().Error(), should.Match("in <unspecified file>: line 4: unknown field name \"\" in projectconfigpb.Header"))
-			})
-			t.Run("Load another bad config", func(t *ftt.Test) {
-				content := []byte(badCfg2)
-				validateProjectCfg(ctx, configSet, path, content)
-				err := ctx.Finalize()
-				ve, ok := err.(*validation.Error)
-				assert.Loosely(t, ok, should.Equal(true))
-				assert.Loosely(t, len(ve.Errors), should.Equal(14))
-				assert.Loosely(t, ve.Errors[0], should.ErrLike("duplicate header id"))
-				assert.Loosely(t, ve.Errors[1], should.ErrLike("missing id"))
-				assert.Loosely(t, ve.Errors[2], should.ErrLike("missing manifest name"))
-				assert.Loosely(t, ve.Errors[3], should.ErrLike("missing repo url"))
-				assert.Loosely(t, ve.Errors[4], should.ErrLike("missing ref"))
-				assert.Loosely(t, ve.Errors[5], should.ErrLike("header non-existent not defined"))
-			})
-			t.Run("Load yet another bad config", func(t *ftt.Test) {
-				content := []byte(badCfg3)
-				validateProjectCfg(ctx, configSet, path, content)
-				err := ctx.Finalize()
-				ve, ok := err.(*validation.Error)
-				assert.Loosely(t, ok, should.Equal(true))
-				assert.Loosely(t, len(ve.Errors), should.Equal(1))
-				assert.Loosely(t, ve.Errors[0], should.ErrLike("id can not contain '/'"))
-			})
-			t.Run("Load a bad config due to malformed external consoles", func(t *ftt.Test) {
-				content := []byte(badCfg4)
-				validateProjectCfg(ctx, configSet, path, content)
-				err := ctx.Finalize()
-				ve, ok := err.(*validation.Error)
-				assert.Loosely(t, ok, should.Equal(true))
-				assert.Loosely(t, len(ve.Errors), should.Equal(7))
-				assert.Loosely(t, ve.Errors[0], should.ErrLike("missing external project"))
-				assert.Loosely(t, ve.Errors[1], should.ErrLike("missing external console id"))
-				assert.Loosely(t, ve.Errors[2], should.ErrLike("repo url found in external console"))
-				assert.Loosely(t, ve.Errors[3], should.ErrLike("refs found in external console"))
-				assert.Loosely(t, ve.Errors[4], should.ErrLike("manifest name found in external console"))
-				assert.Loosely(t, ve.Errors[5], should.ErrLike("builders found in external console"))
-				assert.Loosely(t, ve.Errors[6], should.ErrLike("header found in external console"))
-			})
-			t.Run("Load bad config due to console builder's definitions", func(t *ftt.Test) {
-				content := []byte(badConsoleCfg)
-				validateProjectCfg(ctx, configSet, path, content)
-				err := ctx.Finalize()
-				ve, ok := err.(*validation.Error)
-				assert.Loosely(t, ok, should.Equal(true))
-				assert.Loosely(t, len(ve.Errors), should.Equal(3))
-				assert.Loosely(t, ve.Errors[0], should.ErrLike("name must be non-empty or id must be set"))
-				assert.Loosely(t, ve.Errors[1], should.ErrLike("the string is not a valid legacy builder ID"))
-				assert.Loosely(t, ve.Errors[2], should.ErrLike("id: project must match"))
-			})
-			t.Run("Load bad config due to metadata config", func(t *ftt.Test) {
-				content := []byte(badCfg5)
-				validateProjectCfg(ctx, configSet, path, content)
-				err := ctx.Finalize()
-				ve, ok := err.(*validation.Error)
-				assert.Loosely(t, ok, should.Equal(true))
-				assert.Loosely(t, len(ve.Errors), should.Equal(2))
-				assert.Loosely(t, ve.Errors[0], should.ErrLike("schema): does not match"))
-				assert.Loosely(t, ve.Errors[1], should.ErrLike("path): unspecified"))
-			})
-			t.Run("Load a good config", func(t *ftt.Test) {
-				content := []byte(fooCfg)
-				validateProjectCfg(ctx, configSet, path, content)
-				assert.Loosely(t, ctx.Finalize(), should.BeNil)
-			})
-		})
+	t.Run("Load a bad config", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badCfg)
+		validateProjectCfg(ctx, configSet, path, content)
+		assert.Loosely(t, ctx.Finalize().Error(), should.Match("in <unspecified file>: line 4: unknown field name \"\" in projectconfigpb.Header"))
+	})
+	t.Run("Load another bad config", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badCfg2)
+		validateProjectCfg(ctx, configSet, path, content)
+		err := ctx.Finalize()
+		ve, ok := err.(*validation.Error)
+		assert.Loosely(t, ok, should.Equal(true))
+		assert.Loosely(t, len(ve.Errors), should.Equal(14))
+		assert.Loosely(t, ve.Errors[0], should.ErrLike("duplicate header id"))
+		assert.Loosely(t, ve.Errors[1], should.ErrLike("missing id"))
+		assert.Loosely(t, ve.Errors[2], should.ErrLike("missing manifest name"))
+		assert.Loosely(t, ve.Errors[3], should.ErrLike("missing repo url"))
+		assert.Loosely(t, ve.Errors[4], should.ErrLike("missing ref"))
+		assert.Loosely(t, ve.Errors[5], should.ErrLike("header non-existent not defined"))
+	})
+	t.Run("Load yet another bad config", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badCfg3)
+		validateProjectCfg(ctx, configSet, path, content)
+		err := ctx.Finalize()
+		ve, ok := err.(*validation.Error)
+		assert.Loosely(t, ok, should.Equal(true))
+		assert.Loosely(t, len(ve.Errors), should.Equal(1))
+		assert.Loosely(t, ve.Errors[0], should.ErrLike("id can not contain '/'"))
+	})
+	t.Run("Load a bad config due to malformed external consoles", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badCfg4)
+		validateProjectCfg(ctx, configSet, path, content)
+		err := ctx.Finalize()
+		ve, ok := err.(*validation.Error)
+		assert.Loosely(t, ok, should.Equal(true))
+		assert.Loosely(t, len(ve.Errors), should.Equal(7))
+		assert.Loosely(t, ve.Errors[0], should.ErrLike("missing external project"))
+		assert.Loosely(t, ve.Errors[1], should.ErrLike("missing external console id"))
+		assert.Loosely(t, ve.Errors[2], should.ErrLike("repo url found in external console"))
+		assert.Loosely(t, ve.Errors[3], should.ErrLike("refs found in external console"))
+		assert.Loosely(t, ve.Errors[4], should.ErrLike("manifest name found in external console"))
+		assert.Loosely(t, ve.Errors[5], should.ErrLike("builders found in external console"))
+		assert.Loosely(t, ve.Errors[6], should.ErrLike("header found in external console"))
+	})
+	t.Run("Load bad config due to console builder's definitions", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badConsoleCfg)
+		validateProjectCfg(ctx, configSet, path, content)
+		err := ctx.Finalize()
+		ve, ok := err.(*validation.Error)
+		assert.Loosely(t, ok, should.Equal(true))
+		assert.Loosely(t, len(ve.Errors), should.Equal(3))
+		assert.Loosely(t, ve.Errors[0], should.ErrLike("name must be non-empty or id must be set"))
+		assert.Loosely(t, ve.Errors[1], should.ErrLike("the string is not a valid legacy builder ID"))
+		assert.Loosely(t, ve.Errors[2], should.ErrLike("id: project must match"))
+	})
+	t.Run("Load bad config due to metadata config", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(badCfg5)
+		validateProjectCfg(ctx, configSet, path, content)
+		err := ctx.Finalize()
+		ve, ok := err.(*validation.Error)
+		assert.Loosely(t, ok, should.Equal(true))
+		assert.Loosely(t, len(ve.Errors), should.Equal(2))
+		assert.Loosely(t, ve.Errors[0], should.ErrLike("schema): does not match"))
+		assert.Loosely(t, ve.Errors[1], should.ErrLike("path): unspecified"))
+	})
+	t.Run("Load a good config", func(t *testing.T) {
+		ctx := setup(t)
+		content := []byte(fooCfg)
+		validateProjectCfg(ctx, configSet, path, content)
+		assert.Loosely(t, ctx.Finalize(), should.BeNil)
 	})
 }
 

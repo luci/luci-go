@@ -20,7 +20,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -36,99 +35,108 @@ import (
 func TestACL(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Environment", t, func(t *ftt.Test) {
+	setup := func(t *testing.T, state *authtest.FakeState) context.Context {
+		t.Helper()
 		c := memory.Use(context.Background())
 		c = gologger.StdConfig.Use(c)
 		c = testutils.SetUpTestGlobalCache(c)
+		c = cfgclient.Use(c, memcfg.New(aclConfgs))
+		err := UpdateProjects(c)
+		assert.Loosely(t, err, should.BeNil)
+		return auth.WithState(c, state)
+	}
 
-		t.Run("Set up projects", func(t *ftt.Test) {
-			c = cfgclient.Use(c, memcfg.New(aclConfgs))
-			err := UpdateProjects(c)
+	t.Run("Anon wants to...", func(t *testing.T) {
+		state := &authtest.FakeState{
+			Identity:       identity.AnonymousIdentity,
+			IdentityGroups: []string{"all"},
+		}
+		t.Run("Read public project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "opensource")
+			assert.Loosely(t, ok, should.Equal(true))
 			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read private project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "secret")
+			assert.Loosely(t, ok, should.Equal(false))
+			assert.Loosely(t, err, should.BeNil)
+		})
+	})
 
-			t.Run("Anon wants to...", func(t *ftt.Test) {
-				c = auth.WithState(c, &authtest.FakeState{
-					Identity:       identity.AnonymousIdentity,
-					IdentityGroups: []string{"all"},
-				})
-				t.Run("Read public project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "opensource")
-					assert.Loosely(t, ok, should.Equal(true))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read private project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "secret")
-					assert.Loosely(t, ok, should.Equal(false))
-					assert.Loosely(t, err, should.BeNil)
-				})
-			})
+	t.Run("admin@google.com wants to...", func(t *testing.T) {
+		state := &authtest.FakeState{
+			Identity:       "user:alicebob@google.com",
+			IdentityGroups: []string{"administrators", "googlers", "all"},
+		}
+		t.Run("Read private project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "secret")
+			assert.Loosely(t, ok, should.Equal(true))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read un/misconfigured project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "misconfigured")
+			assert.Loosely(t, ok, should.Equal(false))
+			assert.Loosely(t, err, should.BeNil)
+		})
+	})
 
-			t.Run("admin@google.com wants to...", func(t *ftt.Test) {
-				c = auth.WithState(c, &authtest.FakeState{
-					Identity:       "user:alicebob@google.com",
-					IdentityGroups: []string{"administrators", "googlers", "all"},
-				})
-				t.Run("Read private project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "secret")
-					assert.Loosely(t, ok, should.Equal(true))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read un/misconfigured project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "misconfigured")
-					assert.Loosely(t, ok, should.Equal(false))
-					assert.Loosely(t, err, should.BeNil)
-				})
-			})
+	t.Run("alicebob@google.com wants to...", func(t *testing.T) {
+		state := &authtest.FakeState{
+			Identity:       "user:alicebob@google.com",
+			IdentityGroups: []string{"googlers", "all"},
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "realms:@project",
+					Permission: permProjectsGet,
+				},
+			},
+		}
+		t.Run("Read private project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "secret")
+			assert.Loosely(t, ok, should.Equal(true))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read un/misconfigured project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "misconfigured")
+			assert.Loosely(t, ok, should.Equal(false))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read project that uses realms", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "realms")
+			assert.Loosely(t, ok, should.Equal(true))
+			assert.Loosely(t, err, should.BeNil)
+		})
+	})
 
-			t.Run("alicebob@google.com wants to...", func(t *ftt.Test) {
-				c = auth.WithState(c, &authtest.FakeState{
-					Identity:       "user:alicebob@google.com",
-					IdentityGroups: []string{"googlers", "all"},
-					IdentityPermissions: []authtest.RealmPermission{
-						{
-							Realm:      "realms:@project",
-							Permission: permProjectsGet,
-						},
-					},
-				})
-				t.Run("Read private project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "secret")
-					assert.Loosely(t, ok, should.Equal(true))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read un/misconfigured project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "misconfigured")
-					assert.Loosely(t, ok, should.Equal(false))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read project that uses realms", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "realms")
-					assert.Loosely(t, ok, should.Equal(true))
-					assert.Loosely(t, err, should.BeNil)
-				})
-			})
-
-			t.Run("eve@notgoogle.com wants to...", func(t *ftt.Test) {
-				c = auth.WithState(c, &authtest.FakeState{
-					Identity:       "user:eve@notgoogle.com",
-					IdentityGroups: []string{"all"},
-				})
-				t.Run("Read public project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "opensource")
-					assert.Loosely(t, ok, should.Equal(true))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read private project", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "secret")
-					assert.Loosely(t, ok, should.Equal(false))
-					assert.Loosely(t, err, should.BeNil)
-				})
-				t.Run("Read project that uses realms", func(t *ftt.Test) {
-					ok, err := IsAllowed(c, "realms")
-					assert.Loosely(t, ok, should.Equal(false))
-					assert.Loosely(t, err, should.BeNil)
-				})
-			})
+	t.Run("eve@notgoogle.com wants to...", func(t *testing.T) {
+		state := &authtest.FakeState{
+			Identity:       "user:eve@notgoogle.com",
+			IdentityGroups: []string{"all"},
+		}
+		t.Run("Read public project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "opensource")
+			assert.Loosely(t, ok, should.Equal(true))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read private project", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "secret")
+			assert.Loosely(t, ok, should.Equal(false))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Read project that uses realms", func(t *testing.T) {
+			c := setup(t, state)
+			ok, err := IsAllowed(c, "realms")
+			assert.Loosely(t, ok, should.Equal(false))
+			assert.Loosely(t, err, should.BeNil)
 		})
 	})
 }
