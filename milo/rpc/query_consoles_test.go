@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -41,7 +40,9 @@ import (
 
 func TestQueryConsoles(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestQueryConsoles`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = testutils.SetUpTestGlobalCache(ctx)
 		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
@@ -176,224 +177,230 @@ func TestQueryConsoles(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 
 		srv := &MiloInternalService{}
+		return ctx, srv
+	}
 
-		t.Run(`e2e`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+	t.Run(`e2e`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
 
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "allowed-project",
-						Bucket:  "bucket1",
-						Builder: "builder1",
-					},
-				},
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
-				{
-					Id:    "con1",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con2",
-					Realm: "allowed-project:@root",
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			res, err = srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "allowed-project",
-						Bucket:  "bucket1",
-						Builder: "builder1",
-					},
-				},
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
-				{
-					Id:    "con4",
-					Realm: "other-allowed-project:@root",
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-		})
-
-		t.Run(`query project`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
-
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Builder: &buildbucketpb.BuilderID{
 					Project: "allowed-project",
+					Bucket:  "bucket1",
+					Builder: "builder1",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
-				{
-					Id:    "con1",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con2",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con3",
-					Realm: "allowed-project:@root",
-				},
-			}))
+			},
+			PageSize: 2,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
+			{
+				Id:    "con1",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con2",
+				Realm: "allowed-project:@root",
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
 
-		t.Run(`query project and builder`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
-
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
+		res, err = srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Builder: &buildbucketpb.BuilderID{
 					Project: "allowed-project",
-					Builder: &buildbucketpb.BuilderID{
-						Project: "allowed-project",
-						Bucket:  "bucket1",
-						Builder: "builder1",
-					},
+					Bucket:  "bucket1",
+					Builder: "builder1",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
-				{
-					Id:    "con1",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con2",
-					Realm: "allowed-project:@root",
-				},
-			}))
+			},
+			PageSize:  2,
+			PageToken: res.NextPageToken,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
+			{
+				Id:    "con4",
+				Realm: "other-allowed-project:@root",
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
 
-		t.Run(`query all`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+	t.Run(`query project`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
 
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
-				{
-					Id:    "con1",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con2",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con3",
-					Realm: "allowed-project:@root",
-				},
-				{
-					Id:    "con4",
-					Realm: "other-allowed-project:@root",
-				},
-			}))
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
+			{
+				Id:    "con1",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con2",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con3",
+				Realm: "allowed-project:@root",
+			},
+		}))
+	})
 
-		t.Run(`query forbidden project`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+	t.Run(`query project and builder`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
 
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+				Builder: &buildbucketpb.BuilderID{
+					Project: "allowed-project",
+					Bucket:  "bucket1",
+					Builder: "builder1",
+				},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
+			{
+				Id:    "con1",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con2",
+				Realm: "allowed-project:@root",
+			},
+		}))
+	})
+
+	t.Run(`query all`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Consoles, should.Match([]*projectconfigpb.Console{
+			{
+				Id:    "con1",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con2",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con3",
+				Realm: "allowed-project:@root",
+			},
+			{
+				Id:    "con4",
+				Realm: "other-allowed-project:@root",
+			},
+		}))
+	})
+
+	t.Run(`query forbidden project`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "forbidden-project",
+			},
+			PageSize: 2,
+		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+	})
+
+	t.Run(`query forbidden project with builder predicate`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
+
+		res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Builder: &buildbucketpb.BuilderID{
 					Project: "forbidden-project",
+					Bucket:  "bucket1",
+					Builder: "builder1",
 				},
-				PageSize: 2,
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+			},
+			PageSize: 2,
 		})
-
-		t.Run(`query forbidden project with builder predicate`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user"})
-
-			res, err := srv.QueryConsoles(ctx, &milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "forbidden-project",
-						Bucket:  "bucket1",
-						Builder: "builder1",
-					},
-				},
-				PageSize: 2,
-			})
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
 	})
 }
 
 func TestValidateQueryConsolesQuery(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestValidateQueryConsolesRequest`, t, func(t *ftt.Test) {
-		t.Run(`negative page size`, func(t *ftt.Test) {
-			err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-				PageSize: -1,
-			})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
-		})
 
-		t.Run(`valid`, func(t *ftt.Test) {
-			err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
+	t.Run(`negative page size`, func(t *testing.T) {
+		err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Builder: &buildbucketpb.BuilderID{
 					Project: "project",
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
+					Bucket:  "bucket",
+					Builder: "builder",
 				},
-				PageSize: 10,
-			})
-			assert.Loosely(t, err, should.BeNil)
+			},
+			PageSize: -1,
 		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
+	})
 
-		t.Run(`valid with no predicate`, func(t *ftt.Test) {
-			err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
-				PageSize: 10,
-			})
-			assert.Loosely(t, err, should.BeNil)
-		})
-
-		t.Run(`valid with only project`, func(t *ftt.Test) {
-			err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
+	t.Run(`valid`, func(t *testing.T) {
+		err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project",
+				Builder: &buildbucketpb.BuilderID{
 					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
+			},
+			PageSize: 10,
 		})
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		t.Run(`valid with only builder`, func(t *ftt.Test) {
-			err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`valid with no predicate`, func(t *testing.T) {
+		err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
+			PageSize: 10,
 		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run(`valid with only project`, func(t *testing.T) {
+		err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project",
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run(`valid with only builder`, func(t *testing.T) {
+		err := validatesQueryConsolesRequest(&milopb.QueryConsolesRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
+				},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
 	})
 }

@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/buildbucket/bbperms"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,7 +41,9 @@ import (
 
 func TestQueryRecentBuilds(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestQueryRecentBuilds`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService, *buildbucketpb.BuilderID, []*model.BuildSummary) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = testutils.SetUpTestGlobalCache(ctx)
 		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
@@ -98,109 +99,111 @@ func TestQueryRecentBuilds(t *testing.T) {
 
 		err := datastore.Put(ctx, builds)
 		assert.Loosely(t, err, should.BeNil)
+		return ctx, srv, builder1, builds
+	}
 
-		t.Run(`get all recent builds`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user",
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "fake_project:fake_bucket",
-						Permission: bbperms.BuildsList,
-					},
-				},
-			})
-
-			res, err := srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
-				Builder:  builder1,
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builds, should.Match([]*buildbucketpb.Build{
+	t.Run(`get all recent builds`, func(t *testing.T) {
+		ctx, srv, builder1, builds := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user",
+			IdentityPermissions: []authtest.RealmPermission{
 				{
-					Builder:    builder1,
-					Id:         998,
-					Status:     buildbucketpb.Status_INFRA_FAILURE,
-					CreateTime: timestamppb.New(builds[4].Created),
+					Realm:      "fake_project:fake_bucket",
+					Permission: bbperms.BuildsList,
 				},
-				{
-					Builder:    builder1,
-					Id:         999,
-					Status:     buildbucketpb.Status_FAILURE,
-					CreateTime: timestamppb.New(builds[3].Created),
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			res, err = srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
-				Builder:   builder1,
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builds, should.Match([]*buildbucketpb.Build{
-				{
-					Builder:    builder1,
-					Number:     2,
-					Status:     buildbucketpb.Status_SUCCESS,
-					CreateTime: timestamppb.New(builds[1].Created),
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+			},
 		})
 
-		t.Run(`reject users with no access`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user",
-			})
-			_, err := srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
-				Builder:  builder1,
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.NotBeNil)
+		res, err := srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
+			Builder:  builder1,
+			PageSize: 2,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builds, should.Match([]*buildbucketpb.Build{
+			{
+				Builder:    builder1,
+				Id:         998,
+				Status:     buildbucketpb.Status_INFRA_FAILURE,
+				CreateTime: timestamppb.New(builds[4].Created),
+			},
+			{
+				Builder:    builder1,
+				Id:         999,
+				Status:     buildbucketpb.Status_FAILURE,
+				CreateTime: timestamppb.New(builds[3].Created),
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+
+		res, err = srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
+			Builder:   builder1,
+			PageSize:  2,
+			PageToken: res.NextPageToken,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builds, should.Match([]*buildbucketpb.Build{
+			{
+				Builder:    builder1,
+				Number:     2,
+				Status:     buildbucketpb.Status_SUCCESS,
+				CreateTime: timestamppb.New(builds[1].Created),
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
+
+	t.Run(`reject users with no access`, func(t *testing.T) {
+		ctx, srv, builder1, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user",
+		})
+		_, err := srv.QueryRecentBuilds(ctx, &milopb.QueryRecentBuildsRequest{
+			Builder:  builder1,
+			PageSize: 2,
+		})
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
 func TestValidatesQueryRecentBuildsRequest(t *testing.T) {
 	t.Parallel()
-	ftt.Run("validatesQueryRecentBuildsRequest", t, func(t *ftt.Test) {
-		t.Run("negative page size builder", func(t *ftt.Test) {
-			err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_project",
-					Bucket:  "fake_bucket",
-					Builder: "fake_builder1",
-				},
-				PageSize: -10,
-			})
-			assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
-		})
 
-		t.Run("no builder", func(t *ftt.Test) {
-			err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{})
-			assert.Loosely(t, err, should.ErrLike("builder: project must match"))
+	t.Run("negative page size builder", func(t *testing.T) {
+		err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_project",
+				Bucket:  "fake_bucket",
+				Builder: "fake_builder1",
+			},
+			PageSize: -10,
 		})
+		assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
+	})
 
-		t.Run("invalid builder", func(t *ftt.Test) {
-			err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_proj",
-					Bucket:  "fake[]ucket",
-					Builder: "fake_/uilder1",
-				},
-			})
-			assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
-		})
+	t.Run("no builder", func(t *testing.T) {
+		err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{})
+		assert.Loosely(t, err, should.ErrLike("builder: project must match"))
+	})
 
-		t.Run("valid", func(t *ftt.Test) {
-			err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_project",
-					Bucket:  "fake_bucket",
-					Builder: "fake_builder1",
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("invalid builder", func(t *testing.T) {
+		err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_proj",
+				Bucket:  "fake[]ucket",
+				Builder: "fake_/uilder1",
+			},
 		})
+		assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		err := validatesQueryRecentBuildsRequest(&milopb.QueryRecentBuildsRequest{
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_project",
+				Bucket:  "fake_bucket",
+				Builder: "fake_builder1",
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
 	})
 }
