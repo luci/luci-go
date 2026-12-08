@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -37,7 +36,7 @@ func TestFlakyErrors(t *testing.T) {
 		return out
 	}
 
-	ftt.Run("Deadlines only", t, func(t *ftt.Test) {
+	t.Run("Deadlines only", func(t *testing.T) {
 		params := Params{
 			DeadlineProbability:              0.05,
 			ConcurrentTransactionProbability: 0.1,
@@ -48,7 +47,7 @@ func TestFlakyErrors(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Deadlines and commits", t, func(t *ftt.Test) {
+	t.Run("Deadlines and commits", func(t *testing.T) {
 		params := Params{
 			DeadlineProbability:              0.05,
 			ConcurrentTransactionProbability: 0.1,

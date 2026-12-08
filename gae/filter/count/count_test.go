@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -59,27 +58,32 @@ func die(err error) {
 func TestCount(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Count filter", t, func(t *ftt.Test) {
-		c, fb := featureBreaker.FilterRDS(memory.Use(context.Background()), nil)
-		c, ctr := FilterRDS(c)
+	t.Run("Test Count filter", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, featureBreaker.FeatureBreaker, *DSCounter, []ds.PropertyMap) {
+			t.Helper()
+			c, fb := featureBreaker.FilterRDS(memory.Use(context.Background()), nil)
+			c, ctr := FilterRDS(c)
 
-		assert.Loosely(t, c, should.NotBeNil)
-		assert.Loosely(t, ctr, should.NotBeNil)
+			assert.Loosely(t, c, should.NotBeNil)
+			assert.Loosely(t, ctr, should.NotBeNil)
 
-		vals := []ds.PropertyMap{{
-			"Val":  ds.MkProperty(100),
-			"$key": ds.MkPropertyNI(ds.NewKey(c, "Kind", "", 1, nil)),
-		}}
+			vals := []ds.PropertyMap{{
+				"Val":  ds.MkProperty(100),
+				"$key": ds.MkPropertyNI(ds.NewKey(c, "Kind", "", 1, nil)),
+			}}
+			return c, fb, ctr, vals
+		}
 
-		t.Run("Calling a ds function should reflect in counter", func(t *ftt.Test) {
+		t.Run("Calling a ds function should reflect in counter", func(t *testing.T) {
+			c, _, ctr, vals := setup(t)
 			assert.Loosely(t, ds.Put(c, vals), should.BeNil)
 			assert.Loosely(t, ctr.PutMulti.Successes(), should.Equal(1))
 
-			t.Run("effects are cumulative", func(t *ftt.Test) {
+			t.Run("effects are cumulative", func(t *testing.T) {
 				assert.Loosely(t, ds.Put(c, vals), should.BeNil)
 				assert.Loosely(t, ctr.PutMulti.Successes(), should.Equal(2))
 
-				t.Run("even within transactions", func(t *ftt.Test) {
+				t.Run("even within transactions", func(t *testing.T) {
 					die(ds.RunInTransaction(c, func(c context.Context) error {
 						assert.Loosely(t, ds.Put(c, append(vals, vals[0])), should.BeNil)
 						return nil
@@ -88,7 +92,8 @@ func TestCount(t *testing.T) {
 			})
 		})
 
-		t.Run("errors count against errors", func(t *ftt.Test) {
+		t.Run("errors count against errors", func(t *testing.T) {
+			c, fb, ctr, vals := setup(t)
 			fb.BreakFeatures(nil, "GetMulti")
 
 			assert.Loosely(t, ds.Get(c, vals), should.ErrLike(`"GetMulti" is broken`))
@@ -104,7 +109,8 @@ func TestCount(t *testing.T) {
 			assert.Loosely(t, ctr.GetMulti.Total(), should.Equal(2))
 		})
 
-		t.Run(`can break RunQuery`, func(t *ftt.Test) {
+		t.Run(`can break RunQuery`, func(t *testing.T) {
+			c, fb, ctr, vals := setup(t)
 			assert.Loosely(t, ds.Put(c, vals), should.BeNil)
 			fb.BreakFeatures(nil, "RunQuery")
 
@@ -120,7 +126,7 @@ func TestCount(t *testing.T) {
 		})
 	})
 
-	ftt.Run("works for memcache", t, func(t *ftt.Test) {
+	t.Run("works for memcache", func(t *testing.T) {
 		c, ctr := FilterMC(memory.Use(context.Background()))
 		assert.Loosely(t, c, should.NotBeNil)
 		assert.Loosely(t, ctr, should.NotBeNil)
@@ -138,7 +144,7 @@ func TestCount(t *testing.T) {
 		assert.Loosely(t, ctr.NewItem, convey.Adapt(shouldHaveSuccessesAndErrors)(3, 0))
 	})
 
-	ftt.Run("works for taskqueue", t, func(t *ftt.Test) {
+	t.Run("works for taskqueue", func(t *testing.T) {
 		c, ctr := FilterTQ(memory.Use(context.Background()))
 		assert.Loosely(t, c, should.NotBeNil)
 		assert.Loosely(t, ctr, should.NotBeNil)
@@ -150,7 +156,7 @@ func TestCount(t *testing.T) {
 		assert.Loosely(t, ctr.AddMulti, convey.Adapt(shouldHaveSuccessesAndErrors)(1, 1))
 	})
 
-	ftt.Run("works for global info", t, func(t *ftt.Test) {
+	t.Run("works for global info", func(t *testing.T) {
 		c, fb := featureBreaker.FilterGI(memory.Use(context.Background()), nil)
 		c, ctr := FilterGI(c)
 		assert.Loosely(t, c, should.NotBeNil)
@@ -165,7 +171,7 @@ func TestCount(t *testing.T) {
 		assert.Loosely(t, ctr.Namespace, convey.Adapt(shouldHaveSuccessesAndErrors)(1, 1))
 	})
 
-	ftt.Run("works for user", t, func(t *ftt.Test) {
+	t.Run("works for user", func(t *testing.T) {
 		c, fb := featureBreaker.FilterUser(memory.Use(context.Background()), nil)
 		c, ctr := FilterUser(c)
 		assert.Loosely(t, c, should.NotBeNil)
@@ -180,7 +186,7 @@ func TestCount(t *testing.T) {
 		assert.Loosely(t, ctr.CurrentOAuth, convey.Adapt(shouldHaveSuccessesAndErrors)(1, 1))
 	})
 
-	ftt.Run("works for mail", t, func(t *ftt.Test) {
+	t.Run("works for mail", func(t *testing.T) {
 		c, fb := featureBreaker.FilterMail(memory.Use(context.Background()), nil)
 		c, ctr := FilterMail(c)
 		assert.Loosely(t, c, should.NotBeNil)

@@ -20,11 +20,11 @@ package demo
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
-	"go.chromium.org/luci/common/testing/truth/assert"
-	"go.chromium.org/luci/common/testing/truth/should"
 	"google.golang.org/appengine/aetest"
 	"google.golang.org/appengine/datastore"
+
+	"go.chromium.org/luci/common/testing/truth/assert"
+	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 // START OMIT
@@ -34,22 +34,20 @@ import (
 func TestNative(t *testing.T) {
 	type Model struct{ A, B int } // HL
 
-	ftt.Run("Put/Get", t, func(t *ftt.Test) {
-		ctx, shtap, err := aetest.NewContext()
-		assert.Loosely(t, err, should.BeNil)
-		defer shtap()
+	ctx, shtap, err := aetest.NewContext()
+	assert.Loosely(t, err, should.BeNil)
+	defer shtap()
 
-		keys := []*datastore.Key{
-			datastore.NewKey(ctx, "Model", "one thing", 0, nil),  // HL
-			datastore.NewKey(ctx, "Model", "or another", 0, nil), // HL
-		}
-		_, err = datastore.PutMulti(ctx, keys, []*Model{{10, 20}, {20, 30}}) // HL
-		assert.Loosely(t, err, should.BeNil)
+	keys := []*datastore.Key{
+		datastore.NewKey(ctx, "Model", "one thing", 0, nil),  // HL
+		datastore.NewKey(ctx, "Model", "or another", 0, nil), // HL
+	}
+	_, err = datastore.PutMulti(ctx, keys, []*Model{{10, 20}, {20, 30}}) // HL
+	assert.Loosely(t, err, should.BeNil)
 
-		ms := make([]*Model, 2)
-		assert.Loosely(t, datastore.GetMulti(ctx, keys, ms), should.BeNil) // HL
-		assert.Loosely(t, ms, should.Match([]*Model{{10, 20}, {20, 30}}))
-	})
+	ms := make([]*Model, 2)
+	assert.Loosely(t, datastore.GetMulti(ctx, keys, ms), should.BeNil) // HL
+	assert.Loosely(t, ms, should.Match([]*Model{{10, 20}, {20, 30}}))
 }
 
 // END OMIT

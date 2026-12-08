@@ -21,7 +21,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -38,15 +37,13 @@ func TestGAE(t *testing.T) {
 		ID   string `gae:"$id"` // HL
 		A, B int    // HL
 	} // HL
-	ftt.Run("Put/Get w/ gae", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		assert.Loosely(t, datastore.Put(ctx, // HL
-			&Model{"one thing", 10, 20},                 // HL
-			&Model{"or another", 20, 30}), should.BeNil) // HL
-		ms := []*Model{{ID: "one thing"}, {ID: "or another"}}
-		assert.Loosely(t, datastore.Get(ctx, ms), should.BeNil) // HL
-		assert.Loosely(t, ms, should.Match([]*Model{{"one thing", 10, 20}, {"or another", 20, 30}}))
-	})
+	ctx := memory.Use(context.Background())
+	assert.Loosely(t, datastore.Put(ctx, // HL
+		&Model{"one thing", 10, 20},                 // HL
+		&Model{"or another", 20, 30}), should.BeNil) // HL
+	ms := []*Model{{ID: "one thing"}, {ID: "or another"}}
+	assert.Loosely(t, datastore.Get(ctx, ms), should.BeNil) // HL
+	assert.Loosely(t, ms, should.Match([]*Model{{"one thing", 10, 20}, {"or another", 20, 30}}))
 }
 
 // END OMIT
