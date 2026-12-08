@@ -22,7 +22,6 @@ import (
 
 	"cloud.google.com/go/compute/metadata"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,27 +32,27 @@ import (
 func TestNewClient(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("NewClient", t, func(c *ftt.Test) {
-		// Create a test server which expects the token.
-		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
-			assert.Loosely(c, req.Header.Get(vmtoken.Header), should.Equal("token"))
-		}))
+	// Create a test server which expects the token.
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		assert.Loosely(t, req.Header.Get(vmtoken.Header), should.Equal("token"))
+	}))
+	defer srv.Close()
 
-		// Create a mock metadata client which returns the token.
-		meta := metadata.NewClient(&http.Client{
-			Transport: &roundtripper.StringRoundTripper{
-				Handler: func(req *http.Request) (int, string) {
-					assert.Loosely(c, req.URL.Path, should.Equal("/computeMetadata/v1/instance/service-accounts/account/identity"))
-					url, err := url.Parse(srv.URL)
-					assert.Loosely(c, err, should.BeNil)
-					assert.Loosely(c, req.URL.Query().Get("audience"), should.Equal("http://"+url.Host))
-					return http.StatusOK, "token"
-				},
+	// Create a mock metadata client which returns the token.
+	meta := metadata.NewClient(&http.Client{
+		Transport: &roundtripper.StringRoundTripper{
+			Handler: func(req *http.Request) (int, string) {
+				assert.Loosely(t, req.URL.Path, should.Equal("/computeMetadata/v1/instance/service-accounts/account/identity"))
+				url, err := url.Parse(srv.URL)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, req.URL.Query().Get("audience"), should.Equal("http://"+url.Host))
+				return http.StatusOK, "token"
 			},
-		})
-
-		cli := NewClient(meta, "account")
-		_, err := cli.Get(srv.URL)
-		assert.Loosely(c, err, should.BeNil)
+		},
 	})
+
+	cli := NewClient(meta, "account")
+	resp, err := cli.Get(srv.URL)
+	assert.Loosely(t, err, should.BeNil)
+	_ = resp.Body.Close()
 }

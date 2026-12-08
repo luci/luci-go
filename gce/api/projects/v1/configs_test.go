@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -27,59 +26,59 @@ import (
 func TestConfigs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("missing", func(t *ftt.Test) {
-				cfgs := &Configs{
-					Project: []*Config{
-						{},
-					},
-				}
-				cfgs.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.ErrLike("project is required"))
-			})
-
-			t.Run("duplicate", func(t *ftt.Test) {
-				cfgs := &Configs{
-					Project: []*Config{
-						{
-							Project: "duplicated",
-						},
-						{
-							Project: "unique",
-						},
-						{
-							Project: "duplicated",
-						},
-					},
-				}
-				cfgs.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.ErrLike("is not unique"))
-			})
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("missing", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{
+				Project: []*Config{
+					{},
+				},
+			}
+			cfgs.Validate(c)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.ErrLike("project is required"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
-				cfgs := &Configs{}
-				cfgs.Validate(c)
-				assert.Loosely(t, c.Finalize(), should.BeNil)
-			})
-
-			t.Run("project", func(t *ftt.Test) {
-				cfgs := &Configs{
-					Project: []*Config{
-						{
-							Project: "project",
-						},
+		t.Run("duplicate", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{
+				Project: []*Config{
+					{
+						Project: "duplicated",
 					},
-				}
-				cfgs.Validate(c)
-				assert.Loosely(t, c.Finalize(), should.BeNil)
-			})
+					{
+						Project: "unique",
+					},
+					{
+						Project: "duplicated",
+					},
+				},
+			}
+			cfgs.Validate(c)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.ErrLike("is not unique"))
+		})
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		t.Run("empty", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{}
+			cfgs.Validate(c)
+			assert.Loosely(t, c.Finalize(), should.BeNil)
+		})
+
+		t.Run("project", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{
+				Project: []*Config{
+					{
+						Project: "project",
+					},
+				},
+			}
+			cfgs.Validate(c)
+			assert.Loosely(t, c.Finalize(), should.BeNil)
 		})
 	})
 }

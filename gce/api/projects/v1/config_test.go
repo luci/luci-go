@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -27,33 +26,32 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("project", func(t *ftt.Test) {
-				cfg := &Config{}
-				cfg.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("project is required"))
-			})
-
-			t.Run("revision", func(t *ftt.Test) {
-				cfg := &Config{
-					Revision: "revision",
-				}
-				cfg.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("revision must not be specified"))
-			})
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("project", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfg := &Config{}
+			cfg.Validate(c)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.UnwrapToErrStringLike("project is required"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
+		t.Run("revision", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
 			cfg := &Config{
-				Project: "project",
+				Revision: "revision",
 			}
 			cfg.Validate(c)
-			assert.Loosely(t, c.Finalize(), should.BeNil)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.UnwrapToErrStringLike("revision must not be specified"))
 		})
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		c := &validation.Context{Context: context.Background()}
+		cfg := &Config{
+			Project: "project",
+		}
+		cfg.Validate(c)
+		assert.Loosely(t, c.Finalize(), should.BeNil)
 	})
 }

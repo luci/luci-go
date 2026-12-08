@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,36 +25,34 @@ import (
 func TestSubstitute(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("substitute", t, func(t *ftt.Test) {
-		c := context.Background()
-		subs := map[string]string{
-			"Field1": "Value1",
-			"Field2": "Value2",
-			"Field3": "Value3",
-		}
+	c := context.Background()
+	subs := map[string]string{
+		"Field1": "Value1",
+		"Field2": "Value2",
+		"Field3": "Value3",
+	}
 
-		t.Run("err", func(t *ftt.Test) {
-			s, err := substitute(c, "Test {{", subs)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, s, should.BeEmpty)
-		})
+	t.Run("err", func(t *testing.T) {
+		s, err := substitute(c, "Test {{", subs)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, s, should.BeEmpty)
+	})
 
-		t.Run("partial", func(t *ftt.Test) {
-			s, err := substitute(c, "Test {{.Field2}}", subs)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, s, should.Equal("Test Value2"))
-		})
+	t.Run("partial", func(t *testing.T) {
+		s, err := substitute(c, "Test {{.Field2}}", subs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, s, should.Equal("Test Value2"))
+	})
 
-		t.Run("full", func(t *ftt.Test) {
-			s, err := substitute(c, "Test {{.Field1}} {{.Field2}} {{.Field3}}", subs)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, s, should.Equal("Test Value1 Value2 Value3"))
-		})
+	t.Run("full", func(t *testing.T) {
+		s, err := substitute(c, "Test {{.Field1}} {{.Field2}} {{.Field3}}", subs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, s, should.Equal("Test Value1 Value2 Value3"))
+	})
 
-		t.Run("exec err", func(t *ftt.Test) {
-			s, err := substitute(c, "Test {{.Missing}}", struct{}{})
-			assert.Loosely(t, err, should.ErrLike("can't evaluate field Missing"))
-			assert.Loosely(t, s, should.BeEmpty)
-		})
+	t.Run("exec err", func(t *testing.T) {
+		s, err := substitute(c, "Test {{.Missing}}", struct{}{})
+		assert.Loosely(t, err, should.ErrLike("can't evaluate field Missing"))
+		assert.Loosely(t, s, should.BeEmpty)
 	})
 }

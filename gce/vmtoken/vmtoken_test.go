@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,28 +29,26 @@ import (
 func TestMatches(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Matches", t, func(t *ftt.Test) {
-		t.Run("no payload", func(t *ftt.Test) {
-			c := context.Background()
-			assert.Loosely(t, Matches(c, "instance", "zone", "project"), should.BeFalse)
+	t.Run("no payload", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, Matches(c, "instance", "zone", "project"), should.BeFalse)
+	})
+
+	t.Run("payload", func(t *testing.T) {
+		c := withPayload(context.Background(), &Payload{
+			Instance: "instance",
+			Project:  "project",
+			Zone:     "zone",
 		})
 
-		t.Run("payload", func(t *ftt.Test) {
-			c := withPayload(context.Background(), &Payload{
-				Instance: "instance",
-				Project:  "project",
-				Zone:     "zone",
-			})
+		t.Run("mismatch", func(t *testing.T) {
+			assert.Loosely(t, Matches(c, "mismatch", "zone", "project"), should.BeFalse)
+			assert.Loosely(t, Matches(c, "instance", "mismatch", "project"), should.BeFalse)
+			assert.Loosely(t, Matches(c, "instance", "zone", "mismatch"), should.BeFalse)
+		})
 
-			t.Run("mismatch", func(t *ftt.Test) {
-				assert.Loosely(t, Matches(c, "mismatch", "zone", "project"), should.BeFalse)
-				assert.Loosely(t, Matches(c, "instance", "mismatch", "project"), should.BeFalse)
-				assert.Loosely(t, Matches(c, "instance", "zone", "mismatch"), should.BeFalse)
-			})
-
-			t.Run("match", func(t *ftt.Test) {
-				assert.Loosely(t, Matches(c, "instance", "zone", "project"), should.BeTrue)
-			})
+		t.Run("match", func(t *testing.T) {
+			assert.Loosely(t, Matches(c, "instance", "zone", "project"), should.BeTrue)
 		})
 	})
 }
@@ -86,84 +83,97 @@ func TestVerify(t *testing.T) {
 		testAudience = "https://example.com"
 	)
 
-	ftt.Run("With mocked certs and time", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *mockedCerts) {
+		t.Helper()
 		ctx, _ := testclock.UseTime(context.Background(), time.Unix(testIat, 0))
-		certs := mockedCerts{}
+		return ctx, &mockedCerts{}
+	}
 
-		t.Run("Decode real token", func(t *ftt.Test) {
-			payload, err := verifyImpl(ctx, realToken, &certs)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, payload, should.Resemble(&Payload{
-				Project:  testProject,
-				Zone:     testZone,
-				Instance: testInstance,
-				Audience: testAudience,
-			}))
-			assert.Loosely(t, certs.calls, should.HaveLength(1))
-			assert.Loosely(t, certs.calls[0], should.Resemble(checkSignatureCall{
-				key:       testKeyID,
-				signed:    []byte(realTokenUnsigned),
-				signature: []byte("REDACTED_SIGNATURE"),
-			}))
-		})
+	t.Run("Decode real token", func(t *testing.T) {
+		ctx, certs := setup(t)
+		payload, err := verifyImpl(ctx, realToken, certs)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, payload, should.Resemble(&Payload{
+			Project:  testProject,
+			Zone:     testZone,
+			Instance: testInstance,
+			Audience: testAudience,
+		}))
+		assert.Loosely(t, certs.calls, should.HaveLength(1))
+		assert.Loosely(t, certs.calls[0], should.Resemble(checkSignatureCall{
+			key:       testKeyID,
+			signed:    []byte(realTokenUnsigned),
+			signature: []byte("REDACTED_SIGNATURE"),
+		}))
+	})
 
-		t.Run("Token used too soon", func(t *ftt.Test) {
-			ctx, _ = testclock.UseTime(context.Background(), time.Unix(testIat-60, 0))
-			_, err := verifyImpl(ctx, realToken, &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT: too early (now 1553564372 < iat 1553564432)"))
-		})
+	t.Run("Token used too soon", func(t *testing.T) {
+		_, certs := setup(t)
+		ctx, _ := testclock.UseTime(context.Background(), time.Unix(testIat-60, 0))
+		_, err := verifyImpl(ctx, realToken, certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT: too early (now 1553564372 < iat 1553564432)"))
+	})
 
-		t.Run("Token used too late", func(t *ftt.Test) {
-			ctx, _ = testclock.UseTime(context.Background(), time.Unix(testExp+60, 0))
-			_, err := verifyImpl(ctx, realToken, &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT: expired (now 1553568092 > exp 1553568032)"))
-		})
+	t.Run("Token used too late", func(t *testing.T) {
+		_, certs := setup(t)
+		ctx, _ := testclock.UseTime(context.Background(), time.Unix(testExp+60, 0))
+		_, err := verifyImpl(ctx, realToken, certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT: expired (now 1553568092 > exp 1553568032)"))
+	})
 
-		t.Run("Bad JWT structure", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, realTokenUnsigned, &certs) // no signature part
-			assert.Loosely(t, err, should.ErrLike("expected 3 components"))
-		})
+	t.Run("Bad JWT structure", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, realTokenUnsigned, certs) // no signature part
+		assert.Loosely(t, err, should.ErrLike("expected 3 components"))
+	})
 
-		t.Run("Not base64 header", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, "!!!!.AAAA.AAAA", &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT header: not base64"))
-		})
+	t.Run("Not base64 header", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, "!!!!.AAAA.AAAA", certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT header: not base64"))
+	})
 
-		t.Run("Not JSON header", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, b64("huh")+".AAAA.AAAA", &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT header: not JSON"))
-		})
+	t.Run("Not JSON header", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, b64("huh")+".AAAA.AAAA", certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT header: not JSON"))
+	})
 
-		t.Run("Wrong algo", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, b64(`{"alg":"huh"}`)+".AAAA.AAAA", &certs)
-			assert.Loosely(t, err, should.ErrLike(`bad JWT: only RS256 alg is supported, not "huh"`))
-		})
+	t.Run("Wrong algo", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, b64(`{"alg":"huh"}`)+".AAAA.AAAA", certs)
+		assert.Loosely(t, err, should.ErrLike(`bad JWT: only RS256 alg is supported, not "huh"`))
+	})
 
-		t.Run("Missing key ID", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, b64(`{"alg":"RS256"}`)+".AAAA.AAAA", &certs)
-			assert.Loosely(t, err, should.ErrLike(`bad JWT: missing the signing key ID in the header`))
-		})
+	t.Run("Missing key ID", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, b64(`{"alg":"RS256"}`)+".AAAA.AAAA", certs)
+		assert.Loosely(t, err, should.ErrLike(`bad JWT: missing the signing key ID in the header`))
+	})
 
-		t.Run("Bad base64 signature", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, hdr()+".AAAA.!!!!", &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT: can't base64 decode the signature"))
-		})
+	t.Run("Bad base64 signature", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, hdr()+".AAAA.!!!!", certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT: can't base64 decode the signature"))
+	})
 
-		t.Run("Signature check error", func(t *ftt.Test) {
-			certs.err = fmt.Errorf("boom")
-			_, err := verifyImpl(ctx, hdr()+".AAAA."+b64("sig"), &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT: bad signature: boom"))
-		})
+	t.Run("Signature check error", func(t *testing.T) {
+		ctx, certs := setup(t)
+		certs.err = fmt.Errorf("boom")
+		_, err := verifyImpl(ctx, hdr()+".AAAA."+b64("sig"), certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT: bad signature: boom"))
+	})
 
-		t.Run("Bad payload", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, hdr()+".!!!!."+b64("sig"), &certs)
-			assert.Loosely(t, err, should.ErrLike("bad JWT payload: not base64"))
-		})
+	t.Run("Bad payload", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, hdr()+".!!!!."+b64("sig"), certs)
+		assert.Loosely(t, err, should.ErrLike("bad JWT payload: not base64"))
+	})
 
-		t.Run("Missing `google.compute_engine` section", func(t *ftt.Test) {
-			_, err := verifyImpl(ctx, hdr()+"."+b64(`{}`)+"."+b64("sig"), &certs)
-			assert.Loosely(t, err, should.ErrLike("no google.compute_engine in the GCE VM token, use 'full' format"))
-		})
+	t.Run("Missing `google.compute_engine` section", func(t *testing.T) {
+		ctx, certs := setup(t)
+		_, err := verifyImpl(ctx, hdr()+"."+b64(`{}`)+"."+b64("sig"), certs)
+		assert.Loosely(t, err, should.ErrLike("no google.compute_engine in the GCE VM token, use 'full' format"))
 	})
 }
 
