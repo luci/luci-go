@@ -21,7 +21,6 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,28 +35,35 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Config", t, func(t *ftt.Test) {
-		srv := &Config{}
-		c := memory.Use(context.Background())
-		datastore.GetTestable(c).AutoIndex(true)
-		datastore.GetTestable(c).Consistent(true)
+	t.Run("Config", func(t *testing.T) {
+		setup := func(t *testing.T) (*Config, context.Context) {
+			t.Helper()
+			srv := &Config{}
+			c := memory.Use(context.Background())
+			datastore.GetTestable(c).AutoIndex(true)
+			datastore.GetTestable(c).Consistent(true)
+			return srv, c
+		}
 
-		t.Run("Delete", func(t *ftt.Test) {
-			t.Run("invalid", func(t *ftt.Test) {
-				t.Run("nil", func(t *ftt.Test) {
+		t.Run("Delete", func(t *testing.T) {
+			t.Run("invalid", func(t *testing.T) {
+				t.Run("nil", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Delete(c, nil)
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("empty", func(t *ftt.Test) {
+				t.Run("empty", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Delete(c, &config.DeleteRequest{})
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				srv, c := setup(t)
 				assert.Loosely(t, datastore.Put(c, &model.Config{
 					ID: "id",
 				}), should.BeNil)
@@ -73,21 +79,24 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("Ensure", func(t *ftt.Test) {
-			t.Run("invalid", func(t *ftt.Test) {
-				t.Run("nil", func(t *ftt.Test) {
+		t.Run("Ensure", func(t *testing.T) {
+			t.Run("invalid", func(t *testing.T) {
+				t.Run("nil", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Ensure(c, nil)
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("empty", func(t *ftt.Test) {
+				t.Run("empty", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Ensure(c, &config.EnsureRequest{})
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("ID", func(t *ftt.Test) {
+				t.Run("ID", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Ensure(c, &config.EnsureRequest{
 						Config: &config.Config{},
 					})
@@ -96,8 +105,9 @@ func TestConfig(t *testing.T) {
 				})
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
-				t.Run("new", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				t.Run("new", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Ensure(c, &config.EnsureRequest{
 						Id: "id",
 						Config: &config.Config{
@@ -142,7 +152,8 @@ func TestConfig(t *testing.T) {
 					}))
 				})
 
-				t.Run("update doesn't erase currentAmount", func(t *ftt.Test) {
+				t.Run("update doesn't erase currentAmount", func(t *testing.T) {
+					srv, c := setup(t)
 					assert.Loosely(t, datastore.Put(c, &model.Config{
 						ID: "id",
 						Config: &config.Config{
@@ -211,7 +222,8 @@ func TestConfig(t *testing.T) {
 					}))
 				})
 
-				t.Run("update doesn't erase DUTs", func(t *ftt.Test) {
+				t.Run("update doesn't erase DUTs", func(t *testing.T) {
+					srv, c := setup(t)
 					assert.Loosely(t, datastore.Put(c, &model.Config{
 						ID: "id",
 						Config: &config.Config{
@@ -286,21 +298,24 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("Get", func(t *ftt.Test) {
-			t.Run("invalid", func(t *ftt.Test) {
-				t.Run("nil", func(t *ftt.Test) {
+		t.Run("Get", func(t *testing.T) {
+			t.Run("invalid", func(t *testing.T) {
+				t.Run("nil", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Get(c, nil)
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("empty", func(t *ftt.Test) {
+				t.Run("empty", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Get(c, &config.GetRequest{})
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("unauthorized owners", func(t *ftt.Test) {
+				t.Run("unauthorized owners", func(t *testing.T) {
+					srv, c := setup(t)
 					c = auth.WithState(c, &authtest.FakeState{
 						IdentityGroups: []string{"owners1"},
 					})
@@ -321,8 +336,9 @@ func TestConfig(t *testing.T) {
 				})
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
-				t.Run("not found", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				t.Run("not found", func(t *testing.T) {
+					srv, c := setup(t)
 					cfg, err := srv.Get(c, &config.GetRequest{
 						Id: "id",
 					})
@@ -330,7 +346,8 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, cfg, should.BeNil)
 				})
 
-				t.Run("found", func(t *ftt.Test) {
+				t.Run("found", func(t *testing.T) {
+					srv, c := setup(t)
 					c = auth.WithState(c, &authtest.FakeState{
 						IdentityGroups: []string{"owners"},
 					})
@@ -357,9 +374,10 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("List", func(t *ftt.Test) {
-			t.Run("invalid", func(t *ftt.Test) {
-				t.Run("page token", func(t *ftt.Test) {
+		t.Run("List", func(t *testing.T) {
+			t.Run("invalid", func(t *testing.T) {
+				t.Run("page token", func(t *testing.T) {
+					srv, c := setup(t)
 					req := &config.ListRequest{
 						PageToken: "token",
 					}
@@ -368,15 +386,17 @@ func TestConfig(t *testing.T) {
 				})
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
-				t.Run("nil", func(t *ftt.Test) {
-					t.Run("none", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				t.Run("nil", func(t *testing.T) {
+					t.Run("none", func(t *testing.T) {
+						srv, c := setup(t)
 						rsp, err := srv.List(c, nil)
 						assert.Loosely(t, err, should.BeNil)
 						assert.Loosely(t, rsp.Configs, should.BeEmpty)
 					})
 
-					t.Run("one", func(t *ftt.Test) {
+					t.Run("one", func(t *testing.T) {
+						srv, c := setup(t)
 						assert.Loosely(t, datastore.Put(c, &model.Config{
 							ID: "id",
 						}), should.BeNil)
@@ -386,15 +406,17 @@ func TestConfig(t *testing.T) {
 					})
 				})
 
-				t.Run("empty", func(t *ftt.Test) {
-					t.Run("none", func(t *ftt.Test) {
+				t.Run("empty", func(t *testing.T) {
+					t.Run("none", func(t *testing.T) {
+						srv, c := setup(t)
 						req := &config.ListRequest{}
 						rsp, err := srv.List(c, req)
 						assert.Loosely(t, err, should.BeNil)
 						assert.Loosely(t, rsp.Configs, should.BeEmpty)
 					})
 
-					t.Run("one", func(t *ftt.Test) {
+					t.Run("one", func(t *testing.T) {
+						srv, c := setup(t)
 						assert.Loosely(t, datastore.Put(c, &model.Config{
 							ID: "id",
 						}), should.BeNil)
@@ -405,19 +427,26 @@ func TestConfig(t *testing.T) {
 					})
 				})
 
-				t.Run("pages", func(t *ftt.Test) {
-					assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id1"}), should.BeNil)
-					assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id2"}), should.BeNil)
-					assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id3"}), should.BeNil)
+				t.Run("pages", func(t *testing.T) {
+					setupPages := func(t *testing.T) (*Config, context.Context) {
+						t.Helper()
+						srv, c := setup(t)
+						assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id1"}), should.BeNil)
+						assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id2"}), should.BeNil)
+						assert.Loosely(t, datastore.Put(c, &model.Config{ID: "id3"}), should.BeNil)
+						return srv, c
+					}
 
-					t.Run("default", func(t *ftt.Test) {
+					t.Run("default", func(t *testing.T) {
+						srv, c := setupPages(t)
 						req := &config.ListRequest{}
 						rsp, err := srv.List(c, req)
 						assert.Loosely(t, err, should.BeNil)
 						assert.Loosely(t, rsp.Configs, should.NotBeEmpty)
 					})
 
-					t.Run("one", func(t *ftt.Test) {
+					t.Run("one", func(t *testing.T) {
+						srv, c := setupPages(t)
 						req := &config.ListRequest{
 							PageSize: 1,
 						}
@@ -438,7 +467,8 @@ func TestConfig(t *testing.T) {
 						assert.Loosely(t, rsp.NextPageToken, should.BeEmpty)
 					})
 
-					t.Run("two", func(t *ftt.Test) {
+					t.Run("two", func(t *testing.T) {
+						srv, c := setupPages(t)
 						req := &config.ListRequest{
 							PageSize: 2,
 						}
@@ -454,7 +484,8 @@ func TestConfig(t *testing.T) {
 						assert.Loosely(t, rsp.NextPageToken, should.BeEmpty)
 					})
 
-					t.Run("many", func(t *ftt.Test) {
+					t.Run("many", func(t *testing.T) {
+						srv, c := setupPages(t)
 						req := &config.ListRequest{
 							PageSize: 200,
 						}
@@ -467,28 +498,34 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("Update", func(t *ftt.Test) {
-			c = auth.WithState(c, &authtest.FakeState{
-				IdentityGroups: []string{"owners"},
-			})
-			assert.Loosely(t, datastore.Put(c, &model.Config{
-				ID: "id",
-				Config: &config.Config{
-					Amount: &config.Amount{
-						Max: 3,
-						Min: 1,
+		t.Run("Update", func(t *testing.T) {
+			setupUpdate := func(t *testing.T) (*Config, context.Context) {
+				t.Helper()
+				srv, c := setup(t)
+				c = auth.WithState(c, &authtest.FakeState{
+					IdentityGroups: []string{"owners"},
+				})
+				assert.Loosely(t, datastore.Put(c, &model.Config{
+					ID: "id",
+					Config: &config.Config{
+						Amount: &config.Amount{
+							Max: 3,
+							Min: 1,
+						},
+						CurrentAmount: 1,
+						Owner: []string{
+							"owners",
+						},
+						Prefix: "prefix",
+						Duts:   map[string]*emptypb.Empty{"dut1": {}},
 					},
-					CurrentAmount: 1,
-					Owner: []string{
-						"owners",
-					},
-					Prefix: "prefix",
-					Duts:   map[string]*emptypb.Empty{"dut1": {}},
-				},
-			}), should.BeNil)
+				}), should.BeNil)
+				return srv, c
+			}
 
-			t.Run("invalid", func(t *ftt.Test) {
-				t.Run("nil", func(t *ftt.Test) {
+			t.Run("invalid", func(t *testing.T) {
+				t.Run("nil", func(t *testing.T) {
+					srv, c := setupUpdate(t)
 					cfg, err := srv.Update(c, nil)
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
@@ -500,7 +537,8 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 				})
 
-				t.Run("empty", func(t *ftt.Test) {
+				t.Run("empty", func(t *testing.T) {
+					srv, c := setupUpdate(t)
 					cfg, err := srv.Update(c, &config.UpdateRequest{})
 					assert.Loosely(t, err, should.ErrLike("ID is required"))
 					assert.Loosely(t, cfg, should.BeNil)
@@ -512,7 +550,8 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 				})
 
-				t.Run("id", func(t *ftt.Test) {
+				t.Run("id", func(t *testing.T) {
+					srv, c := setupUpdate(t)
 					cfg, err := srv.Update(c, &config.UpdateRequest{
 						UpdateMask: &field_mask.FieldMask{
 							Paths: []string{
@@ -530,8 +569,9 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 				})
 
-				t.Run("update mask", func(t *ftt.Test) {
-					t.Run("missing", func(t *ftt.Test) {
+				t.Run("update mask", func(t *testing.T) {
+					t.Run("missing", func(t *testing.T) {
+						srv, c := setupUpdate(t)
 						cfg, err := srv.Update(c, &config.UpdateRequest{
 							Id: "id",
 						})
@@ -545,7 +585,8 @@ func TestConfig(t *testing.T) {
 						assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 					})
 
-					t.Run("empty", func(t *ftt.Test) {
+					t.Run("empty", func(t *testing.T) {
+						srv, c := setupUpdate(t)
 						cfg, err := srv.Update(c, &config.UpdateRequest{
 							Id: "id",
 							UpdateMask: &field_mask.FieldMask{
@@ -562,7 +603,8 @@ func TestConfig(t *testing.T) {
 						assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 					})
 
-					t.Run("invalid mask", func(t *ftt.Test) {
+					t.Run("invalid mask", func(t *testing.T) {
+						srv, c := setupUpdate(t)
 						cfg, err := srv.Update(c, &config.UpdateRequest{
 							Id: "id",
 							UpdateMask: &field_mask.FieldMask{
@@ -581,7 +623,8 @@ func TestConfig(t *testing.T) {
 						assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 					})
 
-					t.Run("immutable field", func(t *ftt.Test) {
+					t.Run("immutable field", func(t *testing.T) {
+						srv, c := setupUpdate(t)
 						cfg, err := srv.Update(c, &config.UpdateRequest{
 							Id: "id",
 							UpdateMask: &field_mask.FieldMask{
@@ -602,8 +645,9 @@ func TestConfig(t *testing.T) {
 				})
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
-				t.Run("unauthorized", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				t.Run("unauthorized", func(t *testing.T) {
+					srv, c := setupUpdate(t)
 					c = auth.WithState(c, &authtest.FakeState{})
 					cfg, err := srv.Update(c, &config.UpdateRequest{
 						Id: "id",
@@ -626,9 +670,10 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 				})
 
-				t.Run("authorized", func(t *ftt.Test) {
-					t.Run("CurrentAmount", func(t *ftt.Test) {
-						t.Run("min", func(t *ftt.Test) {
+				t.Run("authorized", func(t *testing.T) {
+					t.Run("CurrentAmount", func(t *testing.T) {
+						t.Run("min", func(t *testing.T) {
+							srv, c := setupUpdate(t)
 							cfg, err := srv.Update(c, &config.UpdateRequest{
 								Id: "id",
 								UpdateMask: &field_mask.FieldMask{
@@ -647,7 +692,8 @@ func TestConfig(t *testing.T) {
 							assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(1))
 						})
 
-						t.Run("max", func(t *ftt.Test) {
+						t.Run("max", func(t *testing.T) {
+							srv, c := setupUpdate(t)
 							cfg, err := srv.Update(c, &config.UpdateRequest{
 								Id: "id",
 								Config: &config.Config{
@@ -669,7 +715,8 @@ func TestConfig(t *testing.T) {
 							assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(3))
 						})
 
-						t.Run("updates", func(t *ftt.Test) {
+						t.Run("updates", func(t *testing.T) {
+							srv, c := setupUpdate(t)
 							cfg, err := srv.Update(c, &config.UpdateRequest{
 								Id: "id",
 								Config: &config.Config{
@@ -691,8 +738,9 @@ func TestConfig(t *testing.T) {
 							assert.Loosely(t, mdl.Config.CurrentAmount, should.Equal(2))
 						})
 					})
-					t.Run("duts", func(t *ftt.Test) {
-						t.Run("updates", func(t *ftt.Test) {
+					t.Run("duts", func(t *testing.T) {
+						t.Run("updates", func(t *testing.T) {
+							srv, c := setupUpdate(t)
 							cfg, err := srv.Update(c, &config.UpdateRequest{
 								Id: "id",
 								Config: &config.Config{
@@ -729,9 +777,10 @@ func TestConfig(t *testing.T) {
 			})
 		})
 	})
-	ftt.Run("equalDuts", t, func(t *ftt.Test) {
-		t.Run("fail", func(t *ftt.Test) {
-			t.Run("different length", func(t *ftt.Test) {
+
+	t.Run("equalDuts", func(t *testing.T) {
+		t.Run("fail", func(t *testing.T) {
+			t.Run("different length", func(t *testing.T) {
 				s1 := map[string]*emptypb.Empty{
 					"dut1": {},
 				}
@@ -742,7 +791,7 @@ func TestConfig(t *testing.T) {
 				isEqual := dutsEqual(s1, s2)
 				assert.Loosely(t, isEqual, should.BeFalse)
 			})
-			t.Run("different keys", func(t *ftt.Test) {
+			t.Run("different keys", func(t *testing.T) {
 				s1 := map[string]*emptypb.Empty{
 					"dut1": {},
 				}
@@ -753,8 +802,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, isEqual, should.BeFalse)
 			})
 		})
-		t.Run("pass", func(t *ftt.Test) {
-			t.Run("same keys", func(t *ftt.Test) {
+		t.Run("pass", func(t *testing.T) {
+			t.Run("same keys", func(t *testing.T) {
 				s1 := map[string]*emptypb.Empty{
 					"dut1": {},
 					"dut2": {},
@@ -766,7 +815,7 @@ func TestConfig(t *testing.T) {
 				isEqual := dutsEqual(s1, s2)
 				assert.Loosely(t, isEqual, should.BeTrue)
 			})
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				s1 := map[string]*emptypb.Empty{}
 				s2 := map[string]*emptypb.Empty{}
 				isEqual := dutsEqual(s1, s2)
