@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/data/cmpbin"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -120,18 +119,14 @@ func TestPropertyMapSerialization(t *testing.T) {
 		},
 	}
 
-	ftt.Run("PropertyMap serialization", t, func(t *ftt.Test) {
-		t.Run("round trip", func(t *ftt.Test) {
-			for _, tc := range tests {
-				t.Run(tc.name, func(t *ftt.Test) {
-					data := SerializeKC.ToBytes(tc.props)
-					dec, err := Deserialize.PropertyMap(mkBuf(data))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dec, should.Match(tc.props))
-				})
-			}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data := SerializeKC.ToBytes(tc.props)
+			dec, err := Deserialize.PropertyMap(mkBuf(data))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, dec, should.Match(tc.props))
 		})
-	})
+	}
 }
 
 func die(err error) {
@@ -167,326 +162,343 @@ func wui(w io.ByteWriter, i uint64) int {
 func TestSerializationReadMisc(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Misc Serialization tests", t, func(t *ftt.Test) {
-		t.Run("GeoPoint", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			wf(buf, 10)
-			wf(buf, 20)
-			assert.Loosely(t, string(Serialize.ToBytes(GeoPoint{Lat: 10, Lng: 20})), should.Equal(buf.String()))
-		})
+	t.Run("GeoPoint", func(t *testing.T) {
+		buf := mkBuf(nil)
+		wf(buf, 10)
+		wf(buf, 20)
+		assert.Loosely(t, string(Serialize.ToBytes(GeoPoint{Lat: 10, Lng: 20})), should.Equal(buf.String()))
+	})
 
-		t.Run("IndexColumn", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			die(buf.WriteByte(1))
-			ws(buf, "hi")
-			assert.Loosely(t, string(Serialize.ToBytes(IndexColumn{Property: "hi", Descending: true})),
-				should.Equal(buf.String()))
-		})
+	t.Run("IndexColumn", func(t *testing.T) {
+		buf := mkBuf(nil)
+		die(buf.WriteByte(1))
+		ws(buf, "hi")
+		assert.Loosely(t, string(Serialize.ToBytes(IndexColumn{Property: "hi", Descending: true})),
+			should.Equal(buf.String()))
+	})
 
-		t.Run("KeyTok", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			ws(buf, "foo")
-			die(buf.WriteByte(byte(PTInt)))
-			wi(buf, 20)
-			assert.Loosely(t, string(Serialize.ToBytes(KeyTok{Kind: "foo", IntID: 20})),
-				should.Equal(buf.String()))
-		})
+	t.Run("KeyTok", func(t *testing.T) {
+		buf := mkBuf(nil)
+		ws(buf, "foo")
+		die(buf.WriteByte(byte(PTInt)))
+		wi(buf, 20)
+		assert.Loosely(t, string(Serialize.ToBytes(KeyTok{Kind: "foo", IntID: 20})),
+			should.Equal(buf.String()))
+	})
 
-		t.Run("Property", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			die(buf.WriteByte(0x80 | byte(PTString)))
-			ws(buf, "nerp")
-			assert.Loosely(t, string(Serialize.ToBytes(mp("nerp"))),
-				should.Equal(buf.String()))
-		})
+	t.Run("Property", func(t *testing.T) {
+		buf := mkBuf(nil)
+		die(buf.WriteByte(0x80 | byte(PTString)))
+		ws(buf, "nerp")
+		assert.Loosely(t, string(Serialize.ToBytes(mp("nerp"))),
+			should.Equal(buf.String()))
+	})
 
-		t.Run("Time", func(t *ftt.Test) {
-			tp := mp(time.Now().UTC())
-			assert.Loosely(t, string(Serialize.ToBytes(tp.Value())), should.Equal(string(Serialize.ToBytes(tp)[1:])))
-		})
+	t.Run("Time", func(t *testing.T) {
+		tp := mp(time.Now().UTC())
+		assert.Loosely(t, string(Serialize.ToBytes(tp.Value())), should.Equal(string(Serialize.ToBytes(tp)[1:])))
+	})
 
-		t.Run("Zero time", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			assert.Loosely(t, Serialize.Time(buf, time.Time{}), should.BeNil)
-			ts, err := Deserialize.Time(mkBuf(buf.Bytes()))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ts.Equal(time.Time{}), should.BeTrue)
-		})
+	t.Run("Zero time", func(t *testing.T) {
+		buf := mkBuf(nil)
+		assert.Loosely(t, Serialize.Time(buf, time.Time{}), should.BeNil)
+		ts, err := Deserialize.Time(mkBuf(buf.Bytes()))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ts.Equal(time.Time{}), should.BeTrue)
+	})
 
-		t.Run("ReadKey", func(t *ftt.Test) {
-			t.Run("good cases", func(t *ftt.Test) {
-				dwc := Deserializer{MkKeyContext("spam", "nerd")}
+	t.Run("ReadKey", func(t *testing.T) {
+		t.Run("good cases", func(t *testing.T) {
+			dwc := Deserializer{MkKeyContext("spam", "nerd")}
 
-				t.Run("w/ ctx decodes normally w/ ctx", func(t *ftt.Test) {
-					k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
-					data := SerializeKC.ToBytes(k)
-					dk, err := Deserialize.Key(mkBuf(data))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(k))
-				})
-				t.Run("w/ ctx decodes normally w/o ctx", func(t *ftt.Test) {
-					k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
-					data := SerializeKC.ToBytes(k)
-					dk, err := dwc.Key(mkBuf(data))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("spam", "nerd", "knd", "yo", "other", 10)))
-				})
-				t.Run("w/o ctx decodes normally w/ ctx", func(t *ftt.Test) {
-					k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
-					data := Serialize.ToBytes(k)
-					dk, err := Deserialize.Key(mkBuf(data))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("", "", "knd", "yo", "other", 10)))
-				})
-				t.Run("w/o ctx decodes normally w/o ctx", func(t *ftt.Test) {
-					k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
-					data := Serialize.ToBytes(k)
-					dk, err := dwc.Key(mkBuf(data))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("spam", "nerd", "knd", "yo", "other", 10)))
-				})
-				t.Run("IntIDs always sort before StringIDs", func(t *ftt.Test) {
-					// -1 writes as almost all 1's in the first byte under cmpbin, even
-					// though it's technically not a valid key.
-					k := mkKeyCtx("aid", "ns", "knd", -1)
-					data := Serialize.ToBytes(k)
-
-					k = mkKeyCtx("aid", "ns", "knd", "hat")
-					data2 := Serialize.ToBytes(k)
-
-					assert.Loosely(t, string(data), should.BeLessThan(string(data2)))
-				})
-			})
-
-			t.Run("err cases", func(t *ftt.Test) {
-				buf := mkBuf(nil)
-
-				t.Run("nil", func(t *ftt.Test) {
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("str", func(t *ftt.Test) {
-					_, err := buf.WriteString("sup")
-					die(err)
-					_, err = Deserialize.Key(buf)
-					assert.Loosely(t, err, should.ErrLike("expected actualCtx"))
-				})
-				t.Run("truncated 1", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("truncated 2", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("truncated 3", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("huge key", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					for i := 1; i < 60; i++ {
-						die(buf.WriteByte(1))
-						die(Serialize.KeyTok(buf, KeyTok{Kind: "sup", IntID: int64(i)}))
-					}
-					die(buf.WriteByte(0))
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.ErrLike("huge key"))
-				})
-				t.Run("insufficient tokens", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					wui(buf, 2)
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("partial token 1", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					die(buf.WriteByte(1))
-					ws(buf, "hi")
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("partial token 2", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					die(buf.WriteByte(1))
-					ws(buf, "hi")
-					die(buf.WriteByte(byte(PTString)))
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-				t.Run("bad token (invalid type)", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					die(buf.WriteByte(1))
-					ws(buf, "hi")
-					die(buf.WriteByte(byte(PTBlobKey)))
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.ErrLike("invalid type PTBlobKey"))
-				})
-				t.Run("bad token (invalid IntID)", func(t *ftt.Test) {
-					die(buf.WriteByte(1)) // actualCtx == 1
-					ws(buf, "aid")
-					ws(buf, "ns")
-					die(buf.WriteByte(1))
-					ws(buf, "hi")
-					die(buf.WriteByte(byte(PTInt)))
-					wi(buf, -2)
-					_, err := Deserialize.Key(buf)
-					assert.Loosely(t, err, should.ErrLike("zero/negative"))
-				})
-			})
-		})
-
-		t.Run("ReadGeoPoint", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			t.Run("trunc 1", func(t *ftt.Test) {
-				_, err := Deserialize.GeoPoint(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-			})
-			t.Run("trunc 2", func(t *ftt.Test) {
-				wf(buf, 100)
-				_, err := Deserialize.GeoPoint(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-			})
-			t.Run("invalid", func(t *ftt.Test) {
-				wf(buf, 100)
-				wf(buf, 1000)
-				_, err := Deserialize.GeoPoint(buf)
-				assert.Loosely(t, err, should.ErrLike("invalid GeoPoint"))
-			})
-		})
-
-		t.Run("WriteTime", func(t *ftt.Test) {
-			t.Run("in non-UTC!", func(t *ftt.Test) {
-				pst, err := time.LoadLocation("America/Los_Angeles")
+			t.Run("w/ ctx decodes normally w/ ctx", func(t *testing.T) {
+				k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
+				data := SerializeKC.ToBytes(k)
+				dk, err := Deserialize.Key(mkBuf(data))
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, func() {
-					die(Serialize.Time(mkBuf(nil), time.Now().In(pst)))
-				}, should.Panic)
+				assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(k))
+			})
+			t.Run("w/ ctx decodes normally w/o ctx", func(t *testing.T) {
+				k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
+				data := SerializeKC.ToBytes(k)
+				dk, err := dwc.Key(mkBuf(data))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("spam", "nerd", "knd", "yo", "other", 10)))
+			})
+			t.Run("w/o ctx decodes normally w/ ctx", func(t *testing.T) {
+				k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
+				data := Serialize.ToBytes(k)
+				dk, err := Deserialize.Key(mkBuf(data))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("", "", "knd", "yo", "other", 10)))
+			})
+			t.Run("w/o ctx decodes normally w/o ctx", func(t *testing.T) {
+				k := mkKeyCtx("aid", "ns", "knd", "yo", "other", 10)
+				data := Serialize.ToBytes(k)
+				dk, err := dwc.Key(mkBuf(data))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, dk, convey.Adapt(ShouldEqualKey)(mkKeyCtx("spam", "nerd", "knd", "yo", "other", 10)))
+			})
+			t.Run("IntIDs always sort before StringIDs", func(t *testing.T) {
+				// -1 writes as almost all 1's in the first byte under cmpbin, even
+				// though it's technically not a valid key.
+				k := mkKeyCtx("aid", "ns", "knd", -1)
+				data := Serialize.ToBytes(k)
+
+				k = mkKeyCtx("aid", "ns", "knd", "hat")
+				data2 := Serialize.ToBytes(k)
+
+				assert.Loosely(t, string(data), should.BeLessThan(string(data2)))
 			})
 		})
 
-		t.Run("ReadTime", func(t *ftt.Test) {
-			t.Run("trunc 1", func(t *ftt.Test) {
-				_, err := Deserialize.Time(mkBuf(nil))
+		t.Run("err cases", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
+				buf := mkBuf(nil)
+				_, err := Deserialize.Key(buf)
 				assert.Loosely(t, err, should.Equal(io.EOF))
 			})
-		})
-
-		t.Run("ReadProperty", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			t.Run("trunc 1", func(t *ftt.Test) {
-				p, err := Deserialize.Property(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-				assert.Loosely(t, p.Type(), should.Equal(PTNull))
-				assert.Loosely(t, p.Value(), should.BeNil)
+			t.Run("str", func(t *testing.T) {
+				buf := mkBuf(nil)
+				_, err := buf.WriteString("sup")
+				die(err)
+				_, err = Deserialize.Key(buf)
+				assert.Loosely(t, err, should.ErrLike("expected actualCtx"))
 			})
-			t.Run("trunc (PTBytes)", func(t *ftt.Test) {
-				die(buf.WriteByte(byte(PTBytes)))
-				_, err := Deserialize.Property(buf)
+			t.Run("truncated 1", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				_, err := Deserialize.Key(buf)
 				assert.Loosely(t, err, should.Equal(io.EOF))
 			})
-			t.Run("trunc (PTBlobKey)", func(t *ftt.Test) {
-				die(buf.WriteByte(byte(PTBlobKey)))
-				_, err := Deserialize.Property(buf)
+			t.Run("truncated 2", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				_, err := Deserialize.Key(buf)
 				assert.Loosely(t, err, should.Equal(io.EOF))
 			})
-			t.Run("invalid type", func(t *ftt.Test) {
-				die(buf.WriteByte(byte(PTUnknown + 1)))
-				_, err := Deserialize.Property(buf)
-				assert.Loosely(t, err, should.ErrLike("unknown type!"))
-			})
-		})
-
-		t.Run("ReadPropertyMap", func(t *ftt.Test) {
-			buf := mkBuf(nil)
-			t.Run("trunc 1", func(t *ftt.Test) {
-				_, err := Deserialize.PropertyMap(buf)
+			t.Run("truncated 3", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				_, err := Deserialize.Key(buf)
 				assert.Loosely(t, err, should.Equal(io.EOF))
 			})
-			t.Run("too many rows", func(t *ftt.Test) {
-				wui(buf, 1000000)
-				_, err := Deserialize.PropertyMap(buf)
-				assert.Loosely(t, err, should.ErrLike("huge number of rows"))
-			})
-			t.Run("trunc 2", func(t *ftt.Test) {
-				wui(buf, 10)
-				_, err := Deserialize.PropertyMap(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-			})
-			t.Run("trunc 3", func(t *ftt.Test) {
-				wui(buf, 10)
-				ws(buf, "ohai")
-				_, err := Deserialize.PropertyMap(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-			})
-			t.Run("too many values", func(t *ftt.Test) {
-				wui(buf, 10)
-				ws(buf, "ohai")
-				wui(buf, 100000)
-				_, err := Deserialize.PropertyMap(buf)
-				assert.Loosely(t, err, should.ErrLike("huge number of properties"))
-			})
-			t.Run("trunc 4", func(t *ftt.Test) {
-				wui(buf, 10)
-				ws(buf, "ohai")
-				wui(buf, 10)
-				_, err := Deserialize.PropertyMap(buf)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-			})
-		})
-
-		t.Run("IndexDefinition", func(t *ftt.Test) {
-			id := IndexDefinition{Kind: "kind"}
-			data := Serialize.ToBytes(*id.PrepForIdxTable())
-			newID, err := Deserialize.IndexDefinition(mkBuf(data))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
-
-			id.SortBy = append(id.SortBy, IndexColumn{Property: "prop"})
-			data = Serialize.ToBytes(*id.PrepForIdxTable())
-			newID, err = Deserialize.IndexDefinition(mkBuf(data))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
-
-			id.SortBy = append(id.SortBy, IndexColumn{Property: "other", Descending: true})
-			id.Ancestor = true
-			data = Serialize.ToBytes(*id.PrepForIdxTable())
-			newID, err = Deserialize.IndexDefinition(mkBuf(data))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
-
-			// invalid
-			id.SortBy = append(id.SortBy, IndexColumn{Property: "", Descending: true})
-			data = Serialize.ToBytes(*id.PrepForIdxTable())
-			newID, err = Deserialize.IndexDefinition(mkBuf(data))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
-
-			t.Run("too many", func(t *ftt.Test) {
-				id := IndexDefinition{Kind: "wat"}
-				for range maxIndexColumns + 1 {
-					id.SortBy = append(id.SortBy, IndexColumn{Property: "Hi", Descending: true})
+			t.Run("huge key", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				for i := 1; i < 60; i++ {
+					die(buf.WriteByte(1))
+					die(Serialize.KeyTok(buf, KeyTok{Kind: "sup", IntID: int64(i)}))
 				}
-				data := Serialize.ToBytes(*id.PrepForIdxTable())
-				newID, err = Deserialize.IndexDefinition(mkBuf(data))
-				assert.Loosely(t, err, should.ErrLike("over 64 sort orders"))
+				die(buf.WriteByte(0))
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.ErrLike("huge key"))
 			})
+			t.Run("insufficient tokens", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				wui(buf, 2)
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.Equal(io.EOF))
+			})
+			t.Run("partial token 1", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				die(buf.WriteByte(1))
+				ws(buf, "hi")
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.Equal(io.EOF))
+			})
+			t.Run("partial token 2", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				die(buf.WriteByte(1))
+				ws(buf, "hi")
+				die(buf.WriteByte(byte(PTString)))
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.Equal(io.EOF))
+			})
+			t.Run("bad token (invalid type)", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				die(buf.WriteByte(1))
+				ws(buf, "hi")
+				die(buf.WriteByte(byte(PTBlobKey)))
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.ErrLike("invalid type PTBlobKey"))
+			})
+			t.Run("bad token (invalid IntID)", func(t *testing.T) {
+				buf := mkBuf(nil)
+				die(buf.WriteByte(1)) // actualCtx == 1
+				ws(buf, "aid")
+				ws(buf, "ns")
+				die(buf.WriteByte(1))
+				ws(buf, "hi")
+				die(buf.WriteByte(byte(PTInt)))
+				wi(buf, -2)
+				_, err := Deserialize.Key(buf)
+				assert.Loosely(t, err, should.ErrLike("zero/negative"))
+			})
+		})
+	})
+
+	t.Run("ReadGeoPoint", func(t *testing.T) {
+		t.Run("trunc 1", func(t *testing.T) {
+			buf := mkBuf(nil)
+			_, err := Deserialize.GeoPoint(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("trunc 2", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wf(buf, 100)
+			_, err := Deserialize.GeoPoint(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("invalid", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wf(buf, 100)
+			wf(buf, 1000)
+			_, err := Deserialize.GeoPoint(buf)
+			assert.Loosely(t, err, should.ErrLike("invalid GeoPoint"))
+		})
+	})
+
+	t.Run("WriteTime", func(t *testing.T) {
+		t.Run("in non-UTC!", func(t *testing.T) {
+			pst, err := time.LoadLocation("America/Los_Angeles")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, func() {
+				die(Serialize.Time(mkBuf(nil), time.Now().In(pst)))
+			}, should.Panic)
+		})
+	})
+
+	t.Run("ReadTime", func(t *testing.T) {
+		t.Run("trunc 1", func(t *testing.T) {
+			_, err := Deserialize.Time(mkBuf(nil))
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+	})
+
+	t.Run("ReadProperty", func(t *testing.T) {
+		t.Run("trunc 1", func(t *testing.T) {
+			buf := mkBuf(nil)
+			p, err := Deserialize.Property(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+			assert.Loosely(t, p.Type(), should.Equal(PTNull))
+			assert.Loosely(t, p.Value(), should.BeNil)
+		})
+		t.Run("trunc (PTBytes)", func(t *testing.T) {
+			buf := mkBuf(nil)
+			die(buf.WriteByte(byte(PTBytes)))
+			_, err := Deserialize.Property(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("trunc (PTBlobKey)", func(t *testing.T) {
+			buf := mkBuf(nil)
+			die(buf.WriteByte(byte(PTBlobKey)))
+			_, err := Deserialize.Property(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("invalid type", func(t *testing.T) {
+			buf := mkBuf(nil)
+			die(buf.WriteByte(byte(PTUnknown + 1)))
+			_, err := Deserialize.Property(buf)
+			assert.Loosely(t, err, should.ErrLike("unknown type!"))
+		})
+	})
+
+	t.Run("ReadPropertyMap", func(t *testing.T) {
+		t.Run("trunc 1", func(t *testing.T) {
+			buf := mkBuf(nil)
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("too many rows", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wui(buf, 1000000)
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.ErrLike("huge number of rows"))
+		})
+		t.Run("trunc 2", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wui(buf, 10)
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("trunc 3", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wui(buf, 10)
+			ws(buf, "ohai")
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+		t.Run("too many values", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wui(buf, 10)
+			ws(buf, "ohai")
+			wui(buf, 100000)
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.ErrLike("huge number of properties"))
+		})
+		t.Run("trunc 4", func(t *testing.T) {
+			buf := mkBuf(nil)
+			wui(buf, 10)
+			ws(buf, "ohai")
+			wui(buf, 10)
+			_, err := Deserialize.PropertyMap(buf)
+			assert.Loosely(t, err, should.Equal(io.EOF))
+		})
+	})
+
+	t.Run("IndexDefinition", func(t *testing.T) {
+		id := IndexDefinition{Kind: "kind"}
+		data := Serialize.ToBytes(*id.PrepForIdxTable())
+		newID, err := Deserialize.IndexDefinition(mkBuf(data))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
+
+		id.SortBy = append(id.SortBy, IndexColumn{Property: "prop"})
+		data = Serialize.ToBytes(*id.PrepForIdxTable())
+		newID, err = Deserialize.IndexDefinition(mkBuf(data))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
+
+		id.SortBy = append(id.SortBy, IndexColumn{Property: "other", Descending: true})
+		id.Ancestor = true
+		data = Serialize.ToBytes(*id.PrepForIdxTable())
+		newID, err = Deserialize.IndexDefinition(mkBuf(data))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
+
+		// invalid
+		id.SortBy = append(id.SortBy, IndexColumn{Property: "", Descending: true})
+		data = Serialize.ToBytes(*id.PrepForIdxTable())
+		newID, err = Deserialize.IndexDefinition(mkBuf(data))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, newID.Flip(), should.Match(id.Normalize()))
+
+		t.Run("too many", func(t *testing.T) {
+			id := IndexDefinition{Kind: "wat"}
+			for range maxIndexColumns + 1 {
+				id.SortBy = append(id.SortBy, IndexColumn{Property: "Hi", Descending: true})
+			}
+			data := Serialize.ToBytes(*id.PrepForIdxTable())
+			_, err := Deserialize.IndexDefinition(mkBuf(data))
+			assert.Loosely(t, err, should.ErrLike("over 64 sort orders"))
 		})
 	})
 }
@@ -500,8 +512,8 @@ func TestIndexedProperties(t *testing.T) {
 	innerKey2 := mkKeyCtx("dev~app", "ns", "parentKind", "sid", "innerKey", 2)
 	innerKey3 := mkKeyCtx("dev~app", "ns", "parentKind", "sid", "innerKey", 3)
 
-	ftt.Run("TestIndexedProperties", t, func(t *ftt.Test) {
-		pm := PropertyMap{
+	setup := func() PropertyMap {
+		return PropertyMap{
 			"wat":  PropertySlice{mpNI("thing"), mp("hat"), mp(100)},
 			"nerd": mp(103.7),
 			"spaz": mpNI(false),
@@ -533,75 +545,77 @@ func TestIndexedProperties(t *testing.T) {
 				}),
 			},
 		}
+	}
 
-		t.Run("IndexedProperties", func(t *ftt.Test) {
-			sip := Serialize.IndexedProperties(fakeKey, pm)
-			assert.Loosely(t, len(sip), should.Equal(8))
-			sip.Sort()
+	t.Run("IndexedProperties", func(t *testing.T) {
+		pm := setup()
+		sip := Serialize.IndexedProperties(fakeKey, pm)
+		assert.Loosely(t, len(sip), should.Equal(8))
+		sip.Sort()
 
-			assert.Loosely(t, sip, should.Match(IndexedProperties{
-				"wat": {
-					Serialize.ToBytes(mp(100)),
-					Serialize.ToBytes(mp("hat")),
-					// 'thing' is skipped, because it's not NoIndex
-				},
-				"nerd": {
-					Serialize.ToBytes(mp(103.7)),
-				},
-				"nested.__key__": {
-					Serialize.ToBytes(mp(innerKey1)),
-					Serialize.ToBytes(mp(innerKey3)),
-				},
-				"nested.deeper.deep": {
-					Serialize.ToBytes(mp(888)),
-				},
-				"nested.prop": {
-					Serialize.ToBytes(mp(123)),
-					Serialize.ToBytes(mp(456)),
-					Serialize.ToBytes(mp(777)),
-				},
-				"nested.slice": {
-					Serialize.ToBytes(mp(123)),
-					Serialize.ToBytes(mp(456)),
-					Serialize.ToBytes(mp(789)),
-				},
-				"__key__": {
-					Serialize.ToBytes(mp(fakeKey)),
-				},
-				"__ancestor__": {
-					Serialize.ToBytes(mp(fakeKey.Parent())),
-					Serialize.ToBytes(mp(fakeKey)),
-				},
-			}))
+		assert.Loosely(t, sip, should.Match(IndexedProperties{
+			"wat": {
+				Serialize.ToBytes(mp(100)),
+				Serialize.ToBytes(mp("hat")),
+				// 'thing' is skipped, because it's not NoIndex
+			},
+			"nerd": {
+				Serialize.ToBytes(mp(103.7)),
+			},
+			"nested.__key__": {
+				Serialize.ToBytes(mp(innerKey1)),
+				Serialize.ToBytes(mp(innerKey3)),
+			},
+			"nested.deeper.deep": {
+				Serialize.ToBytes(mp(888)),
+			},
+			"nested.prop": {
+				Serialize.ToBytes(mp(123)),
+				Serialize.ToBytes(mp(456)),
+				Serialize.ToBytes(mp(777)),
+			},
+			"nested.slice": {
+				Serialize.ToBytes(mp(123)),
+				Serialize.ToBytes(mp(456)),
+				Serialize.ToBytes(mp(789)),
+			},
+			"__key__": {
+				Serialize.ToBytes(mp(fakeKey)),
+			},
+			"__ancestor__": {
+				Serialize.ToBytes(mp(fakeKey.Parent())),
+				Serialize.ToBytes(mp(fakeKey)),
+			},
+		}))
+	})
+
+	t.Run("IndexedPropertiesForIndicies", func(t *testing.T) {
+		pm := setup()
+		sip := Serialize.IndexedPropertiesForIndicies(fakeKey, pm, []IndexColumn{
+			{Property: "wat"},
+			{Property: "wat", Descending: true},
+			{Property: "unknown"},
+			{Property: "nested.__key__"},
 		})
+		assert.Loosely(t, len(sip), should.Equal(4))
+		sip.Sort()
 
-		t.Run("IndexedPropertiesForIndicies", func(t *ftt.Test) {
-			sip := Serialize.IndexedPropertiesForIndicies(fakeKey, pm, []IndexColumn{
-				{Property: "wat"},
-				{Property: "wat", Descending: true},
-				{Property: "unknown"},
-				{Property: "nested.__key__"},
-			})
-			assert.Loosely(t, len(sip), should.Equal(4))
-			sip.Sort()
-
-			assert.Loosely(t, sip, should.Match(IndexedProperties{
-				"wat": {
-					Serialize.ToBytes(mp(100)),
-					Serialize.ToBytes(mp("hat")),
-				},
-				"nested.__key__": {
-					Serialize.ToBytes(mp(innerKey1)),
-					Serialize.ToBytes(mp(innerKey3)),
-				},
-				"__key__": {
-					Serialize.ToBytes(mp(fakeKey)),
-				},
-				"__ancestor__": {
-					Serialize.ToBytes(mp(fakeKey.Parent())),
-					Serialize.ToBytes(mp(fakeKey)),
-				},
-			}))
-		})
+		assert.Loosely(t, sip, should.Match(IndexedProperties{
+			"wat": {
+				Serialize.ToBytes(mp(100)),
+				Serialize.ToBytes(mp("hat")),
+			},
+			"nested.__key__": {
+				Serialize.ToBytes(mp(innerKey1)),
+				Serialize.ToBytes(mp(innerKey3)),
+			},
+			"__key__": {
+				Serialize.ToBytes(mp(fakeKey)),
+			},
+			"__ancestor__": {
+				Serialize.ToBytes(mp(fakeKey.Parent())),
+				Serialize.ToBytes(mp(fakeKey)),
+			},
+		}))
 	})
 }

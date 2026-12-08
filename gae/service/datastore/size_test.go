@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -87,11 +86,9 @@ func stablePmString(pm PropertyMap) string {
 func TestEstimateSizes(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test EstimateSize", t, func(t *ftt.Test) {
-		for _, tc := range estimateSizeTests {
-			t.Run(stablePmString(tc.pm), func(t *ftt.Test) {
-				assert.Loosely(t, tc.pm.EstimateSize(), should.Equal(tc.expect))
-			})
-		}
-	})
+	for _, tc := range estimateSizeTests {
+		t.Run(stablePmString(tc.pm), func(t *testing.T) {
+			assert.Loosely(t, tc.pm.EstimateSize(), should.Equal(tc.expect))
+		})
+	}
 }

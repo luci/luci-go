@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/sync/parallel"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -32,32 +31,30 @@ const (
 )
 
 func TestDatastoreQueries(t *testing.T) {
-	ftt.Run("Datastore Query suport", t, func(t *ftt.Test) {
-		t.Run("can create good queries", func(t *ftt.Test) {
-			q := NewQuery("Foo").Gt("farnsworth", 20).KeysOnly(true).Limit(10).Offset(39)
+	t.Run("can create good queries", func(t *testing.T) {
+		q := NewQuery("Foo").Gt("farnsworth", 20).KeysOnly(true).Limit(10).Offset(39)
 
-			start := fakeCursor(1337)
+		start := fakeCursor(1337)
 
-			end := fakeCursor(24601)
+		end := fakeCursor(24601)
 
-			q = q.Start(start).End(end)
-			assert.Loosely(t, q, should.NotBeNil)
+		q = q.Start(start).End(end)
+		assert.Loosely(t, q, should.NotBeNil)
+		fq, err := q.Finalize()
+		assert.Loosely(t, fq, should.NotBeNil)
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("ensures orders make sense", func(t *testing.T) {
+		q := NewQuery("Cool")
+		q = q.Eq("cat", 19).Eq("bob", 10).Order("bob", "bob")
+
+		t.Run("removes dups and equality orders", func(t *testing.T) {
+			q = q.Order("wat")
 			fq, err := q.Finalize()
-			assert.Loosely(t, fq, should.NotBeNil)
 			assert.Loosely(t, err, should.BeNil)
-		})
-
-		t.Run("ensures orders make sense", func(t *ftt.Test) {
-			q := NewQuery("Cool")
-			q = q.Eq("cat", 19).Eq("bob", 10).Order("bob", "bob")
-
-			t.Run("removes dups and equality orders", func(t *ftt.Test) {
-				q = q.Order("wat")
-				fq, err := q.Finalize()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, fq.Orders(), should.Resemble([]IndexColumn{
-					{Property: "wat"}, {Property: "__key__"}}))
-			})
+			assert.Loosely(t, fq.Orders(), should.Resemble([]IndexColumn{
+				{Property: "wat"}, {Property: "__key__"}}))
 		})
 	})
 }
@@ -587,67 +584,63 @@ var queryTests = []queryTest{
 func TestQueries(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("queries have tons of condition checking", t, func(t *ftt.Test) {
-		for _, tc := range queryTests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				fq, err := tc.q.Finalize()
-				if err == nil {
-					err = fq.Valid(MkKeyContext("s~aid", "ns"))
-				}
-				if tc.assertion != nil {
-					tc.assertion(t, err)
-				} else {
-					assert.Loosely(t, err, should.BeNil)
-				}
+	for _, tc := range queryTests {
+		t.Run(tc.name, func(t *testing.T) {
+			fq, err := tc.q.Finalize()
+			if err == nil {
+				err = fq.Valid(MkKeyContext("s~aid", "ns"))
+			}
+			if tc.assertion != nil {
+				tc.assertion(t, err)
+			} else {
+				assert.Loosely(t, err, should.BeNil)
+			}
 
-				if tc.gql != "" {
-					assert.Loosely(t, fq.GQL(), should.Equal(tc.gql))
-				}
+			if tc.gql != "" {
+				assert.Loosely(t, fq.GQL(), should.Equal(tc.gql))
+			}
 
-				if tc.equivalentQuery != nil {
-					fq2, err := tc.equivalentQuery.Finalize()
-					assert.Loosely(t, err, should.BeNil)
+			if tc.equivalentQuery != nil {
+				fq2, err := tc.equivalentQuery.Finalize()
+				assert.Loosely(t, err, should.BeNil)
 
-					fq.original = nil
-					fq2.original = nil
-					assert.Loosely(t, fq, should.Resemble(fq2))
-				}
-			})
-		}
-	})
+				fq.original = nil
+				fq2.original = nil
+				assert.Loosely(t, fq, should.Resemble(fq2))
+			}
+		})
+	}
 }
 
 func TestQueryConcurrencySafety(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("query and derivative query finalization is goroutine-safe", t, func(t *ftt.Test) {
-		const rounds = 10
+	const rounds = 10
 
-		q := NewQuery("Foo")
+	q := NewQuery("Foo")
 
-		err := parallel.FanOutIn(func(outerC chan<- func() error) {
-			for i := range rounds {
-				outerQ := q.Gt("Field", i)
+	err := parallel.FanOutIn(func(outerC chan<- func() error) {
+		for i := range rounds {
+			outerQ := q.Gt("Field", i)
 
-				// Finalize the original query.
-				outerC <- func() error {
-					_, err := q.Finalize()
-					return err
-				}
-
-				// Finalize the derivative query a lot.
-				outerC <- func() error {
-					return parallel.FanOutIn(func(innerC chan<- func() error) {
-						for range rounds {
-							innerC <- func() error {
-								_, err := outerQ.Finalize()
-								return err
-							}
-						}
-					})
-				}
+			// Finalize the original query.
+			outerC <- func() error {
+				_, err := q.Finalize()
+				return err
 			}
-		})
-		assert.Loosely(t, err, should.BeNil)
+
+			// Finalize the derivative query a lot.
+			outerC <- func() error {
+				return parallel.FanOutIn(func(innerC chan<- func() error) {
+					for range rounds {
+						innerC <- func() error {
+							_, err := outerQ.Finalize()
+							return err
+						}
+					}
+				})
+			}
+		}
 	})
+	assert.Loosely(t, err, should.BeNil)
 }

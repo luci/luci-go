@@ -17,7 +17,6 @@ package datastore
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,40 +24,38 @@ import (
 func TestMultiMetaGetter(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test MultiMetaGetter", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
-			mmg := NewMultiMetaGetter(nil)
-			val, ok := mmg.GetMeta(7, "hi")
-			assert.Loosely(t, ok, should.BeFalse)
-			assert.Loosely(t, val, should.BeNil)
+	t.Run("nil", func(t *testing.T) {
+		mmg := NewMultiMetaGetter(nil)
+		val, ok := mmg.GetMeta(7, "hi")
+		assert.Loosely(t, ok, should.BeFalse)
+		assert.Loosely(t, val, should.BeNil)
 
-			assert.Loosely(t, GetMetaDefault(mmg.GetSingle(7), "hi", "value"), should.Equal("value"))
+		assert.Loosely(t, GetMetaDefault(mmg.GetSingle(7), "hi", "value"), should.Equal("value"))
 
-			m := mmg.GetSingle(10)
-			val, ok = m.GetMeta("hi")
-			assert.Loosely(t, ok, should.BeFalse)
-			assert.Loosely(t, val, should.BeNil)
+		m := mmg.GetSingle(10)
+		val, ok = m.GetMeta("hi")
+		assert.Loosely(t, ok, should.BeFalse)
+		assert.Loosely(t, val, should.BeNil)
 
-			assert.Loosely(t, GetMetaDefault(m, "hi", "value"), should.Equal("value"))
-		})
+		assert.Loosely(t, GetMetaDefault(m, "hi", "value"), should.Equal("value"))
+	})
 
-		t.Run("stuff", func(t *ftt.Test) {
-			pmaps := []PropertyMap{{}, nil, {}}
-			assert.Loosely(t, pmaps[0].SetMeta("hi", "thing"), should.BeTrue)
-			assert.Loosely(t, pmaps[2].SetMeta("key", 100), should.BeTrue)
-			mmg := NewMultiMetaGetter(pmaps)
+	t.Run("stuff", func(t *testing.T) {
+		pmaps := []PropertyMap{{}, nil, {}}
+		assert.Loosely(t, pmaps[0].SetMeta("hi", "thing"), should.BeTrue)
+		assert.Loosely(t, pmaps[2].SetMeta("key", 100), should.BeTrue)
+		mmg := NewMultiMetaGetter(pmaps)
 
-			// oob is OK
-			assert.Loosely(t, GetMetaDefault(mmg.GetSingle(7), "hi", "value"), should.Equal("value"))
+		// oob is OK
+		assert.Loosely(t, GetMetaDefault(mmg.GetSingle(7), "hi", "value"), should.Equal("value"))
 
-			// nil is OK
-			assert.Loosely(t, GetMetaDefault(mmg.GetSingle(1), "key", true), should.Equal(true))
+		// nil is OK
+		assert.Loosely(t, GetMetaDefault(mmg.GetSingle(1), "key", true), should.Equal(true))
 
-			val, ok := mmg.GetMeta(0, "hi")
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, val, should.Equal("thing"))
+		val, ok := mmg.GetMeta(0, "hi")
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, val, should.Equal("thing"))
 
-			assert.Loosely(t, GetMetaDefault(mmg.GetSingle(2), "key", 20), should.Equal(100))
-		})
+		assert.Loosely(t, GetMetaDefault(mmg.GetSingle(2), "key", 20), should.Equal(100))
 	})
 }

@@ -17,7 +17,6 @@ package datastore
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,90 +24,90 @@ import (
 func TestExistsResult(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Testing ExistsResult`, t, func(t *ftt.Test) {
+	t.Run(`With no elements`, func(t *testing.T) {
 		var er ExistsResult
+		er.init()
 
-		t.Run(`With no elements`, func(t *ftt.Test) {
-			er.init()
+		assert.Loosely(t, er.All(), should.BeTrue)
+		assert.Loosely(t, er.Any(), should.BeFalse)
+		assert.Loosely(t, er.List(), should.Match(BoolList{}))
+	})
 
-			assert.Loosely(t, er.All(), should.BeTrue)
-			assert.Loosely(t, er.Any(), should.BeFalse)
-			assert.Loosely(t, er.List(), should.Match(BoolList{}))
-		})
+	t.Run(`With single-tier elements`, func(t *testing.T) {
+		var er ExistsResult
+		er.init(1, 1, 1, 1)
 
-		t.Run(`With single-tier elements`, func(t *ftt.Test) {
-			er.init(1, 1, 1, 1)
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeFalse)
+		assert.Loosely(t, er.List(), should.Match(BoolList{false, false, false, false}))
 
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeFalse)
-			assert.Loosely(t, er.List(), should.Match(BoolList{false, false, false, false}))
+		er.set(0, 0)
+		er.set(2, 0)
 
-			er.set(0, 0)
-			er.set(2, 0)
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeTrue)
+		assert.Loosely(t, er.List(), should.Match(BoolList{true, false, true, false}))
+		assert.Loosely(t, er.List(0), should.Match(BoolList{true}))
+		assert.Loosely(t, er.Get(0, 0), should.BeTrue)
+		assert.Loosely(t, er.List(1), should.Match(BoolList{false}))
+		assert.Loosely(t, er.Get(1, 0), should.BeFalse)
+		assert.Loosely(t, er.List(2), should.Match(BoolList{true}))
+		assert.Loosely(t, er.Get(2, 0), should.BeTrue)
+		assert.Loosely(t, er.List(3), should.Match(BoolList{false}))
+		assert.Loosely(t, er.Get(3, 0), should.BeFalse)
+	})
 
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeTrue)
-			assert.Loosely(t, er.List(), should.Match(BoolList{true, false, true, false}))
-			assert.Loosely(t, er.List(0), should.Match(BoolList{true}))
-			assert.Loosely(t, er.Get(0, 0), should.BeTrue)
-			assert.Loosely(t, er.List(1), should.Match(BoolList{false}))
-			assert.Loosely(t, er.Get(1, 0), should.BeFalse)
-			assert.Loosely(t, er.List(2), should.Match(BoolList{true}))
-			assert.Loosely(t, er.Get(2, 0), should.BeTrue)
-			assert.Loosely(t, er.List(3), should.Match(BoolList{false}))
-			assert.Loosely(t, er.Get(3, 0), should.BeFalse)
-		})
+	t.Run(`With combined single- and multi-tier elements`, func(t *testing.T) {
+		var er ExistsResult
+		er.init(1, 0, 3, 2)
 
-		t.Run(`With combined single- and multi-tier elements`, func(t *ftt.Test) {
-			er.init(1, 0, 3, 2)
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeFalse)
+		assert.Loosely(t, er.List(), should.Match(BoolList{false, false, false, false}))
 
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeFalse)
-			assert.Loosely(t, er.List(), should.Match(BoolList{false, false, false, false}))
+		// Set everything except (2, 1).
+		er.set(0, 0)
+		er.set(2, 0)
+		er.set(2, 2)
+		er.set(3, 0)
+		er.set(3, 1)
 
-			// Set everything except (2, 1).
-			er.set(0, 0)
-			er.set(2, 0)
-			er.set(2, 2)
-			er.set(3, 0)
-			er.set(3, 1)
+		er.updateSlices()
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeTrue)
+		assert.Loosely(t, er.List(), should.Match(BoolList{true, true, false, true}))
+		assert.Loosely(t, er.List(0), should.Match(BoolList{true}))
+		assert.Loosely(t, er.List(1), should.Match(BoolList(nil)))
+		assert.Loosely(t, er.List(2), should.Match(BoolList{true, false, true}))
+		assert.Loosely(t, er.Get(2, 0), should.BeTrue)
+		assert.Loosely(t, er.Get(2, 1), should.BeFalse)
+		assert.Loosely(t, er.List(3), should.Match(BoolList{true, true}))
 
-			er.updateSlices()
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeTrue)
-			assert.Loosely(t, er.List(), should.Match(BoolList{true, true, false, true}))
-			assert.Loosely(t, er.List(0), should.Match(BoolList{true}))
-			assert.Loosely(t, er.List(1), should.Match(BoolList(nil)))
-			assert.Loosely(t, er.List(2), should.Match(BoolList{true, false, true}))
-			assert.Loosely(t, er.Get(2, 0), should.BeTrue)
-			assert.Loosely(t, er.Get(2, 1), should.BeFalse)
-			assert.Loosely(t, er.List(3), should.Match(BoolList{true, true}))
+		// Set the missing boolean.
+		er.set(2, 1)
+		er.updateSlices()
+		assert.Loosely(t, er.All(), should.BeTrue)
+	})
 
-			// Set the missing boolean.
-			er.set(2, 1)
-			er.updateSlices()
-			assert.Loosely(t, er.All(), should.BeTrue)
-		})
+	t.Run(`Zero-length slices are handled properly.`, func(t *testing.T) {
+		var er ExistsResult
+		er.init(1, 0, 0, 1)
 
-		t.Run(`Zero-length slices are handled properly.`, func(t *ftt.Test) {
-			er.init(1, 0, 0, 1)
+		er.updateSlices()
+		assert.Loosely(t, er.List(), should.Match(BoolList{false, true, true, false}))
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeFalse)
 
-			er.updateSlices()
-			assert.Loosely(t, er.List(), should.Match(BoolList{false, true, true, false}))
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeFalse)
+		er.set(0, 0)
+		er.updateSlices()
+		assert.Loosely(t, er.List(), should.Match(BoolList{true, true, true, false}))
+		assert.Loosely(t, er.All(), should.BeFalse)
+		assert.Loosely(t, er.Any(), should.BeTrue)
 
-			er.set(0, 0)
-			er.updateSlices()
-			assert.Loosely(t, er.List(), should.Match(BoolList{true, true, true, false}))
-			assert.Loosely(t, er.All(), should.BeFalse)
-			assert.Loosely(t, er.Any(), should.BeTrue)
-
-			er.set(3, 0)
-			er.updateSlices()
-			assert.Loosely(t, er.List(), should.Match(BoolList{true, true, true, true}))
-			assert.Loosely(t, er.All(), should.BeTrue)
-			assert.Loosely(t, er.Any(), should.BeTrue)
-		})
+		er.set(3, 0)
+		er.updateSlices()
+		assert.Loosely(t, er.List(), should.Match(BoolList{true, true, true, true}))
+		assert.Loosely(t, er.All(), should.BeTrue)
+		assert.Loosely(t, er.Any(), should.BeTrue)
 	})
 }
