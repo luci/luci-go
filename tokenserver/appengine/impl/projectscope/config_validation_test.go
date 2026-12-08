@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 
 	"go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -110,30 +109,28 @@ func TestValidation(t *testing.T) {
 		},
 	}
 
-	ftt.Run("Validation works", t, func(c *ftt.Test) {
-		for idx, cs := range cases {
-			c.Run(fmt.Sprintf("Case #%d", idx), func(c *ftt.Test) {
-				cfg := &config.ProjectsCfg{}
-				err := prototext.Unmarshal([]byte(cs.Cfg), cfg)
-				assert.Loosely(c, err, should.BeNil)
+	for idx, cs := range cases {
+		t.Run(fmt.Sprintf("Case #%d", idx), func(t *testing.T) {
+			cfg := &config.ProjectsCfg{}
+			err := prototext.Unmarshal([]byte(cs.Cfg), cfg)
+			assert.Loosely(t, err, should.BeNil)
 
-				ctx := &validation.Context{Context: context.Background()}
-				ctx.SetFile(projectsCfg)
-				validateProjectsCfg(ctx, cfg, false)
-				verr := ctx.Finalize()
+			ctx := &validation.Context{Context: context.Background()}
+			ctx.SetFile(projectsCfg)
+			validateProjectsCfg(ctx, cfg, false)
+			verr := ctx.Finalize()
 
-				if len(cs.Errors) == 0 {
-					assert.Loosely(c, verr, should.BeNil)
-				} else {
-					verr := verr.(*validation.Error)
-					assert.Loosely(c, verr.Errors, should.HaveLength(len(cs.Errors)))
-					for i, err := range verr.Errors {
-						sev, _ := validation.SeverityTag.Value(err)
-						assert.Loosely(c, sev, should.Equal(validation.Blocking))
-						assert.Loosely(c, err, should.ErrLike(cs.Errors[i]))
-					}
+			if len(cs.Errors) == 0 {
+				assert.Loosely(t, verr, should.BeNil)
+			} else {
+				verr := verr.(*validation.Error)
+				assert.Loosely(t, verr.Errors, should.HaveLength(len(cs.Errors)))
+				for i, err := range verr.Errors {
+					sev, _ := validation.SeverityTag.Value(err)
+					assert.Loosely(t, sev, should.Equal(validation.Blocking))
+					assert.Loosely(t, err, should.ErrLike(cs.Errors[i]))
 				}
-			})
-		}
-	})
+			}
+		})
+	}
 }

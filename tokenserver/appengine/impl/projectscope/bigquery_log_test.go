@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,36 +30,34 @@ import (
 func TestMintedTokenInfo(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("produces correct row map", t, func(t *ftt.Test) {
-		info := MintedTokenInfo{
-			Request: &minter.MintProjectTokenRequest{
-				MinValidityDuration: 3600,
-				AuditTags:           []string{"k:v"},
-				LuciProject:         "someproject",
-			},
-			Response: &minter.MintProjectTokenResponse{
-				ServiceAccountEmail: "foo@bar.com",
-				AccessToken:         "blah",
-				ServiceVersion:      "unit-tests/mocked-ver",
-			},
-			RequestedAt: &timestamppb.Timestamp{Seconds: 1},
-			Expiration:  &timestamppb.Timestamp{Seconds: 1},
-			PeerIP:      net.ParseIP("127.10.10.10"),
-			RequestID:   "gae-request-id",
-			AuthDBRev:   123,
-		}
+	info := MintedTokenInfo{
+		Request: &minter.MintProjectTokenRequest{
+			MinValidityDuration: 3600,
+			AuditTags:           []string{"k:v"},
+			LuciProject:         "someproject",
+		},
+		Response: &minter.MintProjectTokenResponse{
+			ServiceAccountEmail: "foo@bar.com",
+			AccessToken:         "blah",
+			ServiceVersion:      "unit-tests/mocked-ver",
+		},
+		RequestedAt: &timestamppb.Timestamp{Seconds: 1},
+		Expiration:  &timestamppb.Timestamp{Seconds: 1},
+		PeerIP:      net.ParseIP("127.10.10.10"),
+		RequestID:   "gae-request-id",
+		AuthDBRev:   123,
+	}
 
-		assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.ProjectToken{
-			Fingerprint:    "8b7df143d91c716ecfa5fc1730022f6b",
-			ServiceAccount: "foo@bar.com",
-			LuciProject:    "someproject",
-			Expiration:     &timestamppb.Timestamp{Seconds: 1},
-			RequestedAt:    &timestamppb.Timestamp{Seconds: 1},
-			AuditTags:      []string{"k:v"},
-			PeerIp:         "127.10.10.10",
-			ServiceVersion: "unit-tests/mocked-ver",
-			GaeRequestId:   "gae-request-id",
-			AuthDbRev:      123,
-		}))
-	})
+	assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.ProjectToken{
+		Fingerprint:    "8b7df143d91c716ecfa5fc1730022f6b",
+		ServiceAccount: "foo@bar.com",
+		LuciProject:    "someproject",
+		Expiration:     &timestamppb.Timestamp{Seconds: 1},
+		RequestedAt:    &timestamppb.Timestamp{Seconds: 1},
+		AuditTags:      []string{"k:v"},
+		PeerIp:         "127.10.10.10",
+		ServiceVersion: "unit-tests/mocked-ver",
+		GaeRequestId:   "gae-request-id",
+		AuthDbRev:      123,
+	}))
 }

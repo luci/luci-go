@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -34,52 +33,50 @@ import (
 )
 
 func TestMintedTokenInfo(t *testing.T) {
-	ftt.Run("produces correct row map", t, func(t *ftt.Test) {
-		ctx := testingContext(testingCA)
+	ctx := testingContext(testingCA)
 
-		body := &tokenserver.MachineTokenBody{
-			MachineFqdn: "luci-token-server-test-1.fake.domain",
-			IssuedBy:    "signer@testing.host",
-			IssuedAt:    1422936306,
-			Lifetime:    3600,
-			CaId:        123,
-			CertSn:      big.NewInt(4096).Bytes(),
-		}
-		tok, err := SignToken(ctx, testingSigner(), body)
-		assert.Loosely(t, err, should.BeNil)
-		expectedFP, err := machine.TokenFingerprint(tok)
-		assert.Loosely(t, err, should.BeNil)
+	body := &tokenserver.MachineTokenBody{
+		MachineFqdn: "luci-token-server-test-1.fake.domain",
+		IssuedBy:    "signer@testing.host",
+		IssuedAt:    1422936306,
+		Lifetime:    3600,
+		CaId:        123,
+		CertSn:      big.NewInt(4096).Bytes(),
+	}
+	tok, err := SignToken(ctx, testingSigner(), body)
+	assert.Loosely(t, err, should.BeNil)
+	expectedFP, err := machine.TokenFingerprint(tok)
+	assert.Loosely(t, err, should.BeNil)
 
-		info := MintedTokenInfo{
-			Request: testingRawRequest(ctx),
-			Response: &minter.MachineTokenResponse{
-				ServiceVersion: "unit-tests/mocked-ver",
-				TokenType: &minter.MachineTokenResponse_LuciMachineToken{
-					LuciMachineToken: &minter.LuciMachineToken{
-						MachineToken: tok,
-						Expiry:       timestamppb.New(clock.Now(ctx).Add(time.Hour)),
-					},
+	info := MintedTokenInfo{
+		Request: testingRawRequest(ctx),
+		Response: &minter.MachineTokenResponse{
+			ServiceVersion: "unit-tests/mocked-ver",
+			TokenType: &minter.MachineTokenResponse_LuciMachineToken{
+				LuciMachineToken: &minter.LuciMachineToken{
+					MachineToken: tok,
+					Expiry:       timestamppb.New(clock.Now(ctx).Add(time.Hour)),
 				},
 			},
-			TokenBody: body,
-			CA:        &testingCA,
-			PeerIP:    net.ParseIP("127.10.10.10"),
-			RequestID: "gae-request-id",
-		}
+		},
+		TokenBody: body,
+		CA:        &testingCA,
+		PeerIP:    net.ParseIP("127.10.10.10"),
+		RequestID: "gae-request-id",
+	}
 
-		assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.MachineToken{
-			CaCommonName:       "Fake CA: fake.ca",
-			CaConfigRev:        "cfg-updated-rev",
-			CertSerialNumber:   "4096",
-			Expiration:         &timestamppb.Timestamp{Seconds: 1422939906},
-			Fingerprint:        expectedFP,
-			GaeRequestId:       "gae-request-id",
-			IssuedAt:           &timestamppb.Timestamp{Seconds: 1422936306},
-			MachineFqdn:        "luci-token-server-test-1.fake.domain",
-			PeerIp:             "127.10.10.10",
-			ServiceVersion:     "unit-tests/mocked-ver",
-			SignatureAlgorithm: minter.SignatureAlgorithm_SHA256_RSA_ALGO,
-			TokenType:          tokenserver.MachineTokenType_LUCI_MACHINE_TOKEN,
-		}))
-	})
+	assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.MachineToken{
+		CaCommonName:       "Fake CA: fake.ca",
+		CaConfigRev:        "cfg-updated-rev",
+		CertSerialNumber:   "4096",
+		Expiration:         &timestamppb.Timestamp{Seconds: 1422939906},
+		Fingerprint:        expectedFP,
+		GaeRequestId:       "gae-request-id",
+		IssuedAt:           &timestamppb.Timestamp{Seconds: 1422936306},
+		MachineFqdn:        "luci-token-server-test-1.fake.domain",
+		PeerIp:             "127.10.10.10",
+		ServiceVersion:     "unit-tests/mocked-ver",
+		SignatureAlgorithm: minter.SignatureAlgorithm_SHA256_RSA_ALGO,
+		TokenType:          tokenserver.MachineTokenType_LUCI_MACHINE_TOKEN,
+	}))
 }

@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -41,7 +40,7 @@ import (
 func TestMintMachineTokenRPC(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Successful RPC", t, func(t *ftt.Test) {
+	t.Run("Successful RPC", func(t *testing.T) {
 		ctx := auth.WithState(testingContext(testingCA), &authtest.FakeState{
 			PeerIPOverride: net.ParseIP("127.10.10.10"),
 		})
@@ -89,7 +88,7 @@ func TestMintMachineTokenRPC(t *testing.T) {
 		assert.Loosely(t, loggedInfo.RequestID, should.Equal(testingRequestID.String()))
 	})
 
-	ftt.Run("Unsuccessful RPC", t, func(t *ftt.Test) {
+	t.Run("Unsuccessful RPC", func(t *testing.T) {
 		// Modify testing CA to have no domains listed.
 		testingCA2 := certconfig.CA{
 			CN: "Fake CA: fake.ca",
@@ -122,7 +121,7 @@ func TestMintMachineTokenRPC(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Untrusted certificate error responses do not leak CA state", t, func(t *ftt.Test) {
+	t.Run("Untrusted certificate error responses do not leak CA state", func(t *testing.T) {
 		ctx := auth.WithState(testingContext(testingCA), &authtest.FakeState{
 			PeerIPOverride: net.ParseIP("127.10.10.10"),
 		})

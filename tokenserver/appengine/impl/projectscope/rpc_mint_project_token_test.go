@@ -26,7 +26,6 @@ import (
 	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -73,65 +72,70 @@ func newTestMintProjectTokenRPC() *MintProjectTokenRPC {
 
 func TestMintProjectToken(t *testing.T) {
 	t.Parallel()
-	ctx := testingContext("service@example.com")
 
-	ftt.Run("initialize rpc handler", t, func(t *ftt.Test) {
-		rpc := newTestMintProjectTokenRPC()
+	setup := func(t *testing.T) (context.Context, *MintProjectTokenRPC) {
+		t.Helper()
+		return testingContext("service@example.com"), newTestMintProjectTokenRPC()
+	}
 
-		t.Run("validateRequest works", func(t *ftt.Test) {
-			t.Run("empty fields", func(t *ftt.Test) {
-				req := &minter.MintProjectTokenRequest{
-					LuciProject:         "",
-					OauthScope:          []string{},
-					MinValidityDuration: 7200,
-				}
-				_, err := rpc.MintProjectToken(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-
-			t.Run("empty project", func(t *ftt.Test) {
-				req := &minter.MintProjectTokenRequest{
-					LuciProject:         "",
-					OauthScope:          []string{scopes.CloudPlatform},
-					MinValidityDuration: 1800,
-				}
-				_, err := rpc.MintProjectToken(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(`luci_project is empty`))
-			})
-
-			t.Run("empty scopes", func(t *ftt.Test) {
-				req := &minter.MintProjectTokenRequest{
-					LuciProject:         "foo-project",
-					OauthScope:          []string{},
-					MinValidityDuration: 1800,
-				}
-
-				_, err := rpc.MintProjectToken(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(`oauth_scope is required`))
-			})
-
-			t.Run("returns nil for valid request", func(t *ftt.Test) {
-				req := &minter.MintProjectTokenRequest{
-					LuciProject:         "test-project",
-					OauthScope:          []string{scopes.CloudPlatform},
-					MinValidityDuration: 3600,
-				}
-				_, err := rpc.MintProjectToken(ctx, req)
-				assert.Loosely(t, err, should.ErrLike("min_validity_duration must not exceed 1800"))
-			})
-		})
-
-		t.Run("MintProjectToken does not return errors with valid input", func(t *ftt.Test) {
-			identity := &projectidentity.ProjectIdentity{Project: "service-project", Email: "foo@bar.com"}
-			assert.NoErr(t, rpc.ProjectIdentities(ctx).Update(ctx, identity))
-
+	t.Run("validateRequest works", func(t *testing.T) {
+		t.Run("empty fields", func(t *testing.T) {
+			ctx, rpc := setup(t)
 			req := &minter.MintProjectTokenRequest{
-				LuciProject: "service-project",
-				OauthScope:  []string{scopes.CloudPlatform},
+				LuciProject:         "",
+				OauthScope:          []string{},
+				MinValidityDuration: 7200,
 			}
-			resp, err := rpc.MintProjectToken(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.NotBeNil)
+			_, err := rpc.MintProjectToken(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
+
+		t.Run("empty project", func(t *testing.T) {
+			ctx, rpc := setup(t)
+			req := &minter.MintProjectTokenRequest{
+				LuciProject:         "",
+				OauthScope:          []string{scopes.CloudPlatform},
+				MinValidityDuration: 1800,
+			}
+			_, err := rpc.MintProjectToken(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(`luci_project is empty`))
+		})
+
+		t.Run("empty scopes", func(t *testing.T) {
+			ctx, rpc := setup(t)
+			req := &minter.MintProjectTokenRequest{
+				LuciProject:         "foo-project",
+				OauthScope:          []string{},
+				MinValidityDuration: 1800,
+			}
+
+			_, err := rpc.MintProjectToken(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(`oauth_scope is required`))
+		})
+
+		t.Run("returns nil for valid request", func(t *testing.T) {
+			ctx, rpc := setup(t)
+			req := &minter.MintProjectTokenRequest{
+				LuciProject:         "test-project",
+				OauthScope:          []string{scopes.CloudPlatform},
+				MinValidityDuration: 3600,
+			}
+			_, err := rpc.MintProjectToken(ctx, req)
+			assert.Loosely(t, err, should.ErrLike("min_validity_duration must not exceed 1800"))
+		})
+	})
+
+	t.Run("MintProjectToken does not return errors with valid input", func(t *testing.T) {
+		ctx, rpc := setup(t)
+		identity := &projectidentity.ProjectIdentity{Project: "service-project", Email: "foo@bar.com"}
+		assert.NoErr(t, rpc.ProjectIdentities(ctx).Update(ctx, identity))
+
+		req := &minter.MintProjectTokenRequest{
+			LuciProject: "service-project",
+			OauthScope:  []string{scopes.CloudPlatform},
+		}
+		resp, err := rpc.MintProjectToken(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.NotBeNil)
 	})
 }
