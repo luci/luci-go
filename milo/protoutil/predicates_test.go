@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,36 +26,35 @@ import (
 
 func TestValidateConsolePredicate(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestValidateConsolePredicate`, t, func(t *ftt.Test) {
-		t.Run(`valid`, func(t *ftt.Test) {
-			err := ValidateConsolePredicate(&milopb.ConsolePredicate{
-				Project: "project",
-				Builder: &buildbucketpb.BuilderID{
-					Project: "another_project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-		})
 
-		t.Run(`valid without builder`, func(t *ftt.Test) {
-			err := ValidateConsolePredicate(&milopb.ConsolePredicate{
-				Project: "project",
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`valid`, func(t *testing.T) {
+		err := ValidateConsolePredicate(&milopb.ConsolePredicate{
+			Project: "project",
+			Builder: &buildbucketpb.BuilderID{
+				Project: "another_project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		t.Run(`partial builder`, func(t *ftt.Test) {
-			err := ValidateConsolePredicate(&milopb.ConsolePredicate{
-				Project: "project",
-				Builder: &buildbucketpb.BuilderID{
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err, should.ErrLike("builder: project must match"))
+	t.Run(`valid without builder`, func(t *testing.T) {
+		err := ValidateConsolePredicate(&milopb.ConsolePredicate{
+			Project: "project",
 		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run(`partial builder`, func(t *testing.T) {
+		err := ValidateConsolePredicate(&milopb.ConsolePredicate{
+			Project: "project",
+			Builder: &buildbucketpb.BuilderID{
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err, should.ErrLike("builder: project must match"))
 	})
 }

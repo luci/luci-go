@@ -24,7 +24,6 @@ import (
 	"github.com/golang/mock/gomock"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -37,9 +36,11 @@ import (
 
 func TestRawArtifactHandler(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestRawArtifactHandler`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (*resultpb.MockResultDBClient, func(ctx *router.Context) error, *httptest.ResponseRecorder, context.Context) {
+		t.Helper()
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		t.Cleanup(ctrl.Finish)
 		resultdbMock := resultpb.NewMockResultDBClient(ctrl)
 		srv := &HTTPService{
 			GetSettings: func(c context.Context) (*configpb.Settings, error) {
@@ -61,133 +62,132 @@ func TestRawArtifactHandler(t *testing.T) {
 		c = auth.WithState(c, &authtest.FakeState{Identity: identity.AnonymousIdentity})
 
 		handler := srv.buildRawArtifactHandler("/prefix/")
+		return resultdbMock, handler, w, c
+	}
 
-		t.Run(`without encoded character`, func(t *ftt.Test) {
-			resultdbMock.
-				EXPECT().
-				GetArtifact(
-					gomock.Any(),
-					&resultpb.GetArtifactRequest{
-						Name: "test/artifact/name",
-					},
-				).
-				Return(&resultpb.Artifact{
-					FetchUrl: "https://test.com/artifact/fetch/url",
-				}, nil)
+	t.Run(`without encoded character`, func(t *testing.T) {
+		resultdbMock, handler, w, c := setup(t)
+		resultdbMock.
+			EXPECT().
+			GetArtifact(
+				gomock.Any(),
+				&resultpb.GetArtifactRequest{
+					Name: "test/artifact/name",
+				},
+			).
+			Return(&resultpb.Artifact{
+				FetchUrl: "https://test.com/artifact/fetch/url",
+			}, nil)
 
-			url, err := url.Parse("/prefix/test/artifact/name?n=50000")
-			assert.Loosely(t, err, should.BeNil)
+		url, err := url.Parse("/prefix/test/artifact/name?n=50000")
+		assert.Loosely(t, err, should.BeNil)
 
-			req := &http.Request{URL: url}
-			w := httptest.NewRecorder()
-			c := context.Background()
-			c = auth.WithState(c, &authtest.FakeState{Identity: identity.AnonymousIdentity})
-			ctx := &router.Context{
-				Request: req.WithContext(c),
-				Writer:  w,
-			}
+		req := &http.Request{URL: url}
+		ctx := &router.Context{
+			Request: req.WithContext(c),
+			Writer:  w,
+		}
 
-			err = handler(ctx)
-			assert.Loosely(t, err, should.BeNil)
+		err = handler(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			res := w.Result()
-			assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
-			assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
-		})
+		res := w.Result()
+		assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
+		assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
+	})
 
-		t.Run(`with encoded character`, func(t *ftt.Test) {
-			resultdbMock.
-				EXPECT().
-				GetArtifact(
-					gomock.Any(),
-					&resultpb.GetArtifactRequest{
-						Name: "test/artifact%2fname",
-					},
-				).
-				Return(&resultpb.Artifact{
-					FetchUrl: "https://test.com/artifact/fetch/url",
-				}, nil)
+	t.Run(`with encoded character`, func(t *testing.T) {
+		resultdbMock, handler, w, c := setup(t)
+		resultdbMock.
+			EXPECT().
+			GetArtifact(
+				gomock.Any(),
+				&resultpb.GetArtifactRequest{
+					Name: "test/artifact%2fname",
+				},
+			).
+			Return(&resultpb.Artifact{
+				FetchUrl: "https://test.com/artifact/fetch/url",
+			}, nil)
 
-			url, err := url.Parse("/prefix/test/artifact%2fname?n=50000")
-			assert.Loosely(t, url.RawPath, should.NotBeEmpty)
-			assert.Loosely(t, err, should.BeNil)
+		url, err := url.Parse("/prefix/test/artifact%2fname?n=50000")
+		assert.Loosely(t, url.RawPath, should.NotBeEmpty)
+		assert.Loosely(t, err, should.BeNil)
 
-			req := &http.Request{URL: url}
-			ctx := &router.Context{
-				Request: req.WithContext(c),
-				Writer:  w,
-			}
+		req := &http.Request{URL: url}
+		ctx := &router.Context{
+			Request: req.WithContext(c),
+			Writer:  w,
+		}
 
-			err = handler(ctx)
-			assert.Loosely(t, err, should.BeNil)
+		err = handler(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			res := w.Result()
-			assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
-			assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
-		})
+		res := w.Result()
+		assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
+		assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
+	})
 
-		t.Run(`with encoded character but the URL.RawPath is not set`, func(t *ftt.Test) {
-			resultdbMock.
-				EXPECT().
-				GetArtifact(
-					gomock.Any(),
-					&resultpb.GetArtifactRequest{
-						Name: "test/artifact%20name",
-					},
-				).
-				Return(&resultpb.Artifact{
-					FetchUrl: "https://test.com/artifact/fetch/url",
-				}, nil)
+	t.Run(`with encoded character but the URL.RawPath is not set`, func(t *testing.T) {
+		resultdbMock, handler, w, c := setup(t)
+		resultdbMock.
+			EXPECT().
+			GetArtifact(
+				gomock.Any(),
+				&resultpb.GetArtifactRequest{
+					Name: "test/artifact%20name",
+				},
+			).
+			Return(&resultpb.Artifact{
+				FetchUrl: "https://test.com/artifact/fetch/url",
+			}, nil)
 
-			url, err := url.Parse("/prefix/test/artifact%20name?n=50000")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url.RawPath, should.BeEmpty)
+		url, err := url.Parse("/prefix/test/artifact%20name?n=50000")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url.RawPath, should.BeEmpty)
 
-			req := &http.Request{URL: url}
-			ctx := &router.Context{
-				Request: req.WithContext(c),
-				Writer:  w,
-			}
+		req := &http.Request{URL: url}
+		ctx := &router.Context{
+			Request: req.WithContext(c),
+			Writer:  w,
+		}
 
-			err = handler(ctx)
-			assert.Loosely(t, err, should.BeNil)
+		err = handler(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			res := w.Result()
-			assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
-			assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
-		})
+		res := w.Result()
+		assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
+		assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000"))
+	})
 
-		t.Run(`with existing query search params`, func(t *ftt.Test) {
-			resultdbMock.
-				EXPECT().
-				GetArtifact(
-					gomock.Any(),
-					&resultpb.GetArtifactRequest{
-						Name: "test/artifact/name",
-					},
-				).
-				Return(&resultpb.Artifact{
-					FetchUrl: "https://test.com/artifact/fetch/url?token=_12345",
-				}, nil)
+	t.Run(`with existing query search params`, func(t *testing.T) {
+		resultdbMock, handler, w, c := setup(t)
+		resultdbMock.
+			EXPECT().
+			GetArtifact(
+				gomock.Any(),
+				&resultpb.GetArtifactRequest{
+					Name: "test/artifact/name",
+				},
+			).
+			Return(&resultpb.Artifact{
+				FetchUrl: "https://test.com/artifact/fetch/url?token=_12345",
+			}, nil)
 
-			url, err := url.Parse("/prefix/test/artifact/name?n=50000")
-			assert.Loosely(t, err, should.BeNil)
+		url, err := url.Parse("/prefix/test/artifact/name?n=50000")
+		assert.Loosely(t, err, should.BeNil)
 
-			req := &http.Request{URL: url}
-			w := httptest.NewRecorder()
-			c := context.Background()
-			c = auth.WithState(c, &authtest.FakeState{Identity: identity.AnonymousIdentity})
-			ctx := &router.Context{
-				Request: req.WithContext(c),
-				Writer:  w,
-			}
+		req := &http.Request{URL: url}
+		ctx := &router.Context{
+			Request: req.WithContext(c),
+			Writer:  w,
+		}
 
-			err = handler(ctx)
-			assert.Loosely(t, err, should.BeNil)
+		err = handler(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			res := w.Result()
-			assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
-			assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000&token=_12345"))
-		})
+		res := w.Result()
+		assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
+		assert.Loosely(t, res.Header.Get("location"), should.Equal("https://test.com/artifact/fetch/url?n=50000&token=_12345"))
 	})
 }

@@ -36,7 +36,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -107,44 +106,42 @@ func mustWrite(name string, buf []byte) {
 }
 
 func TestPages(t *testing.T) {
+	t.Skip("Accidentally skipped in https://chromium-review.googlesource.com/c/infra/luci/luci-go/+/3216129")
+
 	fixZeroDurationRE := regexp.MustCompile(`(Running for:|waiting) 0s?`)
 	fixZeroDuration := func(text string) string {
 		return fixZeroDurationRE.ReplaceAllLiteralString(text, "[ZERO DURATION]")
 	}
 
-	ftt.Run("Testing basic rendering.", t, func(t *ftt.Test) {
-		t.Skip("Accidentally skipped in https://chromium-review.googlesource.com/c/infra/luci/luci-go/+/3216129")
-
-		r := &http.Request{URL: &url.URL{Path: "/foobar"}}
-		c := context.Background()
-		c = memory.Use(c)
-		c, _ = testclock.UseTime(c, now)
-		c = auth.WithState(c, &authtest.FakeState{Identity: identity.AnonymousIdentity})
-		c = settings.Use(c, settings.New(&settings.MemoryStorage{Expiration: time.Second}))
-		c = templates.Use(c, getTemplateBundle("appengine/templates", "testVersionID", false), &templates.Extra{Request: r})
-		for _, p := range allPackages {
-			t.Run(fmt.Sprintf("Testing handler %q", p.DisplayName), func(t *ftt.Test) {
-				for _, b := range p.Data() {
-					t.Run(fmt.Sprintf("Testing: %q", b.Description), func(t *ftt.Test) {
-						args := b.Data
-						// This is not a path, but a file key, should always be "/".
-						tmplName := p.TemplateName
-						buf, err := templates.Render(c, tmplName, args)
+	r := &http.Request{URL: &url.URL{Path: "/foobar"}}
+	c := context.Background()
+	c = memory.Use(c)
+	c, _ = testclock.UseTime(c, now)
+	c = auth.WithState(c, &authtest.FakeState{Identity: identity.AnonymousIdentity})
+	c = settings.Use(c, settings.New(&settings.MemoryStorage{Expiration: time.Second}))
+	c = templates.Use(c, getTemplateBundle("appengine/templates", "testVersionID", false), &templates.Extra{Request: r})
+	for _, p := range allPackages {
+		t.Run(fmt.Sprintf("Testing handler %q", p.DisplayName), func(t *testing.T) {
+			for _, b := range p.Data() {
+				t.Run(fmt.Sprintf("Testing: %q", b.Description), func(t *testing.T) {
+					args := b.Data
+					// This is not a path, but a file key, should always be "/".
+					tmplName := p.TemplateName
+					buf, err := templates.Render(c, tmplName, args)
+					assert.Loosely(t, err, should.BeNil)
+					fname := fmt.Sprintf(
+						"%s-%s.html", p.DisplayName, b.Description)
+					if *generate {
+						mustWrite(fname, buf)
+					} else {
+						localBuf, err := load(fname)
 						assert.Loosely(t, err, should.BeNil)
-						fname := fmt.Sprintf(
-							"%s-%s.html", p.DisplayName, b.Description)
-						if *generate {
-							mustWrite(fname, buf)
-						} else {
-							localBuf, err := load(fname)
-							assert.Loosely(t, err, should.BeNil)
-							assert.Loosely(t, fixZeroDuration(string(buf)), should.Equal(fixZeroDuration(string(localBuf))))
-						}
-					})
-				}
-			})
-		}
-	})
+						assert.Loosely(t, fixZeroDuration(string(buf)), should.Equal(fixZeroDuration(string(localBuf))))
+					}
+				})
+			}
+		})
+	}
 }
 
 // buildbucketBuildTestData returns sample test data for build pages.
@@ -332,51 +329,48 @@ func GetTestBuild(relDir, name string) (*buildbucketpb.Build, error) {
 }
 
 func TestCreateInterpolator(t *testing.T) {
-	ftt.Run("Test createInterpolator", t, func(t *ftt.Test) {
-		t.Run("Should encode params", func(t *ftt.Test) {
-			params := httprouter.Params{httprouter.Param{Key: "component2", Value: ":? +"}}
-			interpolator := createInterpolator("/component1/:component2")
+	t.Run("Should encode params", func(t *testing.T) {
+		params := httprouter.Params{httprouter.Param{Key: "component2", Value: ":? +"}}
+		interpolator := createInterpolator("/component1/:component2")
 
-			path := interpolator(params)
-			assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":? +")))
-		})
+		path := interpolator(params)
+		assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":? +")))
+	})
 
-		t.Run("Should support catching path segments with *", func(t *ftt.Test) {
-			params := httprouter.Params{httprouter.Param{Key: "component2", Value: "/:?/ +"}}
-			interpolator := createInterpolator("/component1/*component2")
+	t.Run("Should support catching path segments with *", func(t *testing.T) {
+		params := httprouter.Params{httprouter.Param{Key: "component2", Value: "/:?/ +"}}
+		interpolator := createInterpolator("/component1/*component2")
 
-			path := interpolator(params)
-			assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":?")+"/"+url.PathEscape(" +")))
-		})
+		path := interpolator(params)
+		assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":?")+"/"+url.PathEscape(" +")))
+	})
 
-		t.Run("Should support encoding / with *_", func(t *ftt.Test) {
-			params := httprouter.Params{httprouter.Param{Key: "_component2", Value: "/:?/ +"}}
-			interpolator := createInterpolator("/component1/*_component2")
+	t.Run("Should support encoding / with *_", func(t *testing.T) {
+		params := httprouter.Params{httprouter.Param{Key: "_component2", Value: "/:?/ +"}}
+		interpolator := createInterpolator("/component1/*_component2")
 
-			path := interpolator(params)
-			assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":?/ +")))
-		})
+		path := interpolator(params)
+		assert.Loosely(t, path, should.Equal("/component1/"+url.PathEscape(":?/ +")))
 	})
 }
 
 func TestRedirect(t *testing.T) {
-	ftt.Run("Test redirect", t, func(t *ftt.Test) {
-		client := &http.Client{
-			// Don't follow the redirect. We want to test the response directly.
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+	client := &http.Client{
+		// Don't follow the redirect. We want to test the response directly.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 
-		r := router.New()
-		ts := httptest.NewServer(r)
+	r := router.New()
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
 
-		t.Run("Should not double-encode params", func(t *ftt.Test) {
-			r.GET("/foo/:param", router.NewMiddlewareChain(), redirect("/bar/:param", http.StatusFound))
-			res, err := client.Get(ts.URL + "/foo/" + url.PathEscape(":? "))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
-			assert.Loosely(t, res.Header.Get("Location"), should.Equal("/bar/"+url.PathEscape(":? ")))
-		})
+	t.Run("Should not double-encode params", func(t *testing.T) {
+		r.GET("/foo/:param", router.NewMiddlewareChain(), redirect("/bar/:param", http.StatusFound))
+		res, err := client.Get(ts.URL + "/foo/" + url.PathEscape(":? "))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.StatusCode, should.Equal(http.StatusFound))
+		assert.Loosely(t, res.Header.Get("Location"), should.Equal("/bar/"+url.PathEscape(":? ")))
 	})
 }

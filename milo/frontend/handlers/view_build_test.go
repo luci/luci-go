@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,43 +25,44 @@ import (
 func TestPrepareGetBuildRequest(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`TestPrepareGetBuildRequest`, t, func(t *ftt.Test) {
-		builderID := &buildbucketpb.BuilderID{
+	newBuilderID := func() *buildbucketpb.BuilderID {
+		return &buildbucketpb.BuilderID{
 			Project: "fake-project",
 			Bucket:  "fake-bucket",
 			Builder: "fake-builder",
 		}
+	}
 
-		t.Run("Should parse build number correctly", func(t *ftt.Test) {
-			req, err := prepareGetBuildRequest(builderID, "123")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, req.BuildNumber, should.Equal(123))
-			assert.Loosely(t, req.Builder, should.Equal(builderID))
-		})
+	t.Run("Should parse build number correctly", func(t *testing.T) {
+		builderID := newBuilderID()
+		req, err := prepareGetBuildRequest(builderID, "123")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, req.BuildNumber, should.Equal(123))
+		assert.Loosely(t, req.Builder, should.Equal(builderID))
+	})
 
-		t.Run("Should reject large build number", func(t *ftt.Test) {
-			req, err := prepareGetBuildRequest(builderID, "9223372036854775807")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, req, should.BeNil)
-		})
+	t.Run("Should reject large build number", func(t *testing.T) {
+		req, err := prepareGetBuildRequest(newBuilderID(), "9223372036854775807")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, req, should.BeNil)
+	})
 
-		t.Run("Should reject malformated build number", func(t *ftt.Test) {
-			req, err := prepareGetBuildRequest(builderID, "abc")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, req, should.BeNil)
-		})
+	t.Run("Should reject malformated build number", func(t *testing.T) {
+		req, err := prepareGetBuildRequest(newBuilderID(), "abc")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, req, should.BeNil)
+	})
 
-		t.Run("Should parse build ID correctly", func(t *ftt.Test) {
-			req, err := prepareGetBuildRequest(builderID, "b123")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, req.Id, should.Equal(123))
-			assert.Loosely(t, req.Builder, should.BeNil)
-		})
+	t.Run("Should parse build ID correctly", func(t *testing.T) {
+		req, err := prepareGetBuildRequest(newBuilderID(), "b123")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, req.Id, should.Equal(123))
+		assert.Loosely(t, req.Builder, should.BeNil)
+	})
 
-		t.Run("Should reject large build ID", func(t *ftt.Test) {
-			req, err := prepareGetBuildRequest(builderID, "b9223372036854775809")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, req, should.BeNil)
-		})
+	t.Run("Should reject large build ID", func(t *testing.T) {
+		req, err := prepareGetBuildRequest(newBuilderID(), "b9223372036854775809")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, req, should.BeNil)
 	})
 }

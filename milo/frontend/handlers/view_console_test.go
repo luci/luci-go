@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,7 +32,7 @@ import (
 func TestRenderOncallers(t *testing.T) {
 	t.Parallel()
 	ctx := gaetesting.TestingContext()
-	ftt.Run("Oncall fetching works", t, func(t *ftt.Test) {
+	t.Run("Oncall fetching works", func(t *testing.T) {
 		serveMux := http.NewServeMux()
 		serverResponse := func(w http.ResponseWriter, r *http.Request) {
 			name := r.URL.Query()["name"][0]
@@ -51,7 +50,7 @@ func TestRenderOncallers(t *testing.T) {
 		server := httptest.NewServer(serveMux)
 		defer server.Close()
 
-		t.Run("Fetch failed", func(t *ftt.Test) {
+		t.Run("Fetch failed", func(t *testing.T) {
 			oncallConfig := projectconfigpb.Oncall{
 				Url: server.URL + "?name=bad",
 			}
@@ -59,7 +58,7 @@ func TestRenderOncallers(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, result.Oncallers, should.Equal(template.HTML(`ERROR: Fetching oncall failed`)))
 		})
-		t.Run("Fetch succeeded", func(t *ftt.Test) {
+		t.Run("Fetch succeeded", func(t *testing.T) {
 			oncallConfig := projectconfigpb.Oncall{
 				Name: "Good rotation",
 				Url:  server.URL + "?name=good",
@@ -71,13 +70,13 @@ func TestRenderOncallers(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Rendering oncallers works", t, func(t *ftt.Test) {
-		t.Run("Legacy trooper format", func(t *ftt.Test) {
+	t.Run("Rendering oncallers works", func(t *testing.T) {
+		t.Run("Legacy trooper format", func(t *testing.T) {
 			oncallConfig := projectconfigpb.Oncall{
 				Name: "Legacy trooper",
 				Url:  "http://fake-rota.appspot.com/legacy/trooper.json",
 			}
-			t.Run("No-one oncall", func(t *ftt.Test) {
+			t.Run("No-one oncall", func(t *testing.T) {
 				response := ui.Oncall{
 					Primary:     "",
 					Secondaries: []string{},
@@ -85,7 +84,7 @@ func TestRenderOncallers(t *testing.T) {
 
 				assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(`&lt;none&gt;`)))
 			})
-			t.Run("No-one oncall with 'None' string", func(t *ftt.Test) {
+			t.Run("No-one oncall with 'None' string", func(t *testing.T) {
 				response := ui.Oncall{
 					Primary:     "None",
 					Secondaries: []string{},
@@ -93,8 +92,8 @@ func TestRenderOncallers(t *testing.T) {
 
 				assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(`None`)))
 			})
-			t.Run("Primary only", func(t *ftt.Test) {
-				t.Run("Googler", func(t *ftt.Test) {
+			t.Run("Primary only", func(t *testing.T) {
+				t.Run("Googler", func(t *testing.T) {
 					response := ui.Oncall{
 						Primary:     "foo@google.com",
 						Secondaries: []string{},
@@ -102,7 +101,7 @@ func TestRenderOncallers(t *testing.T) {
 
 					assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(`foo`)))
 				})
-				t.Run("Non-Googler", func(t *ftt.Test) {
+				t.Run("Non-Googler", func(t *testing.T) {
 					response := ui.Oncall{
 						Primary:     "foo@example.com",
 						Secondaries: []string{},
@@ -112,7 +111,7 @@ func TestRenderOncallers(t *testing.T) {
 						`foo<span style="display:none">ohnoyoudont</span>@example.com`)))
 				})
 			})
-			t.Run("Primary and secondaries", func(t *ftt.Test) {
+			t.Run("Primary and secondaries", func(t *testing.T) {
 				response := ui.Oncall{
 					Primary:     "foo@google.com",
 					Secondaries: []string{"bar@google.com", "baz@example.com"},
@@ -122,13 +121,13 @@ func TestRenderOncallers(t *testing.T) {
 					`foo (primary), bar (secondary), baz<span style="display:none">ohnoyoudont</span>@example.com (secondary)`)))
 			})
 		})
-		t.Run("Email-only format", func(t *ftt.Test) {
+		t.Run("Email-only format", func(t *testing.T) {
 			oncallConfig := projectconfigpb.Oncall{
 				Name: "Legacy trooper",
 				Url:  "http://fake-rota.appspot.com/legacy/trooper.json",
 			}
 
-			t.Run("No-one oncall", func(t *ftt.Test) {
+			t.Run("No-one oncall", func(t *testing.T) {
 				response := ui.Oncall{
 					Emails: []string{},
 				}
@@ -136,15 +135,15 @@ func TestRenderOncallers(t *testing.T) {
 				assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(`&lt;none&gt;`)))
 			})
 
-			t.Run("Primary only", func(t *ftt.Test) {
-				t.Run("Googler", func(t *ftt.Test) {
+			t.Run("Primary only", func(t *testing.T) {
+				t.Run("Googler", func(t *testing.T) {
 					response := ui.Oncall{
 						Emails: []string{"foo@google.com"},
 					}
 
 					assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(`foo`)))
 				})
-				t.Run("Non-Googler", func(t *ftt.Test) {
+				t.Run("Non-Googler", func(t *testing.T) {
 					response := ui.Oncall{
 						Emails: []string{"foo@example.com"},
 					}
@@ -154,8 +153,8 @@ func TestRenderOncallers(t *testing.T) {
 				})
 			})
 
-			t.Run("Primary and secondaries", func(t *ftt.Test) {
-				t.Run("Primary/secondary labeling disabled", func(t *ftt.Test) {
+			t.Run("Primary and secondaries", func(t *testing.T) {
+				t.Run("Primary/secondary labeling disabled", func(t *testing.T) {
 					response := ui.Oncall{
 						Emails: []string{"foo@google.com", "bar@google.com", "baz@example.com"},
 					}
@@ -163,7 +162,7 @@ func TestRenderOncallers(t *testing.T) {
 					assert.Loosely(t, renderOncallers(&oncallConfig, &response), should.Equal(template.HTML(
 						`foo, bar, baz<span style="display:none">ohnoyoudont</span>@example.com`)))
 				})
-				t.Run("Primary/secondary labeling enabled", func(t *ftt.Test) {
+				t.Run("Primary/secondary labeling enabled", func(t *testing.T) {
 					oncallConfig := projectconfigpb.Oncall{
 						Name:                       "Legacy trooper",
 						Url:                        "http://fake-rota.appspot.com/legacy/trooper.json",
@@ -184,15 +183,13 @@ func TestRenderOncallers(t *testing.T) {
 func TestConsoleHeader(t *testing.T) {
 	t.Parallel()
 	ctx := gaetesting.TestingContext()
-	ftt.Run("consoleHeader works", t, func(t *ftt.Test) {
-		t.Run("Only tree_name specified", func(t *ftt.Test) {
-			header := &projectconfigpb.Header{
-				TreeName: "devtools",
-			}
-			result, err := consoleHeader(ctx, "devtools-project", header)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, result, should.NotBeNil)
-			assert.Loosely(t, result.TreeStatus, should.NotBeNil)
-		})
+	t.Run("Only tree_name specified", func(t *testing.T) {
+		header := &projectconfigpb.Header{
+			TreeName: "devtools",
+		}
+		result, err := consoleHeader(ctx, "devtools-project", header)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, result, should.NotBeNil)
+		assert.Loosely(t, result.TreeStatus, should.NotBeNil)
 	})
 }
