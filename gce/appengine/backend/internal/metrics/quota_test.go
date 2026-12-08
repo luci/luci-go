@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -27,20 +26,18 @@ import (
 func TestQuota(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("UpdateQuota", t, func(t *ftt.Test) {
-		c, _ := tsmon.WithDummyInMemory(context.Background())
-		s := tsmon.Store(c)
+	c, _ := tsmon.WithDummyInMemory(context.Background())
+	s := tsmon.Store(c)
 
-		fields := []any{"metric", "region", "project"}
+	fields := []any{"metric", "region", "project"}
 
-		UpdateQuota(c, 100.0, 25.0, "metric", "region", "project")
-		assert.Loosely(t, s.Get(c, quotaLimit, fields).(float64), should.Equal(100.0))
-		assert.Loosely(t, s.Get(c, quotaRemaining, fields).(float64), should.Equal(75.0))
-		assert.Loosely(t, s.Get(c, quotaUsage, fields).(float64), should.Equal(25.0))
+	UpdateQuota(c, 100.0, 25.0, "metric", "region", "project")
+	assert.Loosely(t, s.Get(c, quotaLimit, fields).(float64), should.Equal(100.0))
+	assert.Loosely(t, s.Get(c, quotaRemaining, fields).(float64), should.Equal(75.0))
+	assert.Loosely(t, s.Get(c, quotaUsage, fields).(float64), should.Equal(25.0))
 
-		UpdateQuota(c, 120.0, 40.0, "metric", "region", "project")
-		assert.Loosely(t, s.Get(c, quotaLimit, fields).(float64), should.Equal(120.0))
-		assert.Loosely(t, s.Get(c, quotaRemaining, fields).(float64), should.Equal(80.0))
-		assert.Loosely(t, s.Get(c, quotaUsage, fields).(float64), should.Equal(40.0))
-	})
+	UpdateQuota(c, 120.0, 40.0, "metric", "region", "project")
+	assert.Loosely(t, s.Get(c, quotaLimit, fields).(float64), should.Equal(120.0))
+	assert.Loosely(t, s.Get(c, quotaRemaining, fields).(float64), should.Equal(80.0))
+	assert.Loosely(t, s.Get(c, quotaUsage, fields).(float64), should.Equal(40.0))
 }

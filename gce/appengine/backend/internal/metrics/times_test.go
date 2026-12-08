@@ -19,7 +19,6 @@ import (
 	"math"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -29,7 +28,7 @@ import (
 func TestTimes(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ReportCreationTime", t, func(t *ftt.Test) {
+	t.Run("ReportCreationTime", func(t *testing.T) {
 		c, _ := tsmon.WithDummyInMemory(context.Background())
 		s := tsmon.Store(c)
 
@@ -51,7 +50,7 @@ func TestTimes(t *testing.T) {
 		assert.Loosely(t, d.Sum(), should.Equal(math.Inf(1)))
 	})
 
-	ftt.Run("ReportConnectionTime", t, func(t *ftt.Test) {
+	t.Run("ReportConnectionTime", func(t *testing.T) {
 		c, _ := tsmon.WithDummyInMemory(context.Background())
 		s := tsmon.Store(c)
 
@@ -73,7 +72,7 @@ func TestTimes(t *testing.T) {
 		assert.Loosely(t, d.Sum(), should.Equal(math.Inf(1)))
 	})
 
-	ftt.Run("ReportOnlineTime", t, func(t *ftt.Test) {
+	t.Run("ReportOnlineTime", func(t *testing.T) {
 		c, _ := tsmon.WithDummyInMemory(context.Background())
 		s := tsmon.Store(c)
 
@@ -95,7 +94,7 @@ func TestTimes(t *testing.T) {
 		assert.Loosely(t, d.Sum(), should.Equal(math.Inf(1)))
 	})
 
-	ftt.Run("ReportReimageTime", t, func(t *ftt.Test) {
+	t.Run("ReportReimageTime", func(t *testing.T) {
 		c, _ := tsmon.WithDummyInMemory(t.Context())
 		s := tsmon.Store(c)
 

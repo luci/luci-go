@@ -24,7 +24,6 @@ import (
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/protobuf/testing/protocmp"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -37,76 +36,56 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Config", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		cfg := &Config{ID: "id"}
-		err := datastore.Get(c, cfg)
-		assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
+	c := memory.Use(context.Background())
+	cfg := &Config{ID: "id"}
+	err := datastore.Get(c, cfg)
+	assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
 
-		err = datastore.Put(c, &Config{
-			ID: "id",
-			Config: &config.Config{
-				Attributes: &config.VM{
-					Disk: []*config.Disk{
-						{
-							Image: "image",
-						},
+	err = datastore.Put(c, &Config{
+		ID: "id",
+		Config: &config.Config{
+			Attributes: &config.VM{
+				Disk: []*config.Disk{
+					{
+						Image: "image",
 					},
-					Project: "project",
 				},
-				Prefix: "prefix",
+				Project: "project",
 			},
-		})
-		assert.Loosely(t, err, should.BeNil)
-
-		err = datastore.Get(c, cfg)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, cmp.Diff(cfg, &Config{
-			ID: "id",
-			Config: &config.Config{
-				Attributes: &config.VM{
-					Disk: []*config.Disk{
-						{
-							Image: "image",
-						},
-					},
-					Project: "project",
-				},
-				Prefix: "prefix",
-			},
-		}, cmpopts.IgnoreUnexported(*cfg), protocmp.Transform()), should.BeEmpty)
+			Prefix: "prefix",
+		},
 	})
+	assert.Loosely(t, err, should.BeNil)
+
+	err = datastore.Get(c, cfg)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, cmp.Diff(cfg, &Config{
+		ID: "id",
+		Config: &config.Config{
+			Attributes: &config.VM{
+				Disk: []*config.Disk{
+					{
+						Image: "image",
+					},
+				},
+				Project: "project",
+			},
+			Prefix: "prefix",
+		},
+	}, cmpopts.IgnoreUnexported(*cfg), protocmp.Transform()), should.BeEmpty)
 }
 
 func TestProject(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Project", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		p := &Project{ID: "id"}
-		err := datastore.Get(c, p)
-		assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
+	c := memory.Use(context.Background())
+	p := &Project{ID: "id"}
+	err := datastore.Get(c, p)
+	assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
 
-		err = datastore.Put(c, &Project{
-			ID: "id",
-			Config: &projects.Config{
-				Metric: []string{
-					"metric-1",
-					"metric-2",
-				},
-				Project: "project",
-				Region: []string{
-					"region-1",
-					"region-2",
-				},
-			},
-		})
-		assert.Loosely(t, err, should.BeNil)
-
-		err = datastore.Get(c, p)
-		assert.Loosely(t, err, should.BeNil)
-
-		assert.Loosely(t, p.Config, should.Match(&projects.Config{
+	err = datastore.Put(c, &Project{
+		ID: "id",
+		Config: &projects.Config{
 			Metric: []string{
 				"metric-1",
 				"metric-2",
@@ -116,14 +95,30 @@ func TestProject(t *testing.T) {
 				"region-1",
 				"region-2",
 			},
-		}))
+		},
 	})
+	assert.Loosely(t, err, should.BeNil)
+
+	err = datastore.Get(c, p)
+	assert.Loosely(t, err, should.BeNil)
+
+	assert.Loosely(t, p.Config, should.Match(&projects.Config{
+		Metric: []string{
+			"metric-1",
+			"metric-2",
+		},
+		Project: "project",
+		Region: []string{
+			"region-1",
+			"region-2",
+		},
+	}))
 }
 
 func TestVM(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("VM", t, func(t *ftt.Test) {
+	t.Run("VM", func(t *testing.T) {
 		c := memory.Use(context.Background())
 		v := &VM{
 			ID: "id",
@@ -148,7 +143,7 @@ func TestVM(t *testing.T) {
 			},
 		}, cmpopts.IgnoreUnexported(VM{}), protocmp.Transform()), should.BeEmpty)
 
-		t.Run("IndexAttributes", func(t *ftt.Test) {
+		t.Run("IndexAttributes", func(t *testing.T) {
 			v.IndexAttributes()
 			assert.Loosely(t, v.AttributesIndexed, should.BeEmpty)
 
@@ -170,53 +165,57 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ReimageDisks", t, func(t *ftt.Test) {
-		vm := &VM{
-			Attributes: config.VM{
-				Disk: []*config.Disk{
-					{
-						Image:     "global/images/new-boot",
-						Size:      50,
-						Type:      "zones/zone/diskTypes/hyperdisk-balanced",
-						Interface: config.DiskInterface_NVME,
-					},
-					{
-						Image:                 "global/images/new-data",
-						Size:                  100,
-						Type:                  "zones/zone/diskTypes/hyperdisk-balanced",
-						Interface:             config.DiskInterface_NVME,
-						ProvisionedIops:       3500,
-						ProvisionedThroughput: 150,
+	t.Run("ReimageDisks", func(t *testing.T) {
+		setup := func() (*VM, []*compute.AttachedDisk) {
+			vm := &VM{
+				Attributes: config.VM{
+					Disk: []*config.Disk{
+						{
+							Image:     "global/images/new-boot",
+							Size:      50,
+							Type:      "zones/zone/diskTypes/hyperdisk-balanced",
+							Interface: config.DiskInterface_NVME,
+						},
+						{
+							Image:                 "global/images/new-data",
+							Size:                  100,
+							Type:                  "zones/zone/diskTypes/hyperdisk-balanced",
+							Interface:             config.DiskInterface_NVME,
+							ProvisionedIops:       3500,
+							ProvisionedThroughput: 150,
+						},
 					},
 				},
-			},
-		}
-		existing := []*compute.AttachedDisk{
-			{
-				AutoDelete:      true,
-				Boot:            true,
-				DeviceName:      "persistent-disk-0",
-				DiskSizeGb:      50,
-				GuestOsFeatures: []*compute.GuestOsFeature{{Type: "GVNIC"}},
-				Interface:       "NVME",
-				Licenses:        []string{"old-license"},
-				Mode:            "READ_WRITE",
-				Source:          "https://compute/disks/prefix-0-abcd",
-				Type:            "PERSISTENT",
-			},
-			{
-				AutoDelete: true,
-				Boot:       false,
-				DeviceName: "persistent-disk-1",
-				DiskSizeGb: 100,
-				Interface:  "NVME",
-				Mode:       "READ_WRITE",
-				Source:     "https://compute/disks/prefix-0-abcd-data",
-				Type:       "PERSISTENT",
-			},
+			}
+			existing := []*compute.AttachedDisk{
+				{
+					AutoDelete:      true,
+					Boot:            true,
+					DeviceName:      "persistent-disk-0",
+					DiskSizeGb:      50,
+					GuestOsFeatures: []*compute.GuestOsFeature{{Type: "GVNIC"}},
+					Interface:       "NVME",
+					Licenses:        []string{"old-license"},
+					Mode:            "READ_WRITE",
+					Source:          "https://compute/disks/prefix-0-abcd",
+					Type:            "PERSISTENT",
+				},
+				{
+					AutoDelete: true,
+					Boot:       false,
+					DeviceName: "persistent-disk-1",
+					DiskSizeGb: 100,
+					Interface:  "NVME",
+					Mode:       "READ_WRITE",
+					Source:     "https://compute/disks/prefix-0-abcd-data",
+					Type:       "PERSISTENT",
+				},
+			}
+			return vm, existing
 		}
 
-		t.Run("recreates all disks and clears source fields", func(t *ftt.Test) {
+		t.Run("recreates all disks and clears source fields", func(t *testing.T) {
+			vm, existing := setup()
 			got, err := vm.ReimageDisks(existing)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, got, should.HaveLength(2))
@@ -248,29 +247,33 @@ func TestVM(t *testing.T) {
 			assert.Loosely(t, got[1].InitializeParams.OnUpdateAction, should.Equal("RECREATE_DISK"))
 		})
 
-		t.Run("empty disks", func(t *ftt.Test) {
+		t.Run("empty disks", func(t *testing.T) {
 			_, err := (&VM{}).ReimageDisks(nil)
 			assert.Loosely(t, err, should.ErrLike("instance has 0 disk(s), config has 0"))
 		})
 
-		t.Run("count mismatch", func(t *ftt.Test) {
+		t.Run("count mismatch", func(t *testing.T) {
+			vm, existing := setup()
 			_, err := vm.ReimageDisks(existing[:1])
 			assert.Loosely(t, err, should.ErrLike("instance has 1 disk(s), config has 2"))
 		})
 
-		t.Run("nil disk", func(t *ftt.Test) {
+		t.Run("nil disk", func(t *testing.T) {
+			vm, existing := setup()
 			_, err := vm.ReimageDisks([]*compute.AttachedDisk{existing[0], nil})
 			assert.Loosely(t, err, should.ErrLike("disk 1: existing disk is nil"))
 		})
 
-		t.Run("scratch disk", func(t *ftt.Test) {
+		t.Run("scratch disk", func(t *testing.T) {
+			vm, existing := setup()
 			scratch := *existing[1]
 			scratch.Type = "SCRATCH"
 			_, err := vm.ReimageDisks([]*compute.AttachedDisk{existing[0], &scratch})
 			assert.Loosely(t, err, should.ErrLike("disk 1: scratch disks cannot be recreated in place"))
 		})
 
-		t.Run("configured scratch disk", func(t *ftt.Test) {
+		t.Run("configured scratch disk", func(t *testing.T) {
+			vm, existing := setup()
 			scratchVM := &VM{
 				Attributes: config.VM{
 					Disk: []*config.Disk{
@@ -287,7 +290,8 @@ func TestVM(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("disk 1: scratch disks cannot be recreated in place"))
 		})
 
-		t.Run("boot mismatch", func(t *ftt.Test) {
+		t.Run("boot mismatch", func(t *testing.T) {
+			vm, existing := setup()
 			nonBoot := *existing[0]
 			nonBoot.Boot = false
 			_, err := vm.ReimageDisks([]*compute.AttachedDisk{&nonBoot, existing[1]})
@@ -295,9 +299,9 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getConfidentialInstanceConfig", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+	t.Run("getConfidentialInstanceConfig", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{}
 				c := v.getConfidentialInstanceConfig()
 				assert.Loosely(t, c, should.BeNil)
@@ -305,7 +309,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, s, should.BeNil)
 			})
 		})
-		t.Run("EnableConfidentialCompute", func(t *ftt.Test) {
+		t.Run("EnableConfidentialCompute", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					EnableConfidentialCompute: true,
@@ -323,15 +327,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getDisplayDevice", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+	t.Run("getDisplayDevice", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{}
 				d := v.getDisplayDevice()
 				assert.Loosely(t, d, should.BeNil)
 			})
 		})
-		t.Run("EnableDisplay", func(t *ftt.Test) {
+		t.Run("EnableDisplay", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					EnableDisplay: true,
@@ -344,15 +348,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getDisks", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("getDisks", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				d := v.getDisks()
 				assert.Loosely(t, d, should.HaveLength(0))
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{},
@@ -363,8 +367,8 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -379,7 +383,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[0].InitializeParams.DiskSizeGb, should.BeZero)
 			})
 
-			t.Run("non-empty", func(t *ftt.Test) {
+			t.Run("non-empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -394,7 +398,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[0].InitializeParams.SourceImage, should.Equal("image"))
 			})
 
-			t.Run("multi", func(t *ftt.Test) {
+			t.Run("multi", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -409,7 +413,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[1].Boot, should.BeFalse)
 			})
 
-			t.Run("scratch", func(t *ftt.Test) {
+			t.Run("scratch", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -431,7 +435,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[1].Type, should.Equal("SCRATCH"))
 				assert.Loosely(t, d[2].Type, should.BeEmpty)
 			})
-			t.Run("hyperdisk with performance", func(t *ftt.Test) {
+			t.Run("hyperdisk with performance", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -460,7 +464,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[0].Boot, should.BeTrue)
 			})
 
-			t.Run("hyperdisk no performance", func(t *ftt.Test) {
+			t.Run("hyperdisk no performance", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -485,7 +489,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, d[0].InitializeParams.ProvisionedThroughput, should.BeZero)
 			})
 
-			t.Run("pd-standard no performance", func(t *ftt.Test) {
+			t.Run("pd-standard no performance", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Disk: []*config.Disk{
@@ -510,14 +514,14 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getMetadata", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("getMetadata", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			v := &VM{}
 			m := v.getMetadata()
 			assert.Loosely(t, m, should.BeNil)
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					Metadata: []*config.Metadata{},
@@ -527,8 +531,8 @@ func TestVM(t *testing.T) {
 			assert.Loosely(t, m, should.BeNil)
 		})
 
-		t.Run("non-empty", func(t *ftt.Test) {
-			t.Run("empty-nil", func(t *ftt.Test) {
+		t.Run("non-empty", func(t *testing.T) {
+			t.Run("empty-nil", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -542,7 +546,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, m.Items[0].Value, should.BeNil)
 			})
 
-			t.Run("key-nil", func(t *ftt.Test) {
+			t.Run("key-nil", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -560,7 +564,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, m.Items[0].Value, should.BeNil)
 			})
 
-			t.Run("key-empty", func(t *ftt.Test) {
+			t.Run("key-empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -578,7 +582,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, *m.Items[0].Value, should.BeEmpty)
 			})
 
-			t.Run("key-value", func(t *ftt.Test) {
+			t.Run("key-value", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -596,7 +600,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, *m.Items[0].Value, should.Equal("value"))
 			})
 
-			t.Run("empty-value", func(t *ftt.Test) {
+			t.Run("empty-value", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -614,7 +618,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, *m.Items[0].Value, should.Equal("value"))
 			})
 
-			t.Run("from file", func(t *ftt.Test) {
+			t.Run("from file", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -632,7 +636,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, m.Items[0].Value, should.BeNil)
 			})
 
-			t.Run("empty with dut", func(t *ftt.Test) {
+			t.Run("empty with dut", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{},
@@ -645,7 +649,7 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, *m.Items[0].Value, should.Equal("dut-1"))
 			})
 
-			t.Run("non-empty with dut", func(t *ftt.Test) {
+			t.Run("non-empty with dut", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Metadata: []*config.Metadata{
@@ -668,15 +672,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getNetworkInterfaces", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("getNetworkInterfaces", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				n := v.getNetworkInterfaces()
 				assert.Loosely(t, n, should.HaveLength(0))
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						NetworkInterface: []*config.NetworkInterface{},
@@ -687,8 +691,8 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						NetworkInterface: []*config.NetworkInterface{
@@ -703,8 +707,8 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, n[0].StackType, should.BeEmpty)
 			})
 
-			t.Run("non-empty", func(t *ftt.Test) {
-				t.Run("network and subnetwork", func(t *ftt.Test) {
+			t.Run("non-empty", func(t *testing.T) {
+				t.Run("network and subnetwork", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							NetworkInterface: []*config.NetworkInterface{
@@ -723,7 +727,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, n[0].Subnetwork, should.Equal("subnetwork"))
 				})
 
-				t.Run("network", func(t *ftt.Test) {
+				t.Run("network", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							NetworkInterface: []*config.NetworkInterface{
@@ -740,7 +744,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, n[0].Network, should.Equal("network"))
 				})
 
-				t.Run("subnetwork", func(t *ftt.Test) {
+				t.Run("subnetwork", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							NetworkInterface: []*config.NetworkInterface{
@@ -757,7 +761,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, n[0].Subnetwork, should.Equal("subnetwork"))
 				})
 
-				t.Run("access configs", func(t *ftt.Test) {
+				t.Run("access configs", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							NetworkInterface: []*config.NetworkInterface{
@@ -777,7 +781,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, n[0].AccessConfigs[0].Type, should.Equal("ONE_TO_ONE_NAT"))
 				})
 
-				t.Run("stack type", func(t *ftt.Test) {
+				t.Run("stack type", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							NetworkInterface: []*config.NetworkInterface{
@@ -795,15 +799,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getServiceAccounts", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("getServiceAccounts", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				s := v.getServiceAccounts()
 				assert.Loosely(t, s, should.HaveLength(0))
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						ServiceAccount: []*config.ServiceAccount{},
@@ -814,8 +818,8 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						ServiceAccount: []*config.ServiceAccount{
@@ -829,8 +833,8 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, s[0].Scopes, should.HaveLength(0))
 			})
 
-			t.Run("non-empty", func(t *ftt.Test) {
-				t.Run("email", func(t *ftt.Test) {
+			t.Run("non-empty", func(t *testing.T) {
+				t.Run("email", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							ServiceAccount: []*config.ServiceAccount{
@@ -847,7 +851,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, s[0].Scopes, should.HaveLength(0))
 				})
 
-				t.Run("scopes", func(t *ftt.Test) {
+				t.Run("scopes", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							ServiceAccount: []*config.ServiceAccount{
@@ -869,15 +873,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getScheduling", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("getScheduling", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				s := v.getScheduling()
 				assert.Loosely(t, s, should.BeNil)
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Scheduling: &config.Scheduling{
@@ -888,7 +892,7 @@ func TestVM(t *testing.T) {
 				s := v.getScheduling()
 				assert.Loosely(t, s, should.BeNil)
 			})
-			t.Run("empty & Confidential", func(t *ftt.Test) {
+			t.Run("empty & Confidential", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						EnableConfidentialCompute: true,
@@ -900,7 +904,7 @@ func TestVM(t *testing.T) {
 					OnHostMaintenance: "TERMINATE",
 				}))
 			})
-			t.Run("empty & Terminatable", func(t *ftt.Test) {
+			t.Run("empty & Terminatable", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						TerminateOnMaintenance: true,
@@ -912,7 +916,7 @@ func TestVM(t *testing.T) {
 					OnHostMaintenance: "TERMINATE",
 				}))
 			})
-			t.Run("empty & Confidential & Terminatable", func(t *ftt.Test) {
+			t.Run("empty & Confidential & Terminatable", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						EnableConfidentialCompute: true,
@@ -927,8 +931,8 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Scheduling: &config.Scheduling{
@@ -946,8 +950,8 @@ func TestVM(t *testing.T) {
 				assert.Loosely(t, s.NodeAffinities[0].Values, should.HaveLength(0))
 			})
 
-			t.Run("non-empty", func(t *ftt.Test) {
-				t.Run("key", func(t *ftt.Test) {
+			t.Run("non-empty", func(t *testing.T) {
+				t.Run("key", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							Scheduling: &config.Scheduling{
@@ -963,7 +967,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, s.NodeAffinities, should.HaveLength(1))
 					assert.Loosely(t, s.NodeAffinities[0].Key, should.Equal("node-affinity-key"))
 				})
-				t.Run("operator", func(t *ftt.Test) {
+				t.Run("operator", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							Scheduling: &config.Scheduling{
@@ -979,7 +983,7 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, s.NodeAffinities, should.HaveLength(1))
 					assert.Loosely(t, s.NodeAffinities[0].Operator, should.Equal("IN"))
 				})
-				t.Run("values", func(t *ftt.Test) {
+				t.Run("values", func(t *testing.T) {
 					v := &VM{
 						Attributes: config.VM{
 							Scheduling: &config.Scheduling{
@@ -996,11 +1000,11 @@ func TestVM(t *testing.T) {
 					assert.Loosely(t, s.NodeAffinities[0].Values, should.HaveLength(1))
 					assert.Loosely(t, s.NodeAffinities[0].Values[0], should.Equal("node-affinity-value"))
 				})
-				t.Run("not-empty other cases", func(t *ftt.Test) {
+				t.Run("not-empty other cases", func(t *testing.T) {
 					inScheduling := &config.Scheduling{
 						NodeAffinity: []*config.NodeAffinity{{Key: "node-affinity-key"}},
 					}
-					t.Run("Confidential", func(t *ftt.Test) {
+					t.Run("Confidential", func(t *testing.T) {
 						v := &VM{
 							Attributes: config.VM{
 								Scheduling:                inScheduling,
@@ -1012,7 +1016,7 @@ func TestVM(t *testing.T) {
 						assert.Loosely(t, s.NodeAffinities[0].Key, should.Equal("node-affinity-key"))
 						assert.Loosely(t, s.OnHostMaintenance, should.Equal("TERMINATE"))
 					})
-					t.Run("Terminatable", func(t *ftt.Test) {
+					t.Run("Terminatable", func(t *testing.T) {
 						v := &VM{
 							Attributes: config.VM{
 								Scheduling:             inScheduling,
@@ -1024,7 +1028,7 @@ func TestVM(t *testing.T) {
 						assert.Loosely(t, s.NodeAffinities[0].Key, should.Equal("node-affinity-key"))
 						assert.Loosely(t, s.OnHostMaintenance, should.Equal("TERMINATE"))
 					})
-					t.Run("Confidential & Terminatable", func(t *ftt.Test) {
+					t.Run("Confidential & Terminatable", func(t *testing.T) {
 						v := &VM{
 							Attributes: config.VM{
 								Scheduling:                inScheduling,
@@ -1042,16 +1046,16 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getShieldedInstanceConfig", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+	t.Run("getShieldedInstanceConfig", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{}
 				c := v.getShieldedInstanceConfig()
 				assert.Loosely(t, c, should.BeNil)
 			})
 		})
-		t.Run("non-zero", func(t *ftt.Test) {
-			t.Run("disableIntegrityMonitoring", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
+			t.Run("disableIntegrityMonitoring", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						DisableIntegrityMonitoring: true,
@@ -1064,7 +1068,7 @@ func TestVM(t *testing.T) {
 					EnableVtpm:                true,
 				}))
 			})
-			t.Run("enableSecureBoot", func(t *ftt.Test) {
+			t.Run("enableSecureBoot", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						EnableSecureBoot: true,
@@ -1077,7 +1081,7 @@ func TestVM(t *testing.T) {
 					EnableVtpm:                true,
 				}))
 			})
-			t.Run("disablevTPM", func(t *ftt.Test) {
+			t.Run("disablevTPM", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						DisableVtpm: true,
@@ -1093,15 +1097,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("getTags", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("getTags", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				tags := v.getTags()
 				assert.Loosely(t, tags, should.BeNil)
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Tag: []string{},
@@ -1112,7 +1116,7 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					Tag: []string{
@@ -1126,15 +1130,15 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetLabels", t, func(t *ftt.Test) {
-		t.Run("zero", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+	t.Run("GetLabels", func(t *testing.T) {
+		t.Run("zero", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
 				v := &VM{}
 				l := v.getLabels()
 				assert.Loosely(t, l, should.BeEmpty)
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
 				v := &VM{
 					Attributes: config.VM{
 						Label: map[string]string{},
@@ -1145,7 +1149,7 @@ func TestVM(t *testing.T) {
 			})
 		})
 
-		t.Run("non-zero", func(t *ftt.Test) {
+		t.Run("non-zero", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					Label: map[string]string{"key1": "value1"},
@@ -1158,8 +1162,8 @@ func TestVM(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetInstance", t, func(t *ftt.Test) {
-		t.Run("empty", func(t *ftt.Test) {
+	t.Run("GetInstance", func(t *testing.T) {
+		t.Run("empty", func(t *testing.T) {
 			v := &VM{}
 			i := v.GetInstance().Stable
 			assert.Loosely(t, i.Disks, should.HaveLength(0))
@@ -1176,7 +1180,7 @@ func TestVM(t *testing.T) {
 			assert.Loosely(t, i.ForceSendFields, should.BeNil)
 		})
 
-		t.Run("non-empty", func(t *ftt.Test) {
+		t.Run("non-empty", func(t *testing.T) {
 			v := &VM{
 				Attributes: config.VM{
 					Disk: []*config.Disk{

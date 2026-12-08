@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -32,48 +31,46 @@ import (
 func TestFailures(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("UpdateFailures", t, func(t *ftt.Test) {
-		c, _ := tsmon.WithDummyInMemory(memory.Use(context.Background()))
-		datastore.GetTestable(c).AutoIndex(true)
-		datastore.GetTestable(c).Consistent(true)
-		s := tsmon.Store(c)
+	c, _ := tsmon.WithDummyInMemory(memory.Use(context.Background()))
+	datastore.GetTestable(c).AutoIndex(true)
+	datastore.GetTestable(c).Consistent(true)
+	s := tsmon.Store(c)
 
-		vm := &model.VM{
-			Attributes: config.VM{
-				Project: "project",
-				Zone:    "us-central1-b",
-			},
-			Hostname: "name-1",
-			Prefix:   "prefix",
-		}
+	vm := &model.VM{
+		Attributes: config.VM{
+			Project: "project",
+			Zone:    "us-central1-b",
+		},
+		Hostname: "name-1",
+		Prefix:   "prefix",
+	}
 
-		exhaustedFields := []any{200, "prefix", "project", "us-central1-b", "ZONE_RESOURCE_POOL_EXHAUSTED"}
-		UpdateFailures(c, 200, "ZONE_RESOURCE_POOL_EXHAUSTED", vm)
-		assert.Loosely(t, s.Get(c, creationFailures, exhaustedFields).(int64), should.Equal(1))
+	exhaustedFields := []any{200, "prefix", "project", "us-central1-b", "ZONE_RESOURCE_POOL_EXHAUSTED"}
+	UpdateFailures(c, 200, "ZONE_RESOURCE_POOL_EXHAUSTED", vm)
+	assert.Loosely(t, s.Get(c, creationFailures, exhaustedFields).(int64), should.Equal(1))
 
-		UpdateFailures(c, 200, "ZONE_RESOURCE_POOL_EXHAUSTED", vm)
-		assert.Loosely(t, s.Get(c, creationFailures, exhaustedFields).(int64), should.Equal(2))
+	UpdateFailures(c, 200, "ZONE_RESOURCE_POOL_EXHAUSTED", vm)
+	assert.Loosely(t, s.Get(c, creationFailures, exhaustedFields).(int64), should.Equal(2))
 
-		unknownFields := []any{400, "prefix", "project", "us-central1-b", DefaultFailureReason}
-		UpdateFailures(c, 400, "", vm)
-		assert.Loosely(t, s.Get(c, creationFailures, unknownFields).(int64), should.Equal(1))
+	unknownFields := []any{400, "prefix", "project", "us-central1-b", DefaultFailureReason}
+	UpdateFailures(c, 400, "", vm)
+	assert.Loosely(t, s.Get(c, creationFailures, unknownFields).(int64), should.Equal(1))
 
-		fallbackFields := []any{"prefix", "project", "us-central1-b", "us-central1-f", "ZONE_RESOURCE_POOL_EXHAUSTED"}
-		UpdateZoneFallback(c, vm, "us-central1-b", "us-central1-f", "ZONE_RESOURCE_POOL_EXHAUSTED")
-		assert.Loosely(t, s.Get(c, zoneFallbacks, fallbackFields).(int64), should.Equal(1))
+	fallbackFields := []any{"prefix", "project", "us-central1-b", "us-central1-f", "ZONE_RESOURCE_POOL_EXHAUSTED"}
+	UpdateZoneFallback(c, vm, "us-central1-b", "us-central1-f", "ZONE_RESOURCE_POOL_EXHAUSTED")
+	assert.Loosely(t, s.Get(c, zoneFallbacks, fallbackFields).(int64), should.Equal(1))
 
-		vm.FallbackOriginalZone = "us-central1-c"
-		vm.FallbackZoneRotations = 2
-		rotationFields := []any{"prefix", "project", "us-central1-c", "us-central1-b", 2}
-		UpdateZoneRotations(c, vm)
-		assert.Loosely(t, s.Get(c, zoneRotations, rotationFields).(int64), should.Equal(1))
+	vm.FallbackOriginalZone = "us-central1-c"
+	vm.FallbackZoneRotations = 2
+	rotationFields := []any{"prefix", "project", "us-central1-c", "us-central1-b", 2}
+	UpdateZoneRotations(c, vm)
+	assert.Loosely(t, s.Get(c, zoneRotations, rotationFields).(int64), should.Equal(1))
 
-		reimageSuccessFields := []any{"prefix", "project", "us-central1-b", "success", "none"}
-		UpdateReimageCount(c, "success", "none", vm)
-		assert.Loosely(t, s.Get(c, reimageCount, reimageSuccessFields).(int64), should.Equal(1))
+	reimageSuccessFields := []any{"prefix", "project", "us-central1-b", "success", "none"}
+	UpdateReimageCount(c, "success", "none", vm)
+	assert.Loosely(t, s.Get(c, reimageCount, reimageSuccessFields).(int64), should.Equal(1))
 
-		reimageUnknownFields := []any{"prefix", "project", "us-central1-b", "abandoned", DefaultFailureReason}
-		UpdateReimageCount(c, "abandoned", "", vm)
-		assert.Loosely(t, s.Get(c, reimageCount, reimageUnknownFields).(int64), should.Equal(1))
-	})
+	reimageUnknownFields := []any{"prefix", "project", "us-central1-b", "abandoned", DefaultFailureReason}
+	UpdateReimageCount(c, "abandoned", "", vm)
+	assert.Loosely(t, s.Get(c, reimageCount, reimageUnknownFields).(int64), should.Equal(1))
 }

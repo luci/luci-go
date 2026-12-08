@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/cfgclient"
@@ -44,7 +43,8 @@ func (n *nonDevInfo) IsDevAppServer() bool {
 func TestCronSecurity(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Cron Security", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) *router.Router {
+		t.Helper()
 		baseCtx := gae.Use(context.Background())
 		// Mock config client to return empty config, so doImport succeeds.
 		baseCtx = cfgclient.Use(baseCtx, cfgmemory.New(nil))
@@ -64,22 +64,25 @@ func TestCronSecurity(t *testing.T) {
 
 		r := router.New()
 		InstallHandlers(r, mw)
+		return r
+	}
 
-		t.Run("Unauthenticated request fails with 403", func(t *ftt.Test) {
-			req := httptest.NewRequest(http.MethodGet, "/internal/cron/import-config", nil)
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
+	t.Run("Unauthenticated request fails with 403", func(t *testing.T) {
+		r := setup(t)
+		req := httptest.NewRequest(http.MethodGet, "/internal/cron/import-config", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
 
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-		})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("Request with X-Appengine-Cron header succeeds", func(t *ftt.Test) {
-			req := httptest.NewRequest(http.MethodGet, "/internal/cron/import-config", nil)
-			req.Header.Set("X-Appengine-Cron", "true")
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
+	t.Run("Request with X-Appengine-Cron header succeeds", func(t *testing.T) {
+		r := setup(t)
+		req := httptest.NewRequest(http.MethodGet, "/internal/cron/import-config", nil)
+		req.Header.Set("X-Appengine-Cron", "true")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
 
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-		})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
 	})
 }
