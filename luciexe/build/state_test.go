@@ -25,7 +25,6 @@ import (
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
@@ -34,67 +33,87 @@ import (
 func TestState(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`State`, t, func(t *ftt.Test) {
-		ctx, _ := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
-		nowpb := timestamppb.New(testclock.TestRecentTimeUTC)
-
-		origInfra := &bbpb.BuildInfra{
-			Buildbucket: &bbpb.BuildInfra_Buildbucket{
-				ServiceConfigRevision: "I am a string",
-			},
+	t.Run(`State`, func(t *testing.T) {
+		type fixture struct {
+			ctx       context.Context
+			nowpb     *timestamppb.Timestamp
+			origInfra *bbpb.BuildInfra
+			st        *State
 		}
-		st, ctx, err := Start(ctx, &bbpb.Build{
-			Infra: origInfra,
-		})
-		assert.Loosely(t, err, should.BeNil)
-		defer func() {
-			if st != nil {
-				st.End(nil)
-			}
-		}()
+		setup := func(t *testing.T) *fixture {
+			t.Helper()
+			ctx, _ := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
+			nowpb := timestamppb.New(testclock.TestRecentTimeUTC)
 
-		t.Run(`StartStep`, func(t *ftt.Test) {
-			step, _ := StartStep(ctx, "some step")
+			origInfra := &bbpb.BuildInfra{
+				Buildbucket: &bbpb.BuildInfra_Buildbucket{
+					ServiceConfigRevision: "I am a string",
+				},
+			}
+			st, ctx, err := Start(ctx, &bbpb.Build{
+				Infra: origInfra,
+			})
+			assert.Loosely(t, err, should.BeNil)
+			f := &fixture{
+				ctx:       ctx,
+				nowpb:     nowpb,
+				origInfra: origInfra,
+				st:        st,
+			}
+			t.Cleanup(func() {
+				if f.st != nil {
+					f.st.End(nil)
+				}
+			})
+			return f
+		}
+
+		t.Run(`StartStep`, func(t *testing.T) {
+			f := setup(t)
+			step, _ := StartStep(f.ctx, "some step")
 			defer func() { step.End(nil) }()
 
-			assert.Loosely(t, st.buildPb.Steps, should.Match([]*bbpb.Step{
-				{Name: "some step", StartTime: nowpb, Status: bbpb.Status_STARTED},
+			assert.Loosely(t, f.st.buildPb.Steps, should.Match([]*bbpb.Step{
+				{Name: "some step", StartTime: f.nowpb, Status: bbpb.Status_STARTED},
 			}))
 
-			t.Run(`child with explicit parent`, func(t *ftt.Test) {
-				child, _ := step.StartStep(ctx, "child step")
+			t.Run(`child with explicit parent`, func(t *testing.T) {
+				child, _ := step.StartStep(f.ctx, "child step")
 				defer func() { child.End(nil) }()
 
-				assert.Loosely(t, st.buildPb.Steps, should.Match([]*bbpb.Step{
-					{Name: "some step", StartTime: nowpb, Status: bbpb.Status_STARTED},
-					{Name: "some step|child step", StartTime: nowpb, Status: bbpb.Status_STARTED},
+				assert.Loosely(t, f.st.buildPb.Steps, should.Match([]*bbpb.Step{
+					{Name: "some step", StartTime: f.nowpb, Status: bbpb.Status_STARTED},
+					{Name: "some step|child step", StartTime: f.nowpb, Status: bbpb.Status_STARTED},
 				}))
 			})
 		})
 
-		t.Run(`End`, func(t *ftt.Test) {
-			t.Run(`cannot End twice`, func(t *ftt.Test) {
-				st.End(nil)
-				assert.Loosely(t, func() { st.End(nil) }, should.PanicLike("cannot mutate ended build"))
-				st = nil
+		t.Run(`End`, func(t *testing.T) {
+			t.Run(`cannot End twice`, func(t *testing.T) {
+				f := setup(t)
+				f.st.End(nil)
+				assert.Loosely(t, func() { f.st.End(nil) }, should.PanicLike("cannot mutate ended build"))
+				f.st = nil
 			})
 
-			t.Run(`cancels context as well`, func(t *ftt.Test) {
-				st.End(nil)
-				st = nil
-				assert.Loosely(t, ctx.Err(), should.Resemble(context.Canceled))
+			t.Run(`cancels context as well`, func(t *testing.T) {
+				f := setup(t)
+				f.st.End(nil)
+				f.st = nil
+				assert.Loosely(t, f.ctx.Err(), should.Resemble(context.Canceled))
 			})
 		})
 
-		t.Run(`Build.Infra()`, func(t *ftt.Test) {
-			build := st.Build()
+		t.Run(`Build.Infra()`, func(t *testing.T) {
+			f := setup(t)
+			build := f.st.Build()
 			assert.Loosely(t, build.GetInfra().Buildbucket.ServiceConfigRevision, should.Match("I am a string"))
 			build.GetInfra().Buildbucket.ServiceConfigRevision = "narf"
-			assert.Loosely(t, origInfra.Buildbucket.ServiceConfigRevision, should.Match("I am a string"))
+			assert.Loosely(t, f.origInfra.Buildbucket.ServiceConfigRevision, should.Match("I am a string"))
 		})
 	})
 
-	ftt.Run(`nil build`, t, func(t *ftt.Test) {
+	t.Run(`nil build`, func(t *testing.T) {
 		st, _, err := Start(context.Background(), nil)
 		assert.Loosely(t, err, should.BeNil)
 		defer func() {
@@ -109,7 +128,8 @@ func TestState(t *testing.T) {
 func TestStateLogging(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`State logging`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (streamclient.Fake, *bbpb.BuildInfra, *State) {
+		t.Helper()
 		scFake, lc := streamclient.NewUnregisteredFake("fakeNS")
 
 		ctx, _ := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
@@ -120,7 +140,7 @@ func TestStateLogging(t *testing.T) {
 				Prefix:   "builds/8888888888",
 			},
 		}
-		st, ctx, err := Start(ctx, &bbpb.Build{
+		st, _, err := Start(ctx, &bbpb.Build{
 			Output: &bbpb.Build_Output{
 				Logs: []*bbpb.Log{
 					{Name: "something"},
@@ -130,62 +150,66 @@ func TestStateLogging(t *testing.T) {
 			Infra: buildInfra,
 		}, OptLogsink(lc))
 		assert.Loosely(t, err, should.BeNil)
-		defer func() { st.End(nil) }()
+		t.Cleanup(func() { st.End(nil) })
 		assert.Loosely(t, st, should.NotBeNil)
+		return scFake, buildInfra, st
+	}
 
-		t.Run(`existing logs are reserved`, func(t *ftt.Test) {
-			assert.Loosely(t, st.logNames.pool, should.Match(map[string]int{
-				"something": 1,
-				"other":     1,
-			}))
-		})
+	t.Run(`existing logs are reserved`, func(t *testing.T) {
+		_, _, st := setup(t)
+		assert.Loosely(t, st.logNames.pool, should.Match(map[string]int{
+			"something": 1,
+			"other":     1,
+		}))
+	})
 
-		t.Run(`can open logs`, func(t *ftt.Test) {
-			log := st.Log("some log")
-			fmt.Fprintln(log, "here's some stuff")
-			assert.Loosely(t, st.buildPb, should.Match(&bbpb.Build{
-				StartTime: timestamppb.New(testclock.TestRecentTimeUTC),
-				Status:    bbpb.Status_STARTED,
-				Input:     &bbpb.Build_Input{},
-				Output: &bbpb.Build_Output{
-					Logs: []*bbpb.Log{
-						{Name: "something"},
-						{Name: "other"},
-						{Name: "some log", Url: "log/2"},
-					},
-					Status: bbpb.Status_STARTED,
+	t.Run(`can open logs`, func(t *testing.T) {
+		scFake, buildInfra, st := setup(t)
+		log := st.Log("some log")
+		fmt.Fprintln(log, "here's some stuff")
+		assert.Loosely(t, st.buildPb, should.Match(&bbpb.Build{
+			StartTime: timestamppb.New(testclock.TestRecentTimeUTC),
+			Status:    bbpb.Status_STARTED,
+			Input:     &bbpb.Build_Input{},
+			Output: &bbpb.Build_Output{
+				Logs: []*bbpb.Log{
+					{Name: "something"},
+					{Name: "other"},
+					{Name: "some log", Url: "log/2"},
 				},
-				Infra: buildInfra,
-			}))
+				Status: bbpb.Status_STARTED,
+			},
+			Infra: buildInfra,
+		}))
 
-			assert.Loosely(t, scFake.Data()["fakeNS/log/2"].GetStreamData(), should.ContainSubstring("here's some stuff"))
+		assert.Loosely(t, scFake.Data()["fakeNS/log/2"].GetStreamData(), should.ContainSubstring("here's some stuff"))
 
-			// Check the link.
-			wantLink := "https://logs.chromium.org/logs/example/builds/8888888888/+/fakeNS/log/2"
-			assert.Loosely(t, log.UILink(), should.Equal(wantLink))
-		})
+		// Check the link.
+		wantLink := "https://logs.chromium.org/logs/example/builds/8888888888/+/fakeNS/log/2"
+		assert.Loosely(t, log.UILink(), should.Equal(wantLink))
+	})
 
-		t.Run(`can open datagram logs`, func(t *ftt.Test) {
-			log := st.LogDatagram("some log")
-			log.WriteDatagram([]byte("here's some stuff"))
+	t.Run(`can open datagram logs`, func(t *testing.T) {
+		scFake, buildInfra, st := setup(t)
+		log := st.LogDatagram("some log")
+		log.WriteDatagram([]byte("here's some stuff"))
 
-			assert.Loosely(t, st.buildPb, should.Match(&bbpb.Build{
-				StartTime: timestamppb.New(testclock.TestRecentTimeUTC),
-				Status:    bbpb.Status_STARTED,
-				Input:     &bbpb.Build_Input{},
-				Output: &bbpb.Build_Output{
-					Logs: []*bbpb.Log{
-						{Name: "something"},
-						{Name: "other"},
-						{Name: "some log", Url: "log/2"},
-					},
-					Status: bbpb.Status_STARTED,
+		assert.Loosely(t, st.buildPb, should.Match(&bbpb.Build{
+			StartTime: timestamppb.New(testclock.TestRecentTimeUTC),
+			Status:    bbpb.Status_STARTED,
+			Input:     &bbpb.Build_Input{},
+			Output: &bbpb.Build_Output{
+				Logs: []*bbpb.Log{
+					{Name: "something"},
+					{Name: "other"},
+					{Name: "some log", Url: "log/2"},
 				},
-				Infra: buildInfra,
-			}))
+				Status: bbpb.Status_STARTED,
+			},
+			Infra: buildInfra,
+		}))
 
-			assert.Loosely(t, scFake.Data()["fakeNS/log/2"].GetDatagrams(), should.Contain("here's some stuff"))
-		})
+		assert.Loosely(t, scFake.Data()["fakeNS/log/2"].GetDatagrams(), should.Contain("here's some stuff"))
 	})
 }
 
@@ -224,28 +248,47 @@ func (b buildWaiter) sendFn(vers int64, build *bbpb.Build) {
 func TestStateSend(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Test that OptSend works`, t, func(t *ftt.Test) {
+	type fixture struct {
+		lastBuildVers buildWaiter
+		ctx           context.Context
+		ts            *timestamppb.Timestamp
+		st            *State
+	}
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		lastBuildVers := newBuildWaiter()
 
 		ctx, _ := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 		ts := timestamppb.New(testclock.TestRecentTimeUTC)
 		st, ctx, err := Start(ctx, nil, OptSend(rate.Inf, lastBuildVers.sendFn))
 		assert.Loosely(t, err, should.BeNil)
-		defer func() {
-			if st != nil {
-				st.End(nil)
+		f := &fixture{
+			lastBuildVers: lastBuildVers,
+			ctx:           ctx,
+			ts:            ts,
+			st:            st,
+		}
+		t.Cleanup(func() {
+			if f.st != nil {
+				f.st.End(nil)
 			}
-		}()
-
-		t.Run(`startup causes no send`, func(t *ftt.Test) {
-			assert.Loosely(t, func() { lastBuildVers.waitFor(1) }, should.PanicLike("timed out"))
 		})
+		return f
+	}
 
-		t.Run(`adding a step sends`, func(t *ftt.Test) {
-			step, _ := StartStep(ctx, "something")
-			assert.Loosely(t, lastBuildVers.waitFor(2), should.Match(&bbpb.Build{
+	t.Run(`startup causes no send`, func(t *testing.T) {
+		f := setup(t)
+		assert.Loosely(t, func() { f.lastBuildVers.waitFor(1) }, should.PanicLike("timed out"))
+	})
+
+	t.Run(`adding a step sends`, func(t *testing.T) {
+		setupStep := func(t *testing.T) (*fixture, *Step) {
+			t.Helper()
+			f := setup(t)
+			step, _ := StartStep(f.ctx, "something")
+			assert.Loosely(t, f.lastBuildVers.waitFor(2), should.Match(&bbpb.Build{
 				Status:    bbpb.Status_STARTED,
-				StartTime: ts,
+				StartTime: f.ts,
 				Input:     &bbpb.Build_Input{},
 				Output: &bbpb.Build_Output{
 					Status: bbpb.Status_STARTED,
@@ -253,113 +296,122 @@ func TestStateSend(t *testing.T) {
 				Steps: []*bbpb.Step{
 					{
 						Name:      "something",
-						StartTime: ts,
+						StartTime: f.ts,
 						Status:    bbpb.Status_STARTED,
 					},
 				},
 			}))
+			return f, step
+		}
 
-			t.Run(`closing a step sends`, func(t *ftt.Test) {
-				step.End(nil)
-				assert.Loosely(t, lastBuildVers.waitFor(3), should.Match(&bbpb.Build{
-					Status:    bbpb.Status_STARTED,
-					StartTime: ts,
-					Input:     &bbpb.Build_Input{},
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_STARTED,
-					},
-					Steps: []*bbpb.Step{
-						{
-							Name:      "something",
-							StartTime: ts,
-							EndTime:   ts,
-							Status:    bbpb.Status_SUCCESS,
-						},
-					},
-				}))
-			})
-
-			t.Run(`manipulating a step sends`, func(t *ftt.Test) {
-				step.SetSummaryMarkdown("hey")
-				assert.Loosely(t, lastBuildVers.waitFor(3), should.Match(&bbpb.Build{
-					Status:    bbpb.Status_STARTED,
-					StartTime: ts,
-					Input:     &bbpb.Build_Input{},
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_STARTED,
-					},
-					Steps: []*bbpb.Step{
-						{
-							Name:            "something",
-							StartTime:       ts,
-							Status:          bbpb.Status_STARTED,
-							SummaryMarkdown: "hey",
-						},
-					},
-				}))
-			})
-		})
-
-		t.Run(`ending build sends`, func(t *ftt.Test) {
-			st.End(nil)
-			st = nil
-			assert.Loosely(t, lastBuildVers.waitFor(1), should.Match(&bbpb.Build{
-				Status:    bbpb.Status_SUCCESS,
-				StartTime: ts,
-				EndTime:   ts,
+		t.Run(`closing a step sends`, func(t *testing.T) {
+			f, step := setupStep(t)
+			step.End(nil)
+			assert.Loosely(t, f.lastBuildVers.waitFor(3), should.Match(&bbpb.Build{
+				Status:    bbpb.Status_STARTED,
+				StartTime: f.ts,
 				Input:     &bbpb.Build_Input{},
 				Output: &bbpb.Build_Output{
-					Status: bbpb.Status_SUCCESS,
+					Status: bbpb.Status_STARTED,
+				},
+				Steps: []*bbpb.Step{
+					{
+						Name:      "something",
+						StartTime: f.ts,
+						EndTime:   f.ts,
+						Status:    bbpb.Status_SUCCESS,
+					},
 				},
 			}))
 		})
+
+		t.Run(`manipulating a step sends`, func(t *testing.T) {
+			f, step := setupStep(t)
+			step.SetSummaryMarkdown("hey")
+			assert.Loosely(t, f.lastBuildVers.waitFor(3), should.Match(&bbpb.Build{
+				Status:    bbpb.Status_STARTED,
+				StartTime: f.ts,
+				Input:     &bbpb.Build_Input{},
+				Output: &bbpb.Build_Output{
+					Status: bbpb.Status_STARTED,
+				},
+				Steps: []*bbpb.Step{
+					{
+						Name:            "something",
+						StartTime:       f.ts,
+						Status:          bbpb.Status_STARTED,
+						SummaryMarkdown: "hey",
+					},
+				},
+			}))
+		})
+	})
+
+	t.Run(`ending build sends`, func(t *testing.T) {
+		f := setup(t)
+		f.st.End(nil)
+		f.st = nil
+		assert.Loosely(t, f.lastBuildVers.waitFor(1), should.Match(&bbpb.Build{
+			Status:    bbpb.Status_SUCCESS,
+			StartTime: f.ts,
+			EndTime:   f.ts,
+			Input:     &bbpb.Build_Input{},
+			Output: &bbpb.Build_Output{
+				Status: bbpb.Status_SUCCESS,
+			},
+		}))
 	})
 }
 
 func TestStateView(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Test State View functionality`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) *State {
+		t.Helper()
 		st, _, err := Start(context.Background(), nil)
 		assert.Loosely(t, err, should.BeNil)
-		defer func() { st.End(nil) }()
+		t.Cleanup(func() { st.End(nil) })
+		return st
+	}
 
-		t.Run(`SetSummaryMarkdown`, func(t *ftt.Test) {
-			st.SetSummaryMarkdown("hi")
+	t.Run(`SetSummaryMarkdown`, func(t *testing.T) {
+		st := setup(t)
+		st.SetSummaryMarkdown("hi")
 
-			assert.Loosely(t, st.buildPb.SummaryMarkdown, should.Match("hi"))
+		assert.Loosely(t, st.buildPb.SummaryMarkdown, should.Match("hi"))
 
-			st.SetSummaryMarkdown("there")
+		st.SetSummaryMarkdown("there")
 
-			assert.Loosely(t, st.buildPb.SummaryMarkdown, should.Match("there"))
+		assert.Loosely(t, st.buildPb.SummaryMarkdown, should.Match("there"))
+	})
+
+	t.Run(`SetCritical`, func(t *testing.T) {
+		st := setup(t)
+		st.SetCritical(bbpb.Trinary_YES)
+
+		assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_YES))
+
+		st.SetCritical(bbpb.Trinary_NO)
+
+		assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_NO))
+
+		st.SetCritical(bbpb.Trinary_UNSET)
+
+		assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_UNSET))
+	})
+
+	t.Run(`SetGitilesCommit`, func(t *testing.T) {
+		st := setup(t)
+		st.SetGitilesCommit(&bbpb.GitilesCommit{
+			Host: "a host",
 		})
 
-		t.Run(`SetCritical`, func(t *ftt.Test) {
-			st.SetCritical(bbpb.Trinary_YES)
+		assert.Loosely(t, st.buildPb.Output.GitilesCommit, should.Match(&bbpb.GitilesCommit{
+			Host: "a host",
+		}))
 
-			assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_YES))
+		st.SetGitilesCommit(nil)
 
-			st.SetCritical(bbpb.Trinary_NO)
-
-			assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_NO))
-
-			st.SetCritical(bbpb.Trinary_UNSET)
-
-			assert.Loosely(t, st.buildPb.Critical, should.Match(bbpb.Trinary_UNSET))
-		})
-
-		t.Run(`SetGitilesCommit`, func(t *ftt.Test) {
-			st.SetGitilesCommit(&bbpb.GitilesCommit{
-				Host: "a host",
-			})
-
-			assert.Loosely(t, st.buildPb.Output.GitilesCommit, should.Match(&bbpb.GitilesCommit{
-				Host: "a host",
-			}))
-
-			st.SetGitilesCommit(nil)
-
-			assert.Loosely(t, st.buildPb.Output.GitilesCommit, should.BeNil)
-		})
+		assert.Loosely(t, st.buildPb.Output.GitilesCommit, should.BeNil)
 	})
 }

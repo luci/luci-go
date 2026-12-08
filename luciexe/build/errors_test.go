@@ -20,63 +20,60 @@ import (
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestErrors(t *testing.T) {
-	ftt.Run(`Errors`, t, func(t *ftt.Test) {
-		t.Run(`nil`, func(t *ftt.Test) {
-			var err error
+	t.Run(`nil`, func(t *testing.T) {
+		var err error
 
-			assert.Loosely(t, AttachStatus(err, bbpb.Status_INFRA_FAILURE, &bbpb.StatusDetails{
-				ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
-			}), should.BeNil)
+		assert.Loosely(t, AttachStatus(err, bbpb.Status_INFRA_FAILURE, &bbpb.StatusDetails{
+			ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
+		}), should.BeNil)
 
+		status, details := ExtractStatus(err)
+		assert.Loosely(t, status, should.Match(bbpb.Status_SUCCESS))
+		assert.Loosely(t, details, should.BeNil)
+	})
+
+	t.Run(`err`, func(t *testing.T) {
+		t.Run(`generic`, func(t *testing.T) {
+			err := errors.New("some error")
 			status, details := ExtractStatus(err)
-			assert.Loosely(t, status, should.Match(bbpb.Status_SUCCESS))
+			assert.Loosely(t, status, should.Match(bbpb.Status_FAILURE))
 			assert.Loosely(t, details, should.BeNil)
 		})
 
-		t.Run(`err`, func(t *ftt.Test) {
-			t.Run(`generic`, func(t *ftt.Test) {
-				err := errors.New("some error")
-				status, details := ExtractStatus(err)
-				assert.Loosely(t, status, should.Match(bbpb.Status_FAILURE))
-				assert.Loosely(t, details, should.BeNil)
+		t.Run(`AttachStatus`, func(t *testing.T) {
+			err := errors.New("some error")
+			err2 := AttachStatus(err, bbpb.Status_INFRA_FAILURE, &bbpb.StatusDetails{
+				ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
 			})
 
-			t.Run(`AttachStatus`, func(t *ftt.Test) {
-				err := errors.New("some error")
-				err2 := AttachStatus(err, bbpb.Status_INFRA_FAILURE, &bbpb.StatusDetails{
-					ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
-				})
-
-				status, details := ExtractStatus(err2)
-				assert.Loosely(t, status, should.Match(bbpb.Status_INFRA_FAILURE))
-				assert.Loosely(t, details, should.Match(&bbpb.StatusDetails{
-					ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
-				}))
-			})
-
-			t.Run(`context`, func(t *ftt.Test) {
-				status, details := ExtractStatus(context.Canceled)
-				assert.Loosely(t, status, should.Match(bbpb.Status_CANCELED))
-				assert.Loosely(t, details, should.BeNil)
-
-				status, details = ExtractStatus(context.DeadlineExceeded)
-				assert.Loosely(t, status, should.Match(bbpb.Status_INFRA_FAILURE))
-				assert.Loosely(t, details, should.Match(&bbpb.StatusDetails{
-					Timeout: &bbpb.StatusDetails_Timeout{},
-				}))
-			})
+			status, details := ExtractStatus(err2)
+			assert.Loosely(t, status, should.Match(bbpb.Status_INFRA_FAILURE))
+			assert.Loosely(t, details, should.Match(&bbpb.StatusDetails{
+				ResourceExhaustion: &bbpb.StatusDetails_ResourceExhaustion{},
+			}))
 		})
 
-		t.Run(`AttachStatus panics for bad status`, func(t *ftt.Test) {
-			assert.Loosely(t, func() {
-				AttachStatus(nil, bbpb.Status_STARTED, nil)
-			}, should.PanicLike("cannot be used with non-terminal status \"STARTED\""))
+		t.Run(`context`, func(t *testing.T) {
+			status, details := ExtractStatus(context.Canceled)
+			assert.Loosely(t, status, should.Match(bbpb.Status_CANCELED))
+			assert.Loosely(t, details, should.BeNil)
+
+			status, details = ExtractStatus(context.DeadlineExceeded)
+			assert.Loosely(t, status, should.Match(bbpb.Status_INFRA_FAILURE))
+			assert.Loosely(t, details, should.Match(&bbpb.StatusDetails{
+				Timeout: &bbpb.StatusDetails_Timeout{},
+			}))
 		})
+	})
+
+	t.Run(`AttachStatus panics for bad status`, func(t *testing.T) {
+		assert.Loosely(t, func() {
+			AttachStatus(nil, bbpb.Status_STARTED, nil)
+		}, should.PanicLike("cannot be used with non-terminal status \"STARTED\""))
 	})
 }

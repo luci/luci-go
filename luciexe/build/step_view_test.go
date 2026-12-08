@@ -20,15 +20,13 @@ import (
 
 	pb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestStepTags(t *testing.T) {
-	ctx := memlogger.Use(context.Background())
-
-	ftt.Run(`no tags added`, t, func(t *ftt.Test) {
+	t.Run(`no tags added`, func(t *testing.T) {
+		ctx := memlogger.Use(context.Background())
 		step := Step{
 			ctx:    ctx,
 			stepPb: &pb.Step{},
@@ -40,7 +38,8 @@ func TestStepTags(t *testing.T) {
 		assert.Loosely(t, actualTags, should.Match(expectedTags))
 	})
 
-	ftt.Run(`Add step tags`, t, func(t *ftt.Test) {
+	t.Run(`Add step tags`, func(t *testing.T) {
+		ctx := memlogger.Use(context.Background())
 		step := Step{
 			ctx:    ctx,
 			stepPb: &pb.Step{},
@@ -56,7 +55,8 @@ func TestStepTags(t *testing.T) {
 		assert.Loosely(t, actualTags, should.Match(expectedTags))
 	})
 
-	ftt.Run(`Add step tag with existing key`, t, func(t *ftt.Test) {
+	t.Run(`Add step tag with existing key`, func(t *testing.T) {
+		ctx := memlogger.Use(context.Background())
 		// One key may have multiple values
 		tags := []*pb.StringPair{}
 		tags = append(tags, &pb.StringPair{
@@ -94,9 +94,8 @@ func TestStepTags(t *testing.T) {
 }
 
 func TestSummaryMarkdown(t *testing.T) {
-	ctx := memlogger.Use(context.Background())
-
-	ftt.Run(`no summary markdown; one is added`, t, func(t *ftt.Test) {
+	t.Run(`no summary markdown; one is added`, func(t *testing.T) {
+		ctx := memlogger.Use(context.Background())
 		step := Step{
 			ctx:    ctx,
 			stepPb: &pb.Step{},
@@ -105,7 +104,8 @@ func TestSummaryMarkdown(t *testing.T) {
 		assert.Loosely(t, step.stepPb.SummaryMarkdown, should.Equal("test"))
 	})
 
-	ftt.Run(`existing summary markdown; then modified`, t, func(t *ftt.Test) {
+	t.Run(`existing summary markdown; then modified`, func(t *testing.T) {
+		ctx := memlogger.Use(context.Background())
 		step := Step{
 			ctx: ctx,
 			stepPb: &pb.Step{

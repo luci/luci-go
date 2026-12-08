@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
 	"go.chromium.org/luci/common/system/environ"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -53,7 +52,20 @@ func init() {
 func TestMain(t *testing.T) {
 	// avoid t.Parallel() because this registers property handlers.
 
-	ftt.Run(`Main`, t, func(t *ftt.Test) {
+	type fixture struct {
+		topLevel        properties.RegisteredProperty[*testpb.TopLevel, *testpb.TopLevel]
+		ctx             context.Context
+		logs            *memlogger.MemLogger
+		nowpb           *timestamppb.Timestamp
+		args            []string
+		stdin           *bytes.Buffer
+		writeStdinProps func(dictlike map[string]any)
+		getFinal        func() *bbpb.Build
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		// reset the property registry
 		Properties = &properties.Registry{}
 		topLevel := RegisterProperty[*testpb.TopLevel]("")
@@ -65,7 +77,7 @@ func TestMain(t *testing.T) {
 		nowpb := timestamppb.New(testclock.TestRecentTimeUTC)
 
 		scFake := streamclient.NewFake()
-		defer scFake.Unregister()
+		t.Cleanup(scFake.Unregister)
 
 		env := environ.New(nil)
 		env.Set(bootstrap.EnvStreamServerPath, scFake.StreamServerPath())
@@ -79,12 +91,14 @@ func TestMain(t *testing.T) {
 		stdin := &bytes.Buffer{}
 
 		mkStruct := func(dictlike map[string]any) *structpb.Struct {
+			t.Helper()
 			s, err := structpb.NewStruct(dictlike)
 			assert.Loosely(t, err, should.BeNil)
 			return s
 		}
 
 		writeStdinProps := func(dictlike map[string]any) {
+			t.Helper()
 			b := &bbpb.Build{
 				Input: &bbpb.Build_Input{
 					Properties: mkStruct(dictlike),
@@ -97,6 +111,7 @@ func TestMain(t *testing.T) {
 		}
 
 		getFinal := func() *bbpb.Build {
+			t.Helper()
 			data, err := os.ReadFile(finalBuildPath)
 			assert.Loosely(t, err, should.BeNil)
 			ret := &bbpb.Build{}
@@ -107,131 +122,149 @@ func TestMain(t *testing.T) {
 			// for tests where error messages intentionally can show up in the Build
 			// output. We manually normalize them here. Replaces non-breaking space
 			// (U+00a0) with space (U+0020)
-			ret.SummaryMarkdown = strings.ReplaceAll(ret.SummaryMarkdown, " ", " ")
+			ret.SummaryMarkdown = strings.ReplaceAll(ret.SummaryMarkdown, "\u00a0", " ")
 
 			return ret
 		}
 
-		t.Run(`good`, func(t *ftt.Test) {
-			t.Run(`simple`, func(t *ftt.Test) {
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					assert.Loosely(t, args, should.BeNil)
-					return nil
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, getFinal(), should.Match(&bbpb.Build{
-					StartTime: nowpb,
-					EndTime:   nowpb,
-					Status:    bbpb.Status_SUCCESS,
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_SUCCESS,
-					},
-					Input: &bbpb.Build_Input{},
-				}))
-			})
+		return &fixture{
+			topLevel:        topLevel,
+			ctx:             ctx,
+			logs:            logs,
+			nowpb:           nowpb,
+			args:            args,
+			stdin:           stdin,
+			writeStdinProps: writeStdinProps,
+			getFinal:        getFinal,
+		}
+	}
 
-			t.Run(`user args`, func(t *ftt.Test) {
-				args = append(args, "--", "custom", "stuff")
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					assert.Loosely(t, args, should.Match([]string{"custom", "stuff"}))
-					return nil
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, getFinal(), should.Match(&bbpb.Build{
-					StartTime: nowpb,
-					EndTime:   nowpb,
-					Status:    bbpb.Status_SUCCESS,
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_SUCCESS,
-					},
-					Input: &bbpb.Build_Input{},
-				}))
+	t.Run(`good`, func(t *testing.T) {
+		t.Run(`simple`, func(t *testing.T) {
+			f := setup(t)
+			err := main(f.ctx, f.args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				assert.Loosely(t, args, should.BeNil)
+				return nil
 			})
-
-			t.Run(`inputProps`, func(t *ftt.Test) {
-				writeStdinProps(map[string]any{
-					"field": "something",
-					"$cool": "blah",
-				})
-
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					assert.Loosely(t, topLevel.GetInput(ctx), should.Match(&testpb.TopLevel{
-						Field:         "something",
-						JsonNameField: "blah",
-					}))
-					return nil
-				})
-				assert.Loosely(t, err, should.BeNil)
-			})
-
-			t.Run(`help`, func(t *ftt.Test) {
-				args = append(args, "--help")
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					return nil
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "`myprogram` is a `luciexe` binary. See go.chromium.org/luci/luciexe."))
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "======= I/O Proto ======="))
-				// TODO(iannucci): check I/O proto when implemented
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.getFinal(), should.Match(&bbpb.Build{
+				StartTime: f.nowpb,
+				EndTime:   f.nowpb,
+				Status:    bbpb.Status_SUCCESS,
+				Output: &bbpb.Build_Output{
+					Status: bbpb.Status_SUCCESS,
+				},
+				Input: &bbpb.Build_Input{},
+			}))
 		})
 
-		t.Run(`errors`, func(t *ftt.Test) {
-			t.Run(`returned`, func(t *ftt.Test) {
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					assert.Loosely(t, args, should.BeNil)
-					return errors.New("bad stuff")
-				})
-				assert.Loosely(t, err, should.Equal(errNonSuccess))
-				assert.Loosely(t, getFinal(), should.Match(&bbpb.Build{
-					StartTime: nowpb,
-					EndTime:   nowpb,
-					Status:    bbpb.Status_FAILURE,
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_FAILURE,
-					},
-					Input: &bbpb.Build_Input{},
+		t.Run(`user args`, func(t *testing.T) {
+			f := setup(t)
+			args := append(f.args, "--", "custom", "stuff")
+			err := main(f.ctx, args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				assert.Loosely(t, args, should.Match([]string{"custom", "stuff"}))
+				return nil
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.getFinal(), should.Match(&bbpb.Build{
+				StartTime: f.nowpb,
+				EndTime:   f.nowpb,
+				Status:    bbpb.Status_SUCCESS,
+				Output: &bbpb.Build_Output{
+					Status: bbpb.Status_SUCCESS,
+				},
+				Input: &bbpb.Build_Input{},
+			}))
+		})
+
+		t.Run(`inputProps`, func(t *testing.T) {
+			f := setup(t)
+			f.writeStdinProps(map[string]any{
+				"field": "something",
+				"$cool": "blah",
+			})
+
+			err := main(f.ctx, f.args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				assert.Loosely(t, f.topLevel.GetInput(ctx), should.Match(&testpb.TopLevel{
+					Field:         "something",
+					JsonNameField: "blah",
 				}))
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "set status: FAILURE: bad stuff"))
+				return nil
+			})
+			assert.Loosely(t, err, should.BeNil)
+		})
+
+		t.Run(`help`, func(t *testing.T) {
+			f := setup(t)
+			args := append(f.args, "--help")
+			err := main(f.ctx, args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				return nil
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "`myprogram` is a `luciexe` binary. See go.chromium.org/luci/luciexe."))
+			assert.Loosely(t, f.logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "======= I/O Proto ======="))
+			// TODO(iannucci): check I/O proto when implemented
+		})
+	})
+
+	t.Run(`errors`, func(t *testing.T) {
+		t.Run(`returned`, func(t *testing.T) {
+			f := setup(t)
+			err := main(f.ctx, f.args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				assert.Loosely(t, args, should.BeNil)
+				return errors.New("bad stuff")
+			})
+			assert.Loosely(t, err, should.Equal(errNonSuccess))
+			assert.Loosely(t, f.getFinal(), should.Match(&bbpb.Build{
+				StartTime: f.nowpb,
+				EndTime:   f.nowpb,
+				Status:    bbpb.Status_FAILURE,
+				Output: &bbpb.Build_Output{
+					Status: bbpb.Status_FAILURE,
+				},
+				Input: &bbpb.Build_Input{},
+			}))
+			assert.Loosely(t, f.logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "set status: FAILURE: bad stuff"))
+		})
+
+		t.Run(`panic`, func(t *testing.T) {
+			f := setup(t)
+			err := main(f.ctx, f.args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				assert.Loosely(t, args, should.BeNil)
+				panic("BAD THINGS")
+			})
+			assert.Loosely(t, err, should.Equal(errNonSuccess))
+			assert.Loosely(t, f.getFinal(), should.Match(&bbpb.Build{
+				StartTime: f.nowpb,
+				EndTime:   f.nowpb,
+				Status:    bbpb.Status_INFRA_FAILURE,
+				Output: &bbpb.Build_Output{
+					Status: bbpb.Status_INFRA_FAILURE,
+				},
+				Input: &bbpb.Build_Input{},
+			}))
+			assert.Loosely(t, f.logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "set status: INFRA_FAILURE: PANIC"))
+			assert.Loosely(t, f.logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "recovered panic: BAD THINGS"))
+		})
+
+		t.Run(`inputProps`, func(t *testing.T) {
+			f := setup(t)
+			f.writeStdinProps(map[string]any{
+				"field": 100,
 			})
 
-			t.Run(`panic`, func(t *ftt.Test) {
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					assert.Loosely(t, args, should.BeNil)
-					panic("BAD THINGS")
-				})
-				assert.Loosely(t, err, should.Equal(errNonSuccess))
-				assert.Loosely(t, getFinal(), should.Match(&bbpb.Build{
-					StartTime: nowpb,
-					EndTime:   nowpb,
-					Status:    bbpb.Status_INFRA_FAILURE,
-					Output: &bbpb.Build_Output{
-						Status: bbpb.Status_INFRA_FAILURE,
-					},
-					Input: &bbpb.Build_Input{},
-				}))
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "set status: INFRA_FAILURE: PANIC"))
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(logging.Error, "recovered panic: BAD THINGS"))
+			err := main(f.ctx, f.args, f.stdin, func(ctx context.Context, args []string, st *State) error {
+				return nil
 			})
-
-			t.Run(`inputProps`, func(t *ftt.Test) {
-				writeStdinProps(map[string]any{
-					"field": 100,
-				})
-
-				err := main(ctx, args, stdin, func(ctx context.Context, args []string, st *State) error {
-					return nil
-				})
-				assert.Loosely(t, err, should.ErrLike(`invalid value for string field field: 100`))
-				summary := "fatal error starting build: build.Start: properties.Registry.Instantiate - input[top-level]: protoFromStruct[*testpb.TopLevel]: proto: (line 1:10): invalid value for string field field: 100"
-				final := getFinal()
-				// protobuf package deliberately introduce random prefix:
-				// https://github.com/protocolbuffers/protobuf-go/blob/master/internal/errors/errors.go#L26
-				assert.Loosely(t, strings.ReplaceAll(final.SummaryMarkdown, "\u00a0", " "), should.Equal(summary))
-				assert.Loosely(t, strings.ReplaceAll(final.Output.SummaryMarkdown, "\u00a0", " "), should.Equal(summary))
-				assert.Loosely(t, final.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
-				assert.Loosely(t, final.Output.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
-			})
+			assert.Loosely(t, err, should.ErrLike(`invalid value for string field field: 100`))
+			summary := "fatal error starting build: build.Start: properties.Registry.Instantiate - input[top-level]: protoFromStruct[*testpb.TopLevel]: proto: (line 1:10): invalid value for string field field: 100"
+			final := f.getFinal()
+			// protobuf package deliberately introduce random prefix:
+			// https://github.com/protocolbuffers/protobuf-go/blob/master/internal/errors/errors.go#L26
+			assert.Loosely(t, strings.ReplaceAll(final.SummaryMarkdown, "\u00a0", " "), should.Equal(summary))
+			assert.Loosely(t, strings.ReplaceAll(final.Output.SummaryMarkdown, "\u00a0", " "), should.Equal(summary))
+			assert.Loosely(t, final.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
+			assert.Loosely(t, final.Output.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
 		})
 	})
 }

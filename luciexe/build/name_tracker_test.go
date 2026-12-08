@@ -17,7 +17,6 @@ package build
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,26 +24,25 @@ import (
 func TestNameTracker(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Name Tracker`, t, func(t *ftt.Test) {
+	t.Run(`unique names`, func(t *testing.T) {
 		nt := &nameTracker{}
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
+		assert.Loosely(t, nt.resolveName("bob"), should.Equal("bob"))
+	})
 
-		t.Run(`unique names`, func(t *ftt.Test) {
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
-			assert.Loosely(t, nt.resolveName("bob"), should.Equal("bob"))
-		})
+	t.Run(`simple duplicates`, func(t *testing.T) {
+		nt := &nameTracker{}
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (2)"))
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (3)"))
+	})
 
-		t.Run(`simple duplicates`, func(t *ftt.Test) {
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (2)"))
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (3)"))
-		})
+	t.Run(`poisoned duplicates`, func(t *testing.T) {
+		nt := &nameTracker{}
+		assert.Loosely(t, nt.resolveName("hello (2)"), should.Equal("hello (2)"))
 
-		t.Run(`poisoned duplicates`, func(t *ftt.Test) {
-			assert.Loosely(t, nt.resolveName("hello (2)"), should.Equal("hello (2)"))
-
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (3)"))
-			assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (4)"))
-		})
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello"))
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (3)"))
+		assert.Loosely(t, nt.resolveName("hello"), should.Equal("hello (4)"))
 	})
 }
