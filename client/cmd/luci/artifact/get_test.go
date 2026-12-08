@@ -27,7 +27,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/client/cmd/luci/base"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -36,117 +35,128 @@ import (
 func TestParseByteRange(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ParseByteRange`, t, func(t *ftt.Test) {
-		t.Run(`empty`, func(t *ftt.Test) {
-			br, err := ParseByteRange("")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br, should.BeNil)
-		})
+	t.Run(`empty`, func(t *testing.T) {
+		br, err := ParseByteRange("")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br, should.BeNil)
+	})
 
-		t.Run(`start and end`, func(t *ftt.Test) {
-			br, err := ParseByteRange("0-100")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br, should.Resemble(&ByteRange{Start: 0, End: 100}))
+	t.Run(`start and end`, func(t *testing.T) {
+		br, err := ParseByteRange("0-100")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br, should.Resemble(&ByteRange{Start: 0, End: 100}))
 
-			br2, err := ParseByteRange("10:50")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br2, should.Resemble(&ByteRange{Start: 10, End: 50}))
-		})
+		br2, err := ParseByteRange("10:50")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br2, should.Resemble(&ByteRange{Start: 10, End: 50}))
+	})
 
-		t.Run(`start to EOF`, func(t *ftt.Test) {
-			br, err := ParseByteRange("500-")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br, should.Resemble(&ByteRange{Start: 500, End: -1}))
+	t.Run(`start to EOF`, func(t *testing.T) {
+		br, err := ParseByteRange("500-")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br, should.Resemble(&ByteRange{Start: 500, End: -1}))
 
-			br2, err := ParseByteRange("250")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br2, should.Resemble(&ByteRange{Start: 250, End: -1}))
-		})
+		br2, err := ParseByteRange("250")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br2, should.Resemble(&ByteRange{Start: 250, End: -1}))
+	})
 
-		t.Run(`suffix range`, func(t *ftt.Test) {
-			br, err := ParseByteRange("-500")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, br, should.Resemble(&ByteRange{Start: -1, End: 500}))
-		})
+	t.Run(`suffix range`, func(t *testing.T) {
+		br, err := ParseByteRange("-500")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, br, should.Resemble(&ByteRange{Start: -1, End: 500}))
+	})
 
-		t.Run(`invalid ranges`, func(t *ftt.Test) {
-			_, err := ParseByteRange("abc")
-			assert.Loosely(t, err, should.NotBeNil)
+	t.Run(`invalid ranges`, func(t *testing.T) {
+		_, err := ParseByteRange("abc")
+		assert.Loosely(t, err, should.NotBeNil)
 
-			_, err = ParseByteRange("100-50")
-			assert.Loosely(t, err, should.NotBeNil)
+		_, err = ParseByteRange("100-50")
+		assert.Loosely(t, err, should.NotBeNil)
 
-			_, err = ParseByteRange("-0")
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+		_, err = ParseByteRange("-0")
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
 func TestFetchHTTPByteRange(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FetchHTTPByteRange`, t, func(t *ftt.Test) {
+	t.Run(`FetchHTTPByteRange`, func(t *testing.T) {
 		ctx := context.Background()
 		fullContent := "line 1: hello\nline 2: world\nline 3: luci\nline 4: resultdb\n"
 
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rangeHdr := r.Header.Get("Range")
-			if rangeHdr == "bytes=0-14" {
-				w.WriteHeader(http.StatusPartialContent)
-				w.Write([]byte(fullContent[:15]))
-				return
-			}
-			if rangeHdr == "bytes=15-" {
-				w.WriteHeader(http.StatusPartialContent)
-				w.Write([]byte(fullContent[15:]))
-				return
-			}
-			if rangeHdr == "bytes=-10" {
-				w.WriteHeader(http.StatusPartialContent)
-				w.Write([]byte(fullContent[len(fullContent)-10:]))
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(fullContent))
-		}))
-		defer server.Close()
+		newRangeServer := func(t *testing.T) *httptest.Server {
+			t.Helper()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rangeHdr := r.Header.Get("Range")
+				if rangeHdr == "bytes=0-14" {
+					w.WriteHeader(http.StatusPartialContent)
+					w.Write([]byte(fullContent[:15]))
+					return
+				}
+				if rangeHdr == "bytes=15-" {
+					w.WriteHeader(http.StatusPartialContent)
+					w.Write([]byte(fullContent[15:]))
+					return
+				}
+				if rangeHdr == "bytes=-10" {
+					w.WriteHeader(http.StatusPartialContent)
+					w.Write([]byte(fullContent[len(fullContent)-10:]))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(fullContent))
+			}))
+			t.Cleanup(server.Close)
+			return server
+		}
 
-		t.Run(`full content`, func(t *ftt.Test) {
+		t.Run(`full content`, func(t *testing.T) {
+			server := newRangeServer(t)
 			var buf bytes.Buffer
 			_, _, err := FetchHTTPByteRange(ctx, server.Client(), server.URL, nil, &buf)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, buf.String(), should.Equal(fullContent))
 		})
 
-		t.Run(`server partial content range start-end`, func(t *ftt.Test) {
+		t.Run(`server partial content range start-end`, func(t *testing.T) {
+			server := newRangeServer(t)
 			var buf bytes.Buffer
 			_, _, err := FetchHTTPByteRange(ctx, server.Client(), server.URL, &ByteRange{Start: 0, End: 14}, &buf)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, buf.String(), should.Equal(fullContent[:15]))
 		})
 
-		t.Run(`server partial content range start to EOF`, func(t *ftt.Test) {
+		t.Run(`server partial content range start to EOF`, func(t *testing.T) {
+			server := newRangeServer(t)
 			var buf bytes.Buffer
 			_, _, err := FetchHTTPByteRange(ctx, server.Client(), server.URL, &ByteRange{Start: 15, End: -1}, &buf)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, buf.String(), should.Equal(fullContent[15:]))
 		})
 
-		t.Run(`server partial content suffix range`, func(t *ftt.Test) {
+		t.Run(`server partial content suffix range`, func(t *testing.T) {
+			server := newRangeServer(t)
 			var buf bytes.Buffer
 			_, _, err := FetchHTTPByteRange(ctx, server.Client(), server.URL, &ByteRange{Start: -1, End: 10}, &buf)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, buf.String(), should.Equal(fullContent[len(fullContent)-10:]))
 		})
 
-		t.Run(`server ignores Range and returns 200 OK`, func(t *ftt.Test) {
-			okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(fullContent))
-			}))
-			defer okServer.Close()
+		t.Run(`server ignores Range and returns 200 OK`, func(t *testing.T) {
+			newOKServer := func(t *testing.T) *httptest.Server {
+				t.Helper()
+				okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(fullContent))
+				}))
+				t.Cleanup(okServer.Close)
+				return okServer
+			}
 
-			t.Run(`range start-end from 0`, func(t *ftt.Test) {
+			t.Run(`range start-end from 0`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				status, _, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: 0, End: 14}, &buf)
 				assert.Loosely(t, err, should.BeNil)
@@ -154,7 +164,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 				assert.Loosely(t, buf.String(), should.Equal(fullContent[:15]))
 			})
 
-			t.Run(`range start-end from middle`, func(t *ftt.Test) {
+			t.Run(`range start-end from middle`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				status, _, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: 14, End: 27}, &buf)
 				assert.Loosely(t, err, should.BeNil)
@@ -162,28 +173,32 @@ func TestFetchHTTPByteRange(t *testing.T) {
 				assert.Loosely(t, buf.String(), should.Equal(fullContent[14:28]))
 			})
 
-			t.Run(`range start-end where end exceeds content length`, func(t *ftt.Test) {
+			t.Run(`range start-end where end exceeds content length`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				_, _, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: 40, End: 500}, &buf)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, buf.String(), should.Equal(fullContent[40:]))
 			})
 
-			t.Run(`range start-end where start exceeds content length`, func(t *ftt.Test) {
+			t.Run(`range start-end where start exceeds content length`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				_, _, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: 500, End: 600}, &buf)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, buf.Len(), should.Equal(0))
 			})
 
-			t.Run(`range start to EOF`, func(t *ftt.Test) {
+			t.Run(`range start to EOF`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				_, _, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: 15, End: -1}, &buf)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, buf.String(), should.Equal(fullContent[15:]))
 			})
 
-			t.Run(`suffix range smaller than content`, func(t *ftt.Test) {
+			t.Run(`suffix range smaller than content`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				_, totalSize, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: -1, End: 10}, &buf)
 				assert.Loosely(t, err, should.BeNil)
@@ -191,7 +206,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 				assert.Loosely(t, buf.String(), should.Equal(fullContent[len(fullContent)-10:]))
 			})
 
-			t.Run(`suffix range larger than content`, func(t *ftt.Test) {
+			t.Run(`suffix range larger than content`, func(t *testing.T) {
+				okServer := newOKServer(t)
 				var buf bytes.Buffer
 				_, totalSize, err := FetchHTTPByteRange(ctx, okServer.Client(), okServer.URL, &ByteRange{Start: -1, End: 1000}, &buf)
 				assert.Loosely(t, err, should.BeNil)
@@ -199,7 +215,7 @@ func TestFetchHTTPByteRange(t *testing.T) {
 				assert.Loosely(t, buf.String(), should.Equal(fullContent))
 			})
 
-			t.Run(`suffix range with multi-chunk ring buffer wrap`, func(t *ftt.Test) {
+			t.Run(`suffix range with multi-chunk ring buffer wrap`, func(t *testing.T) {
 				// 100 KiB payload (> 32 KiB readBuf) to exercise multiple reads and ring buffer wrap-around.
 				largePayload := make([]byte, 100*1024)
 				for i := range largePayload {
@@ -223,7 +239,7 @@ func TestFetchHTTPByteRange(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`GetCmd flags`, t, func(t *ftt.Test) {
+	t.Run(`GetCmd flags`, func(t *testing.T) {
 		cmd := GetCmd(base.NewAuthFlags(), ParentTypeWorkUnit)
 		run, ok := cmd.CommandRun().(*artifactGetRun)
 		assert.Loosely(t, ok, should.BeTrue)
@@ -268,13 +284,18 @@ func TestFetchHTTPByteRange(t *testing.T) {
 		assert.Loosely(t, unknownRun.outputFile, should.Equal("out.txt"))
 	})
 
-	ftt.Run(`artifactGetRun invocation-wide without -workunitid`, t, func(t *ftt.Test) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serveHTTPRange(w, r, []byte("artifact payload from get"))
-		}))
-		defer server.Close()
+	t.Run(`artifactGetRun invocation-wide without -workunitid`, func(t *testing.T) {
+		newServer := func(t *testing.T) *httptest.Server {
+			t.Helper()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				serveHTTPRange(w, r, []byte("artifact payload from get"))
+			}))
+			t.Cleanup(server.Close)
+			return server
+		}
 
-		t.Run(`fetches single match across root invocation including bare I<digits> and i<digits>`, func(t *ftt.Test) {
+		t.Run(`fetches single match across root invocation including bare I<digits> and i<digits>`, func(t *testing.T) {
+			server := newServer(t)
 			for _, rawInv := range []string{"ants-i05300010637202289", "I05300010637202289", "i05300010637202289"} {
 				outFile := filepath.Join(t.TempDir(), "out.txt")
 				client := &mockResultDBClient{
@@ -308,7 +329,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 			}
 		})
 
-		t.Run(`fetches via fetch_artifact path prefix when -workunitid is specified`, func(t *ftt.Test) {
+		t.Run(`fetches via fetch_artifact path prefix when -workunitid is specified`, func(t *testing.T) {
+			server := newServer(t)
 			outFile := filepath.Join(t.TempDir(), "out.txt")
 			client := &mockResultDBClient{
 				getArtifact: func(ctx context.Context, in *rdbpb.GetArtifactRequest) (*rdbpb.Artifact, error) {
@@ -339,7 +361,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 			assert.Loosely(t, string(got), should.Equal("artifact payload from get"))
 		})
 
-		t.Run(`returns exit code 1 when multiple artifacts match`, func(t *ftt.Test) {
+		t.Run(`returns exit code 1 when multiple artifacts match`, func(t *testing.T) {
+			server := newServer(t)
 			client := &mockResultDBClient{
 				queryArtifacts: func(ctx context.Context, in *rdbpb.QueryArtifactsRequest) (*rdbpb.QueryArtifactsResponse, error) {
 					return &rdbpb.QueryArtifactsResponse{
@@ -368,7 +391,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 			assert.Loosely(t, run.Run(nil, nil, nil), should.Equal(1))
 		})
 
-		t.Run(`accepts positional artifact resource name and prints derived IDs`, func(t *ftt.Test) {
+		t.Run(`accepts positional artifact resource name and prints derived IDs`, func(t *testing.T) {
+			server := newServer(t)
 			client := &mockResultDBClient{
 				getArtifact: func(ctx context.Context, in *rdbpb.GetArtifactRequest) (*rdbpb.Artifact, error) {
 					return &rdbpb.Artifact{
@@ -393,7 +417,8 @@ func TestFetchHTTPByteRange(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("artifact payload from get"))
 		})
 
-		t.Run(`updates derived IDs with canonical artifact ID and fallback work unit on shorthand resolution`, func(t *ftt.Test) {
+		t.Run(`updates derived IDs with canonical artifact ID and fallback work unit on shorthand resolution`, func(t *testing.T) {
+			server := newServer(t)
 			client := &mockResultDBClient{
 				getArtifact: func(ctx context.Context, in *rdbpb.GetArtifactRequest) (*rdbpb.Artifact, error) {
 					return nil, status.Error(codes.NotFound, "not found on parent work unit")

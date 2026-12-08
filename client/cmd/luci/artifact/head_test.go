@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/client/cmd/luci/base"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -34,37 +33,35 @@ import (
 func TestExtractHeadLines(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ExtractHeadLines`, t, func(t *ftt.Test) {
-		data := []byte("line 1\nline 2\nline 3\nline 4\nline 5\n")
+	data := []byte("line 1\nline 2\nline 3\nline 4\nline 5\n")
 
-		t.Run(`n <= 0`, func(t *ftt.Test) {
-			res, ok := ExtractHeadLines(data, 0)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, res, should.BeNil)
-		})
+	t.Run(`n <= 0`, func(t *testing.T) {
+		res, ok := ExtractHeadLines(data, 0)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, res, should.BeNil)
+	})
 
-		t.Run(`exact lines`, func(t *ftt.Test) {
-			res, ok := ExtractHeadLines(data, 2)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, string(res), should.Equal("line 1\nline 2\n"))
-		})
+	t.Run(`exact lines`, func(t *testing.T) {
+		res, ok := ExtractHeadLines(data, 2)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, string(res), should.Equal("line 1\nline 2\n"))
+	})
 
-		t.Run(`more lines requested than present in buffer`, func(t *ftt.Test) {
-			res, ok := ExtractHeadLines(data, 10)
-			assert.Loosely(t, ok, should.BeFalse)
-			assert.Loosely(t, string(res), should.Equal(string(data)))
-		})
+	t.Run(`more lines requested than present in buffer`, func(t *testing.T) {
+		res, ok := ExtractHeadLines(data, 10)
+		assert.Loosely(t, ok, should.BeFalse)
+		assert.Loosely(t, string(res), should.Equal(string(data)))
 	})
 }
 
 func TestFetchHeadLines(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FetchHeadLines`, t, func(t *ftt.Test) {
+	t.Run(`FetchHeadLines`, func(t *testing.T) {
 		ctx := context.Background()
 		fullContent := "line 1: hello\nline 2: world\nline 3: luci\nline 4: resultdb\n"
 
-		t.Run(`server returns 200 OK`, func(t *ftt.Test) {
+		t.Run(`server returns 200 OK`, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(fullContent))
@@ -82,7 +79,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("line 1: hello\nline 2: world\nline 3: luci\n"))
 		})
 
-		t.Run(`multi-chunk where only one chunk is needed`, func(t *ftt.Test) {
+		t.Run(`multi-chunk where only one chunk is needed`, func(t *testing.T) {
 			content := "line 1\nline 2\nline 3\nline 4\nline 5\n"
 			var requestCount atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +96,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, requestCount.Load(), should.Equal(1))
 		})
 
-		t.Run(`multi-chunk where two chunks are needed`, func(t *ftt.Test) {
+		t.Run(`multi-chunk where two chunks are needed`, func(t *testing.T) {
 			content := "line 1: aaaa\nline 2: bbbb\nline 3: cccc\nline 4: dddd\n"
 			var requestCount atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +114,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, requestCount.Load(), should.Equal(2))
 		})
 
-		t.Run(`chunk boundary in middle of line`, func(t *ftt.Test) {
+		t.Run(`chunk boundary in middle of line`, func(t *testing.T) {
 			content := "line 1: short\nline 2: a very long line that spans across the boundary\nline 3: end\n"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				serveHTTPRange(w, r, []byte(content))
@@ -131,7 +128,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("line 1: short\nline 2: a very long line that spans across the boundary\n"))
 		})
 
-		t.Run(`chunk boundary immediately before newline`, func(t *ftt.Test) {
+		t.Run(`chunk boundary immediately before newline`, func(t *testing.T) {
 			// Total length: "line 1\nline 2\nline 3\n" = 21 bytes
 			// First 6 bytes is "line 1" (byte 6 is '\n', so chunk of size 6 ends right before '\n').
 			content := "line 1\nline 2\nline 3\n"
@@ -147,7 +144,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("line 1\n"))
 		})
 
-		t.Run(`chunk boundary immediately after newline`, func(t *ftt.Test) {
+		t.Run(`chunk boundary immediately after newline`, func(t *testing.T) {
 			// Total length: "line 1\nline 2\nline 3\n" = 21 bytes
 			// First 7 bytes is "line 1\n" where last byte of chunk 1 is '\n'.
 			content := "line 1\nline 2\nline 3\n"
@@ -169,7 +166,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("line 1\nline 2\n"))
 		})
 
-		t.Run(`chunk boundary in middle of unicode multibyte character`, func(t *ftt.Test) {
+		t.Run(`chunk boundary in middle of unicode multibyte character`, func(t *testing.T) {
 			// 🎉 is 4 bytes (0xF0, 0x9F, 0x8E, 0x89), ✓ is 3 bytes (0xE2, 0x9C, 0x93)
 			content := "line 1: start 🎉 emoji\nline 2: status ✓ passed\nline 3: end\n"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +181,7 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("line 1: start 🎉 emoji\nline 2: status ✓ passed\n"))
 		})
 
-		t.Run(`fewer lines than requested from small file reaching EOF`, func(t *ftt.Test) {
+		t.Run(`fewer lines than requested from small file reaching EOF`, func(t *testing.T) {
 			smallContent := "only line 1\nonly line 2\n"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				serveHTTPRange(w, r, []byte(smallContent))
@@ -199,7 +196,7 @@ func TestFetchHeadLines(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`HeadCmd flags`, t, func(t *ftt.Test) {
+	t.Run(`HeadCmd flags`, func(t *testing.T) {
 		cmd := HeadCmd(base.NewAuthFlags(), ParentTypeWorkUnit)
 		run, ok := cmd.CommandRun().(*artifactHeadRun)
 		assert.Loosely(t, ok, should.BeTrue)
@@ -250,12 +247,17 @@ func TestFetchHeadLines(t *testing.T) {
 		assert.Loosely(t, unknownRun.outputFile, should.Equal("out.txt"))
 	})
 
-	ftt.Run(`artifactHeadRun invocation-wide without -workunitid`, t, func(t *ftt.Test) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serveHTTPRange(w, r, []byte("line 1\nline 2\nline 3\n"))
-		}))
-		defer server.Close()
+	t.Run(`artifactHeadRun invocation-wide without -workunitid`, func(t *testing.T) {
+		newServer := func(t *testing.T) *httptest.Server {
+			t.Helper()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				serveHTTPRange(w, r, []byte("line 1\nline 2\nline 3\n"))
+			}))
+			t.Cleanup(server.Close)
+			return server
+		}
 
+		server := newServer(t)
 		for _, rawInv := range []string{"ants-i05300010637202289", "I05300010637202289", "i05300010637202289"} {
 			outFile := filepath.Join(t.TempDir(), "head_out.txt")
 			client := &mockResultDBClient{
@@ -288,7 +290,8 @@ func TestFetchHeadLines(t *testing.T) {
 			assert.Loosely(t, string(got), should.Equal("line 1\nline 2\n"))
 		}
 
-		t.Run(`accepts positional artifact resource name and prints derived IDs`, func(t *ftt.Test) {
+		t.Run(`accepts positional artifact resource name and prints derived IDs`, func(t *testing.T) {
+			server := newServer(t)
 			client := &mockResultDBClient{
 				getArtifact: func(ctx context.Context, in *rdbpb.GetArtifactRequest) (*rdbpb.Artifact, error) {
 					return &rdbpb.Artifact{
