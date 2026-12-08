@@ -29,7 +29,6 @@ import (
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -89,7 +88,7 @@ func TestBuildRulesQuery(t *testing.T) {
 
 	ctx := testingContext()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		q, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "user:delegated@example.com",
 			Audience:          []string{"group:A", "group:B", "user:c@example.com"},
@@ -104,7 +103,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		assert.Loosely(t, q.Services.ToStrings(), should.Match([]string{"*"}))
 	})
 
-	ftt.Run("REQUESTOR usage works", t, func(t *ftt.Test) {
+	t.Run("REQUESTOR usage works", func(t *testing.T) {
 		q, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "REQUESTOR",
 			Audience:          []string{"group:A", "group:B", "REQUESTOR"},
@@ -118,7 +117,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		assert.Loosely(t, q.Audience.ToStrings(), should.Match([]string{"group:A", "group:B", "user:requestor@example.com"}))
 	})
 
-	ftt.Run("bad 'delegated_identity'", t, func(t *ftt.Test) {
+	t.Run("bad 'delegated_identity'", func(t *testing.T) {
 		_, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			Audience: []string{"REQUESTOR"},
 			Services: []string{"*"},
@@ -133,7 +132,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`bad 'delegated_identity' - auth: bad identity string "junk"`))
 	})
 
-	ftt.Run("bad 'audience'", t, func(t *ftt.Test) {
+	t.Run("bad 'audience'", func(t *testing.T) {
 		_, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "REQUESTOR",
 			Services:          []string{"*"},
@@ -148,7 +147,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`bad 'audience' - auth: bad identity string "junk"`))
 	})
 
-	ftt.Run("bad 'services'", t, func(t *ftt.Test) {
+	t.Run("bad 'services'", func(t *testing.T) {
 		_, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "REQUESTOR",
 			Audience:          []string{"REQUESTOR"},
@@ -177,7 +176,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`bad 'services' - can't specify groups`))
 	})
 
-	ftt.Run("resolves https:// service refs", t, func(t *ftt.Test) {
+	t.Run("resolves https:// service refs", func(t *testing.T) {
 		q, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "user:delegated@example.com",
 			Audience:          []string{"*"},
@@ -199,7 +198,7 @@ func TestBuildRulesQuery(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("handles errors when resolving https:// service refs", t, func(t *ftt.Test) {
+	t.Run("handles errors when resolving https:// service refs", func(t *testing.T) {
 		_, err := buildRulesQuery(ctx, &minter.MintDelegationTokenRequest{
 			DelegatedIdentity: "user:delegated@example.com",
 			Audience:          []string{"*"},
@@ -216,9 +215,9 @@ func TestBuildRulesQuery(t *testing.T) {
 func TestMintDelegationToken(t *testing.T) {
 	t.Parallel()
 
-	ctx := testingContext()
-
-	ftt.Run("with mocked config and state", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Rules, MintDelegationTokenRPC, **MintedTokenInfo) {
+		t.Helper()
+		ctx := testingContext()
 		cfg, err := loadConfig(ctx, `
 			rules {
 				name: "requstor for itself"
@@ -245,138 +244,150 @@ func TestMintDelegationToken(t *testing.T) {
 			},
 			mintMock: mintMock,
 		}
+		return ctx, cfg, rpc, &loggedInfo
+	}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			req := &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-				Tags:              []string{"k:v"},
-			}
-			resp, err := rpc.MintDelegationToken(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp.Token, should.Equal("valid_token"))
-			assert.Loosely(t, resp.ServiceVersion, should.Equal("unit-tests/mocked-ver"))
+	t.Run("Happy path", func(t *testing.T) {
+		ctx, cfg, rpc, logged := setup(t)
+		req := &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+			Tags:              []string{"k:v"},
+		}
+		resp, err := rpc.MintDelegationToken(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.Token, should.Equal("valid_token"))
+		assert.Loosely(t, resp.ServiceVersion, should.Equal("unit-tests/mocked-ver"))
 
-			// LogToken called.
-			assert.Loosely(t, loggedInfo.Request, should.Match(req))
-			assert.Loosely(t, loggedInfo.Response, should.Match(resp))
-			assert.Loosely(t, loggedInfo.ConfigRev, should.Equal(cfg.ConfigRevision()))
-			assert.Loosely(t, loggedInfo.Rule, should.Match(&admin.DelegationRule{
-				Name:                 "requstor for itself",
-				Requestor:            []string{"user:requestor@example.com"},
-				AllowedToImpersonate: []string{"REQUESTOR"},
-				AllowedAudience:      []string{"REQUESTOR"},
-				TargetService:        []string{"*"},
-				MaxValidityDuration:  3600,
-			}))
-			assert.Loosely(t, loggedInfo.PeerIP, should.Match(net.ParseIP("127.10.10.10")))
-			assert.Loosely(t, loggedInfo.RequestID, should.Equal(testingRequestID.String()))
-			assert.Loosely(t, loggedInfo.AuthDBRev, should.Equal(1234))
+		// LogToken called.
+		loggedInfo := *logged
+		assert.Loosely(t, loggedInfo.Request, should.Match(req))
+		assert.Loosely(t, loggedInfo.Response, should.Match(resp))
+		assert.Loosely(t, loggedInfo.ConfigRev, should.Equal(cfg.ConfigRevision()))
+		assert.Loosely(t, loggedInfo.Rule, should.Match(&admin.DelegationRule{
+			Name:                 "requstor for itself",
+			Requestor:            []string{"user:requestor@example.com"},
+			AllowedToImpersonate: []string{"REQUESTOR"},
+			AllowedAudience:      []string{"REQUESTOR"},
+			TargetService:        []string{"*"},
+			MaxValidityDuration:  3600,
+		}))
+		assert.Loosely(t, loggedInfo.PeerIP, should.Match(net.ParseIP("127.10.10.10")))
+		assert.Loosely(t, loggedInfo.RequestID, should.Equal(testingRequestID.String()))
+		assert.Loosely(t, loggedInfo.AuthDBRev, should.Equal(1234))
+	})
+
+	t.Run("Using delegated identity for auth is forbidden", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity:             "user:requestor@example.com",
+			PeerIdentityOverride: "user:impersonator@example.com",
 		})
-
-		t.Run("Using delegated identity for auth is forbidden", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity:             "user:requestor@example.com",
-				PeerIdentityOverride: "user:impersonator@example.com",
-			})
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("delegation is forbidden for this API call"))
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("delegation is forbidden for this API call"))
+	})
 
-		t.Run("Anonymous calls are forbidden", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "anonymous:anonymous",
-			})
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
-			assert.Loosely(t, err, should.ErrLike("authentication required"))
+	t.Run("Anonymous calls are forbidden", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "anonymous:anonymous",
 		})
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
+		assert.Loosely(t, err, should.ErrLike("authentication required"))
+	})
 
-		t.Run("Unauthorized requestor", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:unknown@example.com",
-			})
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("not authorized"))
+	t.Run("Unauthorized requestor", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:unknown@example.com",
 		})
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("not authorized"))
+	})
 
-		t.Run("Negative validity duration", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-				ValidityDuration:  -1,
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad request - invalid 'validity_duration' (-1)"))
+	t.Run("Negative validity duration", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+			ValidityDuration:  -1,
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad request - invalid 'validity_duration' (-1)"))
+	})
 
-		t.Run("Bad tags", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-				Tags:              []string{"not key value"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad request - invalid 'tags': tag #1: not in <key>:<value> form"))
+	t.Run("Bad tags", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+			Tags:              []string{"not key value"},
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad request - invalid 'tags': tag #1: not in <key>:<value> form"))
+	})
 
-		t.Run("Intent too long", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-				Intent:            strings.Repeat("a", 1025),
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad request - invalid 'intent': the length must not exceed 1024"))
+	t.Run("Intent too long", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+			Intent:            strings.Repeat("a", 1025),
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad request - invalid 'intent': the length must not exceed 1024"))
+	})
 
-		t.Run("Malformed request", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"junk"},
-				Services:          []string{"*"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`bad request - bad 'audience' - auth: bad identity string "junk"`))
+	t.Run("Malformed request", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"junk"},
+			Services:          []string{"*"},
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`bad request - bad 'audience' - auth: bad identity string "junk"`))
+	})
 
-		t.Run("No matching rules", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"user:someone-else@example.com"},
-				Services:          []string{"*"},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("forbidden - no matching delegation rules in the config"))
+	t.Run("No matching rules", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"user:someone-else@example.com"},
+			Services:          []string{"*"},
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("forbidden - no matching delegation rules in the config"))
+	})
 
-		t.Run("Forbidden validity duration", func(t *ftt.Test) {
-			_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
-				DelegatedIdentity: "REQUESTOR",
-				Audience:          []string{"REQUESTOR"},
-				Services:          []string{"*"},
-				ValidityDuration:  3601,
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("forbidden - the requested validity duration (3601 sec) exceeds the maximum allowed one (3600 sec)"))
+	t.Run("Forbidden validity duration", func(t *testing.T) {
+		ctx, _, rpc, _ := setup(t)
+		_, err := rpc.MintDelegationToken(ctx, &minter.MintDelegationTokenRequest{
+			DelegatedIdentity: "REQUESTOR",
+			Audience:          []string{"REQUESTOR"},
+			Services:          []string{"*"},
+			ValidityDuration:  3601,
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("forbidden - the requested validity duration (3601 sec) exceeds the maximum allowed one (3600 sec)"))
 	})
 }

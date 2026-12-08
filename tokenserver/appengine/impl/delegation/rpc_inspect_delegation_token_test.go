@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/delegation/messages"
@@ -35,28 +34,33 @@ import (
 )
 
 func TestInspectDelegationToken(t *testing.T) {
-	ctx := context.Background()
-	ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, *signingtest.Signer, InspectDelegationTokenRPC, *messages.Subtoken, string) {
+		t.Helper()
+		ctx := context.Background()
+		ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
 
-	signer := signingtest.NewSigner(&signing.ServiceInfo{
-		ServiceAccountName: "service@example.com",
-	})
-	rpc := InspectDelegationTokenRPC{
-		Signer: signer,
+		signer := signingtest.NewSigner(&signing.ServiceInfo{
+			ServiceAccountName: "service@example.com",
+		})
+		rpc := InspectDelegationTokenRPC{
+			Signer: signer,
+		}
+
+		original := &messages.Subtoken{
+			DelegatedIdentity: "user:delegated@example.com",
+			RequestorIdentity: "user:requestor@example.com",
+			CreationTime:      clock.Now(ctx).Unix(),
+			ValidityDuration:  3600,
+			Audience:          []string{"*"},
+			Services:          []string{"*"},
+		}
+
+		tok, _ := SignToken(ctx, rpc.Signer, original)
+		return ctx, tc, signer, rpc, original, tok
 	}
 
-	original := &messages.Subtoken{
-		DelegatedIdentity: "user:delegated@example.com",
-		RequestorIdentity: "user:requestor@example.com",
-		CreationTime:      clock.Now(ctx).Unix(),
-		ValidityDuration:  3600,
-		Audience:          []string{"*"},
-		Services:          []string{"*"},
-	}
-
-	tok, _ := SignToken(ctx, rpc.Signer, original)
-
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
+		ctx, _, signer, rpc, original, tok := setup(t)
 		resp, err := rpc.InspectDelegationToken(ctx, &admin.InspectDelegationTokenRequest{
 			Token: tok,
 		})
@@ -76,7 +80,8 @@ func TestInspectDelegationToken(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Not base64", t, func(t *ftt.Test) {
+	t.Run("Not base64", func(t *testing.T) {
+		ctx, _, _, rpc, _, _ := setup(t)
 		resp, err := rpc.InspectDelegationToken(ctx, &admin.InspectDelegationTokenRequest{
 			Token: "@@@@@@@@@@@@@",
 		})
@@ -86,7 +91,8 @@ func TestInspectDelegationToken(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Not valid envelope proto", t, func(t *ftt.Test) {
+	t.Run("Not valid envelope proto", func(t *testing.T) {
+		ctx, _, _, rpc, _, _ := setup(t)
 		resp, err := rpc.InspectDelegationToken(ctx, &admin.InspectDelegationTokenRequest{
 			Token: "zzzz",
 		})
@@ -94,11 +100,12 @@ func TestInspectDelegationToken(t *testing.T) {
 		assert.Loosely(t, resp.InvalidityReason, should.HavePrefix("can't unmarshal the envelope - proto"))
 	})
 
-	ftt.Run("Bad signature", t, func(t *ftt.Test) {
+	t.Run("Bad signature", func(t *testing.T) {
+		ctx, _, signer, rpc, original, tok := setup(t)
 		env, _, _ := deserializeForTest(ctx, tok, rpc.Signer)
 		env.Pkcs1Sha256Sig = []byte("lalala")
 		blob, _ := proto.Marshal(env)
-		tok := base64.RawURLEncoding.EncodeToString(blob)
+		tok = base64.RawURLEncoding.EncodeToString(blob)
 
 		resp, err := rpc.InspectDelegationToken(ctx, &admin.InspectDelegationTokenRequest{
 			Token: tok,
@@ -120,7 +127,8 @@ func TestInspectDelegationToken(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Expired", t, func(t *ftt.Test) {
+	t.Run("Expired", func(t *testing.T) {
+		ctx, tc, signer, rpc, original, tok := setup(t)
 		tc.Add(2 * time.Hour)
 
 		resp, err := rpc.InspectDelegationToken(ctx, &admin.InspectDelegationTokenRequest{

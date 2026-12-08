@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/delegation/messages"
@@ -30,36 +29,34 @@ import (
 )
 
 func TestSignToken(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		signer := signingtest.NewSigner(&signing.ServiceInfo{
-			ServiceAccountName: "service@example.com",
-		})
-
-		original := &messages.Subtoken{
-			DelegatedIdentity: "user:delegated@example.com",
-			RequestorIdentity: "user:requestor@example.com",
-			CreationTime:      1477624966,
-			ValidityDuration:  3600,
-			Audience:          []string{"*"},
-			Services:          []string{"*"},
-		}
-
-		tok, err := SignToken(ctx, signer, original)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tok, should.HaveLength(363))
-
-		envelope, back, err := deserializeForTest(ctx, tok, signer)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, back, should.Match(original))
-
-		envelope.Pkcs1Sha256Sig = nil
-		envelope.SerializedSubtoken = nil
-		assert.Loosely(t, envelope, should.Match(&messages.DelegationToken{
-			SignerId:     "user:service@example.com",
-			SigningKeyId: signer.KeyNameForTest(),
-		}))
+	ctx := context.Background()
+	signer := signingtest.NewSigner(&signing.ServiceInfo{
+		ServiceAccountName: "service@example.com",
 	})
+
+	original := &messages.Subtoken{
+		DelegatedIdentity: "user:delegated@example.com",
+		RequestorIdentity: "user:requestor@example.com",
+		CreationTime:      1477624966,
+		ValidityDuration:  3600,
+		Audience:          []string{"*"},
+		Services:          []string{"*"},
+	}
+
+	tok, err := SignToken(ctx, signer, original)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tok, should.HaveLength(363))
+
+	envelope, back, err := deserializeForTest(ctx, tok, signer)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, back, should.Match(original))
+
+	envelope.Pkcs1Sha256Sig = nil
+	envelope.SerializedSubtoken = nil
+	assert.Loosely(t, envelope, should.Match(&messages.DelegationToken{
+		SignerId:     "user:service@example.com",
+		SigningKeyId: signer.KeyNameForTest(),
+	}))
 }
 
 func deserializeForTest(c context.Context, tok string, signer signing.Signer) (*messages.DelegationToken, *messages.Subtoken, error) {
