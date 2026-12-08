@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/genproto/googleapis/type/dayofweek"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -30,12 +29,12 @@ import (
 func TestAmount(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("getAmount", t, func(t *ftt.Test) {
+	t.Run("getAmount", func(t *testing.T) {
 		now := time.Time{}
 		assert.Loosely(t, now.Weekday(), should.Equal(time.Monday))
 		assert.Loosely(t, now.Hour(), should.BeZero)
 
-		t.Run("min", func(t *ftt.Test) {
+		t.Run("min", func(t *testing.T) {
 			a := &Amount{
 				Min: 1,
 				Max: 3,
@@ -45,7 +44,7 @@ func TestAmount(t *testing.T) {
 			assert.Loosely(t, n, should.Equal(1))
 		})
 
-		t.Run("max", func(t *ftt.Test) {
+		t.Run("max", func(t *testing.T) {
 			a := &Amount{
 				Min: 1,
 				Max: 3,
@@ -55,7 +54,7 @@ func TestAmount(t *testing.T) {
 			assert.Loosely(t, n, should.Equal(3))
 		})
 
-		t.Run("proposed", func(t *ftt.Test) {
+		t.Run("proposed", func(t *testing.T) {
 			a := &Amount{
 				Min: 1,
 				Max: 3,
@@ -65,7 +64,7 @@ func TestAmount(t *testing.T) {
 			assert.Loosely(t, n, should.Equal(2))
 		})
 
-		t.Run("equal", func(t *ftt.Test) {
+		t.Run("equal", func(t *testing.T) {
 			a := &Amount{
 				Min: 2,
 				Max: 2,
@@ -75,7 +74,7 @@ func TestAmount(t *testing.T) {
 			assert.Loosely(t, n, should.Equal(2))
 		})
 
-		t.Run("schedule", func(t *ftt.Test) {
+		t.Run("schedule", func(t *testing.T) {
 			a := &Amount{
 				Min: 1,
 				Max: 1,
@@ -116,7 +115,7 @@ func TestAmount(t *testing.T) {
 			assert.Loosely(t, n, should.Equal(1))
 		})
 
-		t.Run("schedules", func(t *ftt.Test) {
+		t.Run("schedules", func(t *testing.T) {
 			a := &Amount{
 				Min: 1,
 				Max: 1,
@@ -167,163 +166,161 @@ func TestAmount(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("min", func(t *ftt.Test) {
-				a := &Amount{
-					Min: -1,
-				}
-				a.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("minimum amount must be non-negative"))
-			})
-
-			t.Run("max", func(t *ftt.Test) {
-				a := &Amount{
-					Max: -1,
-				}
-				a.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("maximum amount must be non-negative"))
-			})
-
-			t.Run("min > max", func(t *ftt.Test) {
-				a := &Amount{
-					Min: 2,
-					Max: 1,
-				}
-				a.Validate(c)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("minimum amount must not exceed maximum amount"))
-			})
-
-			t.Run("schedule", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
-					a := &Amount{
+	t.Run("Validate", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			cases := []struct {
+				name   string
+				amount *Amount
+				errs   []string
+			}{
+				{
+					name: "min",
+					amount: &Amount{
+						Min: -1,
+					},
+					errs: []string{"minimum amount must be non-negative"},
+				},
+				{
+					name: "max",
+					amount: &Amount{
+						Max: -1,
+					},
+					errs: []string{"maximum amount must be non-negative"},
+				},
+				{
+					name: "min > max",
+					amount: &Amount{
+						Min: 2,
+						Max: 1,
+					},
+					errs: []string{"minimum amount must not exceed maximum amount"},
+				},
+				{
+					name: "schedule/empty",
+					amount: &Amount{
 						Change: []*Schedule{
 							{},
 						},
-					}
-					a.Validate(c)
+					},
+					errs: []string{
+						"duration or seconds is required",
+						"time must match regex",
+					},
+				},
+				{
+					name: "schedule/conflict/same day",
+					amount: &Amount{
+						Change: []*Schedule{
+							{
+								Length: &TimePeriod{
+									Time: &TimePeriod_Duration{
+										Duration: "2h",
+									},
+								},
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_WEDNESDAY,
+									Time: "1:00",
+								},
+							},
+							{
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_WEDNESDAY,
+									Time: "2:59",
+								},
+							},
+						},
+					},
+					errs: []string{"start time is before"},
+				},
+				{
+					name: "schedule/conflict/different day",
+					amount: &Amount{
+						Change: []*Schedule{
+							{
+								Length: &TimePeriod{
+									Time: &TimePeriod_Duration{
+										Duration: "48h",
+									},
+								},
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_WEDNESDAY,
+									Time: "1:00",
+								},
+							},
+							{
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_THURSDAY,
+									Time: "1:00",
+								},
+							},
+						},
+					},
+					errs: []string{"start time is before"},
+				},
+				{
+					name: "schedule/conflict/different week",
+					amount: &Amount{
+						Change: []*Schedule{
+							{
+								Length: &TimePeriod{
+									Time: &TimePeriod_Duration{
+										Duration: "6d",
+									},
+								},
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_TUESDAY,
+									Time: "1:00",
+								},
+							},
+							{
+								Start: &TimeOfDay{
+									Day:  dayofweek.DayOfWeek_MONDAY,
+									Time: "0:59",
+								},
+							},
+						},
+					},
+					errs: []string{"start time is before"},
+				},
+			}
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					c := &validation.Context{Context: context.Background()}
+					tc.amount.Validate(c)
 					errs := c.Finalize().(*validation.Error).Errors
-					assert.Loosely(t, errs, should.UnwrapToErrStringLike("duration or seconds is required"))
-					assert.Loosely(t, errs, should.UnwrapToErrStringLike("time must match regex"))
+					for _, expected := range tc.errs {
+						assert.Loosely(t, errs, should.UnwrapToErrStringLike(expected))
+					}
 				})
-
-				t.Run("conflict", func(t *ftt.Test) {
-					t.Run("same day", func(t *ftt.Test) {
-						a := &Amount{
-							Change: []*Schedule{
-								{
-									Length: &TimePeriod{
-										Time: &TimePeriod_Duration{
-											Duration: "2h",
-										},
-									},
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_WEDNESDAY,
-										Time: "1:00",
-									},
-								},
-								{
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_WEDNESDAY,
-										Time: "2:59",
-									},
-								},
-							},
-						}
-						a.Validate(c)
-						errs := c.Finalize().(*validation.Error).Errors
-						assert.Loosely(t, errs, should.UnwrapToErrStringLike("start time is before"))
-					})
-
-					t.Run("different day", func(t *ftt.Test) {
-						a := &Amount{
-							Change: []*Schedule{
-								{
-									Length: &TimePeriod{
-										Time: &TimePeriod_Duration{
-											Duration: "48h",
-										},
-									},
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_WEDNESDAY,
-										Time: "1:00",
-									},
-								},
-								{
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_THURSDAY,
-										Time: "1:00",
-									},
-								},
-							},
-						}
-						a.Validate(c)
-						errs := c.Finalize().(*validation.Error).Errors
-						assert.Loosely(t, errs, should.UnwrapToErrStringLike("start time is before"))
-					})
-
-					t.Run("different week", func(t *ftt.Test) {
-						a := &Amount{
-							Change: []*Schedule{
-								{
-									Length: &TimePeriod{
-										Time: &TimePeriod_Duration{
-											Duration: "6d",
-										},
-									},
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_TUESDAY,
-										Time: "1:00",
-									},
-								},
-								{
-									Start: &TimeOfDay{
-										Day:  dayofweek.DayOfWeek_MONDAY,
-										Time: "0:59",
-									},
-								},
-							},
-						}
-						a.Validate(c)
-						errs := c.Finalize().(*validation.Error).Errors
-						assert.Loosely(t, errs, should.UnwrapToErrStringLike("start time is before"))
-					})
-				})
-			})
+			}
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
-				a := &Amount{}
-				a.Validate(c)
-				assert.Loosely(t, c.Finalize(), should.BeNil)
-			})
-
-			t.Run("non-empty", func(t *ftt.Test) {
-				a := &Amount{
-					Min: 1,
-					Max: 1,
-				}
-				a.Validate(c)
-				assert.Loosely(t, c.Finalize(), should.BeNil)
-			})
-
-			t.Run("schedule", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
-					a := &Amount{
+		t.Run("valid", func(t *testing.T) {
+			cases := []struct {
+				name   string
+				amount *Amount
+			}{
+				{
+					name:   "empty",
+					amount: &Amount{},
+				},
+				{
+					name: "non-empty",
+					amount: &Amount{
+						Min: 1,
+						Max: 1,
+					},
+				},
+				{
+					name: "schedule/empty",
+					amount: &Amount{
 						Change: []*Schedule{},
-					}
-					a.Validate(c)
-					assert.Loosely(t, c.Finalize(), should.BeNil)
-				})
-
-				t.Run("same day", func(t *ftt.Test) {
-					a := &Amount{
+					},
+				},
+				{
+					name: "schedule/same day",
+					amount: &Amount{
 						Change: []*Schedule{
 							{
 								Length: &TimePeriod{
@@ -348,13 +345,11 @@ func TestAmount(t *testing.T) {
 								},
 							},
 						},
-					}
-					a.Validate(c)
-					assert.Loosely(t, c.Finalize(), should.BeNil)
-				})
-
-				t.Run("different day", func(t *ftt.Test) {
-					a := &Amount{
+					},
+				},
+				{
+					name: "schedule/different day",
+					amount: &Amount{
 						Change: []*Schedule{
 							{
 								Length: &TimePeriod{
@@ -379,13 +374,11 @@ func TestAmount(t *testing.T) {
 								},
 							},
 						},
-					}
-					a.Validate(c)
-					assert.Loosely(t, c.Finalize(), should.BeNil)
-				})
-
-				t.Run("different week", func(t *ftt.Test) {
-					a := &Amount{
+					},
+				},
+				{
+					name: "schedule/different week",
+					amount: &Amount{
 						Change: []*Schedule{
 							{
 								Length: &TimePeriod{
@@ -412,13 +405,11 @@ func TestAmount(t *testing.T) {
 								},
 							},
 						},
-					}
-					a.Validate(c)
-					assert.Loosely(t, c.Finalize(), should.BeNil)
-				})
-
-				t.Run("different location", func(t *ftt.Test) {
-					a := &Amount{
+					},
+				},
+				{
+					name: "schedule/different location",
+					amount: &Amount{
 						Change: []*Schedule{
 							{
 								Length: &TimePeriod{
@@ -444,11 +435,17 @@ func TestAmount(t *testing.T) {
 								},
 							},
 						},
-					}
-					a.Validate(c)
+					},
+				},
+			}
+
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					c := &validation.Context{Context: context.Background()}
+					tc.amount.Validate(c)
 					assert.Loosely(t, c.Finalize(), should.BeNil)
 				})
-			})
+			}
 		})
 	})
 }

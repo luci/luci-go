@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -27,8 +26,8 @@ import (
 func TestTimePeriod(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("normalize", t, func(t *ftt.Test) {
-		t.Run("invalid", func(t *ftt.Test) {
+	t.Run("normalize", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
 			tp := &TimePeriod{
 				Time: &TimePeriod_Duration{
 					Duration: "-1h",
@@ -37,15 +36,15 @@ func TestTimePeriod(t *testing.T) {
 			assert.Loosely(t, tp.Normalize(), should.ErrLike("invalid duration"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				tp := &TimePeriod{}
 				assert.Loosely(t, tp.Normalize(), should.BeNil)
 				assert.Loosely(t, tp.Time, should.BeNil)
 			})
 
-			t.Run("normalizes", func(t *ftt.Test) {
-				t.Run("zero", func(t *ftt.Test) {
+			t.Run("normalizes", func(t *testing.T) {
+				t.Run("zero", func(t *testing.T) {
 					tp := &TimePeriod{
 						Time: &TimePeriod_Duration{
 							Duration: "0h",
@@ -56,7 +55,7 @@ func TestTimePeriod(t *testing.T) {
 					assert.Loosely(t, tp.Time.(*TimePeriod_Seconds).Seconds, should.BeZero)
 				})
 
-				t.Run("nonzero", func(t *ftt.Test) {
+				t.Run("nonzero", func(t *testing.T) {
 					tp := &TimePeriod{
 						Time: &TimePeriod_Duration{
 							Duration: "1h",
@@ -68,7 +67,7 @@ func TestTimePeriod(t *testing.T) {
 				})
 			})
 
-			t.Run("normalized", func(t *ftt.Test) {
+			t.Run("normalized", func(t *testing.T) {
 				tp := &TimePeriod{
 					Time: &TimePeriod_Seconds{
 						Seconds: 3600,
@@ -81,11 +80,10 @@ func TestTimePeriod(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("duration", func(t *ftt.Test) {
+	t.Run("validate", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("duration", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tp := &TimePeriod{
 					Time: &TimePeriod_Duration{
 						Duration: "1yr",
@@ -96,7 +94,8 @@ func TestTimePeriod(t *testing.T) {
 				assert.Loosely(t, errs, should.ErrLike("duration must match regex"))
 			})
 
-			t.Run("seconds", func(t *ftt.Test) {
+			t.Run("seconds", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tp := &TimePeriod{
 					Time: &TimePeriod_Seconds{
 						Seconds: -1,
@@ -108,14 +107,16 @@ func TestTimePeriod(t *testing.T) {
 			})
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tp := &TimePeriod{}
 				tp.Validate(c)
 				assert.Loosely(t, c.Finalize(), should.BeNil)
 			})
 
-			t.Run("duration", func(t *ftt.Test) {
+			t.Run("duration", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tp := &TimePeriod{
 					Time: &TimePeriod_Duration{
 						Duration: "1h",
@@ -125,7 +126,8 @@ func TestTimePeriod(t *testing.T) {
 				assert.Loosely(t, c.Finalize(), should.BeNil)
 			})
 
-			t.Run("seconds", func(t *ftt.Test) {
+			t.Run("seconds", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tp := &TimePeriod{
 					Time: &TimePeriod_Seconds{
 						Seconds: 3600,

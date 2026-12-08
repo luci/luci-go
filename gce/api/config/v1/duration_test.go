@@ -19,7 +19,6 @@ import (
 	"math"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -28,9 +27,9 @@ import (
 func TestDuration(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ToSeconds", t, func(t *ftt.Test) {
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("mismatch", func(t *ftt.Test) {
+	t.Run("ToSeconds", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("mismatch", func(t *testing.T) {
 				d := &TimePeriod_Duration{
 					Duration: "1yr",
 				}
@@ -38,7 +37,7 @@ func TestDuration(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("duration must match regex"))
 			})
 
-			t.Run("overflow", func(t *ftt.Test) {
+			t.Run("overflow", func(t *testing.T) {
 				d := &TimePeriod_Duration{
 					Duration: "9223372036854775808s",
 				}
@@ -47,8 +46,8 @@ func TestDuration(t *testing.T) {
 			})
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("converts", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("converts", func(t *testing.T) {
 				d := &TimePeriod_Duration{
 					Duration: "1h",
 				}
@@ -57,7 +56,7 @@ func TestDuration(t *testing.T) {
 				assert.Loosely(t, n, should.Equal(3600))
 			})
 
-			t.Run("clamps", func(t *ftt.Test) {
+			t.Run("clamps", func(t *testing.T) {
 				d := &TimePeriod_Duration{
 					Duration: "9223372036854775807mo",
 				}
@@ -68,18 +67,18 @@ func TestDuration(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+	t.Run("Validate", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				d := &TimePeriod_Duration{}
 				d.Validate(c)
 				errs := c.Finalize().(*validation.Error).Errors
 				assert.Loosely(t, errs, should.ErrLike("duration must match regex"))
 			})
 
-			t.Run("invalid", func(t *ftt.Test) {
+			t.Run("invalid", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				d := &TimePeriod_Duration{
 					Duration: "1yr",
 				}
@@ -89,7 +88,8 @@ func TestDuration(t *testing.T) {
 			})
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
 			d := &TimePeriod_Duration{
 				Duration: "1h",
 			}

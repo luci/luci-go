@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/genproto/googleapis/type/dayofweek"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -30,9 +29,9 @@ import (
 func TestTimeOfDay(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("toTime", t, func(t *ftt.Test) {
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("location", func(t *ftt.Test) {
+	t.Run("toTime", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("location", func(t *testing.T) {
 				tod := &TimeOfDay{
 					Location: "location",
 					Time:     "1:23",
@@ -41,8 +40,8 @@ func TestTimeOfDay(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("invalid location"))
 			})
 
-			t.Run("time", func(t *ftt.Test) {
-				t.Run("mismatch", func(t *ftt.Test) {
+			t.Run("time", func(t *testing.T) {
+				t.Run("mismatch", func(t *testing.T) {
 					tod := &TimeOfDay{
 						Time: "1/1/1970",
 					}
@@ -50,8 +49,8 @@ func TestTimeOfDay(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("time must match regex"))
 				})
 
-				t.Run("overflow", func(t *ftt.Test) {
-					t.Run("hour", func(t *ftt.Test) {
+				t.Run("overflow", func(t *testing.T) {
+					t.Run("hour", func(t *testing.T) {
 						tod := &TimeOfDay{
 							Time: "24:00",
 						}
@@ -59,7 +58,7 @@ func TestTimeOfDay(t *testing.T) {
 						assert.Loosely(t, err, should.ErrLike("time must not exceed"))
 					})
 
-					t.Run("minute", func(t *ftt.Test) {
+					t.Run("minute", func(t *testing.T) {
 						tod := &TimeOfDay{
 							Time: "00:60",
 						}
@@ -70,9 +69,9 @@ func TestTimeOfDay(t *testing.T) {
 			})
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("location", func(t *ftt.Test) {
-				t.Run("implicit", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("location", func(t *testing.T) {
+				t.Run("implicit", func(t *testing.T) {
 					tod := &TimeOfDay{
 						Time: "1:23",
 					}
@@ -81,7 +80,7 @@ func TestTimeOfDay(t *testing.T) {
 					assert.Loosely(t, rel.Location(), should.Equal(time.UTC))
 				})
 
-				t.Run("explicit", func(t *ftt.Test) {
+				t.Run("explicit", func(t *testing.T) {
 					tod := &TimeOfDay{
 						Location: "America/Los_Angeles",
 						Time:     "1:23",
@@ -92,8 +91,8 @@ func TestTimeOfDay(t *testing.T) {
 				})
 			})
 
-			t.Run("time", func(t *ftt.Test) {
-				t.Run("UTC", func(t *ftt.Test) {
+			t.Run("time", func(t *testing.T) {
+				t.Run("UTC", func(t *testing.T) {
 					tod := &TimeOfDay{
 						Time: "1:23",
 					}
@@ -104,7 +103,7 @@ func TestTimeOfDay(t *testing.T) {
 					assert.Loosely(t, rel.UTC().Hour(), should.Equal(1))
 				})
 
-				t.Run("MTV", func(t *ftt.Test) {
+				t.Run("MTV", func(t *testing.T) {
 					tod := &TimeOfDay{
 						Location: "America/Los_Angeles",
 						Time:     "1:23",
@@ -119,11 +118,10 @@ func TestTimeOfDay(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		c := &validation.Context{Context: context.Background()}
-
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+	t.Run("Validate", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tod := &TimeOfDay{}
 				tod.Validate(c)
 				errs := c.Finalize().(*validation.Error).Errors
@@ -131,7 +129,8 @@ func TestTimeOfDay(t *testing.T) {
 				assert.Loosely(t, errs, should.UnwrapToErrStringLike("day must be specified"))
 			})
 
-			t.Run("day", func(t *ftt.Test) {
+			t.Run("day", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tod := &TimeOfDay{
 					Day: dayofweek.DayOfWeek_DAY_OF_WEEK_UNSPECIFIED,
 				}
@@ -140,7 +139,8 @@ func TestTimeOfDay(t *testing.T) {
 				assert.Loosely(t, errs, should.ErrLike("day must be specified"))
 			})
 
-			t.Run("location", func(t *ftt.Test) {
+			t.Run("location", func(t *testing.T) {
+				c := &validation.Context{Context: context.Background()}
 				tod := &TimeOfDay{
 					Location: "location",
 				}
@@ -150,7 +150,8 @@ func TestTimeOfDay(t *testing.T) {
 			})
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
 			tod := &TimeOfDay{
 				Day:  dayofweek.DayOfWeek_MONDAY,
 				Time: "1:23",

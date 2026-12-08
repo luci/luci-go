@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -27,45 +26,44 @@ import (
 func TestValidateConfigs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validate", t, func(t *ftt.Test) {
+	t.Run("empty", func(t *testing.T) {
 		c := &validation.Context{Context: context.Background()}
+		cfgs := &Configs{}
+		cfgs.Validate(c, true)
+		assert.Loosely(t, c.Finalize(), should.BeNil)
+	})
 
-		t.Run("empty", func(t *ftt.Test) {
-			cfgs := &Configs{}
+	t.Run("prefixes", func(t *testing.T) {
+		t.Run("missing", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{
+				Vms: []*Config{
+					{},
+				},
+			}
 			cfgs.Validate(c, true)
-			assert.Loosely(t, c.Finalize(), should.BeNil)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.UnwrapToErrStringLike("prefix is required"))
 		})
 
-		t.Run("prefixes", func(t *ftt.Test) {
-			t.Run("missing", func(t *ftt.Test) {
-				cfgs := &Configs{
-					Vms: []*Config{
-						{},
+		t.Run("duplicate", func(t *testing.T) {
+			c := &validation.Context{Context: context.Background()}
+			cfgs := &Configs{
+				Vms: []*Config{
+					{
+						Prefix: "duplicated",
 					},
-				}
-				cfgs.Validate(c, true)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("prefix is required"))
-			})
-
-			t.Run("duplicate", func(t *ftt.Test) {
-				cfgs := &Configs{
-					Vms: []*Config{
-						{
-							Prefix: "duplicated",
-						},
-						{
-							Prefix: "unique",
-						},
-						{
-							Prefix: "duplicated",
-						},
+					{
+						Prefix: "unique",
 					},
-				}
-				cfgs.Validate(c, true)
-				errs := c.Finalize().(*validation.Error).Errors
-				assert.Loosely(t, errs, should.UnwrapToErrStringLike("is a prefix of"))
-			})
+					{
+						Prefix: "duplicated",
+					},
+				},
+			}
+			cfgs.Validate(c, true)
+			errs := c.Finalize().(*validation.Error).Errors
+			assert.Loosely(t, errs, should.UnwrapToErrStringLike("is a prefix of"))
 		})
 	})
 }
