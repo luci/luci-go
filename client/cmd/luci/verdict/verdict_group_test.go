@@ -17,7 +17,6 @@ package verdict
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
@@ -26,57 +25,66 @@ import (
 func TestVerdictGroupStatus(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`VerdictGroup status`, t, func(t *ftt.Test) {
+	t.Run(`empty results`, func(t *testing.T) {
 		g := &VerdictGroup{}
+		assert.Loosely(t, g.Status(), should.Equal("STATUS_UNSPECIFIED"))
+	})
 
-		t.Run(`empty results`, func(t *ftt.Test) {
-			assert.Loosely(t, g.Status(), should.Equal("STATUS_UNSPECIFIED"))
-		})
-
-		t.Run(`all passed`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`all passed`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_PASSED},
 				{StatusV2: pb.TestResult_PASSED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("PASSED"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("PASSED"))
+	})
 
-		t.Run(`all failed`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`all failed`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_FAILED},
 				{StatusV2: pb.TestResult_FAILED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("FAILED"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("FAILED"))
+	})
 
-		t.Run(`flaky`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`flaky`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_FAILED},
 				{StatusV2: pb.TestResult_PASSED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("FLAKY"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("FLAKY"))
+	})
 
-		t.Run(`skipped and failed`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`skipped and failed`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_SKIPPED},
 				{StatusV2: pb.TestResult_FAILED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("FAILED"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("FAILED"))
+	})
 
-		t.Run(`only skipped`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`only skipped`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_SKIPPED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("SKIPPED"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("SKIPPED"))
+	})
 
-		t.Run(`execution errored`, func(t *ftt.Test) {
-			g.Results = []*pb.TestResult{
+	t.Run(`execution errored`, func(t *testing.T) {
+		g := &VerdictGroup{
+			Results: []*pb.TestResult{
 				{StatusV2: pb.TestResult_EXECUTION_ERRORED},
-			}
-			assert.Loosely(t, g.Status(), should.Equal("EXECUTION_ERRORED"))
-		})
+			},
+		}
+		assert.Loosely(t, g.Status(), should.Equal("EXECUTION_ERRORED"))
 	})
 }
