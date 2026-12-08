@@ -18,13 +18,12 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestShards(t *testing.T) {
-	ftt.Run("Build shards, serialize and deserialize", t, func(t *ftt.Test) {
+	t.Run("Build shards, serialize and deserialize", func(t *testing.T) {
 		// Build sharded set of 500 strings.
 		set := make(Set, 10)
 		for i := range 500 {
@@ -51,14 +50,14 @@ func TestShards(t *testing.T) {
 		assert.Loosely(t, shard, should.Match(set[0]))
 	})
 
-	ftt.Run("Empty shards serialization", t, func(t *ftt.Test) {
+	t.Run("Empty shards serialization", func(t *testing.T) {
 		var shard Shard
 		deserialized, err := ParseShard(shard.Serialize())
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, len(deserialized), should.BeZero)
 	})
 
-	ftt.Run("Deserialize garbage", t, func(t *ftt.Test) {
+	t.Run("Deserialize garbage", func(t *testing.T) {
 		_, err := ParseShard([]byte("blah"))
 		assert.Loosely(t, err, should.NotBeNil)
 	})

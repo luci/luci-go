@@ -25,7 +25,6 @@ import (
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -45,7 +44,7 @@ func (q *queryableForm) ConfigRevision() string {
 func TestImportConfigs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		base := gaetesting.TestingContext()
 		c := prepareServiceConfig(base, map[string]string{
 			"config_1.cfg": "seconds: 12345",
@@ -96,7 +95,7 @@ func TestImportConfigs(t *testing.T) {
 		assert.Loosely(t, prepareCalls, should.Equal(2))
 	})
 
-	ftt.Run("Validation errors", t, func(t *ftt.Test) {
+	t.Run("Validation errors", func(t *testing.T) {
 		base := gaetesting.TestingContext()
 		c := prepareServiceConfig(base, map[string]string{
 			"config.cfg": "seconds: 12345",
@@ -127,76 +126,74 @@ func TestImportConfigs(t *testing.T) {
 func TestQueryable(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		base, tc := testclock.UseTime(gaetesting.TestingContext(), testclock.TestTimeUTC)
-		base = mathrand.Set(base, rand.New(rand.NewSource(2)))
-		base, counter := count.FilterRDS(base)
+	base, tc := testclock.UseTime(gaetesting.TestingContext(), testclock.TestTimeUTC)
+	base = mathrand.Set(base, rand.New(rand.NewSource(2)))
+	base, counter := count.FilterRDS(base)
 
-		p := Policy{
-			Name: "testing",
-			Fetch: func(c context.Context, f ConfigFetcher) (ConfigBundle, error) {
-				var ts timestamppb.Timestamp
-				assert.Loosely(t, f.FetchTextProto(c, "config.cfg", &ts), should.BeNil)
-				return ConfigBundle{"config.cfg": &ts}, nil
-			},
-			Prepare: func(c context.Context, cfg ConfigBundle, revision string) (Queryable, error) {
-				return &queryableForm{revision, cfg}, nil
-			},
-		}
+	p := Policy{
+		Name: "testing",
+		Fetch: func(c context.Context, f ConfigFetcher) (ConfigBundle, error) {
+			var ts timestamppb.Timestamp
+			assert.Loosely(t, f.FetchTextProto(c, "config.cfg", &ts), should.BeNil)
+			return ConfigBundle{"config.cfg": &ts}, nil
+		},
+		Prepare: func(c context.Context, cfg ConfigBundle, revision string) (Queryable, error) {
+			return &queryableForm{revision, cfg}, nil
+		},
+	}
 
-		// No imported configs yet.
-		q, err := p.Queryable(base)
-		assert.Loosely(t, err, should.Equal(ErrNoPolicy))
-		assert.Loosely(t, q, should.BeNil)
+	// No imported configs yet.
+	q, err := p.Queryable(base)
+	assert.Loosely(t, err, should.Equal(ErrNoPolicy))
+	assert.Loosely(t, q, should.BeNil)
 
-		c1 := prepareServiceConfig(base, map[string]string{
-			"config.cfg": "seconds: 12345",
-		})
-		rev1, err := p.ImportConfigs(c1)
-		assert.Loosely(t, err, should.BeNil)
-
-		q, err = p.Queryable(base)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, q.ConfigRevision(), should.Equal(rev1))
-		qf := q.(*queryableForm)
-		assert.Loosely(t, qf.bundle["config.cfg"], should.Match(&timestamppb.Timestamp{Seconds: 12345}))
-
-		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(4))
-
-		// 3 min later using exact same config, no datastore calls.
-		tc.Add(3 * time.Minute)
-		q, err = p.Queryable(base)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, q.(*queryableForm), should.Equal(qf))
-		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(4))
-
-		// 2 min after that, the datastore is rechecked, since the local cache has
-		// expired. No new configs there, exact same 'q' is returned.
-		tc.Add(2 * time.Minute)
-		q, err = p.Queryable(base)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, q.(*queryableForm), should.Equal(qf))
-		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(5)) // datastore call!
-
-		// Config has been updated.
-		c2 := prepareServiceConfig(base, map[string]string{
-			"config.cfg": "seconds: 6789",
-		})
-		rev2, err := p.ImportConfigs(c2)
-		assert.Loosely(t, err, should.BeNil)
-
-		// Currently cached config is still fresh though, so it is still used.
-		q, err = p.Queryable(base)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, q.ConfigRevision(), should.Equal(rev1))
-
-		// 5 minutes later the cached copy expires and new one is fetched from
-		// the datastore.
-		tc.Add(5 * time.Minute)
-		q, err = p.Queryable(base)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, q.ConfigRevision(), should.Equal(rev2))
-		qf = q.(*queryableForm)
-		assert.Loosely(t, qf.bundle["config.cfg"], should.Match(&timestamppb.Timestamp{Seconds: 6789}))
+	c1 := prepareServiceConfig(base, map[string]string{
+		"config.cfg": "seconds: 12345",
 	})
+	rev1, err := p.ImportConfigs(c1)
+	assert.Loosely(t, err, should.BeNil)
+
+	q, err = p.Queryable(base)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, q.ConfigRevision(), should.Equal(rev1))
+	qf := q.(*queryableForm)
+	assert.Loosely(t, qf.bundle["config.cfg"], should.Match(&timestamppb.Timestamp{Seconds: 12345}))
+
+	assert.Loosely(t, counter.GetMulti.Total(), should.Equal(4))
+
+	// 3 min later using exact same config, no datastore calls.
+	tc.Add(3 * time.Minute)
+	q, err = p.Queryable(base)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, q.(*queryableForm), should.Equal(qf))
+	assert.Loosely(t, counter.GetMulti.Total(), should.Equal(4))
+
+	// 2 min after that, the datastore is rechecked, since the local cache has
+	// expired. No new configs there, exact same 'q' is returned.
+	tc.Add(2 * time.Minute)
+	q, err = p.Queryable(base)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, q.(*queryableForm), should.Equal(qf))
+	assert.Loosely(t, counter.GetMulti.Total(), should.Equal(5)) // datastore call!
+
+	// Config has been updated.
+	c2 := prepareServiceConfig(base, map[string]string{
+		"config.cfg": "seconds: 6789",
+	})
+	rev2, err := p.ImportConfigs(c2)
+	assert.Loosely(t, err, should.BeNil)
+
+	// Currently cached config is still fresh though, so it is still used.
+	q, err = p.Queryable(base)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, q.ConfigRevision(), should.Equal(rev1))
+
+	// 5 minutes later the cached copy expires and new one is fetched from
+	// the datastore.
+	tc.Add(5 * time.Minute)
+	q, err = p.Queryable(base)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, q.ConfigRevision(), should.Equal(rev2))
+	qf = q.(*queryableForm)
+	assert.Loosely(t, qf.bundle["config.cfg"], should.Match(&timestamppb.Timestamp{Seconds: 6789}))
 }

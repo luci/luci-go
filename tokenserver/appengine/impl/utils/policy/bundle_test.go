@@ -22,13 +22,12 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestConfigBundle(t *testing.T) {
-	ftt.Run("Empty map", t, func(t *ftt.Test) {
+	t.Run("Empty map", func(t *testing.T) {
 		var b ConfigBundle
 		blob, err := serializeBundle(b)
 		assert.Loosely(t, err, should.BeNil)
@@ -39,7 +38,7 @@ func TestConfigBundle(t *testing.T) {
 		assert.Loosely(t, len(b), should.BeZero)
 	})
 
-	ftt.Run("Non-empty map", t, func(t *ftt.Test) {
+	t.Run("Non-empty map", func(t *testing.T) {
 		// We use well-known proto types in this test to avoid depending on some
 		// other random proto messages. It doesn't matter what proto messages are
 		// used here.
@@ -59,7 +58,7 @@ func TestConfigBundle(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Unknown proto", t, func(t *ftt.Test) {
+	t.Run("Unknown proto", func(t *testing.T) {
 		items := []blobWithType{
 			{"abc", "unknown.type", []byte("zzz")},
 		}
@@ -72,7 +71,7 @@ func TestConfigBundle(t *testing.T) {
 		assert.Loosely(t, len(b), should.BeZero)
 	})
 
-	ftt.Run("Rejects nil", t, func(t *ftt.Test) {
+	t.Run("Rejects nil", func(t *testing.T) {
 		_, err := serializeBundle(ConfigBundle{"abc": nil})
 		assert.Loosely(t, err, should.NotBeNil)
 	})

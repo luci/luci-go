@@ -18,22 +18,19 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 )
 
 func TestGenerateTokenID(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
+	ctx := memory.Use(context.Background())
 
-		id, err := GenerateTokenID(ctx, "zzz")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, id, should.Equal(1))
+	id, err := GenerateTokenID(ctx, "zzz")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, id, should.Equal(1))
 
-		id, err = GenerateTokenID(ctx, "zzz")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, id, should.Equal(2))
-	})
+	id, err = GenerateTokenID(ctx, "zzz")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, id, should.Equal(2))
 }

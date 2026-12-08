@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -32,7 +31,7 @@ import (
 func TestConfigFetcher(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Fetches bunch of configs", t, func(t *ftt.Test) {
+	t.Run("Fetches bunch of configs", func(t *testing.T) {
 		c := gaetesting.TestingContext()
 		c = prepareServiceConfig(c, map[string]string{
 			"abc.cfg": "seconds: 12345",
@@ -53,7 +52,7 @@ func TestConfigFetcher(t *testing.T) {
 		assert.Loosely(t, f.Revision(), should.Equal("20a03c9df37ce4413c01b580a8ae48a0aafce038"))
 	})
 
-	ftt.Run("Revision changes midway", t, func(t *ftt.Test) {
+	t.Run("Revision changes midway", func(t *testing.T) {
 		base := gaetesting.TestingContext()
 
 		f := luciConfigFetcher{}
