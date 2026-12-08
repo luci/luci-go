@@ -32,7 +32,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/system/signals"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/lucictx"
@@ -107,106 +106,116 @@ func TestMain(m *testing.M) {
 }
 
 func TestSubprocess(t *testing.T) {
-	ftt.Run(`Subprocess`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Options, string, []string) {
+		t.Helper()
 		ctx, o, tdir := commonOptions(t)
-
 		o.Env.Set(selfTestEnvvar, "1")
+		return ctx, o, tdir, []string{os.Args[0]}
+	}
 
-		selfArgs := []string{os.Args[0]}
+	t.Run(`defaults`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sp.Step, should.BeNil)
+		build, err := sp.Wait()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, build, should.Match(&bbpb.Build{}))
+	})
 
-		t.Run(`defaults`, func(t *ftt.Test) {
-			sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sp.Step, should.BeNil)
-			build, err := sp.Wait()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, build, should.Match(&bbpb.Build{}))
-		})
+	t.Run(`exiterr`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		o.Env.Set(selfTestEnvvar, "exiterr")
+		sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sp.Step, should.BeNil)
+		build, err := sp.Wait()
+		assert.Loosely(t, err, should.ErrLike("exit status 97"))
+		assert.Loosely(t, build, should.Match(&bbpb.Build{}))
+	})
 
-		t.Run(`exiterr`, func(t *ftt.Test) {
-			o.Env.Set(selfTestEnvvar, "exiterr")
-			sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sp.Step, should.BeNil)
-			build, err := sp.Wait()
-			assert.Loosely(t, err, should.ErrLike("exit status 97"))
-			assert.Loosely(t, build, should.Match(&bbpb.Build{}))
-		})
+	t.Run(`collect`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		o.CollectOutput = true
+		sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sp.Step, should.BeNil)
+		build, err := sp.Wait()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, build, should.NotBeNil)
+		assert.Loosely(t, build.SummaryMarkdown, should.Equal("hi"))
+	})
 
-		t.Run(`collect`, func(t *ftt.Test) {
-			o.CollectOutput = true
-			sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sp.Step, should.BeNil)
-			build, err := sp.Wait()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, build, should.NotBeNil)
-			assert.Loosely(t, build.SummaryMarkdown, should.Equal("hi"))
-		})
+	t.Run(`clear fields in initial build`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		o.CollectOutput = true
+		initialBuildTime := time.Date(2020, time.January, 2, 3, 4, 5, 6, time.UTC)
+		ctx, _ = testclock.UseTime(ctx, initialBuildTime)
 
-		t.Run(`clear fields in initial build`, func(t *ftt.Test) {
-			o.CollectOutput = true
-			initialBuildTime := time.Date(2020, time.January, 2, 3, 4, 5, 6, time.UTC)
-			ctx, _ := testclock.UseTime(ctx, initialBuildTime)
+		inputBuild := &bbpb.Build{
+			Id:              11,
+			Status:          bbpb.Status_CANCELED,
+			StatusDetails:   &bbpb.StatusDetails{Timeout: &bbpb.StatusDetails_Timeout{}},
+			SummaryMarkdown: "Heyo!",
+			EndTime:         timestamppb.New(time.Date(2020, time.January, 2, 3, 4, 5, 10, time.UTC)),
+			UpdateTime:      timestamppb.New(time.Date(2020, time.January, 2, 3, 4, 5, 11, time.UTC)),
+			Steps:           []*bbpb.Step{{Name: "Step cool"}},
+			Tags:            []*bbpb.StringPair{{Key: "foo", Value: "bar"}},
+			Output: &bbpb.Build_Output{
+				Logs: []*bbpb.Log{{Name: "stdout"}},
+			},
+		}
+		sp, err := Start(ctx, selfArgs, inputBuild, o)
+		assert.Loosely(t, err, should.BeNil)
+		build, err := sp.Wait()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, build, should.Match(&bbpb.Build{
+			Id:              11,
+			Status:          bbpb.Status_STARTED,
+			SummaryMarkdown: "hi",
+			CreateTime:      timestamppb.New(initialBuildTime),
+			StartTime:       timestamppb.New(initialBuildTime),
+			Tags:            []*bbpb.StringPair{{Key: "foo", Value: "bar"}},
+		}))
+	})
 
-			inputBuild := &bbpb.Build{
-				Id:              11,
-				Status:          bbpb.Status_CANCELED,
-				StatusDetails:   &bbpb.StatusDetails{Timeout: &bbpb.StatusDetails_Timeout{}},
-				SummaryMarkdown: "Heyo!",
-				EndTime:         timestamppb.New(time.Date(2020, time.January, 2, 3, 4, 5, 10, time.UTC)),
-				UpdateTime:      timestamppb.New(time.Date(2020, time.January, 2, 3, 4, 5, 11, time.UTC)),
-				Steps:           []*bbpb.Step{{Name: "Step cool"}},
-				Tags:            []*bbpb.StringPair{{Key: "foo", Value: "bar"}},
-				Output: &bbpb.Build_Output{
-					Logs: []*bbpb.Log{{Name: "stdout"}},
-				},
-			}
-			sp, err := Start(ctx, selfArgs, inputBuild, o)
-			assert.Loosely(t, err, should.BeNil)
-			build, err := sp.Wait()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, build, should.Match(&bbpb.Build{
-				Id:              11,
-				Status:          bbpb.Status_STARTED,
-				SummaryMarkdown: "hi",
-				CreateTime:      timestamppb.New(initialBuildTime),
-				StartTime:       timestamppb.New(initialBuildTime),
-				Tags:            []*bbpb.StringPair{{Key: "foo", Value: "bar"}},
-			}))
-		})
+	t.Run(`cancel context`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
 
-		t.Run(`cancel context`, func(t *ftt.Test) {
-			ctx, cancel := context.WithCancel(ctx)
-			defer cancel()
+		start := time.Now()
 
-			start := time.Now()
+		o.Env.Set(selfTestEnvvar, "hang")
+		sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
+		assert.Loosely(t, err, should.BeNil)
+		cancel()
+		_, err = sp.Wait()
+		assert.Loosely(t, err, should.ErrLike("waiting for luciexe"))
 
-			o.Env.Set(selfTestEnvvar, "hang")
-			sp, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
-			assert.Loosely(t, err, should.BeNil)
-			cancel()
-			_, err = sp.Wait()
-			assert.Loosely(t, err, should.ErrLike("waiting for luciexe"))
+		assert.Loosely(t, time.Now(), should.HappenWithin(time.Second, start))
+	})
 
-			assert.Loosely(t, time.Now(), should.HappenWithin(time.Second, start))
-		})
+	t.Run(`cancel context before Start`, func(t *testing.T) {
+		ctx, o, _, selfArgs := setup(t)
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
+		assert.Loosely(t, err, should.ErrLike("prior to starting subprocess: context canceled"))
+	})
 
-		t.Run(`cancel context before Start`, func(t *ftt.Test) {
-			ctx, cancel := context.WithCancel(ctx)
-			cancel()
-			_, err := Start(ctx, selfArgs, &bbpb.Build{Id: 1}, o)
-			assert.Loosely(t, err, should.ErrLike("prior to starting subprocess: context canceled"))
-		})
-
-		t.Run(`deadline`, func(t *ftt.Test) {
+	t.Run(`deadline`, func(t *testing.T) {
+		setupDeadline := func(t *testing.T) (*Subprocess, testclock.TestClock, context.CancelFunc, func()) {
+			t.Helper()
+			ctx, o, tdir, selfArgs := setup(t)
 			o.Env.Set(selfTestEnvvar, "signal")
 
 			ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 			ctx, cancel := clock.WithTimeout(ctx, 130*time.Second)
+			t.Cleanup(cancel)
 
 			ctx, shutdown := lucictx.TrackSoftDeadline(ctx, 0)
-			defer shutdown()
+			t.Cleanup(shutdown)
 
 			readyFile := path.Join(tdir, "readyToCatchSignal")
 			sp, err := Start(ctx, append(selfArgs, readyFile), &bbpb.Build{Id: 1}, o)
@@ -225,37 +234,41 @@ func TestSubprocess(t *testing.T) {
 					time.Sleep(time.Second)
 				}
 			}
-			defer os.Remove(readyFile)
+			t.Cleanup(func() { os.Remove(readyFile) })
+			return sp, tc, cancel, shutdown
+		}
 
-			t.Run(`interrupt`, func(t *ftt.Test) {
-				shutdown()
+		t.Run(`interrupt`, func(t *testing.T) {
+			sp, _, _, shutdown := setupDeadline(t)
+			shutdown()
 
-				bld, err := sp.Wait()
-				assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process is interrupted"))
-				assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.Equal(terminateExitCode))
-				assert.Loosely(t, bld, should.Match(&bbpb.Build{}))
-			})
+			bld, err := sp.Wait()
+			assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process is interrupted"))
+			assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.Equal(terminateExitCode))
+			assert.Loosely(t, bld, should.Match(&bbpb.Build{}))
+		})
 
-			t.Run(`timeout`, func(t *ftt.Test) {
-				tc.Add(100 * time.Second) // hits soft deadline
+		t.Run(`timeout`, func(t *testing.T) {
+			sp, tc, _, _ := setupDeadline(t)
+			tc.Add(100 * time.Second) // hits soft deadline
 
-				bld, err := sp.Wait()
-				assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process timed out"))
-				assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.Equal(terminateExitCode))
-				assert.Loosely(t, bld, should.Match(&bbpb.Build{
-					StatusDetails: &bbpb.StatusDetails{Timeout: &bbpb.StatusDetails_Timeout{}},
-				}))
-			})
+			bld, err := sp.Wait()
+			assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process timed out"))
+			assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.Equal(terminateExitCode))
+			assert.Loosely(t, bld, should.Match(&bbpb.Build{
+				StatusDetails: &bbpb.StatusDetails{Timeout: &bbpb.StatusDetails_Timeout{}},
+			}))
+		})
 
-			t.Run(`closure`, func(t *ftt.Test) {
-				cancel()
+		t.Run(`closure`, func(t *testing.T) {
+			sp, _, cancel, _ := setupDeadline(t)
+			cancel()
 
-				bld, err := sp.Wait()
-				assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process's context is cancelled"))
-				// The exit code for killed process varies on different platform.
-				assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.NotEqual(unexpectedErrorExitCode))
-				assert.Loosely(t, bld, should.Match(&bbpb.Build{}))
-			})
+			bld, err := sp.Wait()
+			assert.Loosely(t, err, should.UnwrapToErrStringLike("luciexe process's context is cancelled"))
+			// The exit code for killed process varies on different platform.
+			assert.Loosely(t, sp.cmd.ProcessState.ExitCode(), should.NotEqual(unexpectedErrorExitCode))
+			assert.Loosely(t, bld, should.Match(&bbpb.Build{}))
 		})
 	})
 }

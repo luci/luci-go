@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -29,46 +28,44 @@ import (
 func TestExtractProperties(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ExtractProperties", t, func(t *ftt.Test) {
-		root := &Step{}
-		err := proto.UnmarshalText(`
-			substep {
-				step {
-					property {
-						name: "a"
-						value: "1"
-					}
-					property {
-						name: "b"
-						value: "\"str\""
-					}
+	root := &Step{}
+	err := proto.UnmarshalText(`
+		substep {
+			step {
+				property {
+					name: "a"
+					value: "1"
+				}
+				property {
+					name: "b"
+					value: "\"str\""
 				}
 			}
-			substep {
-				step {
-					property {
-						name: "a"
-						value: "2"
-					}
-					property {
-						name: "c"
-						value: "[1]"
-					}
+		}
+		substep {
+			step {
+				property {
+					name: "a"
+					value: "2"
 				}
-			}`, root)
-		assert.Loosely(t, err, should.BeNil)
+				property {
+					name: "c"
+					value: "[1]"
+				}
+			}
+		}`, root)
+	assert.Loosely(t, err, should.BeNil)
 
-		expected := &structpb.Struct{}
-		err = protojson.Unmarshal([]byte(`
-			{
-				"a": 2,
-				"b": "str",
-				"c": [1]
-			}`), expected)
-		assert.Loosely(t, err, should.BeNil)
+	expected := &structpb.Struct{}
+	err = protojson.Unmarshal([]byte(`
+		{
+			"a": 2,
+			"b": "str",
+			"c": [1]
+		}`), expected)
+	assert.Loosely(t, err, should.BeNil)
 
-		actual, err := ExtractProperties(root)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, actual, should.Match(expected))
-	})
+	actual, err := ExtractProperties(root)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, actual, should.Match(expected))
 }

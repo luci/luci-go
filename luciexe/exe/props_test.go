@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,80 +29,78 @@ type testStruct struct {
 }
 
 func TestProperties(t *testing.T) {
-	ftt.Run(`test property helpers`, t, func(t *ftt.Test) {
-		props := &structpb.Struct{}
+	props := &structpb.Struct{}
 
-		expectedStruct := &testStruct{Field: "hi"}
-		expectedProto := &bbpb.Build{SummaryMarkdown: "there"}
-		expectedStrings := []string{"not", "a", "struct"}
-		assert.Loosely(t, WriteProperties(props, map[string]any{
-			"struct":  expectedStruct,
-			"proto":   expectedProto,
-			"strings": expectedStrings,
-			"null":    Null,
-		}), should.BeNil)
-		assert.Loosely(t, props, should.Match(&structpb.Struct{
-			Fields: map[string]*structpb.Value{
-				"struct": {Kind: &structpb.Value_StructValue{StructValue: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"field": {Kind: &structpb.Value_StringValue{
-							StringValue: "hi",
-						}},
+	expectedStruct := &testStruct{Field: "hi"}
+	expectedProto := &bbpb.Build{SummaryMarkdown: "there"}
+	expectedStrings := []string{"not", "a", "struct"}
+	assert.Loosely(t, WriteProperties(props, map[string]any{
+		"struct":  expectedStruct,
+		"proto":   expectedProto,
+		"strings": expectedStrings,
+		"null":    Null,
+	}), should.BeNil)
+	assert.Loosely(t, props, should.Match(&structpb.Struct{
+		Fields: map[string]*structpb.Value{
+			"struct": {Kind: &structpb.Value_StructValue{StructValue: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"field": {Kind: &structpb.Value_StringValue{
+						StringValue: "hi",
 					}},
 				}},
-				"proto": {Kind: &structpb.Value_StructValue{StructValue: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"summary_markdown": {Kind: &structpb.Value_StringValue{
-							StringValue: "there",
-						}},
+			}},
+			"proto": {Kind: &structpb.Value_StructValue{StructValue: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"summary_markdown": {Kind: &structpb.Value_StringValue{
+						StringValue: "there",
 					}},
 				}},
-				"strings": {Kind: &structpb.Value_ListValue{ListValue: &structpb.ListValue{
-					Values: []*structpb.Value{
-						{Kind: &structpb.Value_StringValue{StringValue: "not"}},
-						{Kind: &structpb.Value_StringValue{StringValue: "a"}},
-						{Kind: &structpb.Value_StringValue{StringValue: "struct"}},
-					},
-				}}},
-				"null": {Kind: &structpb.Value_NullValue{NullValue: 0}},
-			},
-		}))
+			}},
+			"strings": {Kind: &structpb.Value_ListValue{ListValue: &structpb.ListValue{
+				Values: []*structpb.Value{
+					{Kind: &structpb.Value_StringValue{StringValue: "not"}},
+					{Kind: &structpb.Value_StringValue{StringValue: "a"}},
+					{Kind: &structpb.Value_StringValue{StringValue: "struct"}},
+				},
+			}}},
+			"null": {Kind: &structpb.Value_NullValue{NullValue: 0}},
+		},
+	}))
 
-		readStruct := &testStruct{}
-		extraStruct := &testStruct{}
-		readProto := &bbpb.Build{}
-		var readStrings []string
-		readNil := any(100) // not currently nil
-		assert.Loosely(t, ParseProperties(props, map[string]any{
-			"struct":       readStruct,
-			"extra_struct": extraStruct,
-			"proto":        readProto,
-			"strings":      &readStrings,
-			"null":         &readNil,
-		}), should.BeNil)
-		assert.Loosely(t, readStruct, should.Match(expectedStruct))
-		assert.Loosely(t, extraStruct, should.Match(&testStruct{}))
-		assert.Loosely(t, readStrings, should.Match(expectedStrings))
-		assert.Loosely(t, readNil, should.BeNil)
-		assert.Loosely(t, readProto, should.Match(expectedProto))
+	readStruct := &testStruct{}
+	extraStruct := &testStruct{}
+	readProto := &bbpb.Build{}
+	var readStrings []string
+	readNil := any(100) // not currently nil
+	assert.Loosely(t, ParseProperties(props, map[string]any{
+		"struct":       readStruct,
+		"extra_struct": extraStruct,
+		"proto":        readProto,
+		"strings":      &readStrings,
+		"null":         &readNil,
+	}), should.BeNil)
+	assert.Loosely(t, readStruct, should.Match(expectedStruct))
+	assert.Loosely(t, extraStruct, should.Match(&testStruct{}))
+	assert.Loosely(t, readStrings, should.Match(expectedStrings))
+	assert.Loosely(t, readNil, should.BeNil)
+	assert.Loosely(t, readProto, should.Match(expectedProto))
 
-		// now, delete some keys
-		assert.Loosely(t, WriteProperties(props, map[string]any{
-			"struct":         nil,
-			"proto":          nil,
-			"does_not_exist": nil,
-		}), should.BeNil)
-		assert.Loosely(t, props, should.Match(&structpb.Struct{
-			Fields: map[string]*structpb.Value{
-				"strings": {Kind: &structpb.Value_ListValue{ListValue: &structpb.ListValue{
-					Values: []*structpb.Value{
-						{Kind: &structpb.Value_StringValue{StringValue: "not"}},
-						{Kind: &structpb.Value_StringValue{StringValue: "a"}},
-						{Kind: &structpb.Value_StringValue{StringValue: "struct"}},
-					},
-				}}},
-				"null": {Kind: &structpb.Value_NullValue{NullValue: 0}},
-			},
-		}))
-	})
+	// now, delete some keys
+	assert.Loosely(t, WriteProperties(props, map[string]any{
+		"struct":         nil,
+		"proto":          nil,
+		"does_not_exist": nil,
+	}), should.BeNil)
+	assert.Loosely(t, props, should.Match(&structpb.Struct{
+		Fields: map[string]*structpb.Value{
+			"strings": {Kind: &structpb.Value_ListValue{ListValue: &structpb.ListValue{
+				Values: []*structpb.Value{
+					{Kind: &structpb.Value_StringValue{StringValue: "not"}},
+					{Kind: &structpb.Value_StringValue{StringValue: "a"}},
+					{Kind: &structpb.Value_StringValue{StringValue: "struct"}},
+				},
+			}}},
+			"null": {Kind: &structpb.Value_NullValue{NullValue: 0}},
+		},
+	}))
 }

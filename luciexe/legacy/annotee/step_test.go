@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -338,39 +337,37 @@ var expectedStepsFn = func(urlFunc, viewerURLFunc calcURLFunc) []*pb.Step {
 func TestConvertBuildStep(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("convert", t, func(t *ftt.Test) {
-		t.Run("with LogDog URL constructed", func(t *ftt.Test) {
-			host := "logdog.example.com"
-			prefix := "project/prefix"
+	t.Run("with LogDog URL constructed", func(t *testing.T) {
+		host := "logdog.example.com"
+		prefix := "project/prefix"
 
-			actual, err := ConvertBuildSteps(context.Background(), annotationStep.Substep, true, host, prefix)
-			assert.Loosely(t, err, should.BeNil)
-			expected := expectedStepsFn(
-				func(logName string) string {
-					return fmt.Sprintf("logdog://%s/%s/+/%s", host, prefix, logName)
-				},
-				func(logName string) string {
-					return fmt.Sprintf("https://%s/v/?s=%s", host, url.QueryEscape(prefix+"/+/"+logName))
-				},
-			)
-			assert.Loosely(t, actual, should.Match(expected))
-		})
-		t.Run("without LogDog URL constructed", func(t *ftt.Test) {
-			actual, err := ConvertBuildSteps(context.Background(), annotationStep.Substep, false, "", "")
-			assert.Loosely(t, err, should.BeNil)
-			expected := expectedStepsFn(
-				func(logName string) string { return logName },
-				func(logName string) string { return "" },
-			)
-			assert.Loosely(t, actual, should.Match(expected))
-		})
+		actual, err := ConvertBuildSteps(context.Background(), annotationStep.Substep, true, host, prefix)
+		assert.Loosely(t, err, should.BeNil)
+		expected := expectedStepsFn(
+			func(logName string) string {
+				return fmt.Sprintf("logdog://%s/%s/+/%s", host, prefix, logName)
+			},
+			func(logName string) string {
+				return fmt.Sprintf("https://%s/v/?s=%s", host, url.QueryEscape(prefix+"/+/"+logName))
+			},
+		)
+		assert.Loosely(t, actual, should.Match(expected))
+	})
+	t.Run("without LogDog URL constructed", func(t *testing.T) {
+		actual, err := ConvertBuildSteps(context.Background(), annotationStep.Substep, false, "", "")
+		assert.Loosely(t, err, should.BeNil)
+		expected := expectedStepsFn(
+			func(logName string) string { return logName },
+			func(logName string) string { return "" },
+		)
+		assert.Loosely(t, actual, should.Match(expected))
 	})
 }
 
 func TestConvertRootStep(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("convert", t, func(t *ftt.Test) {
+	setup := func() (*annotpb.Step, *pb.Build) {
 		rootStep := &annotpb.Step{
 			Started: &timestamppb.Timestamp{Seconds: 1400000000},
 			Ended:   &timestamppb.Timestamp{Seconds: 1500000000},
@@ -460,43 +457,49 @@ func TestConvertRootStep(t *testing.T) {
 				Status:          pb.Status_SUCCESS,
 			},
 		}
+		return rootStep, expectedBuild
+	}
 
-		var test = func() {
-			actual, err := ConvertRootStep(context.Background(), rootStep)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, actual, should.Match(expectedBuild))
+	test := func(t *testing.T, rootStep *annotpb.Step, expectedBuild *pb.Build) {
+		t.Helper()
+		actual, err := ConvertRootStep(context.Background(), rootStep)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, actual, should.Match(expectedBuild))
+	}
+
+	rootStep, expectedBuild := setup()
+	test(t, rootStep, expectedBuild)
+
+	t.Run("infra failure build", func(t *testing.T) {
+		rootStep, expectedBuild := setup()
+		rootStep.Status = annotpb.Status_FAILURE
+		rootStep.FailureDetails = &annotpb.FailureDetails{
+			Type: annotpb.FailureDetails_INFRA,
+			Text: "bad infra failure",
 		}
 
-		test()
+		expectedBuild.Status = pb.Status_INFRA_FAILURE
+		expectedBuild.SummaryMarkdown = "bad infra failure\n\n" + expectedBuild.SummaryMarkdown
+		expectedBuild.Output.Status = pb.Status_INFRA_FAILURE
+		expectedBuild.Output.SummaryMarkdown = expectedBuild.SummaryMarkdown
+		test(t, rootStep, expectedBuild)
+	})
+	t.Run("worst step status", func(t *testing.T) {
+		rootStep, expectedBuild := setup()
+		rootStep.Substep[0].GetStep().Status = annotpb.Status_FAILURE
 
-		t.Run("infra failure build", func(t *ftt.Test) {
-			rootStep.Status = annotpb.Status_FAILURE
-			rootStep.FailureDetails = &annotpb.FailureDetails{
-				Type: annotpb.FailureDetails_INFRA,
-				Text: "bad infra failure",
-			}
+		expectedBuild.Steps[0].Status = pb.Status_FAILURE
+		expectedBuild.Status = pb.Status_FAILURE
+		expectedBuild.Output.Status = pb.Status_FAILURE
+		test(t, rootStep, expectedBuild)
+	})
+	t.Run("use largest step end time", func(t *testing.T) {
+		rootStep, expectedBuild := setup()
+		rootStep.Substep[0].GetStep().Ended = &timestamppb.Timestamp{Seconds: 1600000000}
 
-			expectedBuild.Status = pb.Status_INFRA_FAILURE
-			expectedBuild.SummaryMarkdown = "bad infra failure\n\n" + expectedBuild.SummaryMarkdown
-			expectedBuild.Output.Status = pb.Status_INFRA_FAILURE
-			expectedBuild.Output.SummaryMarkdown = expectedBuild.SummaryMarkdown
-			test()
-		})
-		t.Run("worst step status", func(t *ftt.Test) {
-			rootStep.Substep[0].GetStep().Status = annotpb.Status_FAILURE
-
-			expectedBuild.Steps[0].Status = pb.Status_FAILURE
-			expectedBuild.Status = pb.Status_FAILURE
-			expectedBuild.Output.Status = pb.Status_FAILURE
-			test()
-		})
-		t.Run("use largest step end time", func(t *ftt.Test) {
-			rootStep.Substep[0].GetStep().Ended = &timestamppb.Timestamp{Seconds: 1600000000}
-
-			expectedBuild.Steps[0].EndTime = &timestamppb.Timestamp{Seconds: 1600000000}
-			expectedBuild.EndTime = &timestamppb.Timestamp{Seconds: 1600000000}
-			test()
-		})
+		expectedBuild.Steps[0].EndTime = &timestamppb.Timestamp{Seconds: 1600000000}
+		expectedBuild.EndTime = &timestamppb.Timestamp{Seconds: 1600000000}
+		test(t, rootStep, expectedBuild)
 	})
 }
 

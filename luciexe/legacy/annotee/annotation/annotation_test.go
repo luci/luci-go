@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/logdog/common/types"
@@ -308,52 +307,50 @@ func TestState(t *testing.T) {
 		return
 	}
 
-	ftt.Run(`A testing annotation State`, t, func(t *ftt.Test) {
-		for _, testCase := range testCases {
+	for _, testCase := range testCases {
+		t.Run(fmt.Sprintf(`Correctly loads/generates for %q test case.`, testCase.name), func(t *testing.T) {
 			st := testCase.state(startTime)
 
-			t.Run(fmt.Sprintf(`Correctly loads/generates for %q test case.`, testCase.name), func(t *ftt.Test) {
-				_, err := playAnnotationScript(t, testCase.name, st)
-				assert.Loosely(t, err, should.BeNil)
+			_, err := playAnnotationScript(t, testCase.name, st)
+			assert.Loosely(t, err, should.BeNil)
 
-				// Iterate through generated streams and validate.
-				st.Finish()
-
-				// All log streams should be closed.
-				cb := st.Callbacks.(*testCallbacks)
-				assert.Loosely(t, cb.logsOpen, should.Match(map[types.StreamName]struct{}{}))
-
-				// Iterate over each generated stream and assert that it matches its
-				// expectation. Do it deterministically so failures aren't frustrating
-				// to reproduce.
-				t.Run(`Has correct Step value`, func(t *ftt.Test) {
-					rootStep := st.RootStep()
-
-					exp := loadStepProto(t, testCase.name, rootStep)
-					assert.Loosely(t, rootStep.Proto(), should.Match(exp))
-				})
-
-				// Iterate over each generated log and assert that it matches its
-				// expectations.
-				logs := make([]string, 0, len(cb.logs))
-				for k := range cb.logs {
-					logs = append(logs, string(k))
-				}
-				sort.Strings(logs)
-				for _, logName := range logs {
-					log := cb.logs[types.StreamName(logName)]
-					exp := loadLogText(t, testCase.name, logName)
-					assert.Loosely(t, log, should.Match(exp))
-				}
-			})
-		}
-
-		t.Run(`Append to a closed State is a no-op.`, func(t *ftt.Test) {
-			st := testCases[0].state(startTime)
+			// Iterate through generated streams and validate.
 			st.Finish()
-			sclone := st
-			assert.Loosely(t, st.Append("asdf"), should.BeNil)
-			assert.Loosely(t, st, should.Equal(sclone))
+
+			// All log streams should be closed.
+			cb := st.Callbacks.(*testCallbacks)
+			assert.Loosely(t, cb.logsOpen, should.Match(map[types.StreamName]struct{}{}))
+
+			// Iterate over each generated stream and assert that it matches its
+			// expectation. Do it deterministically so failures aren't frustrating
+			// to reproduce.
+			t.Run(`Has correct Step value`, func(t *testing.T) {
+				rootStep := st.RootStep()
+
+				exp := loadStepProto(t, testCase.name, rootStep)
+				assert.Loosely(t, rootStep.Proto(), should.Match(exp))
+			})
+
+			// Iterate over each generated log and assert that it matches its
+			// expectations.
+			logs := make([]string, 0, len(cb.logs))
+			for k := range cb.logs {
+				logs = append(logs, string(k))
+			}
+			sort.Strings(logs)
+			for _, logName := range logs {
+				log := cb.logs[types.StreamName(logName)]
+				exp := loadLogText(t, testCase.name, logName)
+				assert.Loosely(t, log, should.Match(exp))
+			}
 		})
+	}
+
+	t.Run(`Append to a closed State is a no-op.`, func(t *testing.T) {
+		st := testCases[0].state(startTime)
+		st.Finish()
+		sclone := st
+		assert.Loosely(t, st.Append("asdf"), should.BeNil)
+		assert.Loosely(t, st, should.Equal(sclone))
 	})
 }
