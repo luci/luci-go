@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -35,7 +34,7 @@ import (
 )
 
 func TestTokenClient(t *testing.T) {
-	ftt.Run("works", t, func(t *ftt.Test) {
+	t.Run("works", func(t *testing.T) {
 		ctx := context.Background()
 		ctx, _ = testclock.UseTime(ctx, time.Date(2015, time.February, 3, 4, 5, 6, 7, time.UTC))
 
@@ -73,7 +72,7 @@ func TestTokenClient(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("handles error", t, func(t *ftt.Test) {
+	t.Run("handles error", func(t *testing.T) {
 		ctx := context.Background()
 
 		c := Client{

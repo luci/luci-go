@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -45,7 +44,16 @@ import (
 func TestMachineTokenAuthMethod(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("with mock context", t, func(t *ftt.Test) {
+	type testFixture struct {
+		ctx    context.Context
+		signer *signingtest.Signer
+		mint   func(tok *tokenserverpb.MachineTokenBody, sig []byte) string
+		call   func(tok string) (*auth.User, error)
+		hasLog func(msg string) bool
+	}
+
+	setup := func(t *testing.T) testFixture {
+		t.Helper()
 		ctx := makeTestContext()
 		log := logging.Get(ctx).(*memlogger.MemLogger)
 		signer := signingtest.NewSigner(nil)
@@ -87,193 +95,215 @@ func TestMachineTokenAuthMethod(t *testing.T) {
 			})
 		}
 
-		t.Run("valid token works", func(t *ftt.Test) {
-			user, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				CaId:        123,
-				CertSn:      []byte{1, 2, 3},
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, user, should.Match(&auth.User{
-				Identity: "bot:some-machine.location",
-				Extra: &MachineTokenInfo{
-					FQDN:   "some-machine.location",
-					CA:     123,
-					CertSN: []byte{1, 2, 3},
-				},
-			}))
+		return testFixture{
+			ctx:    ctx,
+			signer: signer,
+			mint:   mint,
+			call:   call,
+			hasLog: hasLog,
+		}
+	}
+
+	t.Run("valid token works", func(t *testing.T) {
+		f := setup(t)
+		user, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			CaId:        123,
+			CertSn:      []byte{1, 2, 3},
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, user, should.Match(&auth.User{
+			Identity: "bot:some-machine.location",
+			Extra: &MachineTokenInfo{
+				FQDN:   "some-machine.location",
+				CA:     123,
+				CertSN: []byte{1, 2, 3},
+			},
+		}))
+	})
+
+	t.Run("not header => not applicable", func(t *testing.T) {
+		f := setup(t)
+		user, err := f.call("")
+		assert.Loosely(t, user, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("not base64 envelope", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call("not-a-valid-token")
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Failed to deserialize the token"), should.BeTrue)
+	})
+
+	t.Run("broken envelope", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call("abcdef")
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Failed to deserialize the token"), should.BeTrue)
+	})
+
+	t.Run("broken body", func(t *testing.T) {
+		f := setup(t)
+		envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
+			TokenBody: []byte("bad body"),
+			KeyId:     "123",
+			RsaSha256: []byte("12345"),
 		})
+		tok := base64.RawStdEncoding.EncodeToString(envelope)
+		_, err := f.call(tok)
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Failed to deserialize the token"), should.BeTrue)
+	})
 
-		t.Run("not header => not applicable", func(t *ftt.Test) {
-			user, err := call("")
-			assert.Loosely(t, user, should.BeNil)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("envelope with unknown fields is rejected", func(t *testing.T) {
+		f := setup(t)
+		body, _ := proto.Marshal(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
 		})
-
-		t.Run("not base64 envelope", func(t *ftt.Test) {
-			_, err := call("not-a-valid-token")
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Failed to deserialize the token"), should.BeTrue)
+		keyID, validSig, _ := f.signer.SignBytes(f.ctx, body)
+		envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
+			TokenBody: body,
+			KeyId:     keyID,
+			RsaSha256: validSig,
 		})
+		unknownField := protowire.AppendTag(nil, 99999, protowire.VarintType)
+		unknownField = protowire.AppendVarint(unknownField, 1)
+		mutatedEnvelope := append(envelope, unknownField...)
+		tok := base64.RawStdEncoding.EncodeToString(mutatedEnvelope)
+		_, err := f.call(tok)
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Failed to deserialize the token"), should.BeTrue)
+	})
 
-		t.Run("broken envelope", func(t *ftt.Test) {
-			_, err := call("abcdef")
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Failed to deserialize the token"), should.BeTrue)
+	t.Run("envelope with padded base64 is rejected", func(t *testing.T) {
+		f := setup(t)
+		body, _ := proto.Marshal(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
 		})
-
-		t.Run("broken body", func(t *ftt.Test) {
-			envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
-				TokenBody: []byte("bad body"),
-				KeyId:     "123",
-				RsaSha256: []byte("12345"),
-			})
-			tok := base64.RawStdEncoding.EncodeToString(envelope)
-			_, err := call(tok)
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Failed to deserialize the token"), should.BeTrue)
+		keyID, validSig, _ := f.signer.SignBytes(f.ctx, body)
+		envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
+			TokenBody: body,
+			KeyId:     keyID,
+			RsaSha256: validSig,
 		})
+		padded := base64.StdEncoding.EncodeToString(envelope)
+		assert.Loosely(t, strings.HasSuffix(padded, "="), should.BeTrue)
+		_, err := f.call(padded)
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Failed to deserialize the token"), should.BeTrue)
+	})
 
-		t.Run("envelope with unknown fields is rejected", func(t *ftt.Test) {
-			body, _ := proto.Marshal(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			})
-			keyID, validSig, _ := signer.SignBytes(ctx, body)
-			envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
-				TokenBody: body,
-				KeyId:     keyID,
-				RsaSha256: validSig,
-			})
-			unknownField := protowire.AppendTag(nil, 99999, protowire.VarintType)
-			unknownField = protowire.AppendVarint(unknownField, 1)
-			mutatedEnvelope := append(envelope, unknownField...)
-			tok := base64.RawStdEncoding.EncodeToString(mutatedEnvelope)
-			_, err := call(tok)
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Failed to deserialize the token"), should.BeTrue)
-		})
+	t.Run("bad signer ID", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "not-a-email.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Bad issued_by field"), should.BeTrue)
+	})
 
-		t.Run("envelope with padded base64 is rejected", func(t *ftt.Test) {
-			body, _ := proto.Marshal(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			})
-			keyID, validSig, _ := signer.SignBytes(ctx, body)
-			envelope, _ := proto.Marshal(&tokenserverpb.MachineTokenEnvelope{
-				TokenBody: body,
-				KeyId:     keyID,
-				RsaSha256: validSig,
-			})
-			padded := base64.StdEncoding.EncodeToString(envelope)
-			assert.Loosely(t, strings.HasSuffix(padded, "="), should.BeTrue)
-			_, err := call(padded)
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Failed to deserialize the token"), should.BeTrue)
-		})
+	t.Run("unknown signer", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "unknown-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Unknown token issuer"), should.BeTrue)
+	})
 
-		t.Run("bad signer ID", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "not-a-email.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Bad issued_by field"), should.BeTrue)
-		})
+	t.Run("not yet valid", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()) + 60,
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Token has expired or not yet valid"), should.BeTrue)
+	})
 
-		t.Run("unknown signer", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "unknown-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Unknown token issuer"), should.BeTrue)
-		})
+	t.Run("expired", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()) - 3620,
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Token has expired or not yet valid"), should.BeTrue)
+	})
 
-		t.Run("not yet valid", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()) + 60,
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Token has expired or not yet valid"), should.BeTrue)
-		})
+	t.Run("bad signature", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}, []byte("bad signature")))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Bad signature"), should.BeTrue)
+	})
 
-		t.Run("expired", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()) - 3620,
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Token has expired or not yet valid"), should.BeTrue)
-		})
+	t.Run("bad machine_fqdn", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.mint(&tokenserverpb.MachineTokenBody{
+			MachineFqdn: "not::valid::machine::id",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}, nil))
+		assert.Loosely(t, err, should.Equal(ErrBadToken))
+		assert.Loosely(t, f.hasLog("Bad machine_fqdn"), should.BeTrue)
+	})
 
-		t.Run("bad signature", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}, []byte("bad signature")))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Bad signature"), should.BeTrue)
-		})
+	t.Run("TokenFingerprint and EnvelopeFingerprint work", func(t *testing.T) {
+		f := setup(t)
+		tb := &tokenserverpb.MachineTokenBody{
+			MachineFqdn: "some-machine.location",
+			IssuedBy:    "valid-signer@example.com",
+			IssuedAt:    uint64(clock.Now(f.ctx).Unix()),
+			Lifetime:    3600,
+		}
+		bodyBytes, _ := proto.Marshal(tb)
+		digest := sha256.Sum256(bodyBytes)
+		expectedFP := hex.EncodeToString(digest[:16])
 
-		t.Run("bad machine_fqdn", func(t *ftt.Test) {
-			_, err := call(mint(&tokenserverpb.MachineTokenBody{
-				MachineFqdn: "not::valid::machine::id",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}, nil))
-			assert.Loosely(t, err, should.Equal(ErrBadToken))
-			assert.Loosely(t, hasLog("Bad machine_fqdn"), should.BeTrue)
-		})
+		tok := f.mint(tb, nil)
+		fp, err := TokenFingerprint(tok)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, fp, should.Equal(expectedFP))
 
-		t.Run("TokenFingerprint and EnvelopeFingerprint work", func(t *ftt.Test) {
-			tb := &tokenserverpb.MachineTokenBody{
-				MachineFqdn: "some-machine.location",
-				IssuedBy:    "valid-signer@example.com",
-				IssuedAt:    uint64(clock.Now(ctx).Unix()),
-				Lifetime:    3600,
-			}
-			bodyBytes, _ := proto.Marshal(tb)
-			digest := sha256.Sum256(bodyBytes)
-			expectedFP := hex.EncodeToString(digest[:16])
+		// Unknown fields rejected by TokenFingerprint.
+		raw, _ := base64.RawStdEncoding.DecodeString(tok)
+		unknownField := protowire.AppendTag(nil, 99999, protowire.VarintType)
+		unknownField = protowire.AppendVarint(unknownField, 1)
+		mutated := append(raw, unknownField...)
+		mutatedTok := base64.RawStdEncoding.EncodeToString(mutated)
+		_, err = TokenFingerprint(mutatedTok)
+		assert.Loosely(t, err, should.ErrLike("unknown fields"))
 
-			tok := mint(tb, nil)
-			fp, err := TokenFingerprint(tok)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, fp, should.Equal(expectedFP))
-
-			// Unknown fields rejected by TokenFingerprint.
-			raw, _ := base64.RawStdEncoding.DecodeString(tok)
-			unknownField := protowire.AppendTag(nil, 99999, protowire.VarintType)
-			unknownField = protowire.AppendVarint(unknownField, 1)
-			mutated := append(raw, unknownField...)
-			mutatedTok := base64.RawStdEncoding.EncodeToString(mutated)
-			_, err = TokenFingerprint(mutatedTok)
-			assert.Loosely(t, err, should.ErrLike("unknown fields"))
-
-			// Non-strict base64 rejected by TokenFingerprint.
-			_, err = TokenFingerprint(tok + "=")
-			assert.Loosely(t, err, should.ErrLike("illegal base64"))
-		})
+		// Non-strict base64 rejected by TokenFingerprint.
+		_, err = TokenFingerprint(tok + "=")
+		assert.Loosely(t, err, should.ErrLike("illegal base64"))
 	})
 }
 

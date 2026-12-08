@@ -19,7 +19,6 @@ import (
 	"crypto/x509"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -79,25 +78,23 @@ uwi+mmV6pbwEPKYNHpxHXSbEFnWwnZm1OtM28sP9O0D94XzRq2OfWiiD
 -----END CERTIFICATE-----`
 
 func TestX509Signer(t *testing.T) {
-	ftt.Run("works", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		signer := X509Signer{
-			PrivateKeyPEM:  []byte(pkey),
-			CertificatePEM: []byte(cert),
-		}
+	signer := X509Signer{
+		PrivateKeyPEM:  []byte(pkey),
+		CertificatePEM: []byte(cert),
+	}
 
-		algo, err := signer.Algo(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, algo, should.Equal(x509.SHA256WithRSA))
+	algo, err := signer.Algo(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, algo, should.Equal(x509.SHA256WithRSA))
 
-		der, err := signer.Certificate(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		_, err = x509.ParseCertificate(der) // valid cert
-		assert.Loosely(t, err, should.BeNil)
+	der, err := signer.Certificate(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	_, err = x509.ParseCertificate(der) // valid cert
+	assert.Loosely(t, err, should.BeNil)
 
-		blob, err := signer.Sign(ctx, []byte("blah"))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(blob), should.Equal(256))
-	})
+	blob, err := signer.Sign(ctx, []byte("blah"))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(blob), should.Equal(256))
 }

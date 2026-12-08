@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/delegation/messages"
@@ -53,7 +52,7 @@ func TestInspectToken(t *testing.T) {
 	}
 	good, _ := signerForTest(signer, "").SignToken(ctx, original)
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		ins, err := inspector.InspectToken(ctx, good)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, ins.Signed, should.BeTrue)
@@ -63,7 +62,7 @@ func TestInspectToken(t *testing.T) {
 		assert.Loosely(t, ins.Body, should.Match(original))
 	})
 
-	ftt.Run("Not base64", t, func(t *ftt.Test) {
+	t.Run("Not base64", func(t *testing.T) {
 		ins, err := inspector.InspectToken(ctx, "@@@@@@@@@@@@@")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, ins, should.Match(&Inspection{
@@ -71,13 +70,13 @@ func TestInspectToken(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Not valid envelope proto", t, func(t *ftt.Test) {
+	t.Run("Not valid envelope proto", func(t *testing.T) {
 		ins, err := inspector.InspectToken(ctx, "zzzz")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, ins.InvalidityReason, should.HavePrefix("can't unmarshal the envelope - proto"))
 	})
 
-	ftt.Run("Bad signature", t, func(t *ftt.Test) {
+	t.Run("Bad signature", func(t *testing.T) {
 		env, _, _ := deserializeForTest(ctx, good, signer)
 		env.Pkcs1Sha256Sig = []byte("lalala")
 		blob, _ := proto.Marshal(env)
@@ -92,7 +91,7 @@ func TestInspectToken(t *testing.T) {
 		assert.Loosely(t, ins.Body, should.Match(original)) // recovered the token body nonetheless
 	})
 
-	ftt.Run("Wrong SigningContext", t, func(t *ftt.Test) {
+	t.Run("Wrong SigningContext", func(t *testing.T) {
 		inspectorWithCtx := inspectorForTest(signer, "Some context")
 
 		// Symptoms are same as in "Bad signature".
@@ -105,7 +104,7 @@ func TestInspectToken(t *testing.T) {
 		assert.Loosely(t, ins.Body, should.Match(original)) // recovered the token body nonetheless
 	})
 
-	ftt.Run("Expired", t, func(t *ftt.Test) {
+	t.Run("Expired", func(t *testing.T) {
 		tc.Add(2 * time.Hour)
 
 		ins, err := inspector.InspectToken(ctx, good)

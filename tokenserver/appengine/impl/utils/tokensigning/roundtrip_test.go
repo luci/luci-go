@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/delegation/messages"
@@ -42,7 +41,7 @@ func TestRoundtrip(t *testing.T) {
 		ServiceAccountName: "service@example.com",
 	})
 
-	ftt.Run("Sign/Inspect works (no signing context)", t, func(t *ftt.Test) {
+	t.Run("Sign/Inspect works (no signing context)", func(t *testing.T) {
 		tokSigner := signerForTest(signer, "")
 		tokInspector := inspectorForTest(signer, "")
 
@@ -56,7 +55,7 @@ func TestRoundtrip(t *testing.T) {
 		assert.Loosely(t, insp.Body, should.Match(original))
 	})
 
-	ftt.Run("Sign/Inspect works (with context)", t, func(t *ftt.Test) {
+	t.Run("Sign/Inspect works (with context)", func(t *testing.T) {
 		tokSigner := signerForTest(signer, "Some context")
 		tokInspector := inspectorForTest(signer, "Some context")
 
@@ -70,7 +69,7 @@ func TestRoundtrip(t *testing.T) {
 		assert.Loosely(t, insp.Body, should.Match(original))
 	})
 
-	ftt.Run("Sign/Inspect works (wrong context)", t, func(t *ftt.Test) {
+	t.Run("Sign/Inspect works (wrong context)", func(t *testing.T) {
 		tokSigner := signerForTest(signer, "Some context")
 		tokInspector := inspectorForTest(signer, "Another context")
 

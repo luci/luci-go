@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/delegation/messages"
@@ -45,7 +44,7 @@ func TestSignToken(t *testing.T) {
 		ServiceAccountName: "service@example.com",
 	})
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		tok, err := signerForTest(signer, "").SignToken(ctx, original)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, tok, should.HaveLength(363))
@@ -62,7 +61,7 @@ func TestSignToken(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("SigningContext works", t, func(t *ftt.Test) {
+	t.Run("SigningContext works", func(t *testing.T) {
 		const contextString = "Some context string"
 
 		signer := &capturingSigner{signer, nil}
