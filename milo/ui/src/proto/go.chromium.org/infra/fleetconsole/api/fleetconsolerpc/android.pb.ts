@@ -187,6 +187,16 @@ export interface AndroidCount {
 
 export interface CountAndroidDevicesRequest {
   readonly filter: string;
+  /**
+   * Dimensions to group counts by (e.g. ["state", "fc_is_offline"]).
+   * If empty, the legacy flat breakdown counts are returned.
+   * When specified, results are returned in records. Max 3 dimensions allowed.
+   */
+  readonly groupBy: readonly string[];
+  /** Maximum number of CountRecord entries to return. Defaults to 100 if unspecified or 0; maximum is 1000. */
+  readonly pageSize: number;
+  /** Page token received from a previous CountAndroidDevices call. */
+  readonly pageToken: string;
 }
 
 export interface CountAndroidDevicesResponse {
@@ -1542,13 +1552,22 @@ export const AndroidCount: MessageFns<AndroidCount> = {
 };
 
 function createBaseCountAndroidDevicesRequest(): CountAndroidDevicesRequest {
-  return { filter: "" };
+  return { filter: "", groupBy: [], pageSize: 0, pageToken: "" };
 }
 
 export const CountAndroidDevicesRequest: MessageFns<CountAndroidDevicesRequest> = {
   encode(message: CountAndroidDevicesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.filter !== "") {
       writer.uint32(10).string(message.filter);
+    }
+    for (const v of message.groupBy) {
+      writer.uint32(18).string(v!);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(34).string(message.pageToken);
     }
     return writer;
   },
@@ -1574,6 +1593,30 @@ export const CountAndroidDevicesRequest: MessageFns<CountAndroidDevicesRequest> 
             message.filter = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.groupBy.push(reader.string());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1587,13 +1630,39 @@ export const CountAndroidDevicesRequest: MessageFns<CountAndroidDevicesRequest> 
   },
 
   fromJSON(object: any): CountAndroidDevicesRequest {
-    return { filter: isSet(object.filter) ? globalThis.String(object.filter) : "" };
+    return {
+      filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
+      groupBy: globalThis.Array.isArray(object?.groupBy)
+        ? object.groupBy.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.group_by)
+        ? object.group_by.map((e: any) => globalThis.String(e))
+        : [],
+      pageSize: isSet(object.pageSize)
+        ? globalThis.Number(object.pageSize)
+        : isSet(object.page_size)
+        ? globalThis.Number(object.page_size)
+        : 0,
+      pageToken: isSet(object.pageToken)
+        ? globalThis.String(object.pageToken)
+        : isSet(object.page_token)
+        ? globalThis.String(object.page_token)
+        : "",
+    };
   },
 
   toJSON(message: CountAndroidDevicesRequest): unknown {
     const obj: any = {};
     if (message.filter !== "") {
       obj.filter = message.filter;
+    }
+    if (message.groupBy?.length) {
+      obj.groupBy = message.groupBy;
+    }
+    if (message.pageSize !== 0) {
+      obj.pageSize = Math.round(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      obj.pageToken = message.pageToken;
     }
     return obj;
   },
@@ -1604,6 +1673,9 @@ export const CountAndroidDevicesRequest: MessageFns<CountAndroidDevicesRequest> 
   fromPartial(object: DeepPartial<CountAndroidDevicesRequest>): CountAndroidDevicesRequest {
     const message = createBaseCountAndroidDevicesRequest() as any;
     message.filter = object.filter ?? "";
+    message.groupBy = object.groupBy?.map((e) => e) || [];
+    message.pageSize = object.pageSize ?? 0;
+    message.pageToken = object.pageToken ?? "";
     return message;
   },
 };

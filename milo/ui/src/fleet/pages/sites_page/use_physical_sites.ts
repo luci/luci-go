@@ -169,14 +169,23 @@ export function useSitePlatformMetrics(
     findF(P.CHROMIUM),
   ];
   const crosQ = useQuery({
-    ...c.CountDevices.query({ filter: crosF, platform: P.CHROMEOS }),
+    ...c.CountDevices.query(
+      rpc.CountDevicesRequest.fromPartial({
+        filter: crosF,
+        platform: P.CHROMEOS,
+      }),
+    ),
     enabled: Boolean(crosF),
   });
   const androidQueryFilter = androidF
     ? combineAipFiltersWithParentheses(workspaces.Android.baseFilter, androidF)
     : '';
   const androidQ = useQuery({
-    ...c.CountAndroidDevices.query({ filter: androidQueryFilter }),
+    ...c.CountAndroidDevices.query(
+      rpc.CountAndroidDevicesRequest.fromPartial({
+        filter: androidQueryFilter,
+      }),
+    ),
     enabled: Boolean(androidF),
   });
   const browserQ = useQuery({
@@ -359,8 +368,12 @@ export function usePlatformSiteBrokenCounts(
         const filter = combineAipFiltersWithParentheses(baseFilter, f);
         return {
           ...((isAndroid
-            ? c.CountAndroidDevices?.query({ filter })
-            : c.CountDevices?.query({ filter, platform })) ?? {
+            ? c.CountAndroidDevices?.query(
+                rpc.CountAndroidDevicesRequest.fromPartial({ filter }),
+              )
+            : c.CountDevices?.query(
+                rpc.CountDevicesRequest.fromPartial({ filter, platform }),
+              )) ?? {
             queryKey: ['SiteBrokenCount', platform, baseFilter, f],
             queryFn: async () => null,
           }),

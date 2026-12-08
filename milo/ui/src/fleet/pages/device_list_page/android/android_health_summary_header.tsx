@@ -41,7 +41,10 @@ import { METRICS_COLUMN_STYLE } from '@/fleet/constants/styles';
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 import { fleetColors, toneColors } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
-import { HealthCategoryBucket } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  CountAndroidDevicesRequest,
+  HealthCategoryBucket,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { UtilizationTooltipContent } from './android_fields';
 import {
@@ -103,9 +106,11 @@ export function AndroidHealthSummaryHeader({
   };
 
   const healthQuery = useQuery(
-    client.CountAndroidDevices.query({
-      filter: aip160,
-    }),
+    client.CountAndroidDevices.query(
+      CountAndroidDevicesRequest.fromPartial({
+        filter: aip160,
+      }),
+    ),
   );
 
   const healthData = healthQuery.data;

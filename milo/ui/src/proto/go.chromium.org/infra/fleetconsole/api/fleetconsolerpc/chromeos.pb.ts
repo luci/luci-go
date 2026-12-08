@@ -11,7 +11,7 @@ import { FieldMask } from "../../../../../google/protobuf/field_mask.pb";
 import { Timestamp } from "../../../../../google/protobuf/timestamp.pb";
 import { Status } from "../../../../../google/rpc/status.pb";
 import { AndroidCount } from "./android.pb";
-import { Column, DeviceSpec, LabelValues, Platform, platformFromJSON, platformToJSON } from "./common_types.pb";
+import { Column, CountRecord, DeviceSpec, LabelValues, Platform, platformFromJSON, platformToJSON } from "./common_types.pb";
 
 export enum DeviceType {
   DEVICE_TYPE_UNSPECIFIED = 0,
@@ -271,6 +271,16 @@ export interface GetDeviceDimensionsResponse_LabelsEntry {
 export interface CountDevicesRequest {
   readonly filter: string;
   readonly platform: Platform;
+  /**
+   * Dimensions to group counts by (e.g. ["labels.dut_state", "labels.label-pool"]).
+   * If empty, the legacy flat breakdown counts are returned.
+   * When specified, results are returned in records. Max 3 dimensions allowed.
+   */
+  readonly groupBy: readonly string[];
+  /** Maximum number of CountRecord entries to return. Defaults to 100 if unspecified or 0; maximum is 1000. */
+  readonly pageSize: number;
+  /** Page token received from a previous CountDevices call. */
+  readonly pageToken: string;
 }
 
 export interface CountDevicesResponse {
@@ -279,6 +289,10 @@ export interface CountDevicesResponse {
   readonly deviceState: DeviceStateCounts | undefined;
   readonly chromeosCount?: ChromeOSCount | undefined;
   readonly androidCount?: AndroidCount | undefined;
+  /** Multi-dimensional breakdown records. Populated when group_by is requested. */
+  readonly records: readonly CountRecord[];
+  /** Token to retrieve the next page of results. Empty if there are no more pages. */
+  readonly nextPageToken: string;
 }
 
 export interface ChromeOSCount {
@@ -2109,7 +2123,7 @@ export const GetDeviceDimensionsResponse_LabelsEntry: MessageFns<GetDeviceDimens
 };
 
 function createBaseCountDevicesRequest(): CountDevicesRequest {
-  return { filter: "", platform: 0 };
+  return { filter: "", platform: 0, groupBy: [], pageSize: 0, pageToken: "" };
 }
 
 export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
@@ -2119,6 +2133,15 @@ export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
     }
     if (message.platform !== 0) {
       writer.uint32(16).int32(message.platform);
+    }
+    for (const v of message.groupBy) {
+      writer.uint32(26).string(v!);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(32).int32(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(42).string(message.pageToken);
     }
     return writer;
   },
@@ -2152,6 +2175,30 @@ export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
             message.platform = reader.int32() as any;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.groupBy.push(reader.string());
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2168,6 +2215,21 @@ export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
     return {
       filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
       platform: isSet(object.platform) ? platformFromJSON(object.platform) : 0,
+      groupBy: globalThis.Array.isArray(object?.groupBy)
+        ? object.groupBy.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.group_by)
+        ? object.group_by.map((e: any) => globalThis.String(e))
+        : [],
+      pageSize: isSet(object.pageSize)
+        ? globalThis.Number(object.pageSize)
+        : isSet(object.page_size)
+        ? globalThis.Number(object.page_size)
+        : 0,
+      pageToken: isSet(object.pageToken)
+        ? globalThis.String(object.pageToken)
+        : isSet(object.page_token)
+        ? globalThis.String(object.page_token)
+        : "",
     };
   },
 
@@ -2179,6 +2241,15 @@ export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
     if (message.platform !== 0) {
       obj.platform = platformToJSON(message.platform);
     }
+    if (message.groupBy?.length) {
+      obj.groupBy = message.groupBy;
+    }
+    if (message.pageSize !== 0) {
+      obj.pageSize = Math.round(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      obj.pageToken = message.pageToken;
+    }
     return obj;
   },
 
@@ -2189,12 +2260,23 @@ export const CountDevicesRequest: MessageFns<CountDevicesRequest> = {
     const message = createBaseCountDevicesRequest() as any;
     message.filter = object.filter ?? "";
     message.platform = object.platform ?? 0;
+    message.groupBy = object.groupBy?.map((e) => e) || [];
+    message.pageSize = object.pageSize ?? 0;
+    message.pageToken = object.pageToken ?? "";
     return message;
   },
 };
 
 function createBaseCountDevicesResponse(): CountDevicesResponse {
-  return { total: 0, taskState: undefined, deviceState: undefined, chromeosCount: undefined, androidCount: undefined };
+  return {
+    total: 0,
+    taskState: undefined,
+    deviceState: undefined,
+    chromeosCount: undefined,
+    androidCount: undefined,
+    records: [],
+    nextPageToken: "",
+  };
 }
 
 export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
@@ -2213,6 +2295,12 @@ export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
     }
     if (message.androidCount !== undefined) {
       AndroidCount.encode(message.androidCount, writer.uint32(42).fork()).join();
+    }
+    for (const v of message.records) {
+      CountRecord.encode(v!, writer.uint32(50).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(58).string(message.nextPageToken);
     }
     return writer;
   },
@@ -2270,6 +2358,22 @@ export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
             message.androidCount = AndroidCount.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.records.push(CountRecord.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2305,6 +2409,14 @@ export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
         : isSet(object.android_count)
         ? AndroidCount.fromJSON(object.android_count)
         : undefined,
+      records: globalThis.Array.isArray(object?.records)
+        ? object.records.map((e: any) => CountRecord.fromJSON(e))
+        : [],
+      nextPageToken: isSet(object.nextPageToken)
+        ? globalThis.String(object.nextPageToken)
+        : isSet(object.next_page_token)
+        ? globalThis.String(object.next_page_token)
+        : "",
     };
   },
 
@@ -2324,6 +2436,12 @@ export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
     }
     if (message.androidCount !== undefined) {
       obj.androidCount = AndroidCount.toJSON(message.androidCount);
+    }
+    if (message.records?.length) {
+      obj.records = message.records.map((e) => CountRecord.toJSON(e));
+    }
+    if (message.nextPageToken !== "") {
+      obj.nextPageToken = message.nextPageToken;
     }
     return obj;
   },
@@ -2346,6 +2464,8 @@ export const CountDevicesResponse: MessageFns<CountDevicesResponse> = {
     message.androidCount = (object.androidCount !== undefined && object.androidCount !== null)
       ? AndroidCount.fromPartial(object.androidCount)
       : undefined;
+    message.records = object.records?.map((e) => CountRecord.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
     return message;
   },
 };

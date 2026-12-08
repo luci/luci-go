@@ -35,7 +35,10 @@ import { fleetColors, toneColors } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { parseChromeosDeviceMetrics } from '@/fleet/utils/metrics';
 import { combineAipFilters, formatAipClause } from '@/fleet/utils/search_param';
-import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  CountDevicesRequest,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 // Recommended filters for finding all CrOS labstations. See: b/398911822#comment4
 const LABSTATION_FILTERS: Record<string, string[]> = {
@@ -98,10 +101,12 @@ export function ChromeOSSummaryHeader({
   const theme = useTheme();
 
   const countQuery = useQuery(
-    client.CountDevices.query({
-      filter: aip160,
-      platform: Platform.CHROMEOS,
-    }),
+    client.CountDevices.query(
+      CountDevicesRequest.fromPartial({
+        filter: aip160,
+        platform: Platform.CHROMEOS,
+      }),
+    ),
   );
 
   const labstationClause = formatAipClause('labels."label-pool"', [
@@ -112,20 +117,24 @@ export function ChromeOSSummaryHeader({
   const labstationsFilter = combineAipFilters(aip160, labstationClause);
 
   const labstationsQuery = useQuery({
-    ...client.CountDevices.query({
-      filter: labstationsFilter,
-      platform: Platform.CHROMEOS,
-    }),
+    ...client.CountDevices.query(
+      CountDevicesRequest.fromPartial({
+        filter: labstationsFilter,
+        platform: Platform.CHROMEOS,
+      }),
+    ),
   });
 
   const availableReadyFilter =
     'state = "DEVICE_STATE_AVAILABLE" AND labels."dut_state" = "ready"';
 
   const availableReadyQuery = useQuery({
-    ...client.CountDevices.query({
-      filter: [aip160, availableReadyFilter].filter(Boolean).join(' AND '),
-      platform: Platform.CHROMEOS,
-    }),
+    ...client.CountDevices.query(
+      CountDevicesRequest.fromPartial({
+        filter: [aip160, availableReadyFilter].filter(Boolean).join(' AND '),
+        platform: Platform.CHROMEOS,
+      }),
+    ),
   });
 
   const colors = {

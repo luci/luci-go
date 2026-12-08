@@ -160,14 +160,18 @@ describe('use_physical_sites hooks', () => {
 
     // Only 2 distinct non-empty filters should be queried despite 5 sites.
     expect(mockCountDevices).toHaveBeenCalledTimes(2);
-    expect(mockCountDevices).toHaveBeenCalledWith({
-      filter: '(pool = "mock-pool") AND (labels.zone = "zone-a")',
-      platform: Platform.CHROMEOS,
-    });
-    expect(mockCountDevices).toHaveBeenCalledWith({
-      filter: '(pool = "mock-pool") AND (labels.zone = "zone-zero")',
-      platform: Platform.CHROMEOS,
-    });
+    expect(mockCountDevices).toHaveBeenCalledWith(
+      CountDevicesRequest.fromPartial({
+        filter: '(pool = "mock-pool") AND (labels.zone = "zone-a")',
+        platform: Platform.CHROMEOS,
+      }),
+    );
+    expect(mockCountDevices).toHaveBeenCalledWith(
+      CountDevicesRequest.fromPartial({
+        filter: '(pool = "mock-pool") AND (labels.zone = "zone-zero")',
+        platform: Platform.CHROMEOS,
+      }),
+    );
     expect(result.current).toEqual({
       'SITE-A1': 7,
       'SITE-A2': 7,
@@ -214,9 +218,11 @@ describe('use_physical_sites hooks', () => {
 
     await waitFor(() => expect(result.current['SITE-ALPHA']).toBe(12));
     expect(mockCountAndroidDevices).toHaveBeenCalledTimes(1);
-    expect(mockCountAndroidDevices).toHaveBeenCalledWith({
-      filter: composedFilter,
-    });
+    expect(mockCountAndroidDevices).toHaveBeenCalledWith(
+      CountAndroidDevicesRequest.fromPartial({
+        filter: composedFilter,
+      }),
+    );
     expect(result.current).toEqual({
       'SITE-ALPHA': 12,
       'SITE-BLANK': null,

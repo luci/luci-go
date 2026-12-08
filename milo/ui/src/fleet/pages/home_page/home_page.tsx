@@ -33,6 +33,8 @@ import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
 import { parseChromeosDeviceMetrics } from '@/fleet/utils/metrics';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
+  CountAndroidDevicesRequest,
+  CountDevicesRequest,
   ListRepairQueueRequest,
   Platform,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
@@ -46,10 +48,12 @@ export const HomePage = () => {
   const { displayFirstName, isAnonymous } = useUserProfile();
 
   const chromeosQuery = useQuery({
-    ...client.CountDevices.query({
-      filter: '',
-      platform: Platform.CHROMEOS,
-    }),
+    ...client.CountDevices.query(
+      CountDevicesRequest.fromPartial({
+        filter: '',
+        platform: Platform.CHROMEOS,
+      }),
+    ),
     enabled: !isAnonymous,
   });
 
@@ -70,16 +74,20 @@ export const HomePage = () => {
   });
 
   const androidHealthQuery = useQuery({
-    ...client.CountAndroidDevices.query({
-      filter: workspaces.Android.baseFilter,
-    }),
+    ...client.CountAndroidDevices.query(
+      CountAndroidDevicesRequest.fromPartial({
+        filter: workspaces.Android.baseFilter,
+      }),
+    ),
     enabled: !isAnonymous,
   });
 
   const pixelHealthQuery = useQuery({
-    ...client.CountAndroidDevices.query({
-      filter: workspaces.Pixel.baseFilter,
-    }),
+    ...client.CountAndroidDevices.query(
+      CountAndroidDevicesRequest.fromPartial({
+        filter: workspaces.Pixel.baseFilter,
+      }),
+    ),
     enabled: !isAnonymous,
   });
 

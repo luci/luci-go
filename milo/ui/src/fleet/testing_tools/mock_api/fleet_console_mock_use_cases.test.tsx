@@ -18,6 +18,7 @@ import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 import { useAndroidDevices } from '@/fleet/hooks/use_android_devices';
 import { useBrowserDevices } from '@/fleet/hooks/use_browser_devices';
 import { useDevices } from '@/fleet/hooks/use_devices';
+import { CountDevicesRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc/chromeos.pb';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc/common_types.pb';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
@@ -122,10 +123,12 @@ describe('Fleet Console Frontend Mock API Real Use Cases', () => {
       });
 
       const client = result.current;
-      const count = await client.CountDevices({
-        platform: Platform.CHROMEOS,
-        filter: '',
-      });
+      const count = await client.CountDevices(
+        CountDevicesRequest.fromPartial({
+          platform: Platform.CHROMEOS,
+          filter: '',
+        }),
+      );
 
       expect(count.total).toBe(
         sampleChromeosDevices.length + sampleAndroidDevices.length,
