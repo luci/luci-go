@@ -33,7 +33,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -42,42 +41,42 @@ import (
 func TestParseInvocationContext(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ParseInvocationContext`, t, func(t *ftt.Test) {
-		t.Run(`build invocation`, func(t *ftt.Test) {
+	t.Run(`ParseInvocationContext`, func(t *testing.T) {
+		t.Run(`build invocation`, func(t *testing.T) {
 			res := ParseInvocationContext("invocations/build-8676971682343117873/tests/test1/results/res1")
 			assert.Loosely(t, res, should.Equal("build 8676971682343117873"))
 		})
 
-		t.Run(`swarming task invocation`, func(t *ftt.Test) {
+		t.Run(`swarming task invocation`, func(t *testing.T) {
 			res := ParseInvocationContext("invocations/task-chromium-swarm.appspot.com-5a1b2c3d4e5f/tests/test1/results/res1")
 			assert.Loosely(t, res, should.Equal("task 5a1b2c3d4e5f"))
 		})
 
-		t.Run(`generic invocation`, func(t *ftt.Test) {
+		t.Run(`generic invocation`, func(t *testing.T) {
 			res := ParseInvocationContext("invocations/u-my-invocation/tests/test1/results/res1")
 			assert.Loosely(t, res, should.Equal("invocation u-my-invocation"))
 		})
 
-		t.Run(`invalid name`, func(t *ftt.Test) {
+		t.Run(`invalid name`, func(t *testing.T) {
 			res := ParseInvocationContext("invalid")
 			assert.Loosely(t, res, should.Equal(""))
 		})
 	})
 
-	ftt.Run(`Breadcrumbs`, t, func(t *ftt.Test) {
-		t.Run(`TestResult breadcrumb`, func(t *ftt.Test) {
+	t.Run(`Breadcrumbs`, func(t *testing.T) {
+		t.Run(`TestResult breadcrumb`, func(t *testing.T) {
 			tr := "invocations/task-chromium-swarm.appspot.com-7a07b808bfa95b11/tests/my_test/results/0c30c334-01920"
 			res := FormatTestResultBreadcrumb(tr)
 			assert.Loosely(t, res, should.Equal("Result 0c30c334-01920 in task 7a07b808bfa95b11"))
 		})
 
-		t.Run(`WorkUnit breadcrumb`, func(t *ftt.Test) {
+		t.Run(`WorkUnit breadcrumb`, func(t *testing.T) {
 			wu := "rootInvocations/build-8673802696052024673/workUnits/run-tests"
 			res := FormatWorkUnitBreadcrumb(wu)
 			assert.Loosely(t, res, should.Equal("Work Unit run-tests in build 8673802696052024673"))
 		})
 
-		t.Run(`Invocation breadcrumb`, func(t *ftt.Test) {
+		t.Run(`Invocation breadcrumb`, func(t *testing.T) {
 			inv := "invocations/build-8673802696052024673"
 			res := FormatInvocationBreadcrumb(inv)
 			assert.Loosely(t, res, should.Equal("build 8673802696052024673"))
@@ -87,7 +86,7 @@ func TestParseInvocationContext(t *testing.T) {
 			assert.Loosely(t, res2, should.Equal("invocation u-root-2026-09-07"))
 		})
 
-		t.Run(`GetParentGroup`, func(t *ftt.Test) {
+		t.Run(`GetParentGroup`, func(t *testing.T) {
 			pgTask := GetParentGroup("invocations/task-chromium-swarm.appspot.com-7a07b808bfa95b11/tests/test1/results/res1")
 			assert.Loosely(t, pgTask.Label, should.Equal("Task 7a07b808bfa95b11"))
 			assert.Loosely(t, pgTask.ID, should.Equal("invocations/task-chromium-swarm.appspot.com-7a07b808bfa95b11"))
@@ -110,52 +109,48 @@ func TestParseInvocationContext(t *testing.T) {
 func TestFormatVariant(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FormatVariant`, t, func(t *ftt.Test) {
-		t.Run(`nil variant`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatVariant(nil), should.Equal(""))
-		})
+	t.Run(`nil variant`, func(t *testing.T) {
+		assert.Loosely(t, FormatVariant(nil), should.Equal(""))
+	})
 
-		t.Run(`empty variant`, func(t *ftt.Test) {
-			v := &rdbpb.Variant{Def: map[string]string{}}
-			assert.Loosely(t, FormatVariant(v), should.Equal(""))
-		})
+	t.Run(`empty variant`, func(t *testing.T) {
+		v := &rdbpb.Variant{Def: map[string]string{}}
+		assert.Loosely(t, FormatVariant(v), should.Equal(""))
+	})
 
-		t.Run(`populated variant`, func(t *ftt.Test) {
-			v := &rdbpb.Variant{
-				Def: map[string]string{
-					"builder":    "win-rel",
-					"os":         "Windows-10",
-					"test_suite": "browser_tests",
-				},
-			}
-			assert.Loosely(t, FormatVariant(v), should.Equal("builder=win-rel os=Windows-10 test_suite=browser_tests"))
-		})
+	t.Run(`populated variant`, func(t *testing.T) {
+		v := &rdbpb.Variant{
+			Def: map[string]string{
+				"builder":    "win-rel",
+				"os":         "Windows-10",
+				"test_suite": "browser_tests",
+			},
+		}
+		assert.Loosely(t, FormatVariant(v), should.Equal("builder=win-rel os=Windows-10 test_suite=browser_tests"))
 	})
 }
 
 func TestStripHTML(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`StripHTML`, t, func(t *ftt.Test) {
-		t.Run(`plain text`, func(t *ftt.Test) {
-			assert.Loosely(t, StripHTML("hello world"), should.Equal("hello world"))
-		})
+	t.Run(`plain text`, func(t *testing.T) {
+		assert.Loosely(t, StripHTML("hello world"), should.Equal("hello world"))
+	})
 
-		t.Run(`simple tags`, func(t *ftt.Test) {
-			assert.Loosely(t, StripHTML("<p>hello <b>world</b></p>"), should.Equal("hello world"))
-		})
+	t.Run(`simple tags`, func(t *testing.T) {
+		assert.Loosely(t, StripHTML("<p>hello <b>world</b></p>"), should.Equal("hello world"))
+	})
 
-		t.Run(`links`, func(t *ftt.Test) {
-			assert.Loosely(t, StripHTML("click <a href=\"http://example.com\">here</a>"), should.Equal("click here"))
-		})
+	t.Run(`links`, func(t *testing.T) {
+		assert.Loosely(t, StripHTML("click <a href=\"http://example.com\">here</a>"), should.Equal("click here"))
+	})
 
-		t.Run(`complex tags and entities`, func(t *ftt.Test) {
-			assert.Loosely(t, StripHTML(`<div title="foo > bar">text &lt; with &amp; entities</div>`), should.Equal("text < with & entities"))
-		})
+	t.Run(`complex tags and entities`, func(t *testing.T) {
+		assert.Loosely(t, StripHTML(`<div title="foo > bar">text &lt; with &amp; entities</div>`), should.Equal("text < with & entities"))
+	})
 
-		t.Run(`empty`, func(t *ftt.Test) {
-			assert.Loosely(t, StripHTML(""), should.BeEmpty)
-		})
+	t.Run(`empty`, func(t *testing.T) {
+		assert.Loosely(t, StripHTML(""), should.BeEmpty)
 	})
 }
 
@@ -182,13 +177,13 @@ func (f *fakeRDBClient) QueryTestAggregations(ctx context.Context, in *rdbpb.Que
 func TestFormatVerdictCountsInline(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FormatVerdictCountsInline`, t, func(t *ftt.Test) {
-		t.Run(`nil or zero counts`, func(t *ftt.Test) {
+	t.Run(`FormatVerdictCountsInline`, func(t *testing.T) {
+		t.Run(`nil or zero counts`, func(t *testing.T) {
 			assert.Loosely(t, FormatVerdictCountsInline(nil), should.Equal(""))
 			assert.Loosely(t, FormatVerdictCountsInline(&rdbpb.TestAggregation_VerdictCounts{}), should.Equal(""))
 		})
 
-		t.Run(`failed with zero passed explicitly shows 0 passed`, func(t *ftt.Test) {
+		t.Run(`failed with zero passed explicitly shows 0 passed`, func(t *testing.T) {
 			vc := &rdbpb.TestAggregation_VerdictCounts{
 				Failed: 16,
 				Passed: 0,
@@ -196,7 +191,7 @@ func TestFormatVerdictCountsInline(t *testing.T) {
 			assert.Loosely(t, FormatVerdictCountsInline(vc), should.Equal("[16 failed, 0 passed]"))
 		})
 
-		t.Run(`failed, passed, and skipped`, func(t *ftt.Test) {
+		t.Run(`failed, passed, and skipped`, func(t *testing.T) {
 			vc := &rdbpb.TestAggregation_VerdictCounts{
 				Failed:  245,
 				Passed:  218,
@@ -205,7 +200,7 @@ func TestFormatVerdictCountsInline(t *testing.T) {
 			assert.Loosely(t, FormatVerdictCountsInline(vc), should.Equal("[245 failed, 218 passed, 7 skipped]"))
 		})
 
-		t.Run(`only passed`, func(t *ftt.Test) {
+		t.Run(`only passed`, func(t *testing.T) {
 			vc := &rdbpb.TestAggregation_VerdictCounts{
 				Passed: 50,
 			}
@@ -213,16 +208,16 @@ func TestFormatVerdictCountsInline(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`FormatVerdictCountsSummary`, t, func(t *ftt.Test) {
-		t.Run(`nil returns empty`, func(t *ftt.Test) {
+	t.Run(`FormatVerdictCountsSummary`, func(t *testing.T) {
+		t.Run(`nil returns empty`, func(t *testing.T) {
 			assert.Loosely(t, FormatVerdictCountsSummary(nil), should.Equal(""))
 		})
 
-		t.Run(`zero counts returns 0 tests ran`, func(t *ftt.Test) {
+		t.Run(`zero counts returns 0 tests ran`, func(t *testing.T) {
 			assert.Loosely(t, FormatVerdictCountsSummary(&rdbpb.TestAggregation_VerdictCounts{}), should.Equal("0 tests ran"))
 		})
 
-		t.Run(`populated counts includes total`, func(t *ftt.Test) {
+		t.Run(`populated counts includes total`, func(t *testing.T) {
 			vc := &rdbpb.TestAggregation_VerdictCounts{
 				Failed:           3,
 				ExecutionErrored: 1,
@@ -234,20 +229,20 @@ func TestFormatVerdictCountsInline(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`FormatModuleStatusCountsSummary`, t, func(t *ftt.Test) {
-		t.Run(`nil or zero returns empty`, func(t *ftt.Test) {
+	t.Run(`FormatModuleStatusCountsSummary`, func(t *testing.T) {
+		t.Run(`nil or zero returns empty`, func(t *testing.T) {
 			assert.Loosely(t, FormatModuleStatusCountsSummary(nil), should.Equal(""))
 			assert.Loosely(t, FormatModuleStatusCountsSummary(&rdbpb.TestAggregation_ModuleStatusCounts{}), should.Equal(""))
 		})
 
-		t.Run(`failed with zero succeeded explicitly shows 0 succeeded`, func(t *ftt.Test) {
+		t.Run(`failed with zero succeeded explicitly shows 0 succeeded`, func(t *testing.T) {
 			mc := &rdbpb.TestAggregation_ModuleStatusCounts{
 				Failed: 2,
 			}
 			assert.Loosely(t, FormatModuleStatusCountsSummary(mc), should.Equal("[2 failed, 0 succeeded] (2 total)"))
 		})
 
-		t.Run(`mixed module statuses`, func(t *ftt.Test) {
+		t.Run(`mixed module statuses`, func(t *testing.T) {
 			mc := &rdbpb.TestAggregation_ModuleStatusCounts{
 				Failed:    1,
 				Flaky:     1,
@@ -262,84 +257,82 @@ func TestFormatVerdictCountsInline(t *testing.T) {
 func TestFormatSummaryHTML(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FormatSummaryHTML`, t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run(`without client returns placeholder`, func(t *ftt.Test) {
-			html := `<p>Test failed</p><br><text-artifact artifact-id="log.txt">`
-			res := FormatSummaryHTML(ctx, nil, nil, "invocations/inv1/tests/t1/results/r1", html)
-			assert.Loosely(t, res, should.Equal("Test failed\n\n[Embedded Artifact: log.txt - use 'luci artifact get' to view]"))
-		})
+	t.Run(`without client returns placeholder`, func(t *testing.T) {
+		html := `<p>Test failed</p><br><text-artifact artifact-id="log.txt">`
+		res := FormatSummaryHTML(ctx, nil, nil, "invocations/inv1/tests/t1/results/r1", html)
+		assert.Loosely(t, res, should.Equal("Test failed\n\n[Embedded Artifact: log.txt - use 'luci artifact get' to view]"))
+	})
 
-		t.Run(`expands small text-artifact by default`, func(t *ftt.Test) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte("Error log content from artifact"))
-			}))
-			defer server.Close()
+	t.Run(`expands small text-artifact by default`, func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("Error log content from artifact"))
+		}))
+		defer server.Close()
 
-			fakeClient := &fakeRDBClient{
-				getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
-					return &rdbpb.Artifact{
-						Name:       in.Name,
-						ArtifactId: "log.txt",
-						SizeBytes:  31,
-						FetchUrl:   server.URL,
-					}, nil
-				},
-			}
+		fakeClient := &fakeRDBClient{
+			getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
+				return &rdbpb.Artifact{
+					Name:       in.Name,
+					ArtifactId: "log.txt",
+					SizeBytes:  31,
+					FetchUrl:   server.URL,
+				}, nil
+			},
+		}
 
-			html := `<p>Test failed</p><text-artifact artifact-id="log.txt">`
-			res := FormatSummaryHTML(ctx, fakeClient, server.Client(), "invocations/inv1/tests/t1/results/r1", html)
-			assert.Loosely(t, res, should.Equal("Test failed\n\n--- Embedded Artifact: log.txt ---\nError log content from artifact\n--- End Artifact ---"))
-		})
+		html := `<p>Test failed</p><text-artifact artifact-id="log.txt">`
+		res := FormatSummaryHTML(ctx, fakeClient, server.Client(), "invocations/inv1/tests/t1/results/r1", html)
+		assert.Loosely(t, res, should.Equal("Test failed\n\n--- Embedded Artifact: log.txt ---\nError log content from artifact\n--- End Artifact ---"))
+	})
 
-		t.Run(`skips large text-artifact exceeding inline threshold`, func(t *ftt.Test) {
-			fakeClient := &fakeRDBClient{
-				getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
-					return &rdbpb.Artifact{
-						Name:       in.Name,
-						ArtifactId: "big.txt",
-						SizeBytes:  128 * 1024,
-						FetchUrl:   "https://example.com/big.txt",
-					}, nil
-				},
-			}
+	t.Run(`skips large text-artifact exceeding inline threshold`, func(t *testing.T) {
+		fakeClient := &fakeRDBClient{
+			getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
+				return &rdbpb.Artifact{
+					Name:       in.Name,
+					ArtifactId: "big.txt",
+					SizeBytes:  128 * 1024,
+					FetchUrl:   "https://example.com/big.txt",
+				}, nil
+			},
+		}
 
-			html := `<p>Test failed</p><text-artifact artifact-id="big.txt">`
-			res := FormatSummaryHTML(ctx, fakeClient, http.DefaultClient, "invocations/inv1/tests/t1/results/r1", html)
-			assert.Loosely(t, res, should.Equal("Test failed\n[Embedded Artifact: big.txt (128.0 KiB (131072 bytes)) - use 'luci artifact get' to view]"))
-		})
+		html := `<p>Test failed</p><text-artifact artifact-id="big.txt">`
+		res := FormatSummaryHTML(ctx, fakeClient, http.DefaultClient, "invocations/inv1/tests/t1/results/r1", html)
+		assert.Loosely(t, res, should.Equal("Test failed\n[Embedded Artifact: big.txt (128.0 KiB (131072 bytes)) - use 'luci artifact get' to view]"))
+	})
 
-		t.Run(`FormatSummaryHTMLWithExpanded tracks only expanded direct test-result artifacts`, func(t *ftt.Test) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte("inline content"))
-			}))
-			defer server.Close()
+	t.Run(`FormatSummaryHTMLWithExpanded tracks only expanded direct test-result artifacts`, func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("inline content"))
+		}))
+		defer server.Close()
 
-			fakeClient := &fakeRDBClient{
-				getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
-					if in.Name == "invocations/inv1/tests/t1/results/r1/artifacts/big.txt" {
-						return &rdbpb.Artifact{Name: in.Name, ArtifactId: "big.txt", SizeBytes: 128 * 1024, FetchUrl: server.URL}, nil
-					}
-					return &rdbpb.Artifact{Name: in.Name, ArtifactId: "small.txt", SizeBytes: 14, FetchUrl: server.URL}, nil
-				},
-			}
+		fakeClient := &fakeRDBClient{
+			getArtifactFunc: func(ctx context.Context, in *rdbpb.GetArtifactRequest, opts ...grpc.CallOption) (*rdbpb.Artifact, error) {
+				if in.Name == "invocations/inv1/tests/t1/results/r1/artifacts/big.txt" {
+					return &rdbpb.Artifact{Name: in.Name, ArtifactId: "big.txt", SizeBytes: 128 * 1024, FetchUrl: server.URL}, nil
+				}
+				return &rdbpb.Artifact{Name: in.Name, ArtifactId: "small.txt", SizeBytes: 14, FetchUrl: server.URL}, nil
+			},
+		}
 
-			html := `<text-artifact artifact-id="small.txt"><text-artifact artifact-id="big.txt"><text-artifact artifact-id="inv_log.txt" inv-level>`
-			_, expanded := FormatSummaryHTMLWithExpanded(ctx, fakeClient, server.Client(), "invocations/inv1/tests/t1/results/r1", html)
-			assert.Loosely(t, expanded["small.txt"], should.BeTrue)
-			assert.Loosely(t, expanded["big.txt"], should.BeFalse)
-			assert.Loosely(t, expanded["inv_log.txt"], should.BeFalse)
-		})
+		html := `<text-artifact artifact-id="small.txt"><text-artifact artifact-id="big.txt"><text-artifact artifact-id="inv_log.txt" inv-level>`
+		_, expanded := FormatSummaryHTMLWithExpanded(ctx, fakeClient, server.Client(), "invocations/inv1/tests/t1/results/r1", html)
+		assert.Loosely(t, expanded["small.txt"], should.BeTrue)
+		assert.Loosely(t, expanded["big.txt"], should.BeFalse)
+		assert.Loosely(t, expanded["inv_log.txt"], should.BeFalse)
 	})
 }
 
 func TestTruncateOutputBytes(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`TruncateOutputBytes`, t, func(t *ftt.Test) {
+	t.Run(`TruncateOutputBytes`, func(t *testing.T) {
 		assert.Loosely(t, TruncateOutputBytes("short", 100, "pass -show-metadata"), should.Equal("short"))
 
 		var lines bytes.Buffer
@@ -362,7 +355,7 @@ func TestTruncateOutputBytes(t *testing.T) {
 		}
 	})
 
-	ftt.Run(`TruncateUTF8Prefix`, t, func(t *ftt.Test) {
+	t.Run(`TruncateUTF8Prefix`, func(t *testing.T) {
 		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 0), should.Equal(""))
 		assert.Loosely(t, TruncateUTF8Prefix("hello ‘world’", 100), should.Equal("hello ‘world’"))
 		// 3-byte curly quote ‘ starts at index 6; cutting mid-rune backs off cleanly.
@@ -387,60 +380,56 @@ func TestTruncateOutputBytes(t *testing.T) {
 func TestFetchArtifactContent(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FetchArtifactContent`, t, func(t *ftt.Test) {
-		ctx := context.Background()
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("artifact data"))
-		}))
-		defer server.Close()
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("artifact data"))
+	}))
+	defer server.Close()
 
-		var buf bytes.Buffer
-		err := FetchArtifactContent(ctx, server.Client(), server.URL, &buf)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, buf.String(), should.Equal("artifact data"))
-	})
+	var buf bytes.Buffer
+	err := FetchArtifactContent(ctx, server.Client(), server.URL, &buf)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, buf.String(), should.Equal("artifact data"))
 }
 
 func TestFormatSize(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FormatSize and FormatCompactSize`, t, func(t *ftt.Test) {
-		t.Run(`zero and negative bytes`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatSize(0), should.Equal("0 B"))
-			assert.Loosely(t, FormatSize(-1), should.Equal("0 B"))
-			assert.Loosely(t, FormatCompactSize(0), should.Equal("0 B"))
-			assert.Loosely(t, FormatCompactSize(-1), should.Equal("0 B"))
-		})
-		t.Run(`bytes under 1024`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatSize(512), should.Equal("512 B"))
-			assert.Loosely(t, FormatCompactSize(512), should.Equal("512 B"))
-		})
-		t.Run(`KiB`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatSize(1536), should.Equal("1.5 KiB (1536 bytes)"))
-			assert.Loosely(t, FormatCompactSize(1536), should.Equal("1.5 KiB"))
-		})
-		t.Run(`MiB`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatSize(2621440), should.Equal("2.5 MiB (2621440 bytes)"))
-			assert.Loosely(t, FormatCompactSize(2621440), should.Equal("2.5 MiB"))
-		})
+	t.Run(`zero and negative bytes`, func(t *testing.T) {
+		assert.Loosely(t, FormatSize(0), should.Equal("0 B"))
+		assert.Loosely(t, FormatSize(-1), should.Equal("0 B"))
+		assert.Loosely(t, FormatCompactSize(0), should.Equal("0 B"))
+		assert.Loosely(t, FormatCompactSize(-1), should.Equal("0 B"))
+	})
+	t.Run(`bytes under 1024`, func(t *testing.T) {
+		assert.Loosely(t, FormatSize(512), should.Equal("512 B"))
+		assert.Loosely(t, FormatCompactSize(512), should.Equal("512 B"))
+	})
+	t.Run(`KiB`, func(t *testing.T) {
+		assert.Loosely(t, FormatSize(1536), should.Equal("1.5 KiB (1536 bytes)"))
+		assert.Loosely(t, FormatCompactSize(1536), should.Equal("1.5 KiB"))
+	})
+	t.Run(`MiB`, func(t *testing.T) {
+		assert.Loosely(t, FormatSize(2621440), should.Equal("2.5 MiB (2621440 bytes)"))
+		assert.Loosely(t, FormatCompactSize(2621440), should.Equal("2.5 MiB"))
 	})
 }
 
 func TestPrintFailureReason(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`PrintFailureReason`, t, func(t *ftt.Test) {
-		t.Run(`nil failure reason`, func(t *ftt.Test) {
+	t.Run(`PrintFailureReason`, func(t *testing.T) {
+		t.Run(`nil failure reason`, func(t *testing.T) {
 			PrintFailureReason(nil, "")
 		})
 
-		t.Run(`primary error message only`, func(t *ftt.Test) {
+		t.Run(`primary error message only`, func(t *testing.T) {
 			fr := &rdbpb.FailureReason{PrimaryErrorMessage: "Something went wrong"}
 			PrintFailureReason(fr, "")
 		})
 
-		t.Run(`single error with message and trace`, func(t *ftt.Test) {
+		t.Run(`single error with message and trace`, func(t *testing.T) {
 			fr := &rdbpb.FailureReason{
 				Errors: []*rdbpb.FailureReason_Error{
 					{
@@ -452,7 +441,7 @@ func TestPrintFailureReason(t *testing.T) {
 			PrintFailureReason(fr, "")
 		})
 
-		t.Run(`multiple errors`, func(t *ftt.Test) {
+		t.Run(`multiple errors`, func(t *testing.T) {
 			fr := &rdbpb.FailureReason{
 				Errors: []*rdbpb.FailureReason_Error{
 					{
@@ -467,7 +456,7 @@ func TestPrintFailureReason(t *testing.T) {
 			PrintFailureReason(fr, "  ")
 		})
 
-		t.Run(`empty error message with PrimaryErrorMessage fallback`, func(t *ftt.Test) {
+		t.Run(`empty error message with PrimaryErrorMessage fallback`, func(t *testing.T) {
 			fr := &rdbpb.FailureReason{
 				PrimaryErrorMessage: "Primary error message here",
 				Errors: []*rdbpb.FailureReason_Error{
@@ -481,8 +470,8 @@ func TestPrintFailureReason(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`TruncateFirstLine and FormatFailureReasonFirstLine`, t, func(t *ftt.Test) {
-		t.Run(`TruncateFirstLine`, func(t *ftt.Test) {
+	t.Run(`TruncateFirstLine and FormatFailureReasonFirstLine`, func(t *testing.T) {
+		t.Run(`TruncateFirstLine`, func(t *testing.T) {
 			s1, t1 := TruncateFirstLine("hello\nworld", 0)
 			assert.Loosely(t, s1, should.Equal("hello"))
 			assert.Loosely(t, t1, should.BeTrue)
@@ -504,7 +493,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, t4, should.BeFalse)
 		})
 
-		t.Run(`FormatFailureReasonFirstLine`, func(t *ftt.Test) {
+		t.Run(`FormatFailureReasonFirstLine`, func(t *testing.T) {
 			s0, t0 := FormatFailureReasonFirstLine(nil, 50)
 			assert.Loosely(t, s0, should.Equal(""))
 			assert.Loosely(t, t0, should.BeFalse)
@@ -545,8 +534,8 @@ func TestPrintFailureReason(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`SortArtifacts`, t, func(t *ftt.Test) {
-		t.Run(`orders by Huckle ATI priority tiers, test-result before work-unit, and alphabetical`, func(t *ftt.Test) {
+	t.Run(`SortArtifacts`, func(t *testing.T) {
+		t.Run(`orders by Huckle ATI priority tiers, test-result before work-unit, and alphabetical`, func(t *testing.T) {
 			arts := []*rdbpb.Artifact{
 				{
 					Name:       "rootInvocations/ants-i1/workUnits/wu1/artifacts/zebra.bin",
@@ -609,7 +598,7 @@ func TestPrintFailureReason(t *testing.T) {
 			}))
 		})
 
-		t.Run(`FilterRecommendedDebugArtifacts filters diagnostic and target-matching artifacts with target matches first`, func(t *ftt.Test) {
+		t.Run(`FilterRecommendedDebugArtifacts filters diagnostic and target-matching artifacts with target matches first`, func(t *testing.T) {
 			mkArt := func(id, artType string) *rdbpb.Artifact {
 				return &rdbpb.Artifact{Name: "rootInvocations/ants-i1/workUnits/wu1/artifacts/" + id, ArtifactId: id, ArtifactType: artType}
 			}
@@ -654,7 +643,7 @@ func TestPrintFailureReason(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`FormatArtifactFetchHint supports legacy invocations`, t, func(t *ftt.Test) {
+	t.Run(`FormatArtifactFetchHint supports legacy invocations`, func(t *testing.T) {
 		assert.Loosely(t,
 			FormatArtifactFetchHint("invocations/build-8765/tests/ninja:%2F%2Fchrome%2Ftest:browser_tests%2FFoo.Bar/results/r1/artifacts/crash.txt", false),
 			should.Equal("luci test-result artifact <get|head|tail> -invocationid=build-8765 -testid=ninja://chrome/test:browser_tests/Foo.Bar -resultid=r1 -artifactid=<ARTIFACT_ID>"))
@@ -666,7 +655,7 @@ func TestPrintFailureReason(t *testing.T) {
 			should.Equal("luci artifact <get|head|tail> -invocationid=build-8765 -artifactid=<ARTIFACT_ID> [FLAGS]"))
 	})
 
-	ftt.Run(`FormatReadyArtifactGetCommand`, t, func(t *ftt.Test) {
+	t.Run(`FormatReadyArtifactGetCommand`, func(t *testing.T) {
 		assert.Loosely(t,
 			FormatReadyArtifactGetCommand("rootInvocations/ants-i123/workUnits/wu-1/tests/com.android.FooTest%23testBar/results/0/artifacts/logcat.txt"),
 			should.Equal("luci test-result artifact get -invocationid=ants-i123 -workunitid=wu-1 -testid='com.android.FooTest#testBar' -resultid=0 -artifactid=logcat.txt"))
@@ -687,8 +676,8 @@ func TestPrintFailureReason(t *testing.T) {
 			should.Equal(""))
 	})
 
-	ftt.Run(`PrintArtifactListTo and PrintInvocationArtifactListTo`, t, func(t *ftt.Test) {
-		t.Run(`empty artifacts`, func(t *ftt.Test) {
+	t.Run(`PrintArtifactListTo and PrintInvocationArtifactListTo`, func(t *testing.T) {
+		t.Run(`empty artifacts`, func(t *testing.T) {
 			var buf bytes.Buffer
 			PrintInvocationArtifactListTo(&buf, nil)
 			assert.Loosely(t, buf.String(), should.Equal("  (no artifacts)\n\n"))
@@ -698,7 +687,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("  (no artifacts)\n\n"))
 		})
 
-		t.Run(`single work unit compact table with command template footer`, func(t *ftt.Test) {
+		t.Run(`single work unit compact table with command template footer`, func(t *testing.T) {
 			var buf bytes.Buffer
 			arts := []*rdbpb.Artifact{
 				{
@@ -735,7 +724,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal(expected))
 		})
 
-		t.Run(`single test result compact table with command template footer`, func(t *ftt.Test) {
+		t.Run(`single test result compact table with command template footer`, func(t *testing.T) {
 			var buf bytes.Buffer
 			arts := []*rdbpb.Artifact{
 				{
@@ -756,7 +745,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal(expected))
 		})
 
-		t.Run(`root invocation work unit and test result artifacts`, func(t *ftt.Test) {
+		t.Run(`root invocation work unit and test result artifacts`, func(t *testing.T) {
 			var buf bytes.Buffer
 			arts := []*rdbpb.Artifact{
 				{
@@ -786,8 +775,8 @@ func TestPrintFailureReason(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`RootInvocation formatting helpers`, t, func(t *ftt.Test) {
-		t.Run(`FormatRootInvocationState`, func(t *ftt.Test) {
+	t.Run(`RootInvocation formatting helpers`, func(t *testing.T) {
+		t.Run(`FormatRootInvocationState`, func(t *testing.T) {
 			assert.Loosely(t, FormatRootInvocationState(nil), should.Equal(""))
 			assert.Loosely(t, FormatRootInvocationState(&rdbpb.RootInvocation{}), should.Equal(""))
 			assert.Loosely(t, FormatRootInvocationState(&rdbpb.RootInvocation{
@@ -799,7 +788,7 @@ func TestPrintFailureReason(t *testing.T) {
 			}), should.Equal("RUNNING"))
 		})
 
-		t.Run(`FormatBuildDescriptor and FormatExtraBuilds`, func(t *ftt.Test) {
+		t.Run(`FormatBuildDescriptor and FormatExtraBuilds`, func(t *testing.T) {
 			assert.Loosely(t, FormatBuildDescriptor(nil), should.Equal(""))
 			bd1 := &rdbpb.BuildDescriptor{
 				Definition: &rdbpb.BuildDescriptor_AndroidBuild{
@@ -828,7 +817,7 @@ func TestPrintFailureReason(t *testing.T) {
 			))
 		})
 
-		t.Run(`FormatSources`, func(t *ftt.Test) {
+		t.Run(`FormatSources`, func(t *testing.T) {
 			assert.Loosely(t, FormatSources(nil), should.Equal(""))
 			src := &rdbpb.Sources{
 				BaseSources: &rdbpb.Sources_SubmittedAndroidBuild{
@@ -868,7 +857,7 @@ func TestPrintFailureReason(t *testing.T) {
 			))
 		})
 
-		t.Run(`FormatRootInvocationDefinition and FormatProducerResource`, func(t *ftt.Test) {
+		t.Run(`FormatRootInvocationDefinition and FormatProducerResource`, func(t *testing.T) {
 			def := &rdbpb.RootInvocationDefinition{
 				System: "atp",
 				Name:   "v2/android-crystalball-eng/health/microbench/uibench/HotAppStartTest",
@@ -893,7 +882,7 @@ func TestPrintFailureReason(t *testing.T) {
 			))
 		})
 
-		t.Run(`FprintRootInvocationMetadata and FprintRootInvocationAdditionalMetadata`, func(t *ftt.Test) {
+		t.Run(`FprintRootInvocationMetadata and FprintRootInvocationAdditionalMetadata`, func(t *testing.T) {
 			props, _ := structpb.NewStruct(map[string]any{
 				"scheduler": "ATP",
 			})
@@ -974,7 +963,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.ContainSubstring(`"ATP"`))
 		})
 
-		t.Run(`FprintRootInvocationMetadata with Sponge2 and Fusion2 links, runner fallback, and failure policy tags`, func(t *ftt.Test) {
+		t.Run(`FprintRootInvocationMetadata with Sponge2 and Fusion2 links, runner fallback, and failure policy tags`, func(t *testing.T) {
 			props, _ := structpb.NewStruct(map[string]any{"runner": "TRADEFED"})
 			rootInv := &rdbpb.RootInvocation{
 				Name:              "rootInvocations/ants-i90900010658207079",
@@ -1016,7 +1005,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.ContainSubstring("Failure Policy: failure_status=presubmit_error presubmit_failure_status=ERROR postsubmit_failure_status=DISABLED\n"))
 		})
 
-		t.Run(`FprintRootInvocationSummary normalizes CRLF and deduplicates external links`, func(t *ftt.Test) {
+		t.Run(`FprintRootInvocationSummary normalizes CRLF and deduplicates external links`, func(t *testing.T) {
 			rootInv := &rdbpb.RootInvocation{
 				SummaryMarkdown: "http://fusion2/19cd1c2a-4869-45ec-98a5-17651f29d248",
 				Tags: []*rdbpb.StringPair{
@@ -1037,7 +1026,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.Equal("Summary:\n  Line 1\n\n  Line 2\n"))
 		})
 
-		t.Run(`FetchRootInvocationAggregation and FprintRootInvocationAggregationSummary`, func(t *ftt.Test) {
+		t.Run(`FetchRootInvocationAggregation and FprintRootInvocationAggregationSummary`, func(t *testing.T) {
 			var gotReq *rdbpb.QueryTestAggregationsRequest
 			client := &fakeRDBClient{
 				queryTestAggregationsFunc: func(ctx context.Context, in *rdbpb.QueryTestAggregationsRequest, opts ...grpc.CallOption) (*rdbpb.QueryTestAggregationsResponse, error) {
@@ -1082,7 +1071,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, FetchRootInvocationAggregation(context.Background(), errClient, "ants-i1"), should.BeNil)
 		})
 
-		t.Run(`FormatExternalResultHints and FprintZeroVerdictDiagnostics`, func(t *ftt.Test) {
+		t.Run(`FormatExternalResultHints and FprintZeroVerdictDiagnostics`, func(t *testing.T) {
 			assert.Loosely(t, FormatExternalResultHints(RootInvocationExternalInfo{
 				ResultLink: "http://sponge2/abc",
 			}), should.Resemble([]string{
@@ -1171,7 +1160,7 @@ func TestPrintFailureReason(t *testing.T) {
 			assert.Loosely(t, buf.String(), should.BeEmpty)
 		})
 
-		t.Run(`FprintWorkUnitMetadata`, func(t *ftt.Test) {
+		t.Run(`FprintWorkUnitMetadata`, func(t *testing.T) {
 			wuProps, _ := structpb.NewStruct(map[string]any{"abi": "x86_64"})
 			wu := &rdbpb.WorkUnit{
 				Name:   "rootInvocations/ants-i123/workUnits/ants-wu456",
@@ -1217,107 +1206,105 @@ func TestPrintFailureReason(t *testing.T) {
 func TestWorkUnitTiming(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`WorkUnitTiming`, t, func(t *ftt.Test) {
-		baseTime := time.Date(2026, 10, 6, 7, 0, 0, 0, time.UTC)
+	baseTime := time.Date(2026, 10, 6, 7, 0, 0, 0, time.UTC)
 
-		t.Run(`FormatTimeDuration`, func(t *ftt.Test) {
-			assert.Loosely(t, FormatTimeDuration(-5*time.Second), should.Equal("0s"))
-			assert.Loosely(t, FormatTimeDuration(250*time.Millisecond), should.Equal("250ms"))
-			assert.Loosely(t, FormatTimeDuration(8*time.Second), should.Equal("8s"))
-			assert.Loosely(t, FormatTimeDuration(12*time.Minute+5*time.Second), should.Equal("12m 05s"))
-			assert.Loosely(t, FormatTimeDuration(9*time.Hour+42*time.Minute), should.Equal("9h 42m 00s"))
-		})
+	t.Run(`FormatTimeDuration`, func(t *testing.T) {
+		assert.Loosely(t, FormatTimeDuration(-5*time.Second), should.Equal("0s"))
+		assert.Loosely(t, FormatTimeDuration(250*time.Millisecond), should.Equal("250ms"))
+		assert.Loosely(t, FormatTimeDuration(8*time.Second), should.Equal("8s"))
+		assert.Loosely(t, FormatTimeDuration(12*time.Minute+5*time.Second), should.Equal("12m 05s"))
+		assert.Loosely(t, FormatTimeDuration(9*time.Hour+42*time.Minute), should.Equal("9h 42m 00s"))
+	})
 
-		t.Run(`finalized work unit`, func(t *ftt.Test) {
-			wu := &rdbpb.WorkUnit{
-				CreateTime:        timestamppb.New(baseTime),
-				FinalizeStartTime: timestamppb.New(baseTime.Add(9*time.Hour + 41*time.Minute + 50*time.Second)),
-				FinalizeTime:      timestamppb.New(baseTime.Add(9*time.Hour + 42*time.Minute)),
-				Deadline:          timestamppb.New(baseTime.Add(24 * time.Hour)),
-			}
-			var buf bytes.Buffer
-			FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(10*time.Hour))
-			out := buf.String()
-			assert.Loosely(t, out, should.ContainSubstring("Created:      2026-10-06T07:00:00Z\n"))
-			assert.Loosely(t, out, should.ContainSubstring("Finalize Start: 2026-10-06T16:41:50Z\n"))
-			assert.Loosely(t, out, should.ContainSubstring("Finalized:    2026-10-06T16:42:00Z\n"))
-			assert.Loosely(t, out, should.NotContainSubstring("Deadline:"))
-			assert.Loosely(t, out, should.ContainSubstring("Duration:     9h 41m 50s\n"))
-		})
+	t.Run(`finalized work unit`, func(t *testing.T) {
+		wu := &rdbpb.WorkUnit{
+			CreateTime:        timestamppb.New(baseTime),
+			FinalizeStartTime: timestamppb.New(baseTime.Add(9*time.Hour + 41*time.Minute + 50*time.Second)),
+			FinalizeTime:      timestamppb.New(baseTime.Add(9*time.Hour + 42*time.Minute)),
+			Deadline:          timestamppb.New(baseTime.Add(24 * time.Hour)),
+		}
+		var buf bytes.Buffer
+		FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(10*time.Hour))
+		out := buf.String()
+		assert.Loosely(t, out, should.ContainSubstring("Created:      2026-10-06T07:00:00Z\n"))
+		assert.Loosely(t, out, should.ContainSubstring("Finalize Start: 2026-10-06T16:41:50Z\n"))
+		assert.Loosely(t, out, should.ContainSubstring("Finalized:    2026-10-06T16:42:00Z\n"))
+		assert.Loosely(t, out, should.NotContainSubstring("Deadline:"))
+		assert.Loosely(t, out, should.ContainSubstring("Duration:     9h 41m 50s\n"))
+	})
 
-		t.Run(`finalizing work unit with deadline`, func(t *ftt.Test) {
-			wu := &rdbpb.WorkUnit{
-				State:             rdbpb.WorkUnit_SUCCEEDED,
-				FinalizationState: rdbpb.WorkUnit_FINALIZING,
-				CreateTime:        timestamppb.New(baseTime),
-				FinalizeStartTime: timestamppb.New(baseTime.Add(5 * time.Minute)),
-				Deadline:          timestamppb.New(baseTime.Add(24 * time.Hour)),
-			}
-			var buf bytes.Buffer
-			FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Hour))
-			out := buf.String()
-			assert.Loosely(t, out, should.ContainSubstring("Finalize Start: 2026-10-06T07:05:00Z\n"))
-			assert.Loosely(t, out, should.NotContainSubstring("Finalized:"))
-			assert.Loosely(t, out, should.NotContainSubstring("Deadline:"))
-			assert.Loosely(t, out, should.ContainSubstring("Duration:     5m 00s\n"))
-		})
+	t.Run(`finalizing work unit with deadline`, func(t *testing.T) {
+		wu := &rdbpb.WorkUnit{
+			State:             rdbpb.WorkUnit_SUCCEEDED,
+			FinalizationState: rdbpb.WorkUnit_FINALIZING,
+			CreateTime:        timestamppb.New(baseTime),
+			FinalizeStartTime: timestamppb.New(baseTime.Add(5 * time.Minute)),
+			Deadline:          timestamppb.New(baseTime.Add(24 * time.Hour)),
+		}
+		var buf bytes.Buffer
+		FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Hour))
+		out := buf.String()
+		assert.Loosely(t, out, should.ContainSubstring("Finalize Start: 2026-10-06T07:05:00Z\n"))
+		assert.Loosely(t, out, should.NotContainSubstring("Finalized:"))
+		assert.Loosely(t, out, should.NotContainSubstring("Deadline:"))
+		assert.Loosely(t, out, should.ContainSubstring("Duration:     5m 00s\n"))
+	})
 
-		t.Run(`same-second FinalizeStartTime and FinalizeTime omits Finalize Start`, func(t *ftt.Test) {
-			fin := baseTime.Add(10 * time.Second)
-			wu := &rdbpb.WorkUnit{
-				CreateTime:        timestamppb.New(baseTime),
-				FinalizeStartTime: timestamppb.New(fin),
-				FinalizeTime:      timestamppb.New(fin.Add(250 * time.Millisecond)),
-			}
-			var buf bytes.Buffer
-			FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Minute))
-			out := buf.String()
-			assert.Loosely(t, out, should.NotContainSubstring("Finalize Start:"))
-			assert.Loosely(t, out, should.ContainSubstring("Finalized:    2026-10-06T07:00:10Z\n"))
-		})
+	t.Run(`same-second FinalizeStartTime and FinalizeTime omits Finalize Start`, func(t *testing.T) {
+		fin := baseTime.Add(10 * time.Second)
+		wu := &rdbpb.WorkUnit{
+			CreateTime:        timestamppb.New(baseTime),
+			FinalizeStartTime: timestamppb.New(fin),
+			FinalizeTime:      timestamppb.New(fin.Add(250 * time.Millisecond)),
+		}
+		var buf bytes.Buffer
+		FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Minute))
+		out := buf.String()
+		assert.Loosely(t, out, should.NotContainSubstring("Finalize Start:"))
+		assert.Loosely(t, out, should.ContainSubstring("Finalized:    2026-10-06T07:00:10Z\n"))
+	})
 
-		t.Run(`terminal work unit without finalize timestamps`, func(t *ftt.Test) {
-			wu := &rdbpb.WorkUnit{
-				State:      rdbpb.WorkUnit_SUCCEEDED,
-				CreateTime: timestamppb.New(baseTime),
-				Deadline:   timestamppb.New(baseTime.Add(2 * time.Hour)),
-			}
-			dur, running, ok := WorkUnitDuration(wu, baseTime.Add(1*time.Hour))
-			assert.Loosely(t, ok, should.BeFalse)
-			assert.Loosely(t, running, should.BeFalse)
-			assert.Loosely(t, dur, should.Equal(time.Duration(0)))
+	t.Run(`terminal work unit without finalize timestamps`, func(t *testing.T) {
+		wu := &rdbpb.WorkUnit{
+			State:      rdbpb.WorkUnit_SUCCEEDED,
+			CreateTime: timestamppb.New(baseTime),
+			Deadline:   timestamppb.New(baseTime.Add(2 * time.Hour)),
+		}
+		dur, running, ok := WorkUnitDuration(wu, baseTime.Add(1*time.Hour))
+		assert.Loosely(t, ok, should.BeFalse)
+		assert.Loosely(t, running, should.BeFalse)
+		assert.Loosely(t, dur, should.Equal(time.Duration(0)))
 
-			var buf bytes.Buffer
-			FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Hour))
-			assert.Loosely(t, buf.String(), should.NotContainSubstring("Deadline:"))
-			assert.Loosely(t, buf.String(), should.NotContainSubstring("Duration:"))
-		})
+		var buf bytes.Buffer
+		FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(1*time.Hour))
+		assert.Loosely(t, buf.String(), should.NotContainSubstring("Deadline:"))
+		assert.Loosely(t, buf.String(), should.NotContainSubstring("Duration:"))
+	})
 
-		t.Run(`active work unit with deadline`, func(t *ftt.Test) {
-			wu := &rdbpb.WorkUnit{
-				State:      rdbpb.WorkUnit_RUNNING,
-				CreateTime: timestamppb.New(baseTime),
-				Deadline:   timestamppb.New(baseTime.Add(2 * time.Hour)),
-			}
-			var buf bytes.Buffer
-			FprintWorkUnitTimingWithNow(&buf, wu, "  ", baseTime.Add(15*time.Minute+30*time.Second))
-			out := buf.String()
-			assert.Loosely(t, out, should.ContainSubstring("  Created:      2026-10-06T07:00:00Z\n"))
-			assert.Loosely(t, out, should.ContainSubstring("  Deadline:     2026-10-06T09:00:00Z\n"))
-			assert.Loosely(t, out, should.ContainSubstring("  Duration:     15m 30s (running)\n"))
+	t.Run(`active work unit with deadline`, func(t *testing.T) {
+		wu := &rdbpb.WorkUnit{
+			State:      rdbpb.WorkUnit_RUNNING,
+			CreateTime: timestamppb.New(baseTime),
+			Deadline:   timestamppb.New(baseTime.Add(2 * time.Hour)),
+		}
+		var buf bytes.Buffer
+		FprintWorkUnitTimingWithNow(&buf, wu, "  ", baseTime.Add(15*time.Minute+30*time.Second))
+		out := buf.String()
+		assert.Loosely(t, out, should.ContainSubstring("  Created:      2026-10-06T07:00:00Z\n"))
+		assert.Loosely(t, out, should.ContainSubstring("  Deadline:     2026-10-06T09:00:00Z\n"))
+		assert.Loosely(t, out, should.ContainSubstring("  Duration:     15m 30s (running)\n"))
 
-			buf.Reset()
-			wu.State = rdbpb.WorkUnit_PENDING
-			FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(45*time.Second))
-			assert.Loosely(t, buf.String(), should.ContainSubstring("Duration:     45s (pending)\n"))
-		})
+		buf.Reset()
+		wu.State = rdbpb.WorkUnit_PENDING
+		FprintWorkUnitTimingWithNow(&buf, wu, "", baseTime.Add(45*time.Second))
+		assert.Loosely(t, buf.String(), should.ContainSubstring("Duration:     45s (pending)\n"))
+	})
 
-		t.Run(`missing create time`, func(t *ftt.Test) {
-			dur, running, ok := WorkUnitDuration(&rdbpb.WorkUnit{}, baseTime)
-			assert.Loosely(t, ok, should.BeFalse)
-			assert.Loosely(t, running, should.BeFalse)
-			assert.Loosely(t, dur, should.Equal(time.Duration(0)))
-		})
+	t.Run(`missing create time`, func(t *testing.T) {
+		dur, running, ok := WorkUnitDuration(&rdbpb.WorkUnit{}, baseTime)
+		assert.Loosely(t, ok, should.BeFalse)
+		assert.Loosely(t, running, should.BeFalse)
+		assert.Loosely(t, dur, should.Equal(time.Duration(0)))
 	})
 }
 
@@ -1336,37 +1323,35 @@ func (f *fakeSchemasClient) GetScheme(ctx context.Context, in *rdbpb.GetSchemeRe
 func TestFprintTestIDWithAggregations(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("fprint_test_id_with_aggregations", t, func(t *ftt.Test) {
-		t.Run("unregistered_scheme_suppresses_warning_and_uses_fallback_labels", func(t *ftt.Test) {
-			ctx := logging.SetLevel(t.Context(), logging.Warning)
-			warningEnabledInRPC := true
-			schemasClient := &fakeSchemasClient{
-				getSchemeFunc: func(rpcCtx context.Context, in *rdbpb.GetSchemeRequest, opts ...grpc.CallOption) (*rdbpb.Scheme, error) {
-					warningEnabledInRPC = logging.IsLogging(rpcCtx, logging.Warning)
-					return nil, status.Error(codes.NotFound, `scheme with ID "tradefed" not found`)
-				},
-			}
+	t.Run("unregistered_scheme_suppresses_warning_and_uses_fallback_labels", func(t *testing.T) {
+		ctx := logging.SetLevel(t.Context(), logging.Warning)
+		warningEnabledInRPC := true
+		schemasClient := &fakeSchemasClient{
+			getSchemeFunc: func(rpcCtx context.Context, in *rdbpb.GetSchemeRequest, opts ...grpc.CallOption) (*rdbpb.Scheme, error) {
+				warningEnabledInRPC = logging.IsLogging(rpcCtx, logging.Warning)
+				return nil, status.Error(codes.NotFound, `scheme with ID "tradefed" not found`)
+			},
+		}
 
-			var buf bytes.Buffer
-			FprintTestID(&buf, ctx, schemasClient, &rdbpb.TestResult{
-				TestId: ":libkoru_get_svgelem_size_gtest!tradefed::#binderRpcTest",
-				TestIdStructured: &rdbpb.TestIdentifier{
-					ModuleName:   "libkoru_get_svgelem_size_gtest",
-					ModuleScheme: "tradefed",
-					CaseName:     "binderRpcTest",
-				},
-			})
-
-			assert.Loosely(t, buf.String(), should.Equal("Test ID:\n  Module:    libkoru_get_svgelem_size_gtest (scheme: tradefed)\n  Case:      binderRpcTest\n"))
-			assert.Loosely(t, warningEnabledInRPC, should.BeFalse)
+		var buf bytes.Buffer
+		FprintTestID(&buf, ctx, schemasClient, &rdbpb.TestResult{
+			TestId: ":libkoru_get_svgelem_size_gtest!tradefed::#binderRpcTest",
+			TestIdStructured: &rdbpb.TestIdentifier{
+				ModuleName:   "libkoru_get_svgelem_size_gtest",
+				ModuleScheme: "tradefed",
+				CaseName:     "binderRpcTest",
+			},
 		})
+
+		assert.Loosely(t, buf.String(), should.Equal("Test ID:\n  Module:    libkoru_get_svgelem_size_gtest (scheme: tradefed)\n  Case:      binderRpcTest\n"))
+		assert.Loosely(t, warningEnabledInRPC, should.BeFalse)
 	})
 }
 
 func TestLegacyTestVariantHelpers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("legacy_test_variant_helpers", t, func(t *ftt.Test) {
+	t.Run("legacy_test_variant_helpers", func(t *testing.T) {
 		assert.Loosely(t, IsLegacyTestVariantExonerated(nil), should.BeFalse)
 		assert.Loosely(t, LegacyTestVariantStatusV2(nil), should.Equal(rdbpb.TestVerdict_STATUS_UNSPECIFIED))
 
@@ -1392,7 +1377,7 @@ func TestLegacyTestVariantHelpers(t *testing.T) {
 		assert.Loosely(t, LegacyTestVariantStatusV2(&rdbpb.TestVariant{Status: rdbpb.TestVariantStatus_EXPECTED}), should.Equal(rdbpb.TestVerdict_PASSED))
 	})
 
-	ftt.Run("FormatUnexpectedVerdictCountsInline", t, func(t *ftt.Test) {
+	t.Run("FormatUnexpectedVerdictCountsInline", func(t *testing.T) {
 		assert.Loosely(t, FormatUnexpectedVerdictCountsInline(nil, false), should.BeEmpty)
 		assert.Loosely(t, FormatUnexpectedVerdictCountsInline(&rdbpb.TestAggregation_VerdictCounts{Passed: 10, Skipped: 2}, true), should.BeEmpty)
 		assert.Loosely(t, FormatUnexpectedVerdictCountsInline(&rdbpb.TestAggregation_VerdictCounts{
@@ -1405,7 +1390,7 @@ func TestLegacyTestVariantHelpers(t *testing.T) {
 		assert.Loosely(t, FormatUnexpectedVerdictCountsInline(&rdbpb.TestAggregation_VerdictCounts{Failed: 5}, true), should.Equal("[5 failed, more available]"))
 	})
 
-	ftt.Run("FprintLegacyInvocationAdditionalMetadata", t, func(t *ftt.Test) {
+	t.Run("FprintLegacyInvocationAdditionalMetadata", func(t *testing.T) {
 		props, err := structpb.NewStruct(map[string]any{"builder": "linux-rel"})
 		assert.Loosely(t, err, should.BeNil)
 		var buf bytes.Buffer

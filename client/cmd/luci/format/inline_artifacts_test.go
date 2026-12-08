@@ -24,7 +24,6 @@ import (
 
 	"google.golang.org/grpc"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -33,10 +32,10 @@ import (
 func TestInlineArtifacts(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FormatTestResultInlineArtifacts`, t, func(t *ftt.Test) {
+	t.Run(`FormatTestResultInlineArtifacts`, func(t *testing.T) {
 		ctx := context.Background()
 
-		t.Run(`enforces DefaultInlineGetArtifactBudget across direct and 200 noisy root work-unit artifacts`, func(t *ftt.Test) {
+		t.Run(`enforces DefaultInlineGetArtifactBudget across direct and 200 noisy root work-unit artifacts`, func(t *testing.T) {
 			testID := ":CtsMediaTestCases!junit:android.media.cts:AudioFocusTest#testDucking"
 			trName := "rootInvocations/ants-i999/workUnits/ants-wu505:u-mod-1/tests/:CtsMediaTestCases!junit:android.media.cts:AudioFocusTest%23testDucking/results/res-1"
 			rootWU := "rootInvocations/ants-i999/workUnits/root"
@@ -135,7 +134,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("e.g. luci artifact get -invocationid=ants-i999 -workunitid=root -artifactid=host_log_root.txt"))
 		})
 
-		t.Run(`formats legacy invocation direct test-result and parent invocation artifacts`, func(t *ftt.Test) {
+		t.Run(`formats legacy invocation direct test-result and parent invocation artifacts`, func(t *testing.T) {
 			trName := "invocations/task-chromium-swarm.appspot.com-123/tests/ninja:%2F%2Fchrome%2Ftest:browser_tests%2FFoo.Bar/results/r1"
 			client := &fakeDiscoveryRDBClient{
 				listArtifactsFunc: func(ctx context.Context, in *rdbpb.ListArtifactsRequest, opts ...grpc.CallOption) (*rdbpb.ListArtifactsResponse, error) {
@@ -170,10 +169,10 @@ func TestInlineArtifacts(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`FormatVerdictInlineFailureArtifacts`, t, func(t *ftt.Test) {
+	t.Run(`FormatVerdictInlineFailureArtifacts`, func(t *testing.T) {
 		ctx := context.Background()
 
-		t.Run(`makes zero RPCs for PASSED and SKIPPED verdicts`, func(t *ftt.Test) {
+		t.Run(`makes zero RPCs for PASSED and SKIPPED verdicts`, func(t *testing.T) {
 			var rpcCalls atomic.Int32
 			client := &fakeDiscoveryRDBClient{
 				listArtifactsFunc: func(ctx context.Context, in *rdbpb.ListArtifactsRequest, opts ...grpc.CallOption) (*rdbpb.ListArtifactsResponse, error) {
@@ -195,7 +194,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, rpcCalls.Load(), should.Equal(int32(0)))
 		})
 
-		t.Run(`inspects only failed attempt on FLAKY verdict and ranks test-matching work-unit artifacts first`, func(t *ftt.Test) {
+		t.Run(`inspects only failed attempt on FLAKY verdict and ranks test-matching work-unit artifacts first`, func(t *testing.T) {
 			passName := "rootInvocations/ants-i1/workUnits/wu-1/tests/com.example.WidgetTest%23testClick/results/res-pass"
 			failName := "rootInvocations/ants-i1/workUnits/wu-1/tests/com.example.WidgetTest%23testClick/results/res-fail"
 			wuName := "rootInvocations/ants-i1/workUnits/wu-1"
@@ -245,7 +244,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, out, should.NotContainSubstring("OtherTest_case00_dump.txt"))
 		})
 
-		t.Run(`formats multi-attempt failure artifacts with per-row FLAGS`, func(t *ftt.Test) {
+		t.Run(`formats multi-attempt failure artifacts with per-row FLAGS`, func(t *testing.T) {
 			fail1 := "rootInvocations/ants-i1/workUnits/wu-1/tests/t1/results/r1"
 			fail2 := "rootInvocations/ants-i1/workUnits/wu-2/tests/t1/results/r2"
 			client := &fakeDiscoveryRDBClient{
@@ -276,7 +275,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("e.g. luci test-result artifact get -invocationid=ants-i1 -workunitid=wu-1 -testid=t1 -resultid=r1 -artifactid=attempt1_logcat.txt"))
 		})
 
-		t.Run(`formats legacy multi-attempt failure artifacts across Swarming tasks using per-row leaf task invocation flags and single parent notice header`, func(t *ftt.Test) {
+		t.Run(`formats legacy multi-attempt failure artifacts across Swarming tasks using per-row leaf task invocation flags and single parent notice header`, func(t *testing.T) {
 			testID := "ninja://chrome/test:browser_tests/Foo.Bar"
 			task1 := "invocations/task-chromium-swarm.appspot.com-111"
 			task2 := "invocations/task-chromium-swarm.appspot.com-222"
@@ -327,7 +326,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Invocation task-chromium-swarm.appspot.com-222 contains 1 artifact."))
 		})
 
-		t.Run(`reports total failed runs across >3 attempts even when only 1 of the first 3 has artifacts`, func(t *ftt.Test) {
+		t.Run(`reports total failed runs across >3 attempts even when only 1 of the first 3 has artifacts`, func(t *testing.T) {
 			results := make([]*rdbpb.TestResult, 5)
 			for i := range results {
 				results[i] = &rdbpb.TestResult{
@@ -352,7 +351,7 @@ func TestInlineArtifacts(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Test Result Artifacts (across 5 failed runs, showing 1 of 1+ artifacts):"))
 		})
 
-		t.Run(`single-attempt FAILED verdict includes result_id header and ready artifact get command within budget`, func(t *ftt.Test) {
+		t.Run(`single-attempt FAILED verdict includes result_id header and ready artifact get command within budget`, func(t *testing.T) {
 			failName := "rootInvocations/ants-i1/workUnits/wu-1/tests/t1/results/r-single"
 			client := &fakeDiscoveryRDBClient{
 				listArtifactsFunc: func(ctx context.Context, in *rdbpb.ListArtifactsRequest, opts ...grpc.CallOption) (*rdbpb.ListArtifactsResponse, error) {
@@ -376,7 +375,7 @@ func TestInlineArtifacts(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`FormatAncestorWorkUnitNoticesWithOmitted`, t, func(t *ftt.Test) {
+	t.Run(`FormatAncestorWorkUnitNoticesWithOmitted`, func(t *testing.T) {
 		infos := []WorkUnitArtifactsInfo{
 			{
 				Name: "rootInvocations/ants-i1/workUnits/wu-a",
@@ -396,7 +395,7 @@ func TestInlineArtifacts(t *testing.T) {
 		assert.Loosely(t, out, should.ContainSubstring("e.g. luci artifact get -invocationid=ants-i1 -workunitid=wu-a -artifactid=host_log_a.txt"))
 	})
 
-	ftt.Run(`FetchWorkUnitAndAncestorNoticeFormatterExcluding reclaims unused ancestor budget`, t, func(t *ftt.Test) {
+	t.Run(`FetchWorkUnitAndAncestorNoticeFormatterExcluding reclaims unused ancestor budget`, func(t *testing.T) {
 		ctx := context.Background()
 		longInv := "build-" + strings.Repeat("9", 165)
 		directWU := "rootInvocations/" + longInv + "/workUnits/wu-child"
@@ -454,7 +453,7 @@ func TestInlineArtifacts(t *testing.T) {
 		assert.Loosely(t, combined, should.ContainSubstring("Work unit wu-child (2 artifacts)"))
 	})
 
-	ftt.Run(`FormatParentInvocationNotices`, t, func(t *ftt.Test) {
+	t.Run(`FormatParentInvocationNotices`, func(t *testing.T) {
 		infos := []ParentInvocationNoticeInfo{
 			{LeafInvID: "task-chromium-swarm.appspot.com-111", Count: 1},
 			{LeafInvID: "task-chromium-swarm.appspot.com-222", Count: 5, More: true},
@@ -480,7 +479,7 @@ func TestInlineArtifacts(t *testing.T) {
 		assert.Loosely(t, FormatParentInvocationNotices(infos, 40), should.BeEmpty)
 	})
 
-	ftt.Run(`Empty invocation ID guards ShellQuoteIfNeeded and falls back cleanly`, t, func(t *ftt.Test) {
+	t.Run(`Empty invocation ID guards ShellQuoteIfNeeded and falls back cleanly`, func(t *testing.T) {
 		// 1. Multi-attempt where invID == "" and first attempt has no invocation prefix,
 		// while highest-priority displayed artifact carries rootInvocations/ants-i777.
 		attempts := []verdictAttemptArtifacts{
@@ -542,7 +541,7 @@ func TestInlineArtifacts(t *testing.T) {
 		assert.Loosely(t, wuOut, should.ContainSubstring("luci work-unit artifact <get|head|tail> -invocationid=ants-i777 -workunitid=wu-1 -artifactid=<ARTIFACT_ID>"))
 	})
 
-	ftt.Run(`FitPrimaryAndInlineArtifacts`, t, func(t *ftt.Test) {
+	t.Run(`FitPrimaryAndInlineArtifacts`, func(t *testing.T) {
 		formatInline := func(maxBytes int) string {
 			s := "Test Result Artifacts (1 artifact):\n  logcat.txt  LOGCAT  10.0 KiB  text/plain\n"
 			if maxBytes > 0 && len(s) > maxBytes {
