@@ -25,7 +25,6 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/common/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,7 +41,9 @@ import (
 
 func TestListBuilders(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestListBuilders`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = caching.WithEmptyProcessCache(ctx)
 		ctx = testutils.SetUpTestGlobalCache(ctx)
@@ -189,190 +190,196 @@ func TestListBuilders(t *testing.T) {
 				},
 			}, nil)
 
-		t.Run(`list all builders E2E`, func(t *ftt.Test) {
-			// Test the first page.
-			// It should return builders from the first page of the buildbucket.ListBuilders Response.
-			res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				PageSize: 3,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "other_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 1",
-					},
-				},
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_1",
-						Builder: "fake.builder 1",
-					},
-				},
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_1",
-						Builder: "fake.builder 2",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+		return ctx, srv
+	}
 
-			// Test the second page.
-			// It should return builders from the second page of the buildbucket.ListBuilders Response.
-			// without returning anything from the external builders list defined in the consoles, since
-			// they should be included in the list builders response already.
-			res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				PageSize:  3,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 1",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	t.Run(`list all builders E2E`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		// Test the first page.
+		// It should return builders from the first page of the buildbucket.ListBuilders Response.
+		res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			PageSize: 3,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "other_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 1",
+				},
+			},
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_1",
+					Builder: "fake.builder 1",
+				},
+			},
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_1",
+					Builder: "fake.builder 2",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
 
-		t.Run(`list project builders E2E`, func(t *ftt.Test) {
-			// Test the first page.
-			// It should return builders from the first page of the buildbucket.ListBuilders Response.
-			// With builders from other_project filtered out.
-			res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				Project:  "this_project",
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_1",
-						Builder: "fake.builder 1",
-					},
-				},
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_1",
-						Builder: "fake.builder 2",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			// Test the second page.
-			// It should return builders from the second page of the buildbucket.ListBuilders Response.
-			// with accessable external builders filling the rest of the page.
-			res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				Project:   "this_project",
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 1",
-					},
-				},
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "other_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 1",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			// Test the third page.
-			// It should return the remaining accessible external builders.
-			res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				Project:   "this_project",
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "other_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 2",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+		// Test the second page.
+		// It should return builders from the second page of the buildbucket.ListBuilders Response.
+		// without returning anything from the external builders list defined in the consoles, since
+		// they should be included in the list builders response already.
+		res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			PageSize:  3,
+			PageToken: res.NextPageToken,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 1",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
 
-		t.Run(`list group builders E2E`, func(t *ftt.Test) {
-			// Test the first page.
-			// It should return accessible internal builders first.
-			res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				Project:  "this_project",
-				Group:    "console1",
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_1",
-						Builder: "fake.builder 1",
-					},
-				},
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "this_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 1",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			// Test the second page.
-			// It should return the remaining accessible external builders.
-			res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
-				Project:   "this_project",
-				Group:     "console1",
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
-				{
-					Id: &buildbucketpb.BuilderID{
-						Project: "other_project",
-						Bucket:  "fake.bucket_2",
-						Builder: "fake.builder 2",
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	t.Run(`list project builders E2E`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		// Test the first page.
+		// It should return builders from the first page of the buildbucket.ListBuilders Response.
+		// With builders from other_project filtered out.
+		res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			Project:  "this_project",
+			PageSize: 2,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_1",
+					Builder: "fake.builder 1",
+				},
+			},
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_1",
+					Builder: "fake.builder 2",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
 
-		t.Run(`reject users without access to the project`, func(t *ftt.Test) {
-			c := auth.WithState(ctx, &authtest.FakeState{Identity: "user2"})
-
-			_, err := srv.ListBuilders(c, &milopb.ListBuildersRequest{
-				Project:  "this_project",
-				Group:    "console1",
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.NotBeNil)
+		// Test the second page.
+		// It should return builders from the second page of the buildbucket.ListBuilders Response.
+		// with accessable external builders filling the rest of the page.
+		res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			Project:   "this_project",
+			PageSize:  2,
+			PageToken: res.NextPageToken,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 1",
+				},
+			},
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "other_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 1",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+
+		// Test the third page.
+		// It should return the remaining accessible external builders.
+		res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			Project:   "this_project",
+			PageSize:  2,
+			PageToken: res.NextPageToken,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "other_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 2",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
+
+	t.Run(`list group builders E2E`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		// Test the first page.
+		// It should return accessible internal builders first.
+		res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			Project:  "this_project",
+			Group:    "console1",
+			PageSize: 2,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_1",
+					Builder: "fake.builder 1",
+				},
+			},
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "this_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 1",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+
+		// Test the second page.
+		// It should return the remaining accessible external builders.
+		res, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+			Project:   "this_project",
+			Group:     "console1",
+			PageSize:  2,
+			PageToken: res.NextPageToken,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Builders, should.Match([]*buildbucketpb.BuilderItem{
+			{
+				Id: &buildbucketpb.BuilderID{
+					Project: "other_project",
+					Bucket:  "fake.bucket_2",
+					Builder: "fake.builder 2",
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
+
+	t.Run(`reject users without access to the project`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		c := auth.WithState(ctx, &authtest.FakeState{Identity: "user2"})
+
+		_, err := srv.ListBuilders(c, &milopb.ListBuildersRequest{
+			Project:  "this_project",
+			Group:    "console1",
+			PageSize: 2,
+		})
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }

@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/common/proto/gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -48,62 +47,67 @@ func (m *mockGitilesClient) Log(ctx context.Context, in *gitiles.LogRequest, opt
 func TestProxyGitilesLog(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ProxyGitilesLog", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
+
+	t.Run("request validation", func(t *testing.T) {
 		svcImpl := &MiloInternalService{}
 		svc := WithStatusDecorator(svcImpl)
 
-		t.Run("request validation", func(t *ftt.Test) {
-			_, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
-				Host:    "invalid.host",
-				Request: &gitiles.LogRequest{},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("host: must be a subdomain of .googlesource.com"))
+		_, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
+			Host:    "invalid.host",
+			Request: &gitiles.LogRequest{},
 		})
-		t.Run("passes through errors correctly", func(t *ftt.Test) {
-			svcImpl.GetGitilesClient = func(c context.Context, host string, as auth.RPCAuthorityKind) (gitiles.GitilesClient, error) {
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("host: must be a subdomain of .googlesource.com"))
+	})
+	t.Run("passes through errors correctly", func(t *testing.T) {
+		svcImpl := &MiloInternalService{
+			GetGitilesClient: func(c context.Context, host string, as auth.RPCAuthorityKind) (gitiles.GitilesClient, error) {
 				return &mockGitilesClient{
 					LogFunc: func(ctx context.Context, in *gitiles.LogRequest, opts ...grpc.CallOption) (*gitiles.LogResponse, error) {
 						return nil, status.Error(codes.NotFound, "test error message")
 					},
 				}, nil
-			}
+			},
+		}
+		svc := WithStatusDecorator(svcImpl)
 
-			_, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
-				Host: "chromium.googlesource.com",
-				Request: &gitiles.LogRequest{
-					Project: "project",
-				},
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("test error message"))
+		_, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
+			Host: "chromium.googlesource.com",
+			Request: &gitiles.LogRequest{
+				Project: "project",
+			},
 		})
-		t.Run("end-to-end success", func(t *ftt.Test) {
-			expectedRequest := &gitiles.LogRequest{
-				Project:    "chromium/src",
-				Committish: strings.Repeat("a", 40),
-			}
-			expectedResponse := &gitiles.LogResponse{
-				Log: []*git.Commit{
-					{Id: strings.Repeat("a", 40)},
-				},
-			}
-			svcImpl.GetGitilesClient = func(c context.Context, host string, as auth.RPCAuthorityKind) (gitiles.GitilesClient, error) {
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("test error message"))
+	})
+	t.Run("end-to-end success", func(t *testing.T) {
+		expectedRequest := &gitiles.LogRequest{
+			Project:    "chromium/src",
+			Committish: strings.Repeat("a", 40),
+		}
+		expectedResponse := &gitiles.LogResponse{
+			Log: []*git.Commit{
+				{Id: strings.Repeat("a", 40)},
+			},
+		}
+		svcImpl := &MiloInternalService{
+			GetGitilesClient: func(c context.Context, host string, as auth.RPCAuthorityKind) (gitiles.GitilesClient, error) {
 				return &mockGitilesClient{
 					LogFunc: func(ctx context.Context, in *gitiles.LogRequest, opts ...grpc.CallOption) (*gitiles.LogResponse, error) {
 						assert.Loosely(t, in, should.Match(expectedRequest))
 						return proto.Clone(expectedResponse).(*gitiles.LogResponse), nil
 					},
 				}, nil
-			}
+			},
+		}
+		svc := WithStatusDecorator(svcImpl)
 
-			rsp, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
-				Host:    "chromium.googlesource.com",
-				Request: proto.Clone(expectedRequest).(*gitiles.LogRequest),
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rsp, should.Match(expectedResponse))
+		rsp, err := svc.ProxyGitilesLog(ctx, &milopb.ProxyGitilesLogRequest{
+			Host:    "chromium.googlesource.com",
+			Request: proto.Clone(expectedRequest).(*gitiles.LogRequest),
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rsp, should.Match(expectedResponse))
 	})
 }

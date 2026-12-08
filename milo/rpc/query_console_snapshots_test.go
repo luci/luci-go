@@ -24,7 +24,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/buildbucket/bbperms"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -217,7 +216,9 @@ var perms = []authtest.RealmPermission{
 
 func TestQueryConsoleSnapshots(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestQueryConsoleSnapshots`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = testutils.SetUpTestGlobalCache(ctx)
 		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
@@ -252,458 +253,463 @@ func TestQueryConsoleSnapshots(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 
 		srv := &MiloInternalService{}
+		return ctx, srv
+	}
 
-		t.Run(`e2e`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
+	t.Run(`e2e`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
 
-			res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "allowed-project",
-				},
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con1",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
+		res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+			},
+			PageSize: 2,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con1",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
 							},
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
+						},
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
 							},
 						},
 					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
+				},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111111,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111111,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_INFRA_FAILURE,
-							},
+							Status: buildbucketpb.Status_INFRA_FAILURE,
 						},
-						{
+					},
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "other-allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111112,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "other-allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111112,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_SUCCESS,
-							},
+							Status: buildbucketpb.Status_SUCCESS,
 						},
 					},
 				},
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con2",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "new-builder",
-								},
-							},
-						},
-					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
+			},
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con2",
+					Builders: []*projectconfigpb.Builder{
 						{
-							Builder: &buildbucketpb.BuilderID{
+							Id: &buildbucketpb.BuilderID{
 								Project: "allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111111,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_INFRA_FAILURE,
-							},
 						},
 						{
-							Builder: &buildbucketpb.BuilderID{
+							Id: &buildbucketpb.BuilderID{
 								Project: "allowed-project",
 								Bucket:  "bucket",
 								Builder: "new-builder",
 							},
-							Build: nil,
 						},
 					},
 				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-
-			res, err = srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "allowed-project",
-				},
-				PageSize:  2,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con3",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
 						},
-					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
-							Builder: &buildbucketpb.BuilderID{
-								Project: "other-allowed-project",
-								Bucket:  "bucket",
-								Builder: "builder",
-							},
-							Build: &buildbucketpb.Build{
-								Id: 111112,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_SUCCESS,
-							},
-						},
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-		})
-
-		t.Run(`query with builder predicate`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
-
-			res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "allowed-project",
-					Builder: &buildbucketpb.BuilderID{
-						Project: "other-allowed-project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con1",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
-						},
-					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
+						Build: &buildbucketpb.Build{
+							Id: 111111,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111111,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_INFRA_FAILURE,
-							},
+							Status: buildbucketpb.Status_INFRA_FAILURE,
 						},
-						{
-							Builder: &buildbucketpb.BuilderID{
-								Project: "other-allowed-project",
-								Bucket:  "bucket",
-								Builder: "builder",
-							},
-							Build: &buildbucketpb.Build{
-								Id: 111112,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_SUCCESS,
-							},
+					},
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "allowed-project",
+							Bucket:  "bucket",
+							Builder: "new-builder",
 						},
+						Build: nil,
 					},
 				},
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con3",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
-						},
-					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
-							Builder: &buildbucketpb.BuilderID{
-								Project: "other-allowed-project",
-								Bucket:  "bucket",
-								Builder: "builder",
-							},
-							Build: &buildbucketpb.Build{
-								Id: 111112,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_SUCCESS,
-							},
-						},
-					},
-				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+
+		res, err = srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+			},
+			PageSize:  2,
+			PageToken: res.NextPageToken,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con3",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+						},
+					},
+				},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "other-allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111112,
+							Builder: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Status: buildbucketpb.Status_SUCCESS,
+						},
+					},
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
 
-		t.Run(`query forbidden project`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
+	t.Run(`query with builder predicate`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
 
-			res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
+		res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+				Builder: &buildbucketpb.BuilderID{
+					Project: "other-allowed-project",
+					Bucket:  "bucket",
+					Builder: "builder",
+				},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con1",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+						},
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+						},
+					},
+				},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111111,
+							Builder: &buildbucketpb.BuilderID{
+								Project: "allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Status: buildbucketpb.Status_INFRA_FAILURE,
+						},
+					},
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "other-allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111112,
+							Builder: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Status: buildbucketpb.Status_SUCCESS,
+						},
+					},
+				},
+			},
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con3",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+						},
+					},
+				},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "other-allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111112,
+							Builder: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Status: buildbucketpb.Status_SUCCESS,
+						},
+					},
+				},
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
+
+	t.Run(`query forbidden project`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
+
+		res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "forbidden-project",
+			},
+		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, res, should.BeNil)
+	})
+
+	t.Run(`query forbidden project with builder predicate`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
+
+		res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "allowed-project",
+				Builder: &buildbucketpb.BuilderID{
 					Project: "forbidden-project",
+					Bucket:  "bucket",
+					Builder: "builder",
 				},
-			})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, res, should.BeNil)
+			},
 		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, res, should.BeNil)
+	})
 
-		t.Run(`query forbidden project with builder predicate`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
+	t.Run(`resolve external consoles`, func(t *testing.T) {
+		ctx, srv := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
 
-			res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "allowed-project",
-					Builder: &buildbucketpb.BuilderID{
-						Project: "forbidden-project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-			})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, res, should.BeNil)
+		res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project-with-external-ref",
+			},
 		})
-
-		t.Run(`resolve external consoles`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{Identity: "user", IdentityPermissions: perms})
-
-			res, err := srv.QueryConsoleSnapshots(ctx, &milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "project-with-external-ref",
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "allowed-project:@root",
-						Id:    "con1",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Snapshots, should.Match([]*milopb.ConsoleSnapshot{
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "allowed-project:@root",
+					Id:    "con1",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
 							},
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
+						},
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "other-allowed-project",
+								Bucket:  "bucket",
+								Builder: "builder",
 							},
 						},
 					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
+				},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111111,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111111,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_INFRA_FAILURE,
-							},
+							Status: buildbucketpb.Status_INFRA_FAILURE,
 						},
-						{
+					},
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "other-allowed-project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Build: &buildbucketpb.Build{
+							Id: 111112,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "other-allowed-project",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111112,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "other-allowed-project",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_SUCCESS,
+							Status: buildbucketpb.Status_SUCCESS,
+						},
+					},
+				},
+			},
+			{
+				Console: &projectconfigpb.Console{
+					Realm: "project-with-external-ref:@root",
+					Id:    "con3",
+					Builders: []*projectconfigpb.Builder{
+						{
+							Id: &buildbucketpb.BuilderID{
+								Project: "project-with-external-ref",
+								Bucket:  "bucket",
+								Builder: "builder",
 							},
 						},
 					},
 				},
-				{
-					Console: &projectconfigpb.Console{
-						Realm: "project-with-external-ref:@root",
-						Id:    "con3",
-						Builders: []*projectconfigpb.Builder{
-							{
-								Id: &buildbucketpb.BuilderID{
-									Project: "project-with-external-ref",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-							},
+				BuilderSnapshots: []*milopb.BuilderSnapshot{
+					{
+						Builder: &buildbucketpb.BuilderID{
+							Project: "project-with-external-ref",
+							Bucket:  "bucket",
+							Builder: "builder",
 						},
-					},
-					BuilderSnapshots: []*milopb.BuilderSnapshot{
-						{
+						Build: &buildbucketpb.Build{
+							Id: 111114,
 							Builder: &buildbucketpb.BuilderID{
 								Project: "project-with-external-ref",
 								Bucket:  "bucket",
 								Builder: "builder",
 							},
-							Build: &buildbucketpb.Build{
-								Id: 111114,
-								Builder: &buildbucketpb.BuilderID{
-									Project: "project-with-external-ref",
-									Bucket:  "bucket",
-									Builder: "builder",
-								},
-								Status: buildbucketpb.Status_FAILURE,
-							},
+							Status: buildbucketpb.Status_FAILURE,
 						},
 					},
 				},
-			}))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-		})
+			},
+		}))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
 	})
 }
 
 func TestValidateQueryConsoleSnapshotsQuery(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestValidateQueryConsoleSnapshotsRequest`, t, func(t *ftt.Test) {
-		t.Run(`negative page size`, func(t *ftt.Test) {
-			err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "project",
-				},
-				PageSize: -1,
-			})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
-		})
 
-		t.Run(`missing project`, func(t *ftt.Test) {
-			err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
-				PageSize: 10,
-			})
-			assert.Loosely(t, err, should.ErrLike("predicate.project is required"))
+	t.Run(`negative page size`, func(t *testing.T) {
+		err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project",
+			},
+			PageSize: -1,
 		})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err, should.ErrLike("page_size can not be negative"))
+	})
 
-		t.Run(`valid`, func(t *ftt.Test) {
-			err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
-					Project: "project",
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-				PageSize: 10,
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`missing project`, func(t *testing.T) {
+		err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
+			PageSize: 10,
 		})
+		assert.Loosely(t, err, should.ErrLike("predicate.project is required"))
+	})
 
-		t.Run(`valid with only project`, func(t *ftt.Test) {
-			err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
-				Predicate: &milopb.ConsolePredicate{
+	t.Run(`valid`, func(t *testing.T) {
+		err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project",
+				Builder: &buildbucketpb.BuilderID{
 					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
+			},
+			PageSize: 10,
 		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run(`valid with only project`, func(t *testing.T) {
+		err := validateQueryConsoleSnapshotsRequest(&milopb.QueryConsoleSnapshotsRequest{
+			Predicate: &milopb.ConsolePredicate{
+				Project: "project",
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
 	})
 }

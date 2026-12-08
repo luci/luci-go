@@ -23,7 +23,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/buildbucket/bbperms"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -41,7 +40,9 @@ import (
 
 func TestQueryBuilderStats(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestQueryBuilderStats`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService, *buildbucketpb.BuilderID) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = testutils.SetUpTestGlobalCache(ctx)
 
@@ -102,66 +103,68 @@ func TestQueryBuilderStats(t *testing.T) {
 			LogoURL: "https://logo.com",
 		})
 		assert.Loosely(t, err, should.BeNil)
+		return ctx, srv, builder1
+	}
 
-		t.Run(`get build stats`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user",
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "fake_project:fake_bucket",
-						Permission: bbperms.BuildsList,
-					},
+	t.Run(`get build stats`, func(t *testing.T) {
+		ctx, srv, builder1 := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user",
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "fake_project:fake_bucket",
+					Permission: bbperms.BuildsList,
 				},
-			})
-
-			res, err := srv.QueryBuilderStats(ctx, &milopb.QueryBuilderStatsRequest{
-				Builder: builder1,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.PendingBuildsCount, should.Equal(1))
-			assert.Loosely(t, res.RunningBuildsCount, should.Equal(2))
+			},
 		})
 
-		t.Run(`reject users with no access`, func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user",
-			})
-			_, err := srv.QueryBuilderStats(ctx, &milopb.QueryBuilderStatsRequest{
-				Builder: builder1,
-			})
-			assert.Loosely(t, err, should.NotBeNil)
+		res, err := srv.QueryBuilderStats(ctx, &milopb.QueryBuilderStatsRequest{
+			Builder: builder1,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.PendingBuildsCount, should.Equal(1))
+		assert.Loosely(t, res.RunningBuildsCount, should.Equal(2))
+	})
+
+	t.Run(`reject users with no access`, func(t *testing.T) {
+		ctx, srv, builder1 := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user",
+		})
+		_, err := srv.QueryBuilderStats(ctx, &milopb.QueryBuilderStatsRequest{
+			Builder: builder1,
+		})
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
 func TestValidatesQueryBuilderStatsRequest(t *testing.T) {
 	t.Parallel()
-	ftt.Run("validatesQueryBuilderStatsRequest", t, func(t *ftt.Test) {
-		t.Run("no builder", func(t *ftt.Test) {
-			err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{})
-			assert.Loosely(t, err, should.ErrLike("builder: project must match"))
-		})
 
-		t.Run("invalid builder", func(t *ftt.Test) {
-			err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_proj",
-					Bucket:  "fake[]ucket",
-					Builder: "fake_/uilder1",
-				},
-			})
-			assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
-		})
+	t.Run("no builder", func(t *testing.T) {
+		err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{})
+		assert.Loosely(t, err, should.ErrLike("builder: project must match"))
+	})
 
-		t.Run("valid", func(t *ftt.Test) {
-			err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_project",
-					Bucket:  "fake_bucket",
-					Builder: "fake_builder1",
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("invalid builder", func(t *testing.T) {
+		err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_proj",
+				Bucket:  "fake[]ucket",
+				Builder: "fake_/uilder1",
+			},
 		})
+		assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		err := validatesQueryBuilderStatsRequest(&milopb.QueryBuilderStatsRequest{
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_project",
+				Bucket:  "fake_bucket",
+				Builder: "fake_builder1",
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
 	})
 }

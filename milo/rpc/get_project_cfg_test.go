@@ -15,6 +15,7 @@
 package rpc
 
 import (
+	"context"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -22,7 +23,6 @@ import (
 
 	"go.chromium.org/luci/appengine/gaetesting"
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -37,7 +37,9 @@ import (
 
 func TestGetProjectCfg(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestGetProjectCfg`, t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *MiloInternalService, *projectconfigpb.MetadataConfig) {
+		t.Helper()
 		c := gaetesting.TestingContextWithAppID("luci-milo-dev")
 		datastore.GetTestable(c).Consistent(true)
 		srv := &MiloInternalService{}
@@ -62,37 +64,41 @@ func TestGetProjectCfg(t *testing.T) {
 			MetadataConfig: mcbytes,
 		})
 		assert.Loosely(t, err, should.BeNil)
+		return c, srv, mc
+	}
 
-		t.Run(`reject users with no access`, func(t *ftt.Test) {
-			c = auth.WithState(c, &authtest.FakeState{Identity: "user_without_access"})
-			req := &milopb.GetProjectCfgRequest{
-				Project: "fake_project",
-			}
+	t.Run(`reject users with no access`, func(t *testing.T) {
+		c, srv, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{Identity: "user_without_access"})
+		req := &milopb.GetProjectCfgRequest{
+			Project: "fake_project",
+		}
 
-			_, err := srv.GetProjectCfg(c, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-		})
+		_, err := srv.GetProjectCfg(c, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+	})
 
-		t.Run(`accept users access`, func(t *ftt.Test) {
-			c = auth.WithState(c, &authtest.FakeState{Identity: "user_with_access"})
-			req := &milopb.GetProjectCfgRequest{
-				Project: "fake_project",
-			}
+	t.Run(`accept users access`, func(t *testing.T) {
+		c, srv, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{Identity: "user_with_access"})
+		req := &milopb.GetProjectCfgRequest{
+			Project: "fake_project",
+		}
 
-			cfg, err := srv.GetProjectCfg(c, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cfg.GetLogoUrl(), should.Equal("https://logo.com"))
-			assert.Loosely(t, cfg.MetadataConfig, should.Match(mc))
-		})
+		cfg, err := srv.GetProjectCfg(c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, cfg.GetLogoUrl(), should.Equal("https://logo.com"))
+		assert.Loosely(t, cfg.MetadataConfig, should.Match(mc))
+	})
 
-		t.Run(`reject invalid request`, func(t *ftt.Test) {
-			c = auth.WithState(c, &authtest.FakeState{Identity: "user_with_access"})
-			req := &milopb.GetProjectCfgRequest{}
+	t.Run(`reject invalid request`, func(t *testing.T) {
+		c, srv, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{Identity: "user_with_access"})
+		req := &milopb.GetProjectCfgRequest{}
 
-			_, err := srv.GetProjectCfg(c, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
-		})
+		_, err := srv.GetProjectCfg(c, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.InvalidArgument))
 	})
 }

@@ -31,7 +31,6 @@ import (
 	gitpb "go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/common/proto/gitiles"
 	"go.chromium.org/luci/common/proto/gitiles/mock_gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -48,90 +47,48 @@ import (
 
 func TestPrepareQueryBlamelistRequest(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestPrepareQueryBlamelistRequest`, t, func(t *ftt.Test) {
-		t.Run(`extract commit ID correctly`, func(t *ftt.Test) {
-			t.Run(`when there's no page token`, func(t *ftt.Test) {
-				startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "project/src",
-						Id:      "commit-id",
-						Ref:     "commit-ref",
-					},
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, token, should.BeNil)
-				// commit ID should take priority.
-				assert.Loosely(t, startRev, should.Equal("commit-id"))
+
+	t.Run(`extract commit ID correctly`, func(t *testing.T) {
+		t.Run(`when there's no page token`, func(t *testing.T) {
+			startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "project/src",
+					Id:      "commit-id",
+					Ref:     "commit-ref",
+				},
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
+				},
 			})
-
-			t.Run(`when there's no page token or commit ID`, func(t *ftt.Test) {
-				startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "project/src",
-						Ref:     "commit-ref",
-					},
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, token, should.BeNil)
-				assert.Loosely(t, startRev, should.Equal("commit-ref"))
-			})
-
-			t.Run(`when there's a page token`, func(t *ftt.Test) {
-				startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "project/src",
-						Id:      "commit-id-1",
-					},
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, token, should.BeNil)
-				assert.Loosely(t, startRev, should.Equal("commit-id-1"))
-
-				pageToken, err := serializeQueryBlamelistPageToken(&milopb.QueryBlamelistPageToken{
-					NextCommitId:       "commit-id-2",
-					ExcludeAncestorsOf: "exclude-commit-id",
-				})
-				assert.Loosely(t, err, should.BeNil)
-
-				nextCommitRev, parsedToken, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "project/src",
-						Id:      "commit-id-1",
-					},
-					Builder: &buildbucketpb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-					PageToken: pageToken,
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, nextCommitRev, should.Equal("commit-id-2"))
-				assert.Loosely(t, parsedToken.ExcludeAncestorsOf, should.Equal("exclude-commit-id"))
-			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, token, should.BeNil)
+			// commit ID should take priority.
+			assert.Loosely(t, startRev, should.Equal("commit-id"))
 		})
 
-		t.Run(`reject the page token when the page token is invalid`, func(t *ftt.Test) {
-			_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+		t.Run(`when there's no page token or commit ID`, func(t *testing.T) {
+			startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "project/src",
+					Ref:     "commit-ref",
+				},
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
+				},
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, token, should.BeNil)
+			assert.Loosely(t, startRev, should.Equal("commit-ref"))
+		})
+
+		t.Run(`when there's a page token`, func(t *testing.T) {
+			startRev, token, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "chromium.googlesource.com",
 					Project: "project/src",
@@ -142,66 +99,118 @@ func TestPrepareQueryBlamelistRequest(t *testing.T) {
 					Bucket:  "bucket",
 					Builder: "builder",
 				},
-				PageToken: "abc",
 			})
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, token, should.BeNil)
+			assert.Loosely(t, startRev, should.Equal("commit-id-1"))
 
-		t.Run("no builder", func(t *ftt.Test) {
-			_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+			pageToken, err := serializeQueryBlamelistPageToken(&milopb.QueryBlamelistPageToken{
+				NextCommitId:       "commit-id-2",
+				ExcludeAncestorsOf: "exclude-commit-id",
+			})
+			assert.Loosely(t, err, should.BeNil)
+
+			nextCommitRev, parsedToken, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "chromium.googlesource.com",
 					Project: "project/src",
-					Id:      "commit-id",
-					Ref:     "commit-ref",
-				},
-			})
-			assert.Loosely(t, err, should.ErrLike("builder: project must match"))
-		})
-
-		t.Run("invalid builder", func(t *ftt.Test) {
-			_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Host:    "chromium.googlesource.com",
-					Project: "project/src",
-					Id:      "commit-id",
-					Ref:     "commit-ref",
-				},
-				Builder: &buildbucketpb.BuilderID{
-					Project: "fake_proj",
-					Bucket:  "fake[]ucket",
-					Builder: "fake_/uilder1",
-				},
-			})
-			assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
-		})
-
-		t.Run(`invalid gitiles host`, func(t *ftt.Test) {
-			_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Host:    "invalid.host",
-					Project: "project/src",
-					Id:      "commit-id",
-					Ref:     "commit-ref",
+					Id:      "commit-id-1",
 				},
 				Builder: &buildbucketpb.BuilderID{
 					Project: "project",
 					Bucket:  "bucket",
 					Builder: "builder",
 				},
+				PageToken: pageToken,
 			})
-			assert.Loosely(t, err, should.ErrLike("gitiles_commit.host must be a subdomain of .googlesource.com"))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, nextCommitRev, should.Equal("commit-id-2"))
+			assert.Loosely(t, parsedToken.ExcludeAncestorsOf, should.Equal("exclude-commit-id"))
 		})
+	})
+
+	t.Run(`reject the page token when the page token is invalid`, func(t *testing.T) {
+		_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "project/src",
+				Id:      "commit-id-1",
+			},
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			PageToken: "abc",
+		})
+		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run("no builder", func(t *testing.T) {
+		_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "project/src",
+				Id:      "commit-id",
+				Ref:     "commit-ref",
+			},
+		})
+		assert.Loosely(t, err, should.ErrLike("builder: project must match"))
+	})
+
+	t.Run("invalid builder", func(t *testing.T) {
+		_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "project/src",
+				Id:      "commit-id",
+				Ref:     "commit-ref",
+			},
+			Builder: &buildbucketpb.BuilderID{
+				Project: "fake_proj",
+				Bucket:  "fake[]ucket",
+				Builder: "fake_/uilder1",
+			},
+		})
+		assert.Loosely(t, err, should.ErrLike("builder: bucket must match"))
+	})
+
+	t.Run(`invalid gitiles host`, func(t *testing.T) {
+		_, _, err := prepareQueryBlamelistRequest(&milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "invalid.host",
+				Project: "project/src",
+				Id:      "commit-id",
+				Ref:     "commit-ref",
+			},
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		})
+		assert.Loosely(t, err, should.ErrLike("gitiles_commit.host must be a subdomain of .googlesource.com"))
 	})
 }
 
 func TestQueryBlamelist(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`TestQueryBlamelist`, t, func(t *ftt.Test) {
+
+	type blamelistFixture struct {
+		c        context.Context
+		ctrl     *gomock.Controller
+		gitMock  *mock_gitiles.MockGitilesClient
+		srv      *MiloInternalService
+		builder1 *buildbucketpb.BuilderID
+		commits  []*gitpb.Commit
+	}
+
+	setup := func(t *testing.T) *blamelistFixture {
+		t.Helper()
 		c := gaetesting.TestingContextWithAppID("luci-milo-dev")
 		datastore.GetTestable(c).Consistent(true)
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		t.Cleanup(ctrl.Finish)
 		gitMock := mock_gitiles.NewMockGitilesClient(ctrl)
 		srv := &MiloInternalService{
 			GetGitilesClient: func(c context.Context, host string, as auth.RPCAuthorityKind) (gitiles.GitilesClient, error) {
@@ -276,315 +285,118 @@ func TestQueryBlamelist(t *testing.T) {
 		})
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`reject users with no access`, func(t *ftt.Test) {
+		return &blamelistFixture{
+			c:        c,
+			ctrl:     ctrl,
+			gitMock:  gitMock,
+			srv:      srv,
+			builder1: builder1,
+			commits:  commits,
+		}
+	}
+
+	t.Run(`reject users with no access`, func(t *testing.T) {
+		f := setup(t)
+		req := &milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "fake_host.googlesource.com",
+				Project: "fake_gitiles_project",
+				Id:      "commit1",
+			},
+			Builder: &buildbucketpb.BuilderID{
+				Project: "secret_fake_project",
+				Bucket:  "secret_fake_bucket",
+				Builder: "secret_fake_builder",
+			},
+			PageSize: 2000,
+		}
+		_, err := f.srv.QueryBlamelist(f.c, req)
+		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run(`bubble up gitiles auth errors`, func(t *testing.T) {
+		t.Run(`unauthenticated`, func(t *testing.T) {
+			f := setup(t)
 			req := &milopb.QueryBlamelistRequest{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fake_host.googlesource.com",
 					Project: "fake_gitiles_project",
 					Id:      "commit1",
 				},
-				Builder: &buildbucketpb.BuilderID{
-					Project: "secret_fake_project",
-					Bucket:  "secret_fake_bucket",
-					Builder: "secret_fake_builder",
+				Builder: f.builder1,
+			}
+			f.gitMock.
+				EXPECT().
+				Log(gomock.Any(), gomock.Any()).
+				Return(nil, status.Error(codes.Unauthenticated, "some unauthenticated error"))
+
+			_, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, appstatus.Code(err), should.Equal(codes.Unauthenticated))
+			assert.Loosely(t, err, should.ErrLike("retrieving log from gitiles: some unauthenticated error"))
+		})
+
+		t.Run(`permission denied`, func(t *testing.T) {
+			f := setup(t)
+			req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fake_host.googlesource.com",
+					Project: "fake_gitiles_project",
+					Id:      "commit1",
 				},
+				Builder: f.builder1,
+			}
+			f.gitMock.
+				EXPECT().
+				Log(gomock.Any(), gomock.Any()).
+				Return(nil, status.Error(codes.PermissionDenied, "some permission denied error"))
+
+			_, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("retrieving log from gitiles: some permission denied error"))
+		})
+	})
+
+	t.Run(`coerce page_size`, func(t *testing.T) {
+		t.Run(`to 1000 if it's greater than 1000`, func(t *testing.T) {
+			f := setup(t)
+			req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fake_host.googlesource.com",
+					Project: "fake_gitiles_project",
+					Id:      "commit1",
+				},
+				Builder:  f.builder1,
 				PageSize: 2000,
 			}
-			_, err := srv.QueryBlamelist(c, req)
-			assert.Loosely(t, err, should.NotBeNil)
+			f.gitMock.
+				EXPECT().
+				Log(gomock.Any(), &gitiles.LogRequest{
+					Project:    "fake_gitiles_project",
+					Committish: "commit1",
+					PageSize:   1001,
+					TreeDiff:   true,
+				}).
+				Return(&gitiles.LogResponse{
+					Log: f.commits,
+				}, nil)
+
+			_, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.BeNil)
 		})
 
-		t.Run(`bubble up gitiles auth errors`, func(t *ftt.Test) {
+		t.Run(`to 100 if it's not set`, func(t *testing.T) {
+			f := setup(t)
 			req := &milopb.QueryBlamelistRequest{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fake_host.googlesource.com",
 					Project: "fake_gitiles_project",
-					Id:      "commit1",
+					Id:      "commit8",
 				},
-				Builder: builder1,
+				Builder: f.builder1,
 			}
-			t.Run(`unauthenticated`, func(t *ftt.Test) {
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), gomock.Any()).
-					Return(nil, status.Error(codes.Unauthenticated, "some unauthenticated error"))
-
-				_, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, appstatus.Code(err), should.Equal(codes.Unauthenticated))
-				assert.Loosely(t, err, should.ErrLike("retrieving log from gitiles: some unauthenticated error"))
-			})
-
-			t.Run(`permission denied`, func(t *ftt.Test) {
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), gomock.Any()).
-					Return(nil, status.Error(codes.PermissionDenied, "some permission denied error"))
-
-				_, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("retrieving log from gitiles: some permission denied error"))
-			})
-		})
-
-		t.Run(`coerce page_size`, func(t *ftt.Test) {
-			t.Run(`to 1000 if it's greater than 1000`, func(t *ftt.Test) {
-				req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "fake_host.googlesource.com",
-						Project: "fake_gitiles_project",
-						Id:      "commit1",
-					},
-					Builder:  builder1,
-					PageSize: 2000,
-				}
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), &gitiles.LogRequest{
-						Project:    "fake_gitiles_project",
-						Committish: "commit1",
-						PageSize:   1001,
-						TreeDiff:   true,
-					}).
-					Return(&gitiles.LogResponse{
-						Log: commits,
-					}, nil)
-
-				_, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.BeNil)
-			})
-
-			t.Run(`to 100 if it's not set`, func(t *ftt.Test) {
-				req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "fake_host.googlesource.com",
-						Project: "fake_gitiles_project",
-						Id:      "commit8",
-					},
-					Builder: builder1,
-				}
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), &gitiles.LogRequest{
-						Project:    req.GitilesCommit.Project,
-						Committish: req.GitilesCommit.Id,
-						PageSize:   101,
-						TreeDiff:   true,
-					}).
-					Return(&gitiles.LogResponse{
-						Log: commits,
-					}, nil)
-
-				_, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.BeNil)
-			})
-		})
-
-		t.Run(`get all the commits in the blamelist`, func(t *ftt.Test) {
-			t.Run(`in one page`, func(t *ftt.Test) {
-				t.Run(`when we found the previous build`, func(t *ftt.Test) {
-					req := &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit8",
-						},
-						Builder: builder1,
-					}
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: req.GitilesCommit.Id,
-							PageSize:   101,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits,
-						}, nil)
-
-					res, err := srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(3))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit8"))
-					assert.Loosely(t, res.Commits[1].Id, should.Equal("commit7"))
-					assert.Loosely(t, res.Commits[2].Id, should.Equal("commit6"))
-					assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit5"))
-				})
-
-				t.Run(`when there's no previous build`, func(t *ftt.Test) {
-					req := &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit3",
-						},
-						Builder: builder1,
-					}
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: req.GitilesCommit.Id,
-							PageSize:   101,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits[5:],
-						}, nil)
-
-					res, err := srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(3))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
-					assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
-					assert.Loosely(t, res.Commits[2].Id, should.Equal("commit1"))
-					assert.Loosely(t, res.PrecedingCommit.String(), should.Equal("<nil>"))
-				})
-			})
-
-			t.Run(`in multiple pages`, func(t *ftt.Test) {
-				t.Run(`when we found the previous build`, func(t *ftt.Test) {
-					// Query the first page.
-					req := &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit8",
-						},
-						Builder:  builder1,
-						PageSize: 2,
-					}
-
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: req.GitilesCommit.Id,
-							PageSize:   3,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits[0:3],
-						}, nil)
-
-					res, err := srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(2))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit8"))
-					assert.Loosely(t, res.Commits[1].Id, should.Equal("commit7"))
-					assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-					assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit6"))
-
-					// Query the second page.
-					req = &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit8",
-						},
-						Builder:   builder1,
-						PageSize:  2,
-						PageToken: res.NextPageToken,
-					}
-
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: "commit6",
-							PageSize:   3,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits[2:5],
-						}, nil)
-
-					res, err = srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(1))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit6"))
-					assert.Loosely(t, res.NextPageToken, should.Equal(""))
-					assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit5"))
-				})
-
-				t.Run(`when there's no previous build`, func(t *ftt.Test) {
-					// Query the first page.
-					req := &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit3",
-						},
-						Builder:  builder1,
-						PageSize: 2,
-					}
-
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: req.GitilesCommit.Id,
-							PageSize:   3,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits[5:8],
-						}, nil)
-
-					res, err := srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(2))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
-					assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
-					assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-					assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit1"))
-
-					// Query the second page.
-					req = &milopb.QueryBlamelistRequest{
-						GitilesCommit: &buildbucketpb.GitilesCommit{
-							Host:    "fake_host.googlesource.com",
-							Project: "fake_gitiles_project",
-							Id:      "commit3",
-						},
-						Builder:   builder1,
-						PageSize:  2,
-						PageToken: res.NextPageToken,
-					}
-
-					gitMock.
-						EXPECT().
-						Log(gomock.Any(), &gitiles.LogRequest{
-							Project:    req.GitilesCommit.Project,
-							Committish: "commit1",
-							PageSize:   3,
-							TreeDiff:   true,
-						}).
-						Return(&gitiles.LogResponse{
-							Log: commits[7:],
-						}, nil)
-
-					res, err = srv.QueryBlamelist(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res.Commits, should.HaveLength(1))
-					assert.Loosely(t, res.Commits[0].Id, should.Equal("commit1"))
-					assert.Loosely(t, res.NextPageToken, should.Equal(""))
-					assert.Loosely(t, res.PrecedingCommit.String(), should.Equal("<nil>"))
-				})
-			})
-		})
-
-		t.Run(`get blamelist of other projects`, func(t *ftt.Test) {
-			req := &milopb.QueryBlamelistRequest{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Host:    "fake_host.googlesource.com",
-					Project: "other_fake_gitiles_project",
-					Id:      "commit3",
-				},
-				Builder: builder1,
-			}
-			gitMock.
+			f.gitMock.
 				EXPECT().
 				Log(gomock.Any(), &gitiles.LogRequest{
 					Project:    req.GitilesCommit.Project,
@@ -593,212 +405,444 @@ func TestQueryBlamelist(t *testing.T) {
 					TreeDiff:   true,
 				}).
 				Return(&gitiles.LogResponse{
-					Log: commits[5:],
+					Log: f.commits,
 				}, nil)
 
-			res, err := srv.QueryBlamelist(c, req)
+			_, err := f.srv.QueryBlamelist(f.c, req)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Commits, should.HaveLength(2))
-			assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
-			assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
-			assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit1"))
+		})
+	})
+
+	t.Run(`get all the commits in the blamelist`, func(t *testing.T) {
+		t.Run(`in one page`, func(t *testing.T) {
+			t.Run(`when we found the previous build`, func(t *testing.T) {
+				f := setup(t)
+				req := &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit8",
+					},
+					Builder: f.builder1,
+				}
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: req.GitilesCommit.Id,
+						PageSize:   101,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits,
+					}, nil)
+
+				res, err := f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(3))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit8"))
+				assert.Loosely(t, res.Commits[1].Id, should.Equal("commit7"))
+				assert.Loosely(t, res.Commits[2].Id, should.Equal("commit6"))
+				assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit5"))
+			})
+
+			t.Run(`when there's no previous build`, func(t *testing.T) {
+				f := setup(t)
+				req := &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit3",
+					},
+					Builder: f.builder1,
+				}
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: req.GitilesCommit.Id,
+						PageSize:   101,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits[5:],
+					}, nil)
+
+				res, err := f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(3))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
+				assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
+				assert.Loosely(t, res.Commits[2].Id, should.Equal("commit1"))
+				assert.Loosely(t, res.PrecedingCommit.String(), should.Equal("<nil>"))
+			})
 		})
 
-		t.Run(`versioned tag blamelist`, func(t *ftt.Test) {
-			bbMock := bbgrpcpb.NewMockBuildsClient(ctrl)
-			srv.GetSettings = func(c context.Context) (*configpb.Settings, error) {
+		t.Run(`in multiple pages`, func(t *testing.T) {
+			t.Run(`when we found the previous build`, func(t *testing.T) {
+				f := setup(t)
+				// Query the first page.
+				req := &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit8",
+					},
+					Builder:  f.builder1,
+					PageSize: 2,
+				}
+
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: req.GitilesCommit.Id,
+						PageSize:   3,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits[0:3],
+					}, nil)
+
+				res, err := f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(2))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit8"))
+				assert.Loosely(t, res.Commits[1].Id, should.Equal("commit7"))
+				assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
+				assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit6"))
+
+				// Query the second page.
+				req = &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit8",
+					},
+					Builder:   f.builder1,
+					PageSize:  2,
+					PageToken: res.NextPageToken,
+				}
+
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: "commit6",
+						PageSize:   3,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits[2:5],
+					}, nil)
+
+				res, err = f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(1))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit6"))
+				assert.Loosely(t, res.NextPageToken, should.Equal(""))
+				assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit5"))
+			})
+
+			t.Run(`when there's no previous build`, func(t *testing.T) {
+				f := setup(t)
+				// Query the first page.
+				req := &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit3",
+					},
+					Builder:  f.builder1,
+					PageSize: 2,
+				}
+
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: req.GitilesCommit.Id,
+						PageSize:   3,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits[5:8],
+					}, nil)
+
+				res, err := f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(2))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
+				assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
+				assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
+				assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit1"))
+
+				// Query the second page.
+				req = &milopb.QueryBlamelistRequest{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "fake_host.googlesource.com",
+						Project: "fake_gitiles_project",
+						Id:      "commit3",
+					},
+					Builder:   f.builder1,
+					PageSize:  2,
+					PageToken: res.NextPageToken,
+				}
+
+				f.gitMock.
+					EXPECT().
+					Log(gomock.Any(), &gitiles.LogRequest{
+						Project:    req.GitilesCommit.Project,
+						Committish: "commit1",
+						PageSize:   3,
+						TreeDiff:   true,
+					}).
+					Return(&gitiles.LogResponse{
+						Log: f.commits[7:],
+					}, nil)
+
+				res, err = f.srv.QueryBlamelist(f.c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res.Commits, should.HaveLength(1))
+				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit1"))
+				assert.Loosely(t, res.NextPageToken, should.Equal(""))
+				assert.Loosely(t, res.PrecedingCommit.String(), should.Equal("<nil>"))
+			})
+		})
+	})
+
+	t.Run(`get blamelist of other projects`, func(t *testing.T) {
+		f := setup(t)
+		req := &milopb.QueryBlamelistRequest{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    "fake_host.googlesource.com",
+				Project: "other_fake_gitiles_project",
+				Id:      "commit3",
+			},
+			Builder: f.builder1,
+		}
+		f.gitMock.
+			EXPECT().
+			Log(gomock.Any(), &gitiles.LogRequest{
+				Project:    req.GitilesCommit.Project,
+				Committish: req.GitilesCommit.Id,
+				PageSize:   101,
+				TreeDiff:   true,
+			}).
+			Return(&gitiles.LogResponse{
+				Log: f.commits[5:],
+			}, nil)
+
+		res, err := f.srv.QueryBlamelist(f.c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Commits, should.HaveLength(2))
+		assert.Loosely(t, res.Commits[0].Id, should.Equal("commit3"))
+		assert.Loosely(t, res.Commits[1].Id, should.Equal("commit2"))
+		assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit1"))
+	})
+
+	t.Run(`versioned tag blamelist`, func(t *testing.T) {
+		setupVersioned := func(t *testing.T) (*blamelistFixture, *bbgrpcpb.MockBuildsClient) {
+			t.Helper()
+			f := setup(t)
+			bbMock := bbgrpcpb.NewMockBuildsClient(f.ctrl)
+			f.srv.GetSettings = func(c context.Context) (*configpb.Settings, error) {
 				return &configpb.Settings{
 					Buildbucket: &configpb.Settings_Buildbucket{
 						Host: "cr-buildbucket.appspot.com",
 					},
 				}, nil
 			}
-			srv.GetBuildsClient = func(
+			f.srv.GetBuildsClient = func(
 				c context.Context, host string, as auth.RPCAuthorityKind,
 			) (bbgrpcpb.BuildsClient, error) {
 				return bbMock, nil
 			}
+			return f, bbMock
+		}
 
-			t.Run(`first page and pagination`, func(t *ftt.Test) {
-				req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "fake_host.googlesource.com",
-						Project: "fake_gitiles_project",
-						Id:      "commit44",
-						Ref:     "refs/tags/130.0.6723.44",
-					},
-					Builder:  builder1,
-					PageSize: 2,
-				}
+		t.Run(`first page and pagination`, func(t *testing.T) {
+			f, bbMock := setupVersioned(t)
+			req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fake_host.googlesource.com",
+					Project: "fake_gitiles_project",
+					Id:      "commit44",
+					Ref:     "refs/tags/130.0.6723.44",
+				},
+				Builder:  f.builder1,
+				PageSize: 2,
+			}
 
-				bbBuilds := []*buildbucketpb.Build{
-					// Larger version: skip.
-					{
-						Id:     200,
-						Status: buildbucketpb.Status_SUCCESS,
-						Output: &buildbucketpb.Build_Output{
-							GitilesCommit: &buildbucketpb.GitilesCommit{
-								Ref: "refs/tags/131.0.6750.0",
-								Id:  "commit200",
-							},
+			bbBuilds := []*buildbucketpb.Build{
+				// Larger version: skip.
+				{
+					Id:     200,
+					Status: buildbucketpb.Status_SUCCESS,
+					Output: &buildbucketpb.Build_Output{
+						GitilesCommit: &buildbucketpb.GitilesCommit{
+							Ref: "refs/tags/131.0.6750.0",
+							Id:  "commit200",
 						},
 					},
-					// Same version: skip.
-					{
-						Id:     199,
-						Status: buildbucketpb.Status_SUCCESS,
-						Output: &buildbucketpb.Build_Output{
-							GitilesCommit: &buildbucketpb.GitilesCommit{
-								Ref: "refs/tags/130.0.6723.44",
-								Id:  "commit44",
-							},
+				},
+				// Same version: skip.
+				{
+					Id:     199,
+					Status: buildbucketpb.Status_SUCCESS,
+					Output: &buildbucketpb.Build_Output{
+						GitilesCommit: &buildbucketpb.GitilesCommit{
+							Ref: "refs/tags/130.0.6723.44",
+							Id:  "commit44",
 						},
 					},
-					// Failed build: skip.
-					{
-						Id:     198,
-						Status: buildbucketpb.Status_FAILURE,
-						Output: &buildbucketpb.Build_Output{
-							GitilesCommit: &buildbucketpb.GitilesCommit{
-								Ref: "refs/tags/130.0.6723.40",
-								Id:  "commit40",
-							},
+				},
+				// Failed build: skip.
+				{
+					Id:     198,
+					Status: buildbucketpb.Status_FAILURE,
+					Output: &buildbucketpb.Build_Output{
+						GitilesCommit: &buildbucketpb.GitilesCommit{
+							Ref: "refs/tags/130.0.6723.40",
+							Id:  "commit40",
 						},
 					},
-					// Nearest smaller passed build!
-					{
-						Id:     195,
-						Status: buildbucketpb.Status_SUCCESS,
-						Output: &buildbucketpb.Build_Output{
-							GitilesCommit: &buildbucketpb.GitilesCommit{
-								Ref: "refs/tags/130.0.6723.30",
-								Id:  "commit30",
-							},
+				},
+				// Nearest smaller passed build!
+				{
+					Id:     195,
+					Status: buildbucketpb.Status_SUCCESS,
+					Output: &buildbucketpb.Build_Output{
+						GitilesCommit: &buildbucketpb.GitilesCommit{
+							Ref: "refs/tags/130.0.6723.30",
+							Id:  "commit30",
 						},
 					},
-					// Older build: smaller but not nearest.
-					{
-						Id:     190,
-						Status: buildbucketpb.Status_SUCCESS,
-						Output: &buildbucketpb.Build_Output{
-							GitilesCommit: &buildbucketpb.GitilesCommit{
-								Ref: "refs/tags/129.0.6600.1",
-								Id:  "commit1",
-							},
+				},
+				// Older build: smaller but not nearest.
+				{
+					Id:     190,
+					Status: buildbucketpb.Status_SUCCESS,
+					Output: &buildbucketpb.Build_Output{
+						GitilesCommit: &buildbucketpb.GitilesCommit{
+							Ref: "refs/tags/129.0.6600.1",
+							Id:  "commit1",
 						},
 					},
-				}
+				},
+			}
 
-				bbMock.
-					EXPECT().
-					SearchBuilds(gomock.Any(), gomock.Any()).
-					Return(&buildbucketpb.SearchBuildsResponse{
-						Builds: bbBuilds,
-					}, nil)
+			bbMock.
+				EXPECT().
+				SearchBuilds(gomock.Any(), gomock.Any()).
+				Return(&buildbucketpb.SearchBuildsResponse{
+					Builds: bbBuilds,
+				}, nil)
 
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), &gitiles.LogRequest{
-						Project:            req.GitilesCommit.Project,
-						Committish:         "commit44",
-						ExcludeAncestorsOf: "commit30",
-						PageSize:           3,
-						TreeDiff:           true,
-					}).
-					Return(&gitiles.LogResponse{
-						Log: []*gitpb.Commit{
-							{Id: "commit44"},
-							{Id: "commit43"},
-							{Id: "commit42"},
-						},
-					}, nil)
-
-				res, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.Commits, should.HaveLength(2))
-				assert.Loosely(t, res.Commits[0].Id, should.Equal("commit44"))
-				assert.Loosely(t, res.Commits[1].Id, should.Equal("commit43"))
-				assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit42"))
-				assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-
-				// Page 2: uses page token, does not call Buildbucket again.
-				page2Req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: req.GitilesCommit,
-					Builder:       req.Builder,
-					PageSize:      2,
-					PageToken:     res.NextPageToken,
-				}
-
-				gitMock.
-					EXPECT().
-					Log(gomock.Any(), &gitiles.LogRequest{
-						Project:            req.GitilesCommit.Project,
-						Committish:         "commit42",
-						ExcludeAncestorsOf: "commit30",
-						PageSize:           3,
-						TreeDiff:           true,
-					}).
-					Return(&gitiles.LogResponse{
-						Log: []*gitpb.Commit{
-							{Id: "commit42"},
-							{Id: "commit41"},
-						},
-					}, nil)
-
-				page2Res, err := srv.QueryBlamelist(c, page2Req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, page2Res.Commits, should.HaveLength(2))
-				assert.Loosely(t, page2Res.Commits[0].Id, should.Equal("commit42"))
-				assert.Loosely(t, page2Res.Commits[1].Id, should.Equal("commit41"))
-				assert.Loosely(t, page2Res.PrecedingCommit.Id, should.Equal("commit30"))
-				assert.Loosely(t, page2Res.NextPageToken, should.Equal(""))
-			})
-
-			t.Run(`no previous build found`, func(t *ftt.Test) {
-				req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "fake_host.googlesource.com",
-						Project: "fake_gitiles_project",
-						Id:      "commit100",
-						Ref:     "refs/tags/100.0.1000.0",
+			f.gitMock.
+				EXPECT().
+				Log(gomock.Any(), &gitiles.LogRequest{
+					Project:            req.GitilesCommit.Project,
+					Committish:         "commit44",
+					ExcludeAncestorsOf: "commit30",
+					PageSize:           3,
+					TreeDiff:           true,
+				}).
+				Return(&gitiles.LogResponse{
+					Log: []*gitpb.Commit{
+						{Id: "commit44"},
+						{Id: "commit43"},
+						{Id: "commit42"},
 					},
-					Builder: builder1,
-				}
+				}, nil)
 
-				bbMock.
-					EXPECT().
-					SearchBuilds(gomock.Any(), gomock.Any()).
-					Return(&buildbucketpb.SearchBuildsResponse{
-						Builds: []*buildbucketpb.Build{},
-					}, nil)
+			res, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.Commits, should.HaveLength(2))
+			assert.Loosely(t, res.Commits[0].Id, should.Equal("commit44"))
+			assert.Loosely(t, res.Commits[1].Id, should.Equal("commit43"))
+			assert.Loosely(t, res.PrecedingCommit.Id, should.Equal("commit42"))
+			assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
 
-				res, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res.Commits, should.BeEmpty)
-				assert.Loosely(t, res.NextPageToken, should.Equal(""))
-				assert.Loosely(t, res.PrecedingCommit, should.BeNil)
-			})
+			// Page 2: uses page token, does not call Buildbucket again.
+			page2Req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: req.GitilesCommit,
+				Builder:       req.Builder,
+				PageSize:      2,
+				PageToken:     res.NextPageToken,
+			}
 
-			t.Run(`buildbucket search error`, func(t *ftt.Test) {
-				req := &milopb.QueryBlamelistRequest{
-					GitilesCommit: &buildbucketpb.GitilesCommit{
-						Host:    "fake_host.googlesource.com",
-						Project: "fake_gitiles_project",
-						Id:      "commit44",
-						Ref:     "refs/tags/130.0.6723.44",
+			f.gitMock.
+				EXPECT().
+				Log(gomock.Any(), &gitiles.LogRequest{
+					Project:            req.GitilesCommit.Project,
+					Committish:         "commit42",
+					ExcludeAncestorsOf: "commit30",
+					PageSize:           3,
+					TreeDiff:           true,
+				}).
+				Return(&gitiles.LogResponse{
+					Log: []*gitpb.Commit{
+						{Id: "commit42"},
+						{Id: "commit41"},
 					},
-					Builder: builder1,
-				}
+				}, nil)
 
-				bbMock.
-					EXPECT().
-					SearchBuilds(gomock.Any(), gomock.Any()).
-					Return(nil, status.Errorf(codes.PermissionDenied, "access denied"))
+			page2Res, err := f.srv.QueryBlamelist(f.c, page2Req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, page2Res.Commits, should.HaveLength(2))
+			assert.Loosely(t, page2Res.Commits[0].Id, should.Equal("commit42"))
+			assert.Loosely(t, page2Res.Commits[1].Id, should.Equal("commit41"))
+			assert.Loosely(t, page2Res.PrecedingCommit.Id, should.Equal("commit30"))
+			assert.Loosely(t, page2Res.NextPageToken, should.Equal(""))
+		})
 
-				_, err := srv.QueryBlamelist(c, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
-			})
+		t.Run(`no previous build found`, func(t *testing.T) {
+			f, bbMock := setupVersioned(t)
+			req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fake_host.googlesource.com",
+					Project: "fake_gitiles_project",
+					Id:      "commit100",
+					Ref:     "refs/tags/100.0.1000.0",
+				},
+				Builder: f.builder1,
+			}
+
+			bbMock.
+				EXPECT().
+				SearchBuilds(gomock.Any(), gomock.Any()).
+				Return(&buildbucketpb.SearchBuildsResponse{
+					Builds: []*buildbucketpb.Build{},
+				}, nil)
+
+			res, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res.Commits, should.BeEmpty)
+			assert.Loosely(t, res.NextPageToken, should.Equal(""))
+			assert.Loosely(t, res.PrecedingCommit, should.BeNil)
+		})
+
+		t.Run(`buildbucket search error`, func(t *testing.T) {
+			f, bbMock := setupVersioned(t)
+			req := &milopb.QueryBlamelistRequest{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fake_host.googlesource.com",
+					Project: "fake_gitiles_project",
+					Id:      "commit44",
+					Ref:     "refs/tags/130.0.6723.44",
+				},
+				Builder: f.builder1,
+			}
+
+			bbMock.
+				EXPECT().
+				SearchBuilds(gomock.Any(), gomock.Any()).
+				Return(nil, status.Errorf(codes.PermissionDenied, "access denied"))
+
+			_, err := f.srv.QueryBlamelist(f.c, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, appstatus.Code(err), should.Equal(codes.PermissionDenied))
 		})
 	})
 }
