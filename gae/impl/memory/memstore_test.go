@@ -17,7 +17,6 @@ package memory
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -122,21 +121,19 @@ func getFilledColl(fill []kv) memCollection {
 func TestCollision(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test memStoreCollide", t, func(t *ftt.Test) {
-		for _, tc := range testCollisionCases {
-			t.Run(tc.name, func(t *ftt.Test) {
-				left := getFilledColl(tc.left)
-				right := getFilledColl(tc.right)
-				i := 0
-				memStoreCollide(left, right, func(key, left, right []byte) {
-					e := tc.expect[i]
-					assert.Loosely(t, key, should.Match(e.key))
-					assert.Loosely(t, left, should.Match(e.left))
-					assert.Loosely(t, right, should.Match(e.right))
-					i++
-				})
-				assert.Loosely(t, i, should.Equal(len(tc.expect)))
+	for _, tc := range testCollisionCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := getFilledColl(tc.left)
+			right := getFilledColl(tc.right)
+			i := 0
+			memStoreCollide(left, right, func(key, left, right []byte) {
+				e := tc.expect[i]
+				assert.Loosely(t, key, should.Match(e.key))
+				assert.Loosely(t, left, should.Match(e.left))
+				assert.Loosely(t, right, should.Match(e.right))
+				i++
 			})
-		}
-	})
+			assert.Loosely(t, i, should.Equal(len(tc.expect)))
+		})
+	}
 }
