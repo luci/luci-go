@@ -19,7 +19,6 @@ import (
 	"io"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,57 +26,65 @@ import (
 func TestOutputFlag(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`OutputFlag`, t, func(t *ftt.Test) {
+	setup := func() (*flag.FlagSet, *OutputFlag) {
 		fs := &flag.FlagSet{}
 		fs.SetOutput(io.Discard)
 		of := AddOutputFlagToSet(fs)
+		return fs, of
+	}
 
-		t.Run(`good`, func(t *ftt.Test) {
-			t.Run(`empty`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse(nil), should.BeNil)
-				assert.Loosely(t, of.Path, should.BeEmpty)
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
-			})
-
-			t.Run(`missing`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{"other", "stuff"}), should.BeNil)
-				assert.Loosely(t, of.Path, should.BeEmpty)
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
-			})
-
-			t.Run(`equal`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{OutputCLIArg + "=out.textpb", "a", "b"}), should.BeNil)
-				assert.Loosely(t, of.Path, should.Match("out.textpb"))
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecText{}))
-				assert.Loosely(t, fs.Args(), should.Match([]string{"a", "b"}))
-			})
-
-			t.Run(`two val`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{OutputCLIArg, "out.json", "a", "b"}), should.BeNil)
-				assert.Loosely(t, of.Path, should.Match("out.json"))
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecJSON{}))
-				assert.Loosely(t, fs.Args(), should.Match([]string{"a", "b"}))
-			})
-
-			t.Run(`explicit noop`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{OutputCLIArg + "="}), should.BeNil)
-				assert.Loosely(t, of.Path, should.BeEmpty)
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
-			})
+	t.Run(`good`, func(t *testing.T) {
+		t.Run(`empty`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse(nil), should.BeNil)
+			assert.Loosely(t, of.Path, should.BeEmpty)
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
 		})
 
-		t.Run(`bad`, func(t *ftt.Test) {
-			t.Run(`incomplete`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{OutputCLIArg}), should.ErrLike("flag needs an argument"))
-				assert.Loosely(t, of.Path, should.BeEmpty)
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
-			})
+		t.Run(`missing`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{"other", "stuff"}), should.BeNil)
+			assert.Loosely(t, of.Path, should.BeEmpty)
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
+		})
 
-			t.Run(`bad extension`, func(t *ftt.Test) {
-				assert.Loosely(t, fs.Parse([]string{OutputCLIArg, "nope", "arg"}), should.ErrLike("bad extension"))
-				assert.Loosely(t, of.Path, should.BeEmpty)
-				assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
-			})
+		t.Run(`equal`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{OutputCLIArg + "=out.textpb", "a", "b"}), should.BeNil)
+			assert.Loosely(t, of.Path, should.Match("out.textpb"))
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecText{}))
+			assert.Loosely(t, fs.Args(), should.Match([]string{"a", "b"}))
+		})
+
+		t.Run(`two val`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{OutputCLIArg, "out.json", "a", "b"}), should.BeNil)
+			assert.Loosely(t, of.Path, should.Match("out.json"))
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecJSON{}))
+			assert.Loosely(t, fs.Args(), should.Match([]string{"a", "b"}))
+		})
+
+		t.Run(`explicit noop`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{OutputCLIArg + "="}), should.BeNil)
+			assert.Loosely(t, of.Path, should.BeEmpty)
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
+		})
+	})
+
+	t.Run(`bad`, func(t *testing.T) {
+		t.Run(`incomplete`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{OutputCLIArg}), should.ErrLike("flag needs an argument"))
+			assert.Loosely(t, of.Path, should.BeEmpty)
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
+		})
+
+		t.Run(`bad extension`, func(t *testing.T) {
+			fs, of := setup()
+			assert.Loosely(t, fs.Parse([]string{OutputCLIArg, "nope", "arg"}), should.ErrLike("bad extension"))
+			assert.Loosely(t, of.Path, should.BeEmpty)
+			assert.Loosely(t, of.Codec, should.Match(buildFileCodecNoop{}))
 		})
 	})
 }
