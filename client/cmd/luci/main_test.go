@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/client/cmd/luci/base"
 	"go.chromium.org/luci/common/cli"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -39,59 +38,57 @@ func (a *capturedApp) GetErr() io.Writer { return &a.err }
 func TestGetApplication(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`getApplication`, t, func(t *ftt.Test) {
-		app := getApplication()
-		assert.Loosely(t, app, should.NotBeNil)
-		assert.Loosely(t, app.Name, should.Equal("luci"))
-		assert.Loosely(t, len(app.Commands), should.BeGreaterThan(2))
-		assert.Loosely(t, app.Title, should.ContainSubstring(base.AgentSkillHint))
-		assert.Loosely(t, app.Title, should.ContainSubstring("go/luci-skill"))
+	app := getApplication()
+	assert.Loosely(t, app, should.NotBeNil)
+	assert.Loosely(t, app.Name, should.Equal("luci"))
+	assert.Loosely(t, len(app.Commands), should.BeGreaterThan(2))
+	assert.Loosely(t, app.Title, should.ContainSubstring(base.AgentSkillHint))
+	assert.Loosely(t, app.Title, should.ContainSubstring("go/luci-skill"))
 
-		helpInvocations := [][]string{
-			{},
-			{"help"},
-			{"-h"},
-			{"--help"},
-			{"-help"},
-			{"ids", "-h"},
-			{"help", "ids"},
-			{"invocation"},
-			{"invocation", "-h"},
-			{"invocation", "get", "-h"},
-			{"help", "invocation", "get"},
-			{"verdict"},
-			{"verdict", "-h"},
-			{"verdict", "--help"},
-			{"verdict", "-h", "-invocationid", "build-123"},
-			{"verdict", "-invocationid", "build-123", "-h"},
-			{"verdict", "help"},
-			{"verdict", "list", "-h"},
-			{"help", "verdict", "list"},
-			{"build", "log", "-h"},
-			{"build", "log", "-buildid", "123", "-h"},
-			{"build", "log", "tail", "-h"},
-			{"help", "build", "log", "tail"},
-			{"test-result", "artifact", "-h"},
-			{"test-result", "artifact", "list", "-h"},
-			{"analysis", "rule", "-h"},
-			{"analysis", "rule", "get", "-h"},
-			{"notify"},
-			{"notify", "-h"},
-			{"notify", "builder", "-h"},
-			{"notify", "builder", "list", "-h"},
-			{"notify", "alert-group", "-h"},
-			{"notify", "alert-group", "list", "-h"},
-			{"notify", "alert-group", "get", "-h"},
-		}
+	helpInvocations := [][]string{
+		{},
+		{"help"},
+		{"-h"},
+		{"--help"},
+		{"-help"},
+		{"ids", "-h"},
+		{"help", "ids"},
+		{"invocation"},
+		{"invocation", "-h"},
+		{"invocation", "get", "-h"},
+		{"help", "invocation", "get"},
+		{"verdict"},
+		{"verdict", "-h"},
+		{"verdict", "--help"},
+		{"verdict", "-h", "-invocationid", "build-123"},
+		{"verdict", "-invocationid", "build-123", "-h"},
+		{"verdict", "help"},
+		{"verdict", "list", "-h"},
+		{"help", "verdict", "list"},
+		{"build", "log", "-h"},
+		{"build", "log", "-buildid", "123", "-h"},
+		{"build", "log", "tail", "-h"},
+		{"help", "build", "log", "tail"},
+		{"test-result", "artifact", "-h"},
+		{"test-result", "artifact", "list", "-h"},
+		{"analysis", "rule", "-h"},
+		{"analysis", "rule", "get", "-h"},
+		{"notify"},
+		{"notify", "-h"},
+		{"notify", "builder", "-h"},
+		{"notify", "builder", "list", "-h"},
+		{"notify", "alert-group", "-h"},
+		{"notify", "alert-group", "list", "-h"},
+		{"notify", "alert-group", "get", "-h"},
+	}
 
-		for _, rawArgs := range helpInvocations {
-			cApp := &capturedApp{Application: getApplication()}
-			code := runApp(cApp, rawArgs)
-			combined := cApp.out.String() + cApp.err.String()
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, strings.Count(combined, base.AgentSkillHint), should.Equal(1))
-		}
-	})
+	for _, rawArgs := range helpInvocations {
+		cApp := &capturedApp{Application: getApplication()}
+		code := runApp(cApp, rawArgs)
+		combined := cApp.out.String() + cApp.err.String()
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, strings.Count(combined, base.AgentSkillHint), should.Equal(1))
+	}
 }
 
 func TestUnknownCommands(t *testing.T) {
@@ -103,7 +100,7 @@ func TestUnknownCommands(t *testing.T) {
 		return code, cApp.out.String(), cApp.err.String()
 	}
 
-	ftt.Run(`top-level unknown commands emit actionable cheat-sheet and exit 2`, t, func(t *ftt.Test) {
+	t.Run(`top-level unknown commands emit actionable cheat-sheet and exit 2`, func(t *testing.T) {
 		cases := [][]string{
 			{"resultdb"},
 			{"resultdb", "test-results"},
@@ -127,7 +124,7 @@ func TestUnknownCommands(t *testing.T) {
 			assert.Loosely(t, errOut, should.ContainSubstring("Run 'luci help' for usage."))
 		}
 
-		t.Run(`resultdb/results/result include ResultDB top-level note`, func(t *ftt.Test) {
+		t.Run(`resultdb/results/result include ResultDB top-level note`, func(t *testing.T) {
 			for _, cmd := range []string{"resultdb", "results", "result"} {
 				code, _, errOut := run(cmd)
 				assert.Loosely(t, code, should.Equal(2))
@@ -135,7 +132,7 @@ func TestUnknownCommands(t *testing.T) {
 			}
 		})
 
-		t.Run(`ants command explains direct AnTS ID support`, func(t *ftt.Test) {
+		t.Run(`ants command explains direct AnTS ID support`, func(t *testing.T) {
 			code, out, errOut := run("ants", "invocation", "get", "I46300010666440807")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, out, should.BeEmpty)
@@ -154,7 +151,7 @@ func TestUnknownCommands(t *testing.T) {
 			assert.Loosely(t, errOut, should.ContainSubstring("luci verdict list <I...>"))
 		})
 
-		t.Run(`top-level ambiguous prefix and component names suggest closest commands`, func(t *ftt.Test) {
+		t.Run(`top-level ambiguous prefix and component names suggest closest commands`, func(t *testing.T) {
 			code, _, errOut := run("auth")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, errOut, should.ContainSubstring("Did you mean: auth-info, auth-login, auth-logout?"))
@@ -169,15 +166,15 @@ func TestUnknownCommands(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`nested unknown commands emit targeted and fuzzy hints`, t, func(t *ftt.Test) {
-		t.Run(`luci invocation <id> suggests inserting get`, func(t *ftt.Test) {
+	t.Run(`nested unknown commands emit targeted and fuzzy hints`, func(t *testing.T) {
+		t.Run(`luci invocation <id> suggests inserting get`, func(t *testing.T) {
 			code, out, errOut := run("invocation", "I43300010665891529")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, out, should.BeEmpty)
 			assert.Loosely(t, errOut, should.ContainSubstring("Hint: 'luci invocation' only supports 'get'. Try:\n  luci invocation get I43300010665891529"))
 		})
 
-		t.Run(`leading flags on nested parent groups reach actionable subcommand hints`, func(t *ftt.Test) {
+		t.Run(`leading flags on nested parent groups reach actionable subcommand hints`, func(t *testing.T) {
 			code, out, errOut := run("invocation", "-invocationid", "I43300010665891529")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, out, should.BeEmpty)
@@ -197,14 +194,14 @@ func TestUnknownCommands(t *testing.T) {
 			assert.Loosely(t, errOut, should.ContainSubstring("Available subcommands for 'luci verdict': get, list"))
 		})
 
-		t.Run(`luci invocation <non-id verb> lists available subcommands`, func(t *ftt.Test) {
+		t.Run(`luci invocation <non-id verb> lists available subcommands`, func(t *testing.T) {
 			code, _, errOut := run("invocation", "list")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, errOut, should.ContainSubstring("Available subcommands for 'luci invocation': get"))
 			assert.Loosely(t, errOut, should.NotContainSubstring("luci invocation get list"))
 		})
 
-		t.Run(`luci test-results list and luci test-result list point to luci verdict list`, func(t *ftt.Test) {
+		t.Run(`luci test-results list and luci test-result list point to luci verdict list`, func(t *testing.T) {
 			for _, args := range [][]string{
 				{"test-results", "list"},
 				{"test-result", "list"},
@@ -218,7 +215,7 @@ func TestUnknownCommands(t *testing.T) {
 			}
 		})
 
-		t.Run(`nested subcommand typos and component names suggest closest subcommands`, func(t *ftt.Test) {
+		t.Run(`nested subcommand typos and component names suggest closest subcommands`, func(t *testing.T) {
 			code, _, errOut := run("build", "l")
 			assert.Loosely(t, code, should.Equal(2))
 			assert.Loosely(t, errOut, should.ContainSubstring("Did you mean: log, list?"))
@@ -238,7 +235,7 @@ func TestUnknownCommands(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`working Levenshtein plural commands remain unaffected`, t, func(t *ftt.Test) {
+	t.Run(`working Levenshtein plural commands remain unaffected`, func(t *testing.T) {
 		for _, args := range [][]string{
 			{"artifacts", "list", "-h"},
 			{"verdicts", "list", "-h"},
