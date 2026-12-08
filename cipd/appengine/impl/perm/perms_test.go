@@ -30,11 +30,11 @@ func TestRegisteredPermissionsInvariants(t *testing.T) {
 	t.Parallel()
 
 	sentinelGG := &prefixcfg.GlobalGroups{
-		AclDiagnoseGroup: "acl_diagnose",
-		ReaderGroup:      "reader",
-		CleanerGroup:     "cleaner",
-		DestroyerGroup:   "destroyer",
-		WriterGroup:      "writer",
+		AclViewerGroup:      "acl_viewer",
+		ReaderGroup:         "reader",
+		CleanerGroup:        "cleaner",
+		PackageDeleterGroup: "package_deleter",
+		WriterGroup:         "writer",
 	}
 
 	assert.That(t, len(AllPermissions), should.Equal(19))
@@ -64,7 +64,7 @@ func TestRegisteredPermissionsInvariants(t *testing.T) {
 		slices.Sort(byGroup[k])
 	}
 	assert.That(t, byGroup, should.Match(map[string][]string{
-		"acl_diagnose": {
+		"acl_viewer": {
 			"cipd.packages.diagnoseACL",
 			"cipd.packages.readLegacyRoles",
 		},
@@ -84,7 +84,7 @@ func TestRegisteredPermissionsInvariants(t *testing.T) {
 			"cipd.packages.detachRef",
 			"cipd.packages.hide",
 		},
-		"destroyer": {
+		"package_deleter": {
 			"cipd.packages.delete",
 		},
 		"writer": {

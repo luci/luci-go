@@ -145,22 +145,22 @@ type ServiceEntry struct {
 // Returned *GlobalGroups values are shared across lookups and must not be
 // mutated by callers.
 type GlobalGroups struct {
-	AclDiagnoseGroup string
-	ReaderGroup      string
-	CleanerGroup     string
-	DestroyerGroup   string
-	WriterGroup      string
+	AclViewerGroup      string
+	ReaderGroup         string
+	CleanerGroup        string
+	PackageDeleterGroup string
+	WriterGroup         string
 }
 
 // DefaultGlobalGroups returns a new [GlobalGroups] populated with the defaults
 // used when fields in `global_acls` are unset.
 func DefaultGlobalGroups() *GlobalGroups {
 	return &GlobalGroups{
-		AclDiagnoseGroup: "cipd-prefixes-viewers",
-		ReaderGroup:      rpcacl.AdminGroup,
-		CleanerGroup:     rpcacl.AdminGroup,
-		DestroyerGroup:   rpcacl.AdminGroup,
-		WriterGroup:      rpcacl.AdminGroup,
+		AclViewerGroup:      "cipd-prefixes-viewers",
+		ReaderGroup:         rpcacl.AdminGroup,
+		CleanerGroup:        rpcacl.AdminGroup,
+		PackageDeleterGroup: rpcacl.AdminGroup,
+		WriterGroup:         rpcacl.AdminGroup,
 	}
 }
 
@@ -340,10 +340,10 @@ func validateServiceConfig(c *validation.Context, cfg *configpb.PrefixesConfigFi
 				c.Errorf("invalid %s %q", field, *val)
 			}
 		}
-		checkGroup("acl_diagnose_group", ga.AclDiagnoseGroup)
+		checkGroup("acl_viewer_group", ga.AclViewerGroup)
 		checkGroup("reader_group", ga.ReaderGroup)
 		checkGroup("cleaner_group", ga.CleanerGroup)
-		checkGroup("destroyer_group", ga.DestroyerGroup)
+		checkGroup("package_deleter_group", ga.PackageDeleterGroup)
 		checkGroup("writer_group", ga.WriterGroup)
 		c.Exit()
 	}
@@ -391,10 +391,10 @@ func transformServiceConfig(cfg *configpb.PrefixesConfigFile) (*serviceConfigDat
 			}
 		}
 
-		apply(&ret.global.AclDiagnoseGroup, ga.AclDiagnoseGroup)
+		apply(&ret.global.AclViewerGroup, ga.AclViewerGroup)
 		apply(&ret.global.ReaderGroup, ga.ReaderGroup)
 		apply(&ret.global.CleanerGroup, ga.CleanerGroup)
-		apply(&ret.global.DestroyerGroup, ga.DestroyerGroup)
+		apply(&ret.global.PackageDeleterGroup, ga.PackageDeleterGroup)
 		apply(&ret.global.WriterGroup, ga.WriterGroup)
 	}
 

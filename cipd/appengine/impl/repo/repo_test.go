@@ -160,7 +160,7 @@ func TestMetadataFetching(t *testing.T) {
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		_, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@google.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
+			authtest.MockMembership("user:prefixes-viewer@google.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
 			authtest.MockPermission("user:realm-viewer@example.com", "project:realm", perm.ReadLegacyRoles.Perm()),
 		)
 
@@ -545,7 +545,7 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 		call := func(prefix string, user identity.Identity, callerIsPrefixViewer bool, mocks ...authtest.MockedDatum) (*repopb.RolesInPrefixResponse, error) {
 			caller := identity.Identity("user:roles-caller@google.com")
 			if callerIsPrefixViewer {
-				mocks = append(mocks, authtest.MockMembership(caller, prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup))
+				mocks = append(mocks, authtest.MockMembership(caller, prefixcfg.DefaultGlobalGroups().AclViewerGroup))
 			}
 			return impl.GetRolesInPrefixOnBehalfOf(auth.WithState(rootCtx, &authtest.FakeState{
 				Identity: caller,
@@ -823,7 +823,7 @@ func TestGetPermissions(t *testing.T) {
 			// and config details even when legacy ACLs are disabled.
 			resp, err = call(
 				"a/b/c/d", "user:viewer@example.com",
-				authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
+				authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
 			)
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
@@ -941,7 +941,7 @@ func TestListPrefix(t *testing.T) {
 
 	ftt.Run("With fakes", t, func(t *ftt.Test) {
 		ctx, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@example.com", prefixcfg.DefaultGlobalGroups().AclDiagnoseGroup),
+			authtest.MockMembership("user:prefixes-viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
 			authtest.MockMembership("user:global-reader@example.com", "custom-global-readers"),
 			authtest.MockPermission("user:realm-reader@example.com", "proj:public", perm.ListInstances.Perm()),
 		)

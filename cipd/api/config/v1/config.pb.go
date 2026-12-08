@@ -338,7 +338,7 @@ type PrefixesConfigFile_GlobalACLs struct {
 	// administrators implies OWNER at root, which implies these permissions).
 	//
 	// Defaults to `cipd-prefixes-viewers`.
-	AclDiagnoseGroup *string `protobuf:"bytes,1,opt,name=acl_diagnose_group,json=aclDiagnoseGroup,proto3,oneof" json:"acl_diagnose_group,omitempty"`
+	AclViewerGroup *string `protobuf:"bytes,1,opt,name=acl_viewer_group,json=aclViewerGroup,proto3,oneof" json:"acl_viewer_group,omitempty"`
 	// A LUCI group, membership in which grants the following permissions on
 	// all packages:
 	//   - cipd.packages.listInstances
@@ -379,7 +379,7 @@ type PrefixesConfigFile_GlobalACLs struct {
 	// granted via LUCI Realms.
 	//
 	// Defaults to `administrators`.
-	DestroyerGroup *string `protobuf:"bytes,4,opt,name=destroyer_group,json=destroyerGroup,proto3,oneof" json:"destroyer_group,omitempty"`
+	PackageDeleterGroup *string `protobuf:"bytes,4,opt,name=package_deleter_group,json=packageDeleterGroup,proto3,oneof" json:"package_deleter_group,omitempty"`
 	// A LUCI group, membership in which grants the following permissions on
 	// all packages:
 	//   - cipd.packages.writeInstance
@@ -428,9 +428,9 @@ func (*PrefixesConfigFile_GlobalACLs) Descriptor() ([]byte, []int) {
 	return file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDescGZIP(), []int{2, 0}
 }
 
-func (x *PrefixesConfigFile_GlobalACLs) GetAclDiagnoseGroup() string {
-	if x != nil && x.AclDiagnoseGroup != nil {
-		return *x.AclDiagnoseGroup
+func (x *PrefixesConfigFile_GlobalACLs) GetAclViewerGroup() string {
+	if x != nil && x.AclViewerGroup != nil {
+		return *x.AclViewerGroup
 	}
 	return ""
 }
@@ -449,9 +449,9 @@ func (x *PrefixesConfigFile_GlobalACLs) GetCleanerGroup() string {
 	return ""
 }
 
-func (x *PrefixesConfigFile_GlobalACLs) GetDestroyerGroup() string {
-	if x != nil && x.DestroyerGroup != nil {
-		return *x.DestroyerGroup
+func (x *PrefixesConfigFile_GlobalACLs) GetPackageDeleterGroup() string {
+	if x != nil && x.PackageDeleterGroup != nil {
+		return *x.PackageDeleterGroup
 	}
 	return ""
 }
@@ -532,22 +532,22 @@ const file_go_chromium_org_luci_cipd_api_config_v1_config_proto_rawDesc = "" +
 	"\x13BootstrapConfigFile\x12G\n" +
 	"\x10bootstrap_config\x18\x01 \x03(\v2\x1c.cipd.config.BootstrapConfigR\x0fbootstrapConfig\")\n" +
 	"\x0fBootstrapConfig\x12\x16\n" +
-	"\x06prefix\x18\x01 \x01(\tR\x06prefix\"\xd7\x03\n" +
+	"\x06prefix\x18\x01 \x01(\tR\x06prefix\"\xe2\x03\n" +
 	"\x12PrefixesConfigFile\x12+\n" +
 	"\x06prefix\x18\x01 \x03(\v2\x13.cipd.config.PrefixR\x06prefix\x12K\n" +
 	"\vglobal_acls\x18\x02 \x01(\v2*.cipd.config.PrefixesConfigFile.GlobalACLsR\n" +
-	"globalAcls\x1a\xc6\x02\n" +
+	"globalAcls\x1a\xd1\x02\n" +
 	"\n" +
-	"GlobalACLs\x121\n" +
-	"\x12acl_diagnose_group\x18\x01 \x01(\tH\x00R\x10aclDiagnoseGroup\x88\x01\x01\x12&\n" +
+	"GlobalACLs\x12-\n" +
+	"\x10acl_viewer_group\x18\x01 \x01(\tH\x00R\x0eaclViewerGroup\x88\x01\x01\x12&\n" +
 	"\freader_group\x18\x02 \x01(\tH\x01R\vreaderGroup\x88\x01\x01\x12(\n" +
-	"\rcleaner_group\x18\x03 \x01(\tH\x02R\fcleanerGroup\x88\x01\x01\x12,\n" +
-	"\x0fdestroyer_group\x18\x04 \x01(\tH\x03R\x0edestroyerGroup\x88\x01\x01\x12&\n" +
-	"\fwriter_group\x18\x05 \x01(\tH\x04R\vwriterGroup\x88\x01\x01B\x15\n" +
-	"\x13_acl_diagnose_groupB\x0f\n" +
+	"\rcleaner_group\x18\x03 \x01(\tH\x02R\fcleanerGroup\x88\x01\x01\x127\n" +
+	"\x15package_deleter_group\x18\x04 \x01(\tH\x03R\x13packageDeleterGroup\x88\x01\x01\x12&\n" +
+	"\fwriter_group\x18\x05 \x01(\tH\x04R\vwriterGroup\x88\x01\x01B\x13\n" +
+	"\x11_acl_viewer_groupB\x0f\n" +
 	"\r_reader_groupB\x10\n" +
-	"\x0e_cleaner_groupB\x12\n" +
-	"\x10_destroyer_groupB\x0f\n" +
+	"\x0e_cleaner_groupB\x18\n" +
+	"\x16_package_deleter_groupB\x0f\n" +
 	"\r_writer_group\"\xd1\x04\n" +
 	"\x06Prefix\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +

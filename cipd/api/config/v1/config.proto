@@ -66,7 +66,7 @@ message PrefixesConfigFile {
     // administrators implies OWNER at root, which implies these permissions).
     //
     // Defaults to `cipd-prefixes-viewers`.
-    optional string acl_diagnose_group = 1;
+    optional string acl_viewer_group = 1;
 
     // A LUCI group, membership in which grants the following permissions on
     // all packages:
@@ -110,7 +110,7 @@ message PrefixesConfigFile {
     // granted via LUCI Realms.
     //
     // Defaults to `administrators`.
-    optional string destroyer_group = 4;
+    optional string package_deleter_group = 4;
 
     // A LUCI group, membership in which grants the following permissions on
     // all packages:

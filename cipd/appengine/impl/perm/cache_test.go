@@ -254,18 +254,18 @@ func TestCacheHasPermGroups(t *testing.T) {
 		realm        = "proj:realm"
 	)
 	customGG := &prefixcfg.GlobalGroups{
-		AclDiagnoseGroup: "global-diagnose",
-		ReaderGroup:      "global-readers",
-		CleanerGroup:     "global-cleaners",
-		DestroyerGroup:   "global-destroyers",
-		WriterGroup:      "global-writers",
+		AclViewerGroup:      "global-acl-viewers",
+		ReaderGroup:         "global-readers",
+		CleanerGroup:        "global-cleaners",
+		PackageDeleterGroup: "global-package-deleters",
+		WriterGroup:         "global-writers",
 	}
 	db := &countingDB{
 		DB: authtest.NewFakeDB(
-			authtest.MockMembership(viewer, customGG.AclDiagnoseGroup),
+			authtest.MockMembership(viewer, customGG.AclViewerGroup),
 			authtest.MockMembership(reader, customGG.ReaderGroup),
 			authtest.MockMembership(cleaner, customGG.CleanerGroup),
-			authtest.MockMembership(admin, customGG.DestroyerGroup),
+			authtest.MockMembership(admin, customGG.PackageDeleterGroup),
 			authtest.MockMembership(writer, customGG.WriterGroup),
 			authtest.MockPermission(fakeRealmUsr, realm, DeletePackage.Perm()),
 		),
@@ -339,7 +339,7 @@ func TestCacheHasPermGroups(t *testing.T) {
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
-	// Disabled destroyer group ("") skips authdb and still denies even if
+	// Disabled package deleter group ("") skips authdb and still denies even if
 	// DeletePackage is granted in the realm.
 	has, err = adminCache.HasPerm(adminCtx, &prefixcfg.GlobalGroups{}, realm, DeletePackage)
 	assert.NoErr(t, err)

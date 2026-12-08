@@ -487,28 +487,28 @@ func TestCheckGroups(t *testing.T) {
 
 	defaultGG := prefixcfg.DefaultGlobalGroups()
 	customGG := &prefixcfg.GlobalGroups{
-		AclDiagnoseGroup: "custom-diagnose",
-		ReaderGroup:      "custom-readers",
-		CleanerGroup:     "custom-cleaners",
-		DestroyerGroup:   "custom-destroyers",
-		WriterGroup:      "custom-writers",
+		AclViewerGroup:      "custom-acl-viewers",
+		ReaderGroup:         "custom-readers",
+		CleanerGroup:        "custom-cleaners",
+		PackageDeleterGroup: "custom-package-deleters",
+		WriterGroup:         "custom-writers",
 	}
 
 	fakeDB := authtest.NewFakeDB(
-		authtest.MockMembership("user:viewer@admins.example.com", defaultGG.AclDiagnoseGroup),
+		authtest.MockMembership("user:viewer@admins.example.com", defaultGG.AclViewerGroup),
 		authtest.MockMembership("user:admin@admins.example.com", "administrators"),
-		authtest.MockMembership("user:custom-diagnose@admins.example.com", customGG.AclDiagnoseGroup),
+		authtest.MockMembership("user:custom-acl-viewer@admins.example.com", customGG.AclViewerGroup),
 		authtest.MockMembership("user:custom-reader@admins.example.com", customGG.ReaderGroup),
 		authtest.MockMembership("user:custom-cleaner@admins.example.com", customGG.CleanerGroup),
-		authtest.MockMembership("user:custom-destroyer@admins.example.com", customGG.DestroyerGroup),
+		authtest.MockMembership("user:custom-package-deleter@admins.example.com", customGG.PackageDeleterGroup),
 		authtest.MockMembership("user:custom-writer@admins.example.com", customGG.WriterGroup),
 
 		// Even if granted in a realm, DeletePackage must not be checked against realms.
 		authtest.MockPermission("user:realm-delete-holder@admins.example.com", testRealm, DeletePackage.Perm()),
 		authtest.MockPermission("user:realm-delete-holder@admins.example.com", testRealm, DiagnoseACL.Perm()),
 
-		// user@ is not in acl_diagnose_group, but has ReadLegacyRoles in the realm.
-		// Conversely, viewer@ IS in acl_diagnose_group, but doesn't explicitly have ReadLegacyRoles in the realm.
+		// user@ is not in acl_viewer_group, but has ReadLegacyRoles in the realm.
+		// Conversely, viewer@ IS in acl_viewer_group, but doesn't explicitly have ReadLegacyRoles in the realm.
 		authtest.MockPermission("user:user@example.com", testRealm, ReadLegacyRoles.Perm()),
 	)
 
@@ -592,8 +592,8 @@ func TestCheckGroups(t *testing.T) {
 			perms: ReadLegacyRoles,
 		},
 		{
-			name:   "custom_acl_diagnose_group_grants_diagnose_and_legacy_roles",
-			user:   "user:custom-diagnose@admins.example.com",
+			name:   "custom_acl_viewer_group_grants_diagnose_and_legacy_roles",
+			user:   "user:custom-acl-viewer@admins.example.com",
 			global: customGG,
 			perms:  SetOf(DiagnoseACL, ReadLegacyRoles),
 		},
@@ -626,8 +626,8 @@ func TestCheckGroups(t *testing.T) {
 			wantErrLike: `prefix "a/b" doesn't exist or "user:custom-cleaner@admins.example.com" is not allowed to see it`,
 		},
 		{
-			name:   "custom_destroyer_group_grants_delete",
-			user:   "user:custom-destroyer@admins.example.com",
+			name:   "custom_package_deleter_group_grants_delete",
+			user:   "user:custom-package-deleter@admins.example.com",
 			global: customGG,
 			perms:  DeletePackage,
 		},
@@ -654,7 +654,7 @@ func TestCheckGroups(t *testing.T) {
 			wantErrLike: `prefix "a/b" doesn't exist or "user:admin@admins.example.com" is not allowed to see it`,
 		},
 		{
-			name:        "disabled_acl_diagnose_group_denies_prefixes_viewers",
+			name:        "disabled_acl_viewer_group_denies_prefixes_viewers",
 			user:        "user:viewer@admins.example.com",
 			global:      &prefixcfg.GlobalGroups{},
 			perms:       DiagnoseACL,
@@ -706,7 +706,7 @@ func TestCheckWritePolicy(t *testing.T) {
 	defaultGG := prefixcfg.DefaultGlobalGroups()
 
 	fakeDB := authtest.NewFakeDB(
-		authtest.MockMembership("user:viewer@example.com", defaultGG.AclDiagnoseGroup),
+		authtest.MockMembership("user:viewer@example.com", defaultGG.AclViewerGroup),
 		authtest.MockMembership("user:admin@example.com", "administrators"),
 
 		authtest.MockPermission("user:realm-writer@admins.example.com", testRealm, WriteInstance.Perm()),

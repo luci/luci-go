@@ -168,11 +168,11 @@ func TestTransformGlobalGroups(t *testing.T) {
 			name: "nil_config",
 			cfg:  nil,
 			want: &GlobalGroups{
-				AclDiagnoseGroup: "cipd-prefixes-viewers",
-				ReaderGroup:      "administrators",
-				CleanerGroup:     "administrators",
-				DestroyerGroup:   "administrators",
-				WriterGroup:      "administrators",
+				AclViewerGroup:      "cipd-prefixes-viewers",
+				ReaderGroup:         "administrators",
+				CleanerGroup:        "administrators",
+				PackageDeleterGroup: "administrators",
+				WriterGroup:         "administrators",
 			},
 		},
 		{
@@ -191,46 +191,46 @@ func TestTransformGlobalGroups(t *testing.T) {
 			name: "partial_override",
 			cfg: &configpb.PrefixesConfigFile{
 				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-					ReaderGroup:    proto.String("cipd-global-readers"),
-					DestroyerGroup: proto.String("mdb/cipd-destroyers"),
+					ReaderGroup:         proto.String("cipd-global-readers"),
+					PackageDeleterGroup: proto.String("mdb/cipd-package-deleters"),
 				},
 			},
 			want: &GlobalGroups{
-				AclDiagnoseGroup: "cipd-prefixes-viewers",
-				ReaderGroup:      "cipd-global-readers",
-				CleanerGroup:     "administrators",
-				DestroyerGroup:   "mdb/cipd-destroyers",
-				WriterGroup:      "administrators",
+				AclViewerGroup:      "cipd-prefixes-viewers",
+				ReaderGroup:         "cipd-global-readers",
+				CleanerGroup:        "administrators",
+				PackageDeleterGroup: "mdb/cipd-package-deleters",
+				WriterGroup:         "administrators",
 			},
 		},
 		{
 			name: "full_override",
 			cfg: &configpb.PrefixesConfigFile{
 				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-					AclDiagnoseGroup: proto.String("custom-diagnose"),
-					ReaderGroup:      proto.String("custom-readers"),
-					CleanerGroup:     proto.String("custom-cleaners"),
-					DestroyerGroup:   proto.String("mdb/custom-destroyers"),
-					WriterGroup:      proto.String("custom-writers"),
+					AclViewerGroup:      proto.String("custom-acl-viewers"),
+					ReaderGroup:         proto.String("custom-readers"),
+					CleanerGroup:        proto.String("custom-cleaners"),
+					PackageDeleterGroup: proto.String("mdb/custom-package-deleters"),
+					WriterGroup:         proto.String("custom-writers"),
 				},
 			},
 			want: &GlobalGroups{
-				AclDiagnoseGroup: "custom-diagnose",
-				ReaderGroup:      "custom-readers",
-				CleanerGroup:     "custom-cleaners",
-				DestroyerGroup:   "mdb/custom-destroyers",
-				WriterGroup:      "custom-writers",
+				AclViewerGroup:      "custom-acl-viewers",
+				ReaderGroup:         "custom-readers",
+				CleanerGroup:        "custom-cleaners",
+				PackageDeleterGroup: "mdb/custom-package-deleters",
+				WriterGroup:         "custom-writers",
 			},
 		},
 		{
 			name: "explicit_empty_disables",
 			cfg: &configpb.PrefixesConfigFile{
 				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-					AclDiagnoseGroup: proto.String(""),
-					ReaderGroup:      proto.String(""),
-					CleanerGroup:     proto.String(""),
-					DestroyerGroup:   proto.String(""),
-					WriterGroup:      proto.String(""),
+					AclViewerGroup:      proto.String(""),
+					ReaderGroup:         proto.String(""),
+					CleanerGroup:        proto.String(""),
+					PackageDeleterGroup: proto.String(""),
+					WriterGroup:         proto.String(""),
 				},
 			},
 			want: &GlobalGroups{},
@@ -294,11 +294,11 @@ func TestLookup(t *testing.T) {
 	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
 
 	wantGlobal := &GlobalGroups{
-		AclDiagnoseGroup: "cipd-prefixes-viewers",
-		ReaderGroup:      "custom-readers",
-		CleanerGroup:     "administrators",
-		DestroyerGroup:   "administrators",
-		WriterGroup:      "",
+		AclViewerGroup:      "cipd-prefixes-viewers",
+		ReaderGroup:         "custom-readers",
+		CleanerGroup:        "administrators",
+		PackageDeleterGroup: "administrators",
+		WriterGroup:         "",
 	}
 
 	cases := []struct {
@@ -354,8 +354,8 @@ func TestWalk(t *testing.T) {
 				{Path: "unowned"},
 			},
 			GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-				CleanerGroup:   proto.String("custom-cleaners"),
-				DestroyerGroup: proto.String(""),
+				CleanerGroup:        proto.String("custom-cleaners"),
+				PackageDeleterGroup: proto.String(""),
 			},
 		},
 	)
@@ -382,11 +382,11 @@ func TestWalk(t *testing.T) {
 	assert.NoErr(t, cfgstate.RefreshInMemory(ctx))
 
 	wantGlobal := &GlobalGroups{
-		AclDiagnoseGroup: "cipd-prefixes-viewers",
-		ReaderGroup:      "administrators",
-		CleanerGroup:     "custom-cleaners",
-		DestroyerGroup:   "",
-		WriterGroup:      "administrators",
+		AclViewerGroup:      "cipd-prefixes-viewers",
+		ReaderGroup:         "administrators",
+		CleanerGroup:        "custom-cleaners",
+		PackageDeleterGroup: "",
+		WriterGroup:         "administrators",
 	}
 
 	type item struct {
@@ -557,11 +557,11 @@ func TestValidate(t *testing.T) {
 			name: "ok_global_acls",
 			cfg: &configpb.PrefixesConfigFile{
 				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-					AclDiagnoseGroup: proto.String("cipd-prefixes-viewers"),
-					ReaderGroup:      proto.String("mdb/cipd-readers"),
-					CleanerGroup:     proto.String(""),
-					DestroyerGroup:   proto.String("cipd-destroyers.aod"),
-					WriterGroup:      nil,
+					AclViewerGroup:      proto.String("cipd-prefixes-viewers"),
+					ReaderGroup:         proto.String("mdb/cipd-readers"),
+					CleanerGroup:        proto.String(""),
+					PackageDeleterGroup: proto.String("cipd-package-deleters.aod"),
+					WriterGroup:         nil,
 				},
 			},
 		},
@@ -569,18 +569,18 @@ func TestValidate(t *testing.T) {
 			name: "bad_global_acls",
 			cfg: &configpb.PrefixesConfigFile{
 				GlobalAcls: &configpb.PrefixesConfigFile_GlobalACLs{
-					AclDiagnoseGroup: proto.String("group:cipd-prefixes-viewers"),
-					ReaderGroup:      proto.String("BAD GROUP"),
-					CleanerGroup:     proto.String("foo^"),
-					DestroyerGroup:   proto.String("a/b/c"),
-					WriterGroup:      proto.String("has space"),
+					AclViewerGroup:      proto.String("group:cipd-prefixes-viewers"),
+					ReaderGroup:         proto.String("BAD GROUP"),
+					CleanerGroup:        proto.String("foo^"),
+					PackageDeleterGroup: proto.String("a/b/c"),
+					WriterGroup:         proto.String("has space"),
 				},
 			},
 			errs: []string{
-				`(global_acls): invalid acl_diagnose_group "group:cipd-prefixes-viewers"`,
+				`(global_acls): invalid acl_viewer_group "group:cipd-prefixes-viewers"`,
 				`(global_acls): invalid reader_group "BAD GROUP"`,
 				`(global_acls): invalid cleaner_group "foo^"`,
-				`(global_acls): invalid destroyer_group "a/b/c"`,
+				`(global_acls): invalid package_deleter_group "a/b/c"`,
 				`(global_acls): invalid writer_group "has space"`,
 			},
 		},
@@ -816,11 +816,11 @@ func TestConfig(t *testing.T) {
 	assert.NoErr(t, cfgstate.IngestToStorage(ctx))
 
 	customGG := &GlobalGroups{
-		AclDiagnoseGroup: "cipd-prefixes-viewers",
-		ReaderGroup:      "global-readers",
-		CleanerGroup:     "administrators",
-		DestroyerGroup:   "administrators",
-		WriterGroup:      "",
+		AclViewerGroup:      "cipd-prefixes-viewers",
+		ReaderGroup:         "global-readers",
+		CleanerGroup:        "administrators",
+		PackageDeleterGroup: "administrators",
+		WriterGroup:         "",
 	}
 
 	// Refresh picks it up.

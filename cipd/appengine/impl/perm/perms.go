@@ -46,7 +46,7 @@ var (
 	ListInstances = definePerm("cipd.packages.listInstances", readerPermOpts)
 	DiagnoseACL   = definePerm("cipd.packages.diagnoseACL", permOpts{
 		role:  repopb.Role_READER,
-		group: aclDiagnoseGroup,
+		group: aclViewerGroup,
 	})
 	ListRefs               = definePerm("cipd.packages.listRefs", readerPermOpts)
 	ReadInstanceData       = definePerm("cipd.packages.readInstanceData", readerPermOpts)
@@ -68,17 +68,17 @@ var (
 	DetachInstanceTag      = defineBindable("cipd.packages.detachInstanceTag", attrTagKey, ownerPermOpts)
 	HidePackage            = definePerm("cipd.packages.hide", ownerPermOpts)
 
-	// NOTE: This permission is implied by OWNER, but the acl_diagnose_group
+	// NOTE: This permission is implied by OWNER, but the acl_viewer_group
 	// (defaulting to `cipd-prefixes-viewers`) is granted this.
 	ReadLegacyRoles = definePerm("cipd.packages.readLegacyRoles", permOpts{
 		role:  repopb.Role_OWNER,
-		group: aclDiagnoseGroup,
+		group: aclViewerGroup,
 	})
 
 	// DeletePackage is not a real realm permission, but is here for API uniformity.
 	DeletePackage = definePerm("cipd.packages.delete", permOpts{
 		isWrite:   true,
-		group:     destroyerGroup,
+		group:     packageDeleterGroup,
 		groupOnly: true,
 	})
 

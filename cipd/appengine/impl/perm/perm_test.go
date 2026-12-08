@@ -85,11 +85,11 @@ func TestPermission(t *testing.T) {
 
 	defaultGG := prefixcfg.DefaultGlobalGroups()
 	customGG := &prefixcfg.GlobalGroups{
-		AclDiagnoseGroup: "g-diagnose",
-		ReaderGroup:      "g-reader",
-		CleanerGroup:     "g-cleaner",
-		DestroyerGroup:   "g-destroyer",
-		WriterGroup:      "g-writer",
+		AclViewerGroup:      "g-acl-viewer",
+		ReaderGroup:         "g-reader",
+		CleanerGroup:        "g-cleaner",
+		PackageDeleterGroup: "g-package-deleter",
+		WriterGroup:         "g-writer",
 	}
 	disabledGG := &prefixcfg.GlobalGroups{}
 
@@ -97,7 +97,7 @@ func TestPermission(t *testing.T) {
 	assert.That(t, DiagnoseACL.String(), should.Equal("cipd.packages.diagnoseACL"))
 	assert.That(t, DiagnoseACL.Role(), should.Equal(repopb.Role_READER))
 	assert.That(t, DiagnoseACL.group(defaultGG), should.Equal("cipd-prefixes-viewers"))
-	assert.That(t, DiagnoseACL.group(customGG), should.Equal("g-diagnose"))
+	assert.That(t, DiagnoseACL.group(customGG), should.Equal("g-acl-viewer"))
 	assert.That(t, DiagnoseACL.group(disabledGG), should.Equal(""))
 	assert.That(t, DiagnoseACL.IsGroupOnly(), should.BeFalse)
 	assert.That(t, DiagnoseACL.IsWrite(), should.BeFalse)
@@ -145,12 +145,12 @@ func TestPermission(t *testing.T) {
 		assert.That(t, ReadLegacyRoles.Role(), should.Equal(repopb.Role_OWNER))
 		assert.That(t, ReadLegacyRoles.IsGroupOnly(), should.BeFalse)
 		assert.That(t, ReadLegacyRoles.group(defaultGG), should.Equal("cipd-prefixes-viewers"))
-		assert.That(t, ReadLegacyRoles.group(customGG), should.Equal("g-diagnose"))
+		assert.That(t, ReadLegacyRoles.group(customGG), should.Equal("g-acl-viewer"))
 
 		assert.That(t, DeletePackage.IsWrite(), should.BeTrue)
 		assert.That(t, DeletePackage.Role(), should.Equal(repopb.Role_ROLE_UNSPECIFIED))
 		assert.That(t, DeletePackage.IsGroupOnly(), should.BeTrue)
 		assert.That(t, DeletePackage.group(defaultGG), should.Equal("administrators"))
-		assert.That(t, DeletePackage.group(customGG), should.Equal("g-destroyer"))
+		assert.That(t, DeletePackage.group(customGG), should.Equal("g-package-deleter"))
 	})
 }

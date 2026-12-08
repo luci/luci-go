@@ -32,23 +32,23 @@ type group byte
 const (
 	noGroup group = iota
 
-	aclDiagnoseGroup
+	aclViewerGroup
 	readerGroup
 	cleanerGroup
-	destroyerGroup
+	packageDeleterGroup
 	writerGroup
 )
 
 func (g group) lookup(gg *prefixcfg.GlobalGroups) string {
 	switch g {
-	case aclDiagnoseGroup:
-		return gg.AclDiagnoseGroup
+	case aclViewerGroup:
+		return gg.AclViewerGroup
 	case readerGroup:
 		return gg.ReaderGroup
 	case cleanerGroup:
 		return gg.CleanerGroup
-	case destroyerGroup:
-		return gg.DestroyerGroup
+	case packageDeleterGroup:
+		return gg.PackageDeleterGroup
 	case writerGroup:
 		return gg.WriterGroup
 	default:
