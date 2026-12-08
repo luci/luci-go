@@ -31,7 +31,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -2495,84 +2494,82 @@ func TestRoundTrip(t *testing.T) {
 		return
 	}
 
-	ftt.Run("Test round-trip", t, func(t *ftt.Test) {
-		for _, tc := range testCases {
-			t.Run(tc.desc, func(t *ftt.Test) {
-				pls, ok := tc.src.(PropertyLoadSaver)
-				if !ok {
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			pls, ok := tc.src.(PropertyLoadSaver)
+			if !ok {
+				var err error
+				pls, err = getPLSErr(tc.src)
+				if tc.plsErr != "" {
+					assert.Loosely(t, err, should.ErrLike(tc.plsErr))
+					return
+				}
+				assert.Loosely(t, err, should.BeNil)
+			}
+			assert.Loosely(t, pls, should.NotBeNil)
+
+			savedProps, err := pls.Save(false)
+			if tc.saveErr != "" {
+				assert.Loosely(t, err, should.ErrLike(tc.saveErr))
+				return
+			}
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, savedProps, should.NotBeNil)
+
+			var got any
+			if _, ok := tc.want.(PropertyMap); ok {
+				pls = PropertyMap{}
+				got = pls
+			} else {
+				if tc.loadInto != nil {
+					got = tc.loadInto
+				} else {
+					got = reflect.New(reflect.TypeOf(tc.want).Elem()).Interface()
+				}
+				if pls, ok = got.(PropertyLoadSaver); !ok {
 					var err error
-					pls, err = getPLSErr(tc.src)
-					if tc.plsErr != "" {
-						assert.Loosely(t, err, should.ErrLike(tc.plsErr))
+					pls, err = getPLSErr(got)
+					if tc.plsLoadErr != "" {
+						assert.Loosely(t, err, should.ErrLike(tc.plsLoadErr))
 						return
 					}
 					assert.Loosely(t, err, should.BeNil)
 				}
-				assert.Loosely(t, pls, should.NotBeNil)
+			}
 
-				savedProps, err := pls.Save(false)
-				if tc.saveErr != "" {
-					assert.Loosely(t, err, should.ErrLike(tc.saveErr))
-					return
-				}
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, savedProps, should.NotBeNil)
+			assert.Loosely(t, pls, should.NotBeNil)
 
-				var got any
-				if _, ok := tc.want.(PropertyMap); ok {
-					pls = PropertyMap{}
-					got = pls
-				} else {
-					if tc.loadInto != nil {
-						got = tc.loadInto
-					} else {
-						got = reflect.New(reflect.TypeOf(tc.want).Elem()).Interface()
-					}
-					if pls, ok = got.(PropertyLoadSaver); !ok {
-						var err error
-						pls, err = getPLSErr(got)
-						if tc.plsLoadErr != "" {
-							assert.Loosely(t, err, should.ErrLike(tc.plsLoadErr))
-							return
-						}
-						assert.Loosely(t, err, should.BeNil)
-					}
-				}
+			err = pls.Load(savedProps)
+			if tc.loadErr != "" {
+				assert.Loosely(t, err, should.ErrLike(tc.loadErr))
+				return
+			}
+			// Second load should not change anything.
+			assert.Loosely(t, pls.Load(savedProps), should.BeNil)
+			if tc.want == nil {
+				return
+			}
 
-				assert.Loosely(t, pls, should.NotBeNil)
-
-				err = pls.Load(savedProps)
-				if tc.loadErr != "" {
-					assert.Loosely(t, err, should.ErrLike(tc.loadErr))
-					return
-				}
-				// Second load should not change anything.
-				assert.Loosely(t, pls.Load(savedProps), should.BeNil)
-				if tc.want == nil {
-					return
-				}
-
-				if gotT, ok := got.(*T); ok {
-					// Round tripping a time.Time can result in a different time.Location: Local instead of UTC.
-					// We therefore test equality explicitly, instead of relying on reflect.DeepEqual.
-					assert.Loosely(t, gotT.T.Equal(tc.want.(*T).T), should.BeTrue)
-					return
-				}
-				if _, ok := tc.want.(protoEmbedder); ok {
-					assert.Loosely(t, got, should.Resemble(tc.want))
-					return
-				}
+			if gotT, ok := got.(*T); ok {
+				// Round tripping a time.Time can result in a different time.Location: Local instead of UTC.
+				// We therefore test equality explicitly, instead of relying on reflect.DeepEqual.
+				assert.Loosely(t, gotT.T.Equal(tc.want.(*T).T), should.BeTrue)
+				return
+			}
+			if _, ok := tc.want.(protoEmbedder); ok {
 				assert.Loosely(t, got, should.Resemble(tc.want))
-			})
-		}
-	})
+				return
+			}
+			assert.Loosely(t, got, should.Resemble(tc.want))
+		})
+	}
 }
 
 func TestMeta(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test meta fields", t, func(t *ftt.Test) {
-		t.Run("Can retrieve from struct", func(t *ftt.Test) {
+	t.Run("Test meta fields", func(t *testing.T) {
+		t.Run("Can retrieve from struct", func(t *testing.T) {
 			o := &N0{ID: 100}
 			mgs := getMGS(o)
 			val, ok := mgs.GetMeta("id")
@@ -2588,39 +2585,39 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, GetMetaDefault(mgs, "id", 6), should.Equal(100))
 		})
 
-		t.Run("Getting something not there is an error", func(t *ftt.Test) {
+		t.Run("Getting something not there is an error", func(t *testing.T) {
 			o := &N0{ID: 100}
 			mgs := getMGS(o)
 			_, ok := mgs.GetMeta("wat")
 			assert.Loosely(t, ok, should.BeFalse)
 		})
 
-		t.Run("Default works for missing fields", func(t *ftt.Test) {
+		t.Run("Default works for missing fields", func(t *testing.T) {
 			o := &N0{ID: 100}
 			mgs := getMGS(o)
 			assert.Loosely(t, GetMetaDefault(mgs, "whozit", 10), should.Equal(10))
 		})
 
-		t.Run("getting mgs for bad struct is an error", func(t *ftt.Test) {
+		t.Run("getting mgs for bad struct is an error", func(t *testing.T) {
 			assert.Loosely(t, func() { getMGS(&Recursive{}) }, should.PanicLike(
 				`field "R" is recursively defined`))
 		})
 
-		t.Run("can assign values to exported meta fields", func(t *ftt.Test) {
+		t.Run("can assign values to exported meta fields", func(t *testing.T) {
 			o := &N0{ID: 100}
 			mgs := getMGS(o)
 			assert.Loosely(t, mgs.SetMeta("id", int64(200)), should.BeTrue)
 			assert.Loosely(t, o.ID, should.Equal(200))
 		})
 
-		t.Run("assigning to unsassiagnable fields returns !ok", func(t *ftt.Test) {
+		t.Run("assigning to unsassiagnable fields returns !ok", func(t *testing.T) {
 			o := &N0{ID: 100}
 			mgs := getMGS(o)
 			assert.Loosely(t, mgs.SetMeta("kind", "hi"), should.BeFalse)
 			assert.Loosely(t, mgs.SetMeta("noob", "hi"), should.BeFalse)
 		})
 
-		t.Run("getting unexported meta", func(t *ftt.Test) {
+		t.Run("getting unexported meta", func(t *testing.T) {
 			o := &N0{ID: 100, _kind: "Override"}
 			mgs := getMGS(o)
 			val, ok := mgs.GetMeta("kind")
@@ -2629,7 +2626,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, val, should.Match("whatnow"))
 		})
 
-		t.Run("protos get/set", func(t *ftt.Test) {
+		t.Run("protos get/set", func(t *testing.T) {
 			p := &WithProtoMeta{}
 			assert.Loosely(t, getMGS(p).SetMeta("what", []byte{
 				protoBinOptZSTD,
@@ -2641,7 +2638,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, val, should.Resemble([]byte{protoBinOptNoCompress, 10, 4, 97, 97, 97, 97}))
 		})
 
-		t.Run("unsigned int meta fields work", func(t *ftt.Test) {
+		t.Run("unsigned int meta fields work", func(t *testing.T) {
 			o := &N3{}
 			mgs := getMGS(o)
 			v, ok := mgs.GetMeta("id")
@@ -2659,35 +2656,35 @@ func TestMeta(t *testing.T) {
 		})
 	})
 
-	ftt.Run("StructPLS Miscellaneous", t, func(t *ftt.Test) {
-		t.Run("a simple struct has a default $kind", func(t *ftt.Test) {
+	t.Run("StructPLS Miscellaneous", func(t *testing.T) {
+		t.Run("a simple struct has a default $kind", func(t *testing.T) {
 			assert.Loosely(t, GetPLS(&Simple{}).GetAllMeta(), should.Resemble(PropertyMap{
 				"$kind": mpNI("Simple"),
 			}))
 		})
 
-		t.Run("multiple overlapping fields is an error", func(t *ftt.Test) {
+		t.Run("multiple overlapping fields is an error", func(t *testing.T) {
 			o := &BadMeta{}
 			assert.Loosely(t, func() { GetPLS(o) }, should.PanicLike("multiple times"))
 		})
 
-		t.Run("empty property names are invalid", func(t *ftt.Test) {
+		t.Run("empty property names are invalid", func(t *testing.T) {
 			assert.Loosely(t, validPropertyName(""), should.BeFalse)
 		})
 
-		t.Run("attempting to get a PLS for a non *struct is an error", func(t *ftt.Test) {
+		t.Run("attempting to get a PLS for a non *struct is an error", func(t *testing.T) {
 			s := []string{}
 			assert.Loosely(t, func() { GetPLS(&s) }, should.PanicLike(
 				"cannot GetPLS(*[]string): not a pointer-to-struct"))
 		})
 
-		t.Run("attempting to get a PLS for a nil pointer-to-struct is an error", func(t *ftt.Test) {
+		t.Run("attempting to get a PLS for a nil pointer-to-struct is an error", func(t *testing.T) {
 			var s *Simple
 			assert.Loosely(t, func() { GetPLS(s) }, should.PanicLike(
 				"cannot GetPLS(*datastore.Simple): pointer is nil"))
 		})
 
-		t.Run("convertible meta default types", func(t *ftt.Test) {
+		t.Run("convertible meta default types", func(t *testing.T) {
 			type OKDefaults struct {
 				When   string `gae:"$when,tomorrow"`
 				Amount int64  `gae:"$amt,100"`
@@ -2721,7 +2718,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, v, should.BeTrue)
 			assert.Loosely(t, okd.DoIt, should.Equal(On))
 
-			t.Run("Toggle fields REQUIRE a default", func(t *ftt.Test) {
+			t.Run("Toggle fields REQUIRE a default", func(t *testing.T) {
 				type BadToggle struct {
 					Bad Toggle `gae:"$wut"`
 				}
@@ -2729,7 +2726,7 @@ func TestMeta(t *testing.T) {
 			})
 		})
 
-		t.Run("meta fields can be saved", func(t *ftt.Test) {
+		t.Run("meta fields can be saved", func(t *testing.T) {
 			type OKDefaults struct {
 				When   string `gae:"$when,tomorrow"`
 				Amount int64  `gae:"$amt,100"`
@@ -2752,7 +2749,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, v, should.Equal(int64(100)))
 		})
 
-		t.Run("default are optional", func(t *ftt.Test) {
+		t.Run("default are optional", func(t *testing.T) {
 			type OverrideDefault struct {
 				Val int64 `gae:"$val"`
 			}
@@ -2764,7 +2761,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, v, should.Equal(int64(0)))
 		})
 
-		t.Run("overridable defaults", func(t *ftt.Test) {
+		t.Run("overridable defaults", func(t *testing.T) {
 			type OverrideDefault struct {
 				Val int64 `gae:"$val,100"`
 			}
@@ -2781,7 +2778,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, v, should.Equal(int64(10)))
 		})
 
-		t.Run("underflow", func(t *ftt.Test) {
+		t.Run("underflow", func(t *testing.T) {
 			type UnderflowMeta struct {
 				ID int16 `gae:"$id"`
 			}
@@ -2791,7 +2788,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, mgs.SetMeta("id", math.MinInt64), should.BeFalse)
 		})
 
-		t.Run("negative default", func(t *ftt.Test) {
+		t.Run("negative default", func(t *testing.T) {
 			type UnderflowMeta struct {
 				ID int16 `gae:"$id,-30"`
 			}
@@ -2802,7 +2799,7 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, val, should.Equal(-30))
 		})
 
-		t.Run("Derived metadata fields", func(t *ftt.Test) {
+		t.Run("Derived metadata fields", func(t *testing.T) {
 			type DerivedString string
 			type DerivedInt int16
 			type DerivedStruct struct {
@@ -2825,14 +2822,14 @@ func TestMeta(t *testing.T) {
 			assert.Loosely(t, o.Foo, should.Equal(DerivedInt(20)))
 		})
 
-		t.Run("Bad default meta type", func(t *ftt.Test) {
+		t.Run("Bad default meta type", func(t *testing.T) {
 			type BadDefault struct {
 				Val time.Time `gae:"$meta,tomorrow"`
 			}
 			assert.Loosely(t, func() { GetPLS(&BadDefault{}) }, should.PanicLike("bad type"))
 		})
 
-		t.Run("MetaGetterSetter implementation (IDParser)", func(t *ftt.Test) {
+		t.Run("MetaGetterSetter implementation (IDParser)", func(t *testing.T) {
 			idp := &IDParser{parent: "moo", id: 100}
 			mgs := getMGS(idp)
 			assert.Loosely(t, GetMetaDefault(mgs, "id", ""), should.Equal("moo|100"))
@@ -2851,7 +2848,7 @@ func TestMeta(t *testing.T) {
 			}))
 		})
 
-		t.Run("MetaGetterSetter implementation (KindOverride)", func(t *ftt.Test) {
+		t.Run("MetaGetterSetter implementation (KindOverride)", func(t *testing.T) {
 			ko := &KindOverride{ID: 20}
 			mgs := getMGS(ko)
 			assert.Loosely(t, GetMetaDefault(mgs, "kind", ""), should.Equal("KindOverride"))
@@ -2883,7 +2880,7 @@ func TestMeta(t *testing.T) {
 			}))
 		})
 
-		t.Run("Embeddable Metadata structs", func(t *ftt.Test) {
+		t.Run("Embeddable Metadata structs", func(t *testing.T) {
 			ide := &IDEmbedder{EmbeddedID{"hello", 10}}
 			pls := GetPLS(ide)
 			val, ok := pls.GetMeta("id")

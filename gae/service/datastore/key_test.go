@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -45,9 +44,9 @@ func TestKeyEncode(t *testing.T) {
 		kc.MakeKey("parent", 10, "renerd", "moo"),
 	}
 
-	ftt.Run("Key Round trip", t, func(t *ftt.Test) {
+	t.Run("Key Round trip", func(t *testing.T) {
 		for _, k := range keys {
-			t.Run(k.String(), func(t *ftt.Test) {
+			t.Run(k.String(), func(t *testing.T) {
 				enc := k.Encode()
 				dec, err := NewKeyEncoded(enc)
 				assert.Loosely(t, err, should.BeNil)
@@ -60,7 +59,7 @@ func TestKeyEncode(t *testing.T) {
 				assert.Loosely(t, dec2, convey.Adapt(ShouldEqualKey)(k))
 			})
 
-			t.Run(k.String()+" (json)", func(t *ftt.Test) {
+			t.Run(k.String()+" (json)", func(t *testing.T) {
 				data, err := k.MarshalJSON()
 				assert.Loosely(t, err, should.BeNil)
 
@@ -71,37 +70,37 @@ func TestKeyEncode(t *testing.T) {
 		}
 	})
 
-	ftt.Run("NewKey", t, func(t *ftt.Test) {
-		t.Run("single", func(t *ftt.Test) {
+	t.Run("NewKey", func(t *testing.T) {
+		t.Run("single", func(t *testing.T) {
 			k := MkKeyContext("appid", "ns").NewKey("kind", "", 1, nil)
 			assert.Loosely(t, k, convey.Adapt(ShouldEqualKey)(keys[0]))
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			assert.Loosely(t, MkKeyContext("appid", "ns").NewKeyToks(nil), should.BeNil)
 		})
 
-		t.Run("nest", func(t *ftt.Test) {
+		t.Run("nest", func(t *testing.T) {
 			kc := MkKeyContext("appid", "ns")
 			k := kc.NewKey("renerd", "moo", 0, kc.NewKey("parent", "", 10, nil))
 			assert.Loosely(t, k, convey.Adapt(ShouldEqualKey)(keys[2]))
 		})
 	})
 
-	ftt.Run("Key bad encoding", t, func(t *ftt.Test) {
-		t.Run("extra junk before", func(t *ftt.Test) {
+	t.Run("Key bad encoding", func(t *testing.T) {
+		t.Run("extra junk before", func(t *testing.T) {
 			enc := keys[2].Encode()
 			_, err := NewKeyEncoded("/" + enc)
 			assert.Loosely(t, err, should.ErrLike("illegal base64"))
 		})
 
-		t.Run("extra junk after", func(t *ftt.Test) {
+		t.Run("extra junk after", func(t *testing.T) {
 			enc := keys[2].Encode()
 			_, err := NewKeyEncoded(enc[:len(enc)-1])
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("json encoding includes quotes", func(t *ftt.Test) {
+		t.Run("json encoding includes quotes", func(t *testing.T) {
 			data, err := keys[0].MarshalJSON()
 			assert.Loosely(t, err, should.BeNil)
 
@@ -115,42 +114,40 @@ func TestKeyEncode(t *testing.T) {
 func TestKeyValidity(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("keys validity", t, func(t *ftt.Test) {
-		kc := MkKeyContext("aid", "ns")
+	kc := MkKeyContext("aid", "ns")
 
-		t.Run("incomplete", func(t *ftt.Test) {
-			assert.Loosely(t, kc.MakeKey("kind", 1).IsIncomplete(), should.BeFalse)
-			assert.Loosely(t, kc.MakeKey("kind", 0).IsIncomplete(), should.BeTrue)
-		})
+	t.Run("incomplete", func(t *testing.T) {
+		assert.Loosely(t, kc.MakeKey("kind", 1).IsIncomplete(), should.BeFalse)
+		assert.Loosely(t, kc.MakeKey("kind", 0).IsIncomplete(), should.BeTrue)
+	})
 
-		t.Run("invalid", func(t *ftt.Test) {
-			assert.Loosely(t, kc.MakeKey("hat", "face", "__kind__", 1).Valid(true, kc), should.BeTrue)
+	t.Run("invalid", func(t *testing.T) {
+		assert.Loosely(t, kc.MakeKey("hat", "face", "__kind__", 1).Valid(true, kc), should.BeTrue)
 
-			bads := []*Key{
-				MkKeyContext("aid", "ns").NewKeyToks([]KeyTok{{"Kind", 1, "1"}}),
-				MkKeyContext("", "ns").MakeKey("", "ns", "hat", "face"),
-				kc.MakeKey("base", 1, "", "id"),
-				kc.MakeKey("hat", "face", "__kind__", 1),
-				kc.MakeKey("hat", 0, "kind", 1),
-			}
-			for _, k := range bads {
-				t.Run(k.String(), func(t *ftt.Test) {
-					assert.Loosely(t, k.Valid(false, kc), should.BeFalse)
-				})
-			}
-		})
+		bads := []*Key{
+			MkKeyContext("aid", "ns").NewKeyToks([]KeyTok{{"Kind", 1, "1"}}),
+			MkKeyContext("", "ns").MakeKey("", "ns", "hat", "face"),
+			kc.MakeKey("base", 1, "", "id"),
+			kc.MakeKey("hat", "face", "__kind__", 1),
+			kc.MakeKey("hat", 0, "kind", 1),
+		}
+		for _, k := range bads {
+			t.Run(k.String(), func(t *testing.T) {
+				assert.Loosely(t, k.Valid(false, kc), should.BeFalse)
+			})
+		}
+	})
 
-		t.Run("partially valid", func(t *ftt.Test) {
-			assert.Loosely(t, kc.MakeKey("kind", "").PartialValid(kc), should.BeTrue)
-			assert.Loosely(t, kc.MakeKey("kind", "", "child", "").PartialValid(kc), should.BeFalse)
-		})
+	t.Run("partially valid", func(t *testing.T) {
+		assert.Loosely(t, kc.MakeKey("kind", "").PartialValid(kc), should.BeTrue)
+		assert.Loosely(t, kc.MakeKey("kind", "", "child", "").PartialValid(kc), should.BeFalse)
 	})
 }
 
 func TestMiscKey(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("KeyRoot", t, func(t *ftt.Test) {
+	t.Run("KeyRoot", func(t *testing.T) {
 		kc := MkKeyContext("appid", "ns")
 
 		k := kc.MakeKey("parent", 10, "renerd", "moo")
@@ -158,7 +155,7 @@ func TestMiscKey(t *testing.T) {
 		assert.Loosely(t, k.Root(), convey.Adapt(ShouldEqualKey)(r))
 	})
 
-	ftt.Run("KeysEqual", t, func(t *ftt.Test) {
+	t.Run("KeysEqual", func(t *testing.T) {
 		kc := MkKeyContext("a", "n")
 
 		k1 := kc.MakeKey("knd", 1)
@@ -168,14 +165,14 @@ func TestMiscKey(t *testing.T) {
 		assert.Loosely(t, k1.Equal(k3), should.BeFalse)
 	})
 
-	ftt.Run("KeyString", t, func(t *ftt.Test) {
+	t.Run("KeyString", func(t *testing.T) {
 		kc := MkKeyContext("a", "n")
 
 		k1 := kc.MakeKey("knd", 1, "other", "wat")
 		assert.Loosely(t, k1.String(), should.Equal("a:n:/knd,1/other,\"wat\""))
 	})
 
-	ftt.Run("HasAncestor", t, func(t *ftt.Test) {
+	t.Run("HasAncestor", func(t *testing.T) {
 		kc := MkKeyContext("a", "n")
 
 		k1 := kc.MakeKey("kind", 1)
@@ -194,7 +191,7 @@ func TestMiscKey(t *testing.T) {
 		assert.Loosely(t, k3.HasAncestor(k4), should.BeFalse)
 	})
 
-	ftt.Run("*GenericKey supports json encoding", t, func(t *ftt.Test) {
+	t.Run("*GenericKey supports json encoding", func(t *testing.T) {
 		type TestStruct struct {
 			Key *Key
 		}
@@ -238,7 +235,7 @@ func shouldNotBeLess(actual any, expected ...any) string {
 func TestKeySort(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("KeyTok.Less() works", t, func(t *ftt.Test) {
+	t.Run("KeyTok.Less() works", func(t *testing.T) {
 		assert.Loosely(t, (KeyTok{"a", 0, "1"}).Less(KeyTok{"b", 0, "2"}), should.BeTrue)
 		assert.Loosely(t, (KeyTok{"b", 0, "1"}).Less(KeyTok{"a", 0, "2"}), should.BeFalse)
 		assert.Loosely(t, (KeyTok{"kind", 0, "1"}).Less(KeyTok{"kind", 0, "2"}), should.BeTrue)
@@ -246,7 +243,7 @@ func TestKeySort(t *testing.T) {
 		assert.Loosely(t, (KeyTok{"kind", 1, ""}).Less(KeyTok{"kind", 0, "1"}), should.BeTrue)
 	})
 
-	ftt.Run("Key comparison works", t, func(t *ftt.Test) {
+	t.Run("Key comparison works", func(t *testing.T) {
 		s := []*Key{
 			MkKeyContext("A", "").MakeKey("kind", 1),
 			MkKeyContext("A", "n").MakeKey("kind", 1),

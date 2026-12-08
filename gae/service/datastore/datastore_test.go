@@ -28,7 +28,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -403,80 +402,78 @@ var _ MetaGetterSetter = (*MGSWithNoKind)(nil)
 func TestKeyForObj(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test interface.KeyForObj", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		k := MakeKey(c, "Hello", "world")
+	k := MakeKey(c, "Hello", "world")
 
-		t.Run("good", func(t *ftt.Test) {
-			t.Run("struct containing $key", func(t *ftt.Test) {
-				type keyStruct struct {
-					Key *Key `gae:"$key"`
-				}
+	t.Run("good", func(t *testing.T) {
+		t.Run("struct containing $key", func(t *testing.T) {
+			type keyStruct struct {
+				Key *Key `gae:"$key"`
+			}
 
-				ks := &keyStruct{k}
-				assert.Loosely(t, KeyForObj(c, ks), should.Equal(k))
-			})
-
-			t.Run("struct containing default $id and $kind", func(t *ftt.Test) {
-				type idStruct struct {
-					id  string `gae:"$id,wut"`
-					knd string `gae:"$kind,SuperKind"`
-				}
-
-				assert.Loosely(t, KeyForObj(c, &idStruct{}).String(), should.Equal(`s~aid:ns:/SuperKind,"wut"`))
-			})
-
-			t.Run("struct containing $id and $parent", func(t *ftt.Test) {
-				assert.Loosely(t, KeyForObj(c, &CommonStruct{ID: 4}).String(), should.Equal(`s~aid:ns:/CommonStruct,4`))
-
-				assert.Loosely(t, KeyForObj(c, &CommonStruct{ID: 4, Parent: k}).String(), should.Equal(`s~aid:ns:/Hello,"world"/CommonStruct,4`))
-			})
-
-			t.Run("a propmap with $key", func(t *ftt.Test) {
-				pm := PropertyMap{}
-				assert.Loosely(t, pm.SetMeta("key", k), should.BeTrue)
-				assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Hello,"world"`))
-			})
-
-			t.Run("a propmap with $id, $kind, $parent", func(t *ftt.Test) {
-				pm := PropertyMap{}
-				assert.Loosely(t, pm.SetMeta("id", 100), should.BeTrue)
-				assert.Loosely(t, pm.SetMeta("kind", "Sup"), should.BeTrue)
-				assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Sup,100`))
-
-				assert.Loosely(t, pm.SetMeta("parent", k), should.BeTrue)
-				assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Hello,"world"/Sup,100`))
-			})
-
-			t.Run("a pls with $id, $parent", func(t *ftt.Test) {
-				pls := GetPLS(&CommonStruct{ID: 1})
-				assert.Loosely(t, KeyForObj(c, pls).String(), should.Equal(`s~aid:ns:/CommonStruct,1`))
-
-				assert.Loosely(t, pls.SetMeta("parent", k), should.BeTrue)
-				assert.Loosely(t, KeyForObj(c, pls).String(), should.Equal(`s~aid:ns:/Hello,"world"/CommonStruct,1`))
-			})
+			ks := &keyStruct{k}
+			assert.Loosely(t, KeyForObj(c, ks), should.Equal(k))
 		})
 
-		t.Run("bad", func(t *ftt.Test) {
-			t.Run("a propmap without $kind", func(t *ftt.Test) {
-				pm := PropertyMap{}
-				assert.Loosely(t, pm.SetMeta("id", 100), should.BeTrue)
-				assert.Loosely(t, func() { KeyForObj(c, pm) }, should.Panic)
-			})
+		t.Run("struct containing default $id and $kind", func(t *testing.T) {
+			type idStruct struct {
+				id  string `gae:"$id,wut"`
+				knd string `gae:"$kind,SuperKind"`
+			}
 
-			t.Run("a bad object", func(t *ftt.Test) {
-				type BadObj struct {
-					ID int64 `gae:"$id"`
+			assert.Loosely(t, KeyForObj(c, &idStruct{}).String(), should.Equal(`s~aid:ns:/SuperKind,"wut"`))
+		})
 
-					NonSerializableField complex64
-				}
+		t.Run("struct containing $id and $parent", func(t *testing.T) {
+			assert.Loosely(t, KeyForObj(c, &CommonStruct{ID: 4}).String(), should.Equal(`s~aid:ns:/CommonStruct,4`))
 
-				assert.Loosely(t, func() { KeyForObj(c, &BadObj{ID: 1}) }, should.PanicLike(
-					`field "NonSerializableField" has invalid type: complex64`))
-			})
+			assert.Loosely(t, KeyForObj(c, &CommonStruct{ID: 4, Parent: k}).String(), should.Equal(`s~aid:ns:/Hello,"world"/CommonStruct,4`))
+		})
+
+		t.Run("a propmap with $key", func(t *testing.T) {
+			pm := PropertyMap{}
+			assert.Loosely(t, pm.SetMeta("key", k), should.BeTrue)
+			assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Hello,"world"`))
+		})
+
+		t.Run("a propmap with $id, $kind, $parent", func(t *testing.T) {
+			pm := PropertyMap{}
+			assert.Loosely(t, pm.SetMeta("id", 100), should.BeTrue)
+			assert.Loosely(t, pm.SetMeta("kind", "Sup"), should.BeTrue)
+			assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Sup,100`))
+
+			assert.Loosely(t, pm.SetMeta("parent", k), should.BeTrue)
+			assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(`s~aid:ns:/Hello,"world"/Sup,100`))
+		})
+
+		t.Run("a pls with $id, $parent", func(t *testing.T) {
+			pls := GetPLS(&CommonStruct{ID: 1})
+			assert.Loosely(t, KeyForObj(c, pls).String(), should.Equal(`s~aid:ns:/CommonStruct,1`))
+
+			assert.Loosely(t, pls.SetMeta("parent", k), should.BeTrue)
+			assert.Loosely(t, KeyForObj(c, pls).String(), should.Equal(`s~aid:ns:/Hello,"world"/CommonStruct,1`))
+		})
+	})
+
+	t.Run("bad", func(t *testing.T) {
+		t.Run("a propmap without $kind", func(t *testing.T) {
+			pm := PropertyMap{}
+			assert.Loosely(t, pm.SetMeta("id", 100), should.BeTrue)
+			assert.Loosely(t, func() { KeyForObj(c, pm) }, should.Panic)
+		})
+
+		t.Run("a bad object", func(t *testing.T) {
+			type BadObj struct {
+				ID int64 `gae:"$id"`
+
+				NonSerializableField complex64
+			}
+
+			assert.Loosely(t, func() { KeyForObj(c, &BadObj{ID: 1}) }, should.PanicLike(
+				`field "NonSerializableField" has invalid type: complex64`))
 		})
 	})
 }
@@ -484,386 +481,376 @@ func TestKeyForObj(t *testing.T) {
 func TestPopulateKey(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test PopulateKey", t, func(t *ftt.Test) {
-		kc := MkKeyContext("app", "namespace")
-		k := kc.NewKey("kind", "", 1337, nil)
+	kc := MkKeyContext("app", "namespace")
+	k := kc.NewKey("kind", "", 1337, nil)
 
-		t.Run("Can set the key of a common struct.", func(t *ftt.Test) {
-			var cs CommonStruct
+	t.Run("Can set the key of a common struct.", func(t *testing.T) {
+		var cs CommonStruct
 
-			assert.Loosely(t, PopulateKey(&cs, k), should.BeTrue)
-			assert.Loosely(t, cs.ID, should.Equal(1337))
-		})
+		assert.Loosely(t, PopulateKey(&cs, k), should.BeTrue)
+		assert.Loosely(t, cs.ID, should.Equal(1337))
+	})
 
-		t.Run("Can set the parent key of a const id struct.", func(t *ftt.Test) {
-			var s ConstIDStruct
-			k2 := kc.NewKey("Bar", "bar", 0, k)
-			PopulateKey(&s, k2)
-			assert.Loosely(t, s.Parent, should.Resemble(k))
-		})
+	t.Run("Can set the parent key of a const id struct.", func(t *testing.T) {
+		var s ConstIDStruct
+		k2 := kc.NewKey("Bar", "bar", 0, k)
+		PopulateKey(&s, k2)
+		assert.Loosely(t, s.Parent, should.Resemble(k))
+	})
 
-		t.Run("Will not set the value of a singleton struct.", func(t *ftt.Test) {
-			var ss SingletonStruct
+	t.Run("Will not set the value of a singleton struct.", func(t *testing.T) {
+		var ss SingletonStruct
 
-			assert.Loosely(t, PopulateKey(&ss, k), should.BeFalse)
-			assert.Loosely(t, ss.id, should.BeZero)
-		})
+		assert.Loosely(t, PopulateKey(&ss, k), should.BeFalse)
+		assert.Loosely(t, ss.id, should.BeZero)
+	})
 
-		t.Run("Will panic when setting the key of a bad struct.", func(t *ftt.Test) {
-			var bs badStruct
+	t.Run("Will panic when setting the key of a bad struct.", func(t *testing.T) {
+		var bs badStruct
 
-			assert.Loosely(t, func() { PopulateKey(&bs, k) }, should.Panic)
-		})
+		assert.Loosely(t, func() { PopulateKey(&bs, k) }, should.Panic)
+	})
 
-		t.Run("Will panic when setting the key of a broken PLS struct.", func(t *ftt.Test) {
-			var broken permaBad
+	t.Run("Will panic when setting the key of a broken PLS struct.", func(t *testing.T) {
+		var broken permaBad
 
-			assert.Loosely(t, func() { PopulateKey(&broken, k) }, should.Panic)
-		})
+		assert.Loosely(t, func() { PopulateKey(&broken, k) }, should.Panic)
 	})
 }
 
 func TestAllocateIDs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing environment", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		t.Run("Testing AllocateIDs", func(t *ftt.Test) {
-			t.Run("Will return nil if no entities are supplied.", func(t *ftt.Test) {
-				assert.Loosely(t, AllocateIDs(c), should.BeNil)
-			})
+	t.Run("Will return nil if no entities are supplied.", func(t *testing.T) {
+		assert.Loosely(t, AllocateIDs(c), should.BeNil)
+	})
 
-			t.Run("single struct", func(t *ftt.Test) {
-				cs := CommonStruct{Value: 1}
-				assert.Loosely(t, AllocateIDs(c, &cs), should.BeNil)
-				assert.Loosely(t, cs.ID, should.Equal(1))
-			})
+	t.Run("single struct", func(t *testing.T) {
+		cs := CommonStruct{Value: 1}
+		assert.Loosely(t, AllocateIDs(c, &cs), should.BeNil)
+		assert.Loosely(t, cs.ID, should.Equal(1))
+	})
 
-			t.Run("struct slice", func(t *ftt.Test) {
-				csSlice := []*CommonStruct{{Value: 1}, {Value: 2}}
-				assert.Loosely(t, AllocateIDs(c, csSlice), should.BeNil)
-				assert.Loosely(t, csSlice, should.Resemble([]*CommonStruct{{ID: 1, Value: 1}, {ID: 2, Value: 2}}))
-			})
+	t.Run("struct slice", func(t *testing.T) {
+		csSlice := []*CommonStruct{{Value: 1}, {Value: 2}}
+		assert.Loosely(t, AllocateIDs(c, csSlice), should.BeNil)
+		assert.Loosely(t, csSlice, should.Resemble([]*CommonStruct{{ID: 1, Value: 1}, {ID: 2, Value: 2}}))
+	})
 
-			t.Run("single key will fail", func(t *ftt.Test) {
-				singleKey := MakeKey(c, "FooParent", "BarParent", "Foo", "Bar")
-				assert.Loosely(t, func() { AllocateIDs(c, singleKey) }, should.PanicLike(
-					"invalid input type (*datastore.Key): not a PLS, pointer-to-struct, or slice thereof"))
-			})
+	t.Run("single key will fail", func(t *testing.T) {
+		singleKey := MakeKey(c, "FooParent", "BarParent", "Foo", "Bar")
+		assert.Loosely(t, func() { AllocateIDs(c, singleKey) }, should.PanicLike(
+			"invalid input type (*datastore.Key): not a PLS, pointer-to-struct, or slice thereof"))
+	})
 
-			t.Run("key slice", func(t *ftt.Test) {
-				k0 := MakeKey(c, "Foo", "Bar")
-				k1 := MakeKey(c, "Baz", "Qux")
-				keySlice := []*Key{k0, k1}
-				assert.Loosely(t, AllocateIDs(c, keySlice), should.BeNil)
-				assert.Loosely(t, keySlice[0].Equal(MakeKey(c, "Foo", 1)), should.BeTrue)
-				assert.Loosely(t, keySlice[1].Equal(MakeKey(c, "Baz", 2)), should.BeTrue)
+	t.Run("key slice", func(t *testing.T) {
+		k0 := MakeKey(c, "Foo", "Bar")
+		k1 := MakeKey(c, "Baz", "Qux")
+		keySlice := []*Key{k0, k1}
+		assert.Loosely(t, AllocateIDs(c, keySlice), should.BeNil)
+		assert.Loosely(t, keySlice[0].Equal(MakeKey(c, "Foo", 1)), should.BeTrue)
+		assert.Loosely(t, keySlice[1].Equal(MakeKey(c, "Baz", 2)), should.BeTrue)
 
-				// The original keys should not have changed.
-				assert.Loosely(t, k0.Equal(MakeKey(c, "Foo", "Bar")), should.BeTrue)
-				assert.Loosely(t, k1.Equal(MakeKey(c, "Baz", "Qux")), should.BeTrue)
-			})
+		// The original keys should not have changed.
+		assert.Loosely(t, k0.Equal(MakeKey(c, "Foo", "Bar")), should.BeTrue)
+		assert.Loosely(t, k1.Equal(MakeKey(c, "Baz", "Qux")), should.BeTrue)
+	})
 
-			t.Run("fail all key slice", func(t *ftt.Test) {
-				keySlice := []*Key{MakeKey(c, "FailAll", "oops"), MakeKey(c, "Baz", "Qux")}
-				assert.Loosely(t, AllocateIDs(c, keySlice), should.Equal(errFailAll))
-				assert.Loosely(t, keySlice[0].StringID(), should.Equal("oops"))
-				assert.Loosely(t, keySlice[1].StringID(), should.Equal("Qux"))
-			})
+	t.Run("fail all key slice", func(t *testing.T) {
+		keySlice := []*Key{MakeKey(c, "FailAll", "oops"), MakeKey(c, "Baz", "Qux")}
+		assert.Loosely(t, AllocateIDs(c, keySlice), should.Equal(errFailAll))
+		assert.Loosely(t, keySlice[0].StringID(), should.Equal("oops"))
+		assert.Loosely(t, keySlice[1].StringID(), should.Equal("Qux"))
+	})
 
-			t.Run("fail key slice", func(t *ftt.Test) {
-				keySlice := []*Key{MakeKey(c, "Fail", "oops"), MakeKey(c, "Baz", "Qux")}
-				assert.Loosely(t, AllocateIDs(c, keySlice), should.ErrLike(
-					errors.MultiError{errFail, nil}))
-				assert.Loosely(t, keySlice[0].StringID(), should.Equal("oops"))
-				assert.Loosely(t, keySlice[1].IntID(), should.Equal(2))
-			})
+	t.Run("fail key slice", func(t *testing.T) {
+		keySlice := []*Key{MakeKey(c, "Fail", "oops"), MakeKey(c, "Baz", "Qux")}
+		assert.Loosely(t, AllocateIDs(c, keySlice), should.ErrLike(
+			errors.MultiError{errFail, nil}))
+		assert.Loosely(t, keySlice[0].StringID(), should.Equal("oops"))
+		assert.Loosely(t, keySlice[1].IntID(), should.Equal(2))
+	})
 
-			t.Run("vararg with errors", func(t *ftt.Test) {
-				successSlice := []CommonStruct{{Value: 0}, {Value: 1}}
-				failSlice := []FakePLS{{Kind: "Fail"}, {Value: 3}}
-				emptySlice := []CommonStruct(nil)
-				cs0 := CommonStruct{Value: 4}
-				cs1 := FakePLS{Kind: "Fail", Value: 5}
-				keySlice := []*Key{MakeKey(c, "Foo", "Bar"), MakeKey(c, "Baz", "Qux")}
-				fpls := FakePLS{StringID: "ohai", Value: 6}
+	t.Run("vararg with errors", func(t *testing.T) {
+		successSlice := []CommonStruct{{Value: 0}, {Value: 1}}
+		failSlice := []FakePLS{{Kind: "Fail"}, {Value: 3}}
+		emptySlice := []CommonStruct(nil)
+		cs0 := CommonStruct{Value: 4}
+		cs1 := FakePLS{Kind: "Fail", Value: 5}
+		keySlice := []*Key{MakeKey(c, "Foo", "Bar"), MakeKey(c, "Baz", "Qux")}
+		fpls := FakePLS{StringID: "ohai", Value: 6}
 
-				err := AllocateIDs(c, successSlice, failSlice, emptySlice, &cs0, &cs1, keySlice, &fpls)
-				assert.Loosely(t, err, should.ErrLike(errors.MultiError{
-					nil, errors.MultiError{errFail, nil}, nil, nil, errFail, nil, nil},
-				))
-				assert.Loosely(t, successSlice[0].ID, should.Equal(1))
-				assert.Loosely(t, successSlice[1].ID, should.Equal(2))
-				assert.Loosely(t, failSlice[1].IntID, should.Equal(4))
-				assert.Loosely(t, cs0.ID, should.Equal(5))
-				assert.Loosely(t, keySlice[0].Equal(MakeKey(c, "Foo", 7)), should.BeTrue)
-				assert.Loosely(t, keySlice[1].Equal(MakeKey(c, "Baz", 8)), should.BeTrue)
-				assert.Loosely(t, fpls.IntID, should.Equal(9))
-			})
-		})
+		err := AllocateIDs(c, successSlice, failSlice, emptySlice, &cs0, &cs1, keySlice, &fpls)
+		assert.Loosely(t, err, should.ErrLike(errors.MultiError{
+			nil, errors.MultiError{errFail, nil}, nil, nil, errFail, nil, nil},
+		))
+		assert.Loosely(t, successSlice[0].ID, should.Equal(1))
+		assert.Loosely(t, successSlice[1].ID, should.Equal(2))
+		assert.Loosely(t, failSlice[1].IntID, should.Equal(4))
+		assert.Loosely(t, cs0.ID, should.Equal(5))
+		assert.Loosely(t, keySlice[0].Equal(MakeKey(c, "Foo", 7)), should.BeTrue)
+		assert.Loosely(t, keySlice[1].Equal(MakeKey(c, "Baz", 8)), should.BeTrue)
+		assert.Loosely(t, fpls.IntID, should.Equal(9))
 	})
 }
 
 func TestPut(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing environment", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		t.Run("Testing Put", func(t *ftt.Test) {
-			t.Run("bad", func(t *ftt.Test) {
-				t.Run("static can't serialize", func(t *ftt.Test) {
-					bss := []badStruct{{}, {}}
-					assert.Loosely(t, func() { Put(c, bss) }, should.PanicLike(
-						`field "Compy" has invalid type`))
-				})
+	t.Run("bad", func(t *testing.T) {
+		t.Run("static can't serialize", func(t *testing.T) {
+			bss := []badStruct{{}, {}}
+			assert.Loosely(t, func() { Put(c, bss) }, should.PanicLike(
+				`field "Compy" has invalid type`))
+		})
 
-				t.Run("static ptr can't serialize", func(t *ftt.Test) {
-					bss := []*badStruct{{}, {}}
-					assert.Loosely(t, func() { Put(c, bss) }, should.PanicLike(
-						`field "Compy" has invalid type: complex64`))
-				})
+		t.Run("static ptr can't serialize", func(t *testing.T) {
+			bss := []*badStruct{{}, {}}
+			assert.Loosely(t, func() { Put(c, bss) }, should.PanicLike(
+				`field "Compy" has invalid type: complex64`))
+		})
 
-				t.Run("static bad type", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Put(c, 100) }, should.PanicLike(
-						"invalid input type (int): not a PLS, pointer-to-struct, or slice thereof"))
-				})
+		t.Run("static bad type", func(t *testing.T) {
+			assert.Loosely(t, func() { Put(c, 100) }, should.PanicLike(
+				"invalid input type (int): not a PLS, pointer-to-struct, or slice thereof"))
+		})
 
-				t.Run("static bad type (slice of bad type)", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Put(c, []int{}) }, should.PanicLike(
-						"invalid input type ([]int): not a PLS, pointer-to-struct, or slice thereof"))
-				})
+		t.Run("static bad type (slice of bad type)", func(t *testing.T) {
+			assert.Loosely(t, func() { Put(c, []int{}) }, should.PanicLike(
+				"invalid input type ([]int): not a PLS, pointer-to-struct, or slice thereof"))
+		})
 
-				t.Run("dynamic can't serialize", func(t *ftt.Test) {
-					fplss := []FakePLS{{failSave: true}, {}}
-					assert.Loosely(t, Put(c, fplss), should.ErrLike("FakePLS.Save"))
-				})
+		t.Run("dynamic can't serialize", func(t *testing.T) {
+			fplss := []FakePLS{{failSave: true}, {}}
+			assert.Loosely(t, Put(c, fplss), should.ErrLike("FakePLS.Save"))
+		})
 
-				t.Run("can't get keys", func(t *ftt.Test) {
-					fplss := []FakePLS{{failGetMeta: true}, {}}
-					assert.Loosely(t, Put(c, fplss), should.ErrLike("unable to extract $kind"))
-				})
+		t.Run("can't get keys", func(t *testing.T) {
+			fplss := []FakePLS{{failGetMeta: true}, {}}
+			assert.Loosely(t, Put(c, fplss), should.ErrLike("unable to extract $kind"))
+		})
 
-				t.Run("get single error for RPC failure", func(t *ftt.Test) {
-					fplss := []FakePLS{{Kind: "FailAll"}, {}}
-					assert.Loosely(t, Put(c, fplss), should.Equal(errFailAll))
-				})
+		t.Run("get single error for RPC failure", func(t *testing.T) {
+			fplss := []FakePLS{{Kind: "FailAll"}, {}}
+			assert.Loosely(t, Put(c, fplss), should.Equal(errFailAll))
+		})
 
-				t.Run("get multi error for individual failures", func(t *ftt.Test) {
-					fplss := []FakePLS{{}, {Kind: "Fail"}}
-					assert.Loosely(t, Put(c, fplss), should.ErrLike(errors.MultiError{nil, errFail}))
-				})
+		t.Run("get multi error for individual failures", func(t *testing.T) {
+			fplss := []FakePLS{{}, {Kind: "Fail"}}
+			assert.Loosely(t, Put(c, fplss), should.ErrLike(errors.MultiError{nil, errFail}))
+		})
 
-				t.Run("get with *Key is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Get(c, &Key{}) }, should.PanicLike(
-						"invalid input type (*datastore.Key): not a PLS, pointer-to-struct, or slice thereof"))
-				})
+		t.Run("get with *Key is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { Get(c, &Key{}) }, should.PanicLike(
+				"invalid input type (*datastore.Key): not a PLS, pointer-to-struct, or slice thereof"))
+		})
 
-				t.Run("struct with no $kind is an error", func(t *ftt.Test) {
-					s := MGSWithNoKind{}
-					assert.Loosely(t, Put(c, &s), should.ErrLike("unable to extract $kind"))
-				})
+		t.Run("struct with no $kind is an error", func(t *testing.T) {
+			s := MGSWithNoKind{}
+			assert.Loosely(t, Put(c, &s), should.ErrLike("unable to extract $kind"))
+		})
 
-				t.Run("struct with invalid but non-nil key is an error", func(t *ftt.Test) {
-					type BadParent struct {
-						ID     int64 `gae:"$id"`
-						Parent *Key  `gae:"$parent"`
-					}
-					// having an Incomplete parent makes an invalid key
-					bp := &BadParent{ID: 1, Parent: MakeKey(c, "Something", 0)}
-					assert.Loosely(t, Put(c, bp), should.ErrLike(ErrInvalidKey))
-				})
+		t.Run("struct with invalid but non-nil key is an error", func(t *testing.T) {
+			type BadParent struct {
+				ID     int64 `gae:"$id"`
+				Parent *Key  `gae:"$parent"`
+			}
+			// having an Incomplete parent makes an invalid key
+			bp := &BadParent{ID: 1, Parent: MakeKey(c, "Something", 0)}
+			assert.Loosely(t, Put(c, bp), should.ErrLike(ErrInvalidKey))
+		})
 
-				t.Run("vararg with errors", func(t *ftt.Test) {
-					successSlice := []CommonStruct{{Value: 0}, {Value: 1}}
-					failSlice := []FakePLS{{Kind: "Fail"}, {Value: 3}}
-					emptySlice := []CommonStruct(nil)
-					cs0 := CommonStruct{Value: 4}
-					failPLS := FakePLS{Kind: "Fail", Value: 5}
-					fpls := FakePLS{StringID: "ohai", Value: 6}
+		t.Run("vararg with errors", func(t *testing.T) {
+			successSlice := []CommonStruct{{Value: 0}, {Value: 1}}
+			failSlice := []FakePLS{{Kind: "Fail"}, {Value: 3}}
+			emptySlice := []CommonStruct(nil)
+			cs0 := CommonStruct{Value: 4}
+			failPLS := FakePLS{Kind: "Fail", Value: 5}
+			fpls := FakePLS{StringID: "ohai", Value: 6}
 
-					err := Put(c, successSlice, failSlice, emptySlice, &cs0, &failPLS, &fpls)
-					assert.Loosely(t, err, should.ErrLike(errors.MultiError{
-						nil, errors.MultiError{errFail, nil}, nil, nil, errFail, nil}))
-					assert.Loosely(t, successSlice[0].ID, should.Equal(1))
-					assert.Loosely(t, successSlice[1].ID, should.Equal(2))
-					assert.Loosely(t, cs0.ID, should.Equal(5))
-				})
-			})
+			err := Put(c, successSlice, failSlice, emptySlice, &cs0, &failPLS, &fpls)
+			assert.Loosely(t, err, should.ErrLike(errors.MultiError{
+				nil, errors.MultiError{errFail, nil}, nil, nil, errFail, nil}))
+			assert.Loosely(t, successSlice[0].ID, should.Equal(1))
+			assert.Loosely(t, successSlice[1].ID, should.Equal(2))
+			assert.Loosely(t, cs0.ID, should.Equal(5))
+		})
+	})
 
-			t.Run("ok", func(t *ftt.Test) {
-				t.Run("[]S", func(t *ftt.Test) {
-					css := make([]CommonStruct, 7)
-					for i := range css {
-						if i == 4 {
-							css[i].ID = 200
-						}
-						css[i].Value = int64(i)
-					}
-					assert.Loosely(t, Put(c, css), should.BeNil)
-					for i, cs := range css {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, cs.ID, should.Equal(expect))
-					}
-				})
+	t.Run("ok", func(t *testing.T) {
+		t.Run("[]S", func(t *testing.T) {
+			css := make([]CommonStruct, 7)
+			for i := range css {
+				if i == 4 {
+					css[i].ID = 200
+				}
+				css[i].Value = int64(i)
+			}
+			assert.Loosely(t, Put(c, css), should.BeNil)
+			for i, cs := range css {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, cs.ID, should.Equal(expect))
+			}
+		})
 
-				t.Run("[]*S", func(t *ftt.Test) {
-					css := make([]*CommonStruct, 7)
-					for i := range css {
-						css[i] = &CommonStruct{Value: int64(i)}
-						if i == 4 {
-							css[i].ID = 200
-						}
-					}
-					assert.Loosely(t, Put(c, css), should.BeNil)
-					for i, cs := range css {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, cs.ID, should.Equal(expect))
-					}
+		t.Run("[]*S", func(t *testing.T) {
+			css := make([]*CommonStruct, 7)
+			for i := range css {
+				css[i] = &CommonStruct{Value: int64(i)}
+				if i == 4 {
+					css[i].ID = 200
+				}
+			}
+			assert.Loosely(t, Put(c, css), should.BeNil)
+			for i, cs := range css {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, cs.ID, should.Equal(expect))
+			}
 
-					s := &CommonStruct{}
-					assert.Loosely(t, Put(c, s), should.BeNil)
-					assert.Loosely(t, s.ID, should.Equal(1))
-				})
+			s := &CommonStruct{}
+			assert.Loosely(t, Put(c, s), should.BeNil)
+			assert.Loosely(t, s.ID, should.Equal(1))
+		})
 
-				t.Run("[]P", func(t *ftt.Test) {
-					fplss := make([]FakePLS, 7)
-					for i := range fplss {
-						fplss[i].Value = int64(i)
-						if i == 4 {
-							fplss[i].IntID = int64(200)
-						}
-					}
-					assert.Loosely(t, Put(c, fplss), should.BeNil)
-					for i, fpls := range fplss {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, fpls.IntID, should.Equal(expect))
-					}
+		t.Run("[]P", func(t *testing.T) {
+			fplss := make([]FakePLS, 7)
+			for i := range fplss {
+				fplss[i].Value = int64(i)
+				if i == 4 {
+					fplss[i].IntID = int64(200)
+				}
+			}
+			assert.Loosely(t, Put(c, fplss), should.BeNil)
+			for i, fpls := range fplss {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, fpls.IntID, should.Equal(expect))
+			}
 
-					pm := PropertyMap{"Value": MkProperty(0), "$kind": MkPropertyNI("Pmap")}
-					assert.Loosely(t, Put(c, pm), should.BeNil)
-					assert.Loosely(t, KeyForObj(c, pm).IntID(), should.Equal(1))
-				})
+			pm := PropertyMap{"Value": MkProperty(0), "$kind": MkPropertyNI("Pmap")}
+			assert.Loosely(t, Put(c, pm), should.BeNil)
+			assert.Loosely(t, KeyForObj(c, pm).IntID(), should.Equal(1))
+		})
 
-				t.Run("[]P (map)", func(t *ftt.Test) {
-					pms := make([]PropertyMap, 7)
-					for i := range pms {
-						pms[i] = PropertyMap{
-							"$kind": MkProperty("Pmap"),
-							"Value": MkProperty(i),
-						}
-						if i == 4 {
-							assert.Loosely(t, pms[i].SetMeta("id", int64(200)), should.BeTrue)
-						}
-					}
-					assert.Loosely(t, Put(c, pms), should.BeNil)
-					for i, pm := range pms {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(fmt.Sprintf("s~aid:ns:/Pmap,%d", expect)))
-					}
-				})
+		t.Run("[]P (map)", func(t *testing.T) {
+			pms := make([]PropertyMap, 7)
+			for i := range pms {
+				pms[i] = PropertyMap{
+					"$kind": MkProperty("Pmap"),
+					"Value": MkProperty(i),
+				}
+				if i == 4 {
+					assert.Loosely(t, pms[i].SetMeta("id", int64(200)), should.BeTrue)
+				}
+			}
+			assert.Loosely(t, Put(c, pms), should.BeNil)
+			for i, pm := range pms {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, KeyForObj(c, pm).String(), should.Equal(fmt.Sprintf("s~aid:ns:/Pmap,%d", expect)))
+			}
+		})
 
-				t.Run("[]*P", func(t *ftt.Test) {
-					fplss := make([]*FakePLS, 7)
-					for i := range fplss {
-						fplss[i] = &FakePLS{Value: int64(i)}
-						if i == 4 {
-							fplss[i].IntID = int64(200)
-						}
-					}
-					assert.Loosely(t, Put(c, fplss), should.BeNil)
-					for i, fpls := range fplss {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, fpls.IntID, should.Equal(expect))
-					}
-				})
+		t.Run("[]*P", func(t *testing.T) {
+			fplss := make([]*FakePLS, 7)
+			for i := range fplss {
+				fplss[i] = &FakePLS{Value: int64(i)}
+				if i == 4 {
+					fplss[i].IntID = int64(200)
+				}
+			}
+			assert.Loosely(t, Put(c, fplss), should.BeNil)
+			for i, fpls := range fplss {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, fpls.IntID, should.Equal(expect))
+			}
+		})
 
-				t.Run("[]*P (map)", func(t *ftt.Test) {
-					pms := make([]*PropertyMap, 7)
-					for i := range pms {
-						pms[i] = &PropertyMap{
-							"$kind": MkProperty("Pmap"),
-							"Value": MkProperty(i),
-						}
-						if i == 4 {
-							assert.Loosely(t, pms[i].SetMeta("id", int64(200)), should.BeTrue)
-						}
-					}
-					assert.Loosely(t, Put(c, pms), should.BeNil)
-					for i, pm := range pms {
-						expect := int64(i + 1)
-						if i == 4 {
-							expect = 200
-						}
-						assert.Loosely(t, KeyForObj(c, *pm).String(), should.Equal(fmt.Sprintf("s~aid:ns:/Pmap,%d", expect)))
-					}
-				})
+		t.Run("[]*P (map)", func(t *testing.T) {
+			pms := make([]*PropertyMap, 7)
+			for i := range pms {
+				pms[i] = &PropertyMap{
+					"$kind": MkProperty("Pmap"),
+					"Value": MkProperty(i),
+				}
+				if i == 4 {
+					assert.Loosely(t, pms[i].SetMeta("id", int64(200)), should.BeTrue)
+				}
+			}
+			assert.Loosely(t, Put(c, pms), should.BeNil)
+			for i, pm := range pms {
+				expect := int64(i + 1)
+				if i == 4 {
+					expect = 200
+				}
+				assert.Loosely(t, KeyForObj(c, *pm).String(), should.Equal(fmt.Sprintf("s~aid:ns:/Pmap,%d", expect)))
+			}
+		})
 
-				t.Run("[]I", func(t *ftt.Test) {
-					ifs := []any{
-						&CommonStruct{Value: 0},
-						&FakePLS{Value: 1},
-						PropertyMap{"Value": MkProperty(2), "$kind": MkPropertyNI("Pmap")},
-						&PropertyMap{"Value": MkProperty(3), "$kind": MkPropertyNI("Pmap")},
-					}
-					assert.Loosely(t, Put(c, ifs), should.BeNil)
-					for i := range ifs {
-						switch i {
-						case 0:
-							assert.Loosely(t, ifs[i].(*CommonStruct).ID, should.Equal(1))
-						case 1:
-							fpls := ifs[i].(*FakePLS)
-							assert.Loosely(t, fpls.IntID, should.Equal(2))
-						case 2:
-							assert.Loosely(t, KeyForObj(c, ifs[i].(PropertyMap)).String(), should.Equal("s~aid:ns:/Pmap,3"))
-						case 3:
-							assert.Loosely(t, KeyForObj(c, *ifs[i].(*PropertyMap)).String(), should.Equal("s~aid:ns:/Pmap,4"))
-						}
-					}
-				})
+		t.Run("[]I", func(t *testing.T) {
+			ifs := []any{
+				&CommonStruct{Value: 0},
+				&FakePLS{Value: 1},
+				PropertyMap{"Value": MkProperty(2), "$kind": MkPropertyNI("Pmap")},
+				&PropertyMap{"Value": MkProperty(3), "$kind": MkPropertyNI("Pmap")},
+			}
+			assert.Loosely(t, Put(c, ifs), should.BeNil)
+			for i := range ifs {
+				switch i {
+				case 0:
+					assert.Loosely(t, ifs[i].(*CommonStruct).ID, should.Equal(1))
+				case 1:
+					fpls := ifs[i].(*FakePLS)
+					assert.Loosely(t, fpls.IntID, should.Equal(2))
+				case 2:
+					assert.Loosely(t, KeyForObj(c, ifs[i].(PropertyMap)).String(), should.Equal("s~aid:ns:/Pmap,3"))
+				case 3:
+					assert.Loosely(t, KeyForObj(c, *ifs[i].(*PropertyMap)).String(), should.Equal("s~aid:ns:/Pmap,4"))
+				}
+			}
+		})
 
-				t.Run("vararg (flat)", func(t *ftt.Test) {
-					sa := CommonStruct{
-						Parent: MakeKey(c, "Foo", "foo"),
-						Value:  0,
-					}
-					sb := PrivateStruct{
-						Value: 1,
-						_id:   1,
-					}
-					sc := PrivateStruct{
-						Value: 2,
-						_id:   0, // Invalid, but cannot assign.
-					}
+		t.Run("vararg (flat)", func(t *testing.T) {
+			sa := CommonStruct{
+				Parent: MakeKey(c, "Foo", "foo"),
+				Value:  0,
+			}
+			sb := PrivateStruct{
+				Value: 1,
+				_id:   1,
+			}
+			sc := PrivateStruct{
+				Value: 2,
+				_id:   0, // Invalid, but cannot assign.
+			}
 
-					err := Put(c, &sa, &sb, &sc)
-					assert.NoErr(t, err)
+			err := Put(c, &sa, &sb, &sc)
+			assert.NoErr(t, err)
 
-					assert.Loosely(t, sa.ID, should.Equal(1))
-					assert.Loosely(t, sb._id, should.Equal(1))
-					assert.Loosely(t, sc._id, should.BeZero) // Could not be set, private.
-				})
-			})
+			assert.Loosely(t, sa.ID, should.Equal(1))
+			assert.Loosely(t, sb._id, should.Equal(1))
+			assert.Loosely(t, sc._id, should.BeZero) // Could not be set, private.
 		})
 	})
 }
@@ -871,305 +858,293 @@ func TestPut(t *testing.T) {
 func TestExists(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing environment", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		k := MakeKey(c, "Hello", "world")
+	k := MakeKey(c, "Hello", "world")
 
-		t.Run("Exists", func(t *ftt.Test) {
-			// Single key.
-			er, err := Exists(c, k)
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.All(), should.BeTrue)
+	// Single key.
+	er, err := Exists(c, k)
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.All(), should.BeTrue)
 
-			// Single key failure.
-			_, err = Exists(c, MakeKey(c, "Fail", "boom"))
-			assert.Loosely(t, err, should.Equal(errFail))
+	// Single key failure.
+	_, err = Exists(c, MakeKey(c, "Fail", "boom"))
+	assert.Loosely(t, err, should.Equal(errFail))
 
-			// Single slice of keys.
-			er, err = Exists(c, []*Key{k, MakeKey(c, "hello", "other")})
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.All(), should.BeTrue)
+	// Single slice of keys.
+	er, err = Exists(c, []*Key{k, MakeKey(c, "hello", "other")})
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.All(), should.BeTrue)
 
-			// Single slice of keys failure.
-			er, err = Exists(c, []*Key{k, MakeKey(c, "Fail", "boom")})
-			assert.Loosely(t, err, should.ErrLike(errors.MultiError{nil, errFail}))
-			assert.Loosely(t, er.Get(0, 0), should.BeTrue)
+	// Single slice of keys failure.
+	er, err = Exists(c, []*Key{k, MakeKey(c, "Fail", "boom")})
+	assert.Loosely(t, err, should.ErrLike(errors.MultiError{nil, errFail}))
+	assert.Loosely(t, er.Get(0, 0), should.BeTrue)
 
-			// Single key missing.
-			er, err = Exists(c, MakeKey(c, "DNE", "nope"))
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.Any(), should.BeFalse)
+	// Single key missing.
+	er, err = Exists(c, MakeKey(c, "DNE", "nope"))
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.Any(), should.BeFalse)
 
-			// Multi-arg keys with one missing.
-			er, err = Exists(c, k, MakeKey(c, "DNE", "other"))
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.Get(0), should.BeTrue)
-			assert.Loosely(t, er.Get(1), should.BeFalse)
+	// Multi-arg keys with one missing.
+	er, err = Exists(c, k, MakeKey(c, "DNE", "other"))
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.Get(0), should.BeTrue)
+	assert.Loosely(t, er.Get(1), should.BeFalse)
 
-			// Multi-arg keys with two missing.
-			er, err = Exists(c, MakeKey(c, "DNE", "nope"), MakeKey(c, "DNE", "other"))
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.Any(), should.BeFalse)
+	// Multi-arg keys with two missing.
+	er, err = Exists(c, MakeKey(c, "DNE", "nope"), MakeKey(c, "DNE", "other"))
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.Any(), should.BeFalse)
 
-			// Single struct pointer.
-			er, err = Exists(c, &CommonStruct{ID: 1})
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.All(), should.BeTrue)
+	// Single struct pointer.
+	er, err = Exists(c, &CommonStruct{ID: 1})
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.All(), should.BeTrue)
 
-			// Multi-arg mixed key/struct/slices.
-			er, err = Exists(c,
-				&CommonStruct{ID: 1},
-				[]*CommonStruct(nil),
-				[]*Key{MakeKey(c, "DNE", "nope"), MakeKey(c, "hello", "ohai")},
-			)
-			assert.NoErr(t, err)
-			assert.Loosely(t, er.Get(0), should.BeTrue)
-			assert.Loosely(t, er.Get(1), should.BeTrue)
-			assert.Loosely(t, er.Get(2), should.BeFalse)
-			assert.Loosely(t, er.Get(2, 0), should.BeFalse)
-			assert.Loosely(t, er.Get(2, 1), should.BeTrue)
-		})
-	})
+	// Multi-arg mixed key/struct/slices.
+	er, err = Exists(c,
+		&CommonStruct{ID: 1},
+		[]*CommonStruct(nil),
+		[]*Key{MakeKey(c, "DNE", "nope"), MakeKey(c, "hello", "ohai")},
+	)
+	assert.NoErr(t, err)
+	assert.Loosely(t, er.Get(0), should.BeTrue)
+	assert.Loosely(t, er.Get(1), should.BeTrue)
+	assert.Loosely(t, er.Get(2), should.BeFalse)
+	assert.Loosely(t, er.Get(2, 0), should.BeFalse)
+	assert.Loosely(t, er.Get(2, 1), should.BeTrue)
 }
 
 func TestDelete(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing environment", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		t.Run("Testing Delete", func(t *ftt.Test) {
-			t.Run("bad", func(t *ftt.Test) {
-				t.Run("get single error for RPC failure", func(t *ftt.Test) {
-					keys := []*Key{
-						MakeKey(c, "s~aid", "ns", "FailAll", 1),
-						MakeKey(c, "s~aid", "ns", "Ok", 1),
-					}
-					assert.Loosely(t, Delete(c, keys), should.Equal(errFailAll))
-				})
-
-				t.Run("get multi error for individual failure", func(t *ftt.Test) {
-					keys := []*Key{
-						MakeKey(c, "Ok", 1),
-						MakeKey(c, "Fail", 2),
-					}
-					assert.Loosely(t, Delete(c, keys), should.ErrLike(errors.MultiError{
-						nil, errFail,
-					}))
-				})
-
-				t.Run("put with non-modifyable type is an error", func(t *ftt.Test) {
-					cs := CommonStruct{}
-					assert.Loosely(t, func() { Put(c, cs) }, should.PanicLike(
-						"invalid input type (datastore.CommonStruct): not a pointer"))
-				})
-
-				t.Run("get single error when deleting a single", func(t *ftt.Test) {
-					k := MakeKey(c, "Fail", 1)
-					assert.Loosely(t, Delete(c, k), should.Equal(errFail))
-				})
-			})
-
-			t.Run("good", func(t *ftt.Test) {
-				// Single struct pointer.
-				assert.Loosely(t, Delete(c, &CommonStruct{ID: 1}), should.BeNil)
-
-				// Single key.
-				assert.Loosely(t, Delete(c, MakeKey(c, "hello", "ohai")), should.BeNil)
-
-				// Single struct DNE.
-				assert.Loosely(t, Delete(c, &CommonStruct{ID: noSuchEntityID}), should.Equal(ErrNoSuchEntity))
-
-				// Single key DNE.
-				assert.Loosely(t, Delete(c, MakeKey(c, "DNE", "nope")), should.Equal(ErrNoSuchEntity))
-
-				// Mixed key/struct/slices.
-				err := Delete(c,
-					&CommonStruct{ID: 1},
-					[]*Key{MakeKey(c, "hello", "ohai"), MakeKey(c, "DNE", "nope")},
-				)
-				assert.That(t, err, should.ErrLike(errors.MultiError{
-					nil,
-					errors.MultiError{nil, ErrNoSuchEntity},
-				}))
-			})
+	t.Run("bad", func(t *testing.T) {
+		t.Run("get single error for RPC failure", func(t *testing.T) {
+			keys := []*Key{
+				MakeKey(c, "s~aid", "ns", "FailAll", 1),
+				MakeKey(c, "s~aid", "ns", "Ok", 1),
+			}
+			assert.Loosely(t, Delete(c, keys), should.Equal(errFailAll))
 		})
+
+		t.Run("get multi error for individual failure", func(t *testing.T) {
+			keys := []*Key{
+				MakeKey(c, "Ok", 1),
+				MakeKey(c, "Fail", 2),
+			}
+			assert.Loosely(t, Delete(c, keys), should.ErrLike(errors.MultiError{
+				nil, errFail,
+			}))
+		})
+
+		t.Run("put with non-modifyable type is an error", func(t *testing.T) {
+			cs := CommonStruct{}
+			assert.Loosely(t, func() { Put(c, cs) }, should.PanicLike(
+				"invalid input type (datastore.CommonStruct): not a pointer"))
+		})
+
+		t.Run("get single error when deleting a single", func(t *testing.T) {
+			k := MakeKey(c, "Fail", 1)
+			assert.Loosely(t, Delete(c, k), should.Equal(errFail))
+		})
+	})
+
+	t.Run("good", func(t *testing.T) {
+		// Single struct pointer.
+		assert.Loosely(t, Delete(c, &CommonStruct{ID: 1}), should.BeNil)
+
+		// Single key.
+		assert.Loosely(t, Delete(c, MakeKey(c, "hello", "ohai")), should.BeNil)
+
+		// Single struct DNE.
+		assert.Loosely(t, Delete(c, &CommonStruct{ID: noSuchEntityID}), should.Equal(ErrNoSuchEntity))
+
+		// Single key DNE.
+		assert.Loosely(t, Delete(c, MakeKey(c, "DNE", "nope")), should.Equal(ErrNoSuchEntity))
+
+		// Mixed key/struct/slices.
+		err := Delete(c,
+			&CommonStruct{ID: 1},
+			[]*Key{MakeKey(c, "hello", "ohai"), MakeKey(c, "DNE", "nope")},
+		)
+		assert.That(t, err, should.ErrLike(errors.MultiError{
+			nil,
+			errors.MultiError{nil, ErrNoSuchEntity},
+		}))
 	})
 }
 
 func TestGet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing environment", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		t.Run("Testing Get", func(t *ftt.Test) {
-			t.Run("bad", func(t *ftt.Test) {
-				t.Run("static can't serialize", func(t *ftt.Test) {
-					toGet := []badStruct{{}, {}}
-					assert.Loosely(t, func() { Get(c, toGet) }, should.PanicLike(
-						`field "Compy" has invalid type: complex64`))
-				})
+	t.Run("bad", func(t *testing.T) {
+		t.Run("static can't serialize", func(t *testing.T) {
+			toGet := []badStruct{{}, {}}
+			assert.Loosely(t, func() { Get(c, toGet) }, should.PanicLike(
+				`field "Compy" has invalid type: complex64`))
+		})
 
-				t.Run("can't get keys", func(t *ftt.Test) {
-					fplss := []FakePLS{{failGetMeta: true}, {}}
-					assert.Loosely(t, Get(c, fplss), should.ErrLike("unable to extract $kind"))
-				})
+		t.Run("can't get keys", func(t *testing.T) {
+			fplss := []FakePLS{{failGetMeta: true}, {}}
+			assert.Loosely(t, Get(c, fplss), should.ErrLike("unable to extract $kind"))
+		})
 
-				t.Run("get single error for RPC failure", func(t *ftt.Test) {
-					fplss := []FakePLS{
-						{IntID: 1, Kind: "FailAll"},
-						{IntID: 2},
-					}
-					assert.Loosely(t, Get(c, fplss), should.Equal(errFailAll))
-				})
+		t.Run("get single error for RPC failure", func(t *testing.T) {
+			fplss := []FakePLS{
+				{IntID: 1, Kind: "FailAll"},
+				{IntID: 2},
+			}
+			assert.Loosely(t, Get(c, fplss), should.Equal(errFailAll))
+		})
 
-				t.Run("get multi error for individual failures", func(t *ftt.Test) {
-					fplss := []FakePLS{{IntID: 1}, {IntID: 2, Kind: "Fail"}}
-					assert.Loosely(t, Get(c, fplss), should.ErrLike(
-						errors.MultiError{nil, errFail}))
-				})
+		t.Run("get multi error for individual failures", func(t *testing.T) {
+			fplss := []FakePLS{{IntID: 1}, {IntID: 2, Kind: "Fail"}}
+			assert.Loosely(t, Get(c, fplss), should.ErrLike(
+				errors.MultiError{nil, errFail}))
+		})
 
-				t.Run("get with non-modifiable type is an error", func(t *ftt.Test) {
-					cs := CommonStruct{}
-					assert.Loosely(t, func() { Get(c, cs) }, should.PanicLike(
-						"invalid input type (datastore.CommonStruct): not a pointer"))
-				})
+		t.Run("get with non-modifiable type is an error", func(t *testing.T) {
+			cs := CommonStruct{}
+			assert.Loosely(t, func() { Get(c, cs) }, should.PanicLike(
+				"invalid input type (datastore.CommonStruct): not a pointer"))
+		})
 
-				t.Run("get with nil is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Get(c, nil) }, should.PanicLike(
-						"cannot use nil as single argument"))
-				})
+		t.Run("get with nil is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { Get(c, nil) }, should.PanicLike(
+				"cannot use nil as single argument"))
+		})
 
-				t.Run("get with typed nil is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Get(c, (*CommonStruct)(nil)) }, should.PanicLike(
-						"cannot use typed nil as single argument"))
-				})
+		t.Run("get with typed nil is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { Get(c, (*CommonStruct)(nil)) }, should.PanicLike(
+				"cannot use typed nil as single argument"))
+		})
 
-				t.Run("get with nil inside a slice is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Get(c, []any{&CommonStruct{}, nil}) }, should.PanicLike(
-						"invalid input slice: has nil at index 1"))
-				})
+		t.Run("get with nil inside a slice is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { Get(c, []any{&CommonStruct{}, nil}) }, should.PanicLike(
+				"invalid input slice: has nil at index 1"))
+		})
 
-				t.Run("get with typed nil inside a slice is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { Get(c, []any{&CommonStruct{}, (*CommonStruct)(nil)}) }, should.PanicLike(
-						"invalid input slice: has nil at index 1"))
-				})
+		t.Run("get with typed nil inside a slice is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { Get(c, []any{&CommonStruct{}, (*CommonStruct)(nil)}) }, should.PanicLike(
+				"invalid input slice: has nil at index 1"))
+		})
 
-				t.Run("get with nil inside a struct slice is an error", func(t *ftt.Test) {
-					assert.Loosely(t, func() { _ = Get(c, []*CommonStruct{{}, nil}) }, should.PanicLike(
-						"invalid input slice: has nil at index 1"))
-				})
+		t.Run("get with nil inside a struct slice is an error", func(t *testing.T) {
+			assert.Loosely(t, func() { _ = Get(c, []*CommonStruct{{}, nil}) }, should.PanicLike(
+				"invalid input slice: has nil at index 1"))
+		})
 
-				t.Run("get with ptr-to-nonstruct is an error", func(t *ftt.Test) {
-					val := 100
-					assert.Loosely(t, func() { Get(c, &val) }, should.PanicLike(
-						"invalid input type (*int): not a PLS, pointer-to-struct, or slice thereof"))
-				})
+		t.Run("get with ptr-to-nonstruct is an error", func(t *testing.T) {
+			val := 100
+			assert.Loosely(t, func() { Get(c, &val) }, should.PanicLike(
+				"invalid input type (*int): not a PLS, pointer-to-struct, or slice thereof"))
+		})
 
-				t.Run("failure to save metadata is no problem though", func(t *ftt.Test) {
-					// It just won't save the key
-					cs := &FakePLS{IntID: 10, failSetMeta: true}
-					assert.Loosely(t, Get(c, cs), should.BeNil)
-				})
+		t.Run("failure to save metadata is no problem though", func(t *testing.T) {
+			// It just won't save the key
+			cs := &FakePLS{IntID: 10, failSetMeta: true}
+			assert.Loosely(t, Get(c, cs), should.BeNil)
+		})
 
-				t.Run("vararg with errors", func(t *ftt.Test) {
-					successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
-					failSlice := []CommonStruct{{ID: noSuchEntityID}, {ID: 3}}
-					emptySlice := []CommonStruct(nil)
-					cs0 := CommonStruct{ID: 4}
-					failPLS := CommonStruct{ID: noSuchEntityID}
-					fpls := FakePLS{StringID: "ohai"}
+		t.Run("vararg with errors", func(t *testing.T) {
+			successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
+			failSlice := []CommonStruct{{ID: noSuchEntityID}, {ID: 3}}
+			emptySlice := []CommonStruct(nil)
+			cs0 := CommonStruct{ID: 4}
+			failPLS := CommonStruct{ID: noSuchEntityID}
+			fpls := FakePLS{StringID: "ohai"}
 
-					err := Get(c, successSlice, failSlice, emptySlice, &cs0, &failPLS, &fpls)
-					assert.Loosely(t, err, should.ErrLike(errors.MultiError{
-						nil, errors.MultiError{ErrNoSuchEntity, nil}, nil, nil, ErrNoSuchEntity, nil}))
-					assert.Loosely(t, successSlice[0].Value, should.Equal(1))
-					assert.Loosely(t, successSlice[1].Value, should.Equal(2))
-					assert.Loosely(t, cs0.Value, should.Equal(5))
-					assert.Loosely(t, fpls.Value, should.Equal(7))
-				})
+			err := Get(c, successSlice, failSlice, emptySlice, &cs0, &failPLS, &fpls)
+			assert.Loosely(t, err, should.ErrLike(errors.MultiError{
+				nil, errors.MultiError{ErrNoSuchEntity, nil}, nil, nil, ErrNoSuchEntity, nil}))
+			assert.Loosely(t, successSlice[0].Value, should.Equal(1))
+			assert.Loosely(t, successSlice[1].Value, should.Equal(2))
+			assert.Loosely(t, cs0.Value, should.Equal(5))
+			assert.Loosely(t, fpls.Value, should.Equal(7))
+		})
 
-				t.Run("mix of invalid key, type, and doesn't exist", func(t *ftt.Test) {
-					successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
-					type badKind struct {
-						ID    int64  `gae:"$id"`
-						Kind  string `gae:"$kind"`
-						Value string
-					}
-					badPMSlice := []any{
-						&badKind{ID: 1},
-						&FakePLS{IntID: 1, failLoad: true},
-					}
-					type idStruct struct {
-						ID    string `gae:"$id"`
-						Value string
-					}
-					badKeySlice := []any{&idStruct{Value: "hi"}, &CommonStruct{}}
+		t.Run("mix of invalid key, type, and doesn't exist", func(t *testing.T) {
+			successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
+			type badKind struct {
+				ID    int64  `gae:"$id"`
+				Kind  string `gae:"$kind"`
+				Value string
+			}
+			badPMSlice := []any{
+				&badKind{ID: 1},
+				&FakePLS{IntID: 1, failLoad: true},
+			}
+			type idStruct struct {
+				ID    string `gae:"$id"`
+				Value string
+			}
+			badKeySlice := []any{&idStruct{Value: "hi"}, &CommonStruct{}}
 
-					err := Get(c, successSlice, badPMSlice, badKeySlice)
-					assert.Loosely(t, err, should.HaveType[errors.MultiError])
+			err := Get(c, successSlice, badPMSlice, badKeySlice)
+			assert.Loosely(t, err, should.HaveType[errors.MultiError])
 
-					merr := err.(errors.MultiError)
-					assert.Loosely(t, merr, should.HaveLength(3))
+			merr := err.(errors.MultiError)
+			assert.Loosely(t, merr, should.HaveLength(3))
 
-					assert.Loosely(t, merr[0], should.BeNil)
-					assert.Loosely(t, successSlice[0], should.Resemble(CommonStruct{ID: 1, Value: 1}))
-					assert.Loosely(t, successSlice[1], should.Resemble(CommonStruct{ID: 2, Value: 2}))
+			assert.Loosely(t, merr[0], should.BeNil)
+			assert.Loosely(t, successSlice[0], should.Resemble(CommonStruct{ID: 1, Value: 1}))
+			assert.Loosely(t, successSlice[1], should.Resemble(CommonStruct{ID: 2, Value: 2}))
 
-					assert.Loosely(t, merr[1], should.HaveType[errors.MultiError])
-					merr1 := merr[1].(errors.MultiError)
-					assert.Loosely(t, merr1, should.HaveLength(2))
-					assert.Loosely(t, merr1[0], should.ErrLike("unable to extract $kind"))
-					assert.Loosely(t, merr1[1], should.ErrLike("FakePLS.Load"))
+			assert.Loosely(t, merr[1], should.HaveType[errors.MultiError])
+			merr1 := merr[1].(errors.MultiError)
+			assert.Loosely(t, merr1, should.HaveLength(2))
+			assert.Loosely(t, merr1[0], should.ErrLike("unable to extract $kind"))
+			assert.Loosely(t, merr1[1], should.ErrLike("FakePLS.Load"))
 
-					assert.Loosely(t, merr[2], should.HaveType[errors.MultiError])
-					merr2 := merr[2].(errors.MultiError)
-					assert.Loosely(t, merr2, should.HaveLength(2))
-					assert.Loosely(t, merr2[0], should.ErrLike("invalid key"))
-					assert.Loosely(t, merr2[1], should.ErrLike("invalid key"))
-				})
-			})
+			assert.Loosely(t, merr[2], should.HaveType[errors.MultiError])
+			merr2 := merr[2].(errors.MultiError)
+			assert.Loosely(t, merr2, should.HaveLength(2))
+			assert.Loosely(t, merr2[0], should.ErrLike("invalid key"))
+			assert.Loosely(t, merr2[1], should.ErrLike("invalid key"))
+		})
+	})
 
-			t.Run("ok", func(t *ftt.Test) {
-				t.Run("Get", func(t *ftt.Test) {
-					cs := &CommonStruct{ID: 1}
-					assert.Loosely(t, Get(c, cs), should.BeNil)
-					assert.Loosely(t, cs.Value, should.Equal(1))
-				})
+	t.Run("ok", func(t *testing.T) {
+		t.Run("Get", func(t *testing.T) {
+			cs := &CommonStruct{ID: 1}
+			assert.Loosely(t, Get(c, cs), should.BeNil)
+			assert.Loosely(t, cs.Value, should.Equal(1))
+		})
 
-				t.Run("Raw access too", func(t *ftt.Test) {
-					rds := Raw(c)
-					keys := []*Key{MakeKey(c, "Kind", 1)}
-					assert.Loosely(t, rds.GetMulti(keys, nil, func(_ int, pm PropertyMap, err error) {
-						assert.NoErr(t, err)
-						assert.Loosely(t, pm.Slice("Value")[0].Value(), should.Equal(1))
-					}), should.BeNil)
-				})
+		t.Run("Raw access too", func(t *testing.T) {
+			rds := Raw(c)
+			keys := []*Key{MakeKey(c, "Kind", 1)}
+			assert.Loosely(t, rds.GetMulti(keys, nil, func(_ int, pm PropertyMap, err error) {
+				assert.NoErr(t, err)
+				assert.Loosely(t, pm.Slice("Value")[0].Value(), should.Equal(1))
+			}), should.BeNil)
+		})
 
-				t.Run("but general failure to save is fine on a Get", func(t *ftt.Test) {
-					cs := &FakePLS{failSave: true, IntID: 7}
-					assert.Loosely(t, Get(c, cs), should.BeNil)
-				})
+		t.Run("but general failure to save is fine on a Get", func(t *testing.T) {
+			cs := &FakePLS{failSave: true, IntID: 7}
+			assert.Loosely(t, Get(c, cs), should.BeNil)
+		})
 
-				t.Run("vararg", func(t *ftt.Test) {
-					successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
-					cs := CommonStruct{ID: 3}
+		t.Run("vararg", func(t *testing.T) {
+			successSlice := []CommonStruct{{ID: 1}, {ID: 2}}
+			cs := CommonStruct{ID: 3}
 
-					err := Get(c, successSlice, &cs)
-					assert.NoErr(t, err)
-					assert.Loosely(t, successSlice[0].Value, should.Equal(1))
-					assert.Loosely(t, successSlice[1].Value, should.Equal(2))
-					assert.Loosely(t, cs.Value, should.Equal(3))
-				})
-			})
+			err := Get(c, successSlice, &cs)
+			assert.NoErr(t, err)
+			assert.Loosely(t, successSlice[0].Value, should.Equal(1))
+			assert.Loosely(t, successSlice[1].Value, should.Equal(2))
+			assert.Loosely(t, cs.Value, should.Equal(3))
 		})
 	})
 }
@@ -1177,264 +1152,269 @@ func TestGet(t *testing.T) {
 func TestGetAll(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test GetAll", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
+	c := info.Set(context.Background(), fakeInfo{})
+	fds := fakeDatastore{}
+	c = SetRawFactory(c, fds.factory())
 
-		fds.entities = 5
-		q := NewQuery("")
+	fds.entities = 5
+	q := NewQuery("")
 
-		t.Run("ok", func(t *ftt.Test) {
-			t.Run("*[]S", func(t *ftt.Test) {
-				output := []CommonStruct(nil)
-				output, err := RunQuery[CommonStruct](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, o := range output {
-					assert.Loosely(t, o.ID, should.Equal(i+1))
-					assert.Loosely(t, o.Value, should.Equal(i))
-				}
-			})
+	t.Run("*[]S", func(t *testing.T) {
+		output := []CommonStruct(nil)
+		output, err := RunQuery[CommonStruct](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, o := range output {
+			assert.Loosely(t, o.ID, should.Equal(i+1))
+			assert.Loosely(t, o.Value, should.Equal(i))
+		}
+	})
 
-			t.Run("*[]*S", func(t *ftt.Test) {
-				output, err := RunQuery[*CommonStruct](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, o := range output {
-					assert.Loosely(t, o.ID, should.Equal(i+1))
-					assert.Loosely(t, o.Value, should.Equal(i))
-				}
-			})
+	t.Run("*[]*S", func(t *testing.T) {
+		output, err := RunQuery[*CommonStruct](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, o := range output {
+			assert.Loosely(t, o.ID, should.Equal(i+1))
+			assert.Loosely(t, o.Value, should.Equal(i))
+		}
+	})
 
-			t.Run("*[]P", func(t *ftt.Test) {
-				output, err := RunQuery[FakePLS](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, o := range output {
-					assert.Loosely(t, o.gotLoaded, should.BeTrue)
-					assert.Loosely(t, o.IntID, should.Equal(i+1))
-					assert.Loosely(t, o.Value, should.Equal(i))
-				}
-			})
+	t.Run("*[]P", func(t *testing.T) {
+		output, err := RunQuery[FakePLS](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, o := range output {
+			assert.Loosely(t, o.gotLoaded, should.BeTrue)
+			assert.Loosely(t, o.IntID, should.Equal(i+1))
+			assert.Loosely(t, o.Value, should.Equal(i))
+		}
+	})
 
-			t.Run("*[]P (map)", func(t *ftt.Test) {
-				output, err := RunQuery[PropertyMap](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, o := range output {
-					k, ok := o.GetMeta("key")
-					assert.Loosely(t, ok, should.BeTrue)
-					assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
-					assert.Loosely(t, o.Slice("Value")[0].Value().(int64), should.Equal(i))
-				}
-			})
+	t.Run("*[]P (map)", func(t *testing.T) {
+		output, err := RunQuery[PropertyMap](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, o := range output {
+			k, ok := o.GetMeta("key")
+			assert.Loosely(t, ok, should.BeTrue)
+			assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
+			assert.Loosely(t, o.Slice("Value")[0].Value().(int64), should.Equal(i))
+		}
+	})
 
-			t.Run("*[]P (chan)", func(t *ftt.Test) {
-				output, err := RunQuery[plsChan](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, output, should.HaveLength(5))
-				for _, o := range output {
-					assert.Loosely(t, KeyForObj(c, o).StringID(), should.Equal("whyDoIExist"))
-				}
-			})
+	t.Run("*[]P (chan)", func(t *testing.T) {
+		output, err := RunQuery[plsChan](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, output, should.HaveLength(5))
+		for _, o := range output {
+			assert.Loosely(t, KeyForObj(c, o).StringID(), should.Equal("whyDoIExist"))
+		}
+	})
 
-			t.Run("*[]*P", func(t *ftt.Test) {
-				output, err := RunQuery[*FakePLS](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, o := range output {
-					assert.Loosely(t, o.gotLoaded, should.BeTrue)
-					assert.Loosely(t, o.IntID, should.Equal(i+1))
-					assert.Loosely(t, o.Value, should.Equal(i))
-				}
-			})
+	t.Run("*[]*P", func(t *testing.T) {
+		output, err := RunQuery[*FakePLS](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, o := range output {
+			assert.Loosely(t, o.gotLoaded, should.BeTrue)
+			assert.Loosely(t, o.IntID, should.Equal(i+1))
+			assert.Loosely(t, o.Value, should.Equal(i))
+		}
+	})
 
-			t.Run("*[]*P (map)", func(t *ftt.Test) {
-				output, err := RunQuery[*PropertyMap](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, op := range output {
-					o := *op
-					k, ok := o.GetMeta("key")
-					assert.Loosely(t, ok, should.BeTrue)
-					assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
-					assert.Loosely(t, o.Slice("Value")[0].Value().(int64), should.Equal(i))
-				}
-			})
+	t.Run("*[]*P (map)", func(t *testing.T) {
+		output, err := RunQuery[*PropertyMap](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, op := range output {
+			o := *op
+			k, ok := o.GetMeta("key")
+			assert.Loosely(t, ok, should.BeTrue)
+			assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
+			assert.Loosely(t, o.Slice("Value")[0].Value().(int64), should.Equal(i))
+		}
+	})
 
-			t.Run("*[]*P (chan)", func(t *ftt.Test) {
-				output, err := RunQuery[*plsChan](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, output, should.HaveLength(5))
-				for _, o := range output {
-					assert.Loosely(t, KeyForObj(c, o).StringID(), should.Equal("whyDoIExist"))
-				}
-			})
+	t.Run("*[]*P (chan)", func(t *testing.T) {
+		output, err := RunQuery[*plsChan](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, output, should.HaveLength(5))
+		for _, o := range output {
+			assert.Loosely(t, KeyForObj(c, o).StringID(), should.Equal("whyDoIExist"))
+		}
+	})
 
-			t.Run("*[]*Key", func(t *ftt.Test) {
-				output, err := RunQuery[*Key](c, q).AsSlice()
-				assert.NoErr(t, err)
-				assert.Loosely(t, len(output), should.Equal(5))
-				for i, k := range output {
-					assert.Loosely(t, k.IntID(), should.Equal(i+1))
-				}
-			})
-		})
+	t.Run("*[]*Key", func(t *testing.T) {
+		output, err := RunQuery[*Key](c, q).AsSlice()
+		assert.NoErr(t, err)
+		assert.Loosely(t, len(output), should.Equal(5))
+		for i, k := range output {
+			assert.Loosely(t, k.IntID(), should.Equal(i+1))
+		}
 	})
 }
 
 func TestRun(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Run", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *fakeDatastore, *Query) {
 		c := info.Set(context.Background(), fakeInfo{})
-		fds := fakeDatastore{}
+		fds := &fakeDatastore{entities: 5}
 		c = SetRawFactory(c, fds.factory())
-
-		fds.entities = 5
 		q := NewQuery("kind")
+		return c, fds, q
+	}
 
-		t.Run("ok", func(t *ftt.Test) {
-			t.Run("early abort on error", func(t *ftt.Test) {
-				q = q.Eq("@err_single", "Query fail").Eq("@err_single_idx", 3)
-				i := 0
-				var errResult error
-				for _, err := range RunQuery[CommonStruct](c, q).Results {
-					if err != nil {
-						errResult = err
-						break
-					}
-					i++
-				}
-				assert.Loosely(t, errResult, should.ErrLike("Query fail"))
-				assert.Loosely(t, i, should.Equal(3))
-			})
+	t.Run("early abort on error", func(t *testing.T) {
+		c, _, q := setup()
+		q = q.Eq("@err_single", "Query fail").Eq("@err_single_idx", 3)
+		i := 0
+		var errResult error
+		for _, err := range RunQuery[CommonStruct](c, q).Results {
+			if err != nil {
+				errResult = err
+				break
+			}
+			i++
+		}
+		assert.Loosely(t, errResult, should.ErrLike("Query fail"))
+		assert.Loosely(t, i, should.Equal(3))
+	})
 
-			t.Run("return error on serialization failure", func(t *ftt.Test) {
-				var errResult error
-				for _, err := range RunQuery[permaBad](c, q).Results {
-					if err != nil {
-						errResult = err
-						break
-					}
-				}
-				assert.Loosely(t, errResult.Error(), should.Equal("permaBad"))
-			})
+	t.Run("return error on serialization failure", func(t *testing.T) {
+		c, _, q := setup()
+		var errResult error
+		for _, err := range RunQuery[permaBad](c, q).Results {
+			if err != nil {
+				errResult = err
+				break
+			}
+		}
+		assert.Loosely(t, errResult.Error(), should.Equal("permaBad"))
+	})
 
-			t.Run("Can optionally get cursor function", func(t *ftt.Test) {
-				i := 0
-				it := RunQuery[CommonStruct](c, q)
-				for _, err := range it.Results {
-					assert.NoErr(t, err)
-					i++
-					curs, err := it.Cursor()
-					assert.NoErr(t, err)
-					assert.Loosely(t, curs[0].String(), should.Equal(fakeCursor(i).String()))
-				}
-				assert.Loosely(t, i, should.Equal(5))
-			})
+	t.Run("Can optionally get cursor function", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		it := RunQuery[CommonStruct](c, q)
+		for _, err := range it.Results {
+			assert.NoErr(t, err)
+			i++
+			curs, err := it.Cursor()
+			assert.NoErr(t, err)
+			assert.Loosely(t, curs[0].String(), should.Equal(fakeCursor(i).String()))
+		}
+		assert.Loosely(t, i, should.Equal(5))
+	})
 
-			t.Run("*S", func(t *ftt.Test) {
-				i := 0
-				for cs, err := range RunQuery[*CommonStruct](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, cs.ID, should.Equal(i+1))
-					assert.Loosely(t, cs.Value, should.Equal(i))
-					i++
-				}
-			})
+	t.Run("*S", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for cs, err := range RunQuery[*CommonStruct](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, cs.ID, should.Equal(i+1))
+			assert.Loosely(t, cs.Value, should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("*P", func(t *ftt.Test) {
-				fds.keyForResult = func(i int32, kctx KeyContext) *Key {
-					if i == 10 {
-						return kctx.MakeKey("Kind", "eleven")
-					}
-					return kctx.MakeKey("Kind", i+1)
-				}
+	t.Run("*P", func(t *testing.T) {
+		c, fds, q := setup()
+		fds.keyForResult = func(i int32, kctx KeyContext) *Key {
+			if i == 10 {
+				return kctx.MakeKey("Kind", "eleven")
+			}
+			return kctx.MakeKey("Kind", i+1)
+		}
 
-				i := 0
-				for fpls, err := range RunQuery[*FakePLS](c, q.Limit(12)).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, fpls.gotLoaded, should.BeTrue)
-					if i == 10 {
-						assert.Loosely(t, fpls.StringID, should.Equal("eleven"))
-					} else {
-						assert.Loosely(t, fpls.IntID, should.Equal(i+1))
-					}
-					assert.Loosely(t, fpls.Value, should.Equal(i))
-					i++
-				}
-			})
+		i := 0
+		for fpls, err := range RunQuery[*FakePLS](c, q.Limit(12)).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, fpls.gotLoaded, should.BeTrue)
+			if i == 10 {
+				assert.Loosely(t, fpls.StringID, should.Equal("eleven"))
+			} else {
+				assert.Loosely(t, fpls.IntID, should.Equal(i+1))
+			}
+			assert.Loosely(t, fpls.Value, should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("*P (map)", func(t *ftt.Test) {
-				i := 0
-				for pm, err := range RunQuery[*PropertyMap](c, q).Results {
-					assert.NoErr(t, err)
-					k, ok := pm.GetMeta("key")
-					assert.Loosely(t, ok, should.BeTrue)
-					assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
-					assert.Loosely(t, (*pm).Slice("Value")[0].Value(), should.Equal(i))
-					i++
-				}
-			})
+	t.Run("*P (map)", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for pm, err := range RunQuery[*PropertyMap](c, q).Results {
+			assert.NoErr(t, err)
+			k, ok := pm.GetMeta("key")
+			assert.Loosely(t, ok, should.BeTrue)
+			assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
+			assert.Loosely(t, (*pm).Slice("Value")[0].Value(), should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("*P (chan)", func(t *ftt.Test) {
-				for ch, err := range RunQuery[*plsChan](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, KeyForObj(c, ch).StringID(), should.Equal("whyDoIExist"))
-				}
-			})
+	t.Run("*P (chan)", func(t *testing.T) {
+		c, _, q := setup()
+		for ch, err := range RunQuery[*plsChan](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, KeyForObj(c, ch).StringID(), should.Equal("whyDoIExist"))
+		}
+	})
 
-			t.Run("S", func(t *ftt.Test) {
-				i := 0
-				for cs, err := range RunQuery[CommonStruct](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, cs.ID, should.Equal(i+1))
-					assert.Loosely(t, cs.Value, should.Equal(i))
-					i++
-				}
-			})
+	t.Run("S", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for cs, err := range RunQuery[CommonStruct](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, cs.ID, should.Equal(i+1))
+			assert.Loosely(t, cs.Value, should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("P", func(t *ftt.Test) {
-				i := 0
-				for fpls, err := range RunQuery[FakePLS](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, fpls.gotLoaded, should.BeTrue)
-					assert.Loosely(t, fpls.IntID, should.Equal(i+1))
-					assert.Loosely(t, fpls.Value, should.Equal(i))
-					i++
-				}
-			})
+	t.Run("P", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for fpls, err := range RunQuery[FakePLS](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, fpls.gotLoaded, should.BeTrue)
+			assert.Loosely(t, fpls.IntID, should.Equal(i+1))
+			assert.Loosely(t, fpls.Value, should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("P (map)", func(t *ftt.Test) {
-				i := 0
-				for pm, err := range RunQuery[PropertyMap](c, q).Results {
-					assert.NoErr(t, err)
-					k, ok := pm.GetMeta("key")
-					assert.Loosely(t, ok, should.BeTrue)
-					assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
-					assert.Loosely(t, pm.Slice("Value")[0].Value(), should.Equal(i))
-					i++
-				}
-			})
+	t.Run("P (map)", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for pm, err := range RunQuery[PropertyMap](c, q).Results {
+			assert.NoErr(t, err)
+			k, ok := pm.GetMeta("key")
+			assert.Loosely(t, ok, should.BeTrue)
+			assert.Loosely(t, k.(*Key).IntID(), should.Equal(i+1))
+			assert.Loosely(t, pm.Slice("Value")[0].Value(), should.Equal(i))
+			i++
+		}
+	})
 
-			t.Run("P (chan)", func(t *ftt.Test) {
-				for ch, err := range RunQuery[plsChan](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, KeyForObj(c, ch).StringID(), should.Equal("whyDoIExist"))
-				}
-			})
+	t.Run("P (chan)", func(t *testing.T) {
+		c, _, q := setup()
+		for ch, err := range RunQuery[plsChan](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, KeyForObj(c, ch).StringID(), should.Equal("whyDoIExist"))
+		}
+	})
 
-			t.Run("Key", func(t *ftt.Test) {
-				i := 0
-				for k, err := range RunQuery[*Key](c, q).Results {
-					assert.NoErr(t, err)
-					assert.Loosely(t, k.IntID(), should.Equal(i+1))
-					i++
-				}
-			})
-		})
+	t.Run("Key", func(t *testing.T) {
+		c, _, q := setup()
+		i := 0
+		for k, err := range RunQuery[*Key](c, q).Results {
+			assert.NoErr(t, err)
+			assert.Loosely(t, k.IntID(), should.Equal(i+1))
+			i++
+		}
 	})
 }
 
@@ -1475,261 +1455,276 @@ func (d *fixedDataDatastore) Constraints() Constraints { return Constraints{} }
 func TestSchemaChange(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test changing schemas", t, func(t *ftt.Test) {
+	setup := func() context.Context {
 		fds := fixedDataDatastore{}
 		c := info.Set(context.Background(), fakeInfo{})
-		c = SetRaw(c, &fds)
+		return SetRaw(c, &fds)
+	}
 
-		t.Run("Can add fields", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key": mpNI(MakeKey(c, "Val", 10)),
-				"Val":  mp(100),
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
+	t.Run("Can add fields", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key": mpNI(MakeKey(c, "Val", 10)),
+			"Val":  mp(100),
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
 
-			type Val struct {
-				ID int64 `gae:"$id"`
+		type Val struct {
+			ID int64 `gae:"$id"`
 
-				Val    int64
-				TwoVal int64 // whoa, TWO vals! amazing
-			}
-			tv := &Val{ID: 10, TwoVal: 2}
-			assert.Loosely(t, Get(c, tv), should.BeNil)
-			assert.Loosely(t, tv, should.Resemble(&Val{ID: 10, Val: 100, TwoVal: 0 /*was reset*/}))
-		})
+			Val    int64
+			TwoVal int64 // whoa, TWO vals! amazing
+		}
+		tv := &Val{ID: 10, TwoVal: 2}
+		assert.Loosely(t, Get(c, tv), should.BeNil)
+		assert.Loosely(t, tv, should.Resemble(&Val{ID: 10, Val: 100, TwoVal: 0 /*was reset*/}))
+	})
 
-		t.Run("Removing fields", func(t *ftt.Test) {
+	t.Run("Removing fields", func(t *testing.T) {
+		setupRemoving := func(t *testing.T) context.Context {
+			t.Helper()
+			c := setup()
 			initial := PropertyMap{
 				"$key":   mpNI(MakeKey(c, "Val", 10)),
 				"Val":    mp(100),
 				"TwoVal": mp(200),
 			}
 			assert.Loosely(t, Put(c, initial), should.BeNil)
+			return c
+		}
 
-			t.Run("is normally an error", func(t *ftt.Test) {
-				type Val struct {
-					ID int64 `gae:"$id"`
-
-					Val int64
-				}
-				tv := &Val{ID: 10}
-				assert.Loosely(t, Get(c, tv), should.ErrLike(
-					`gae: cannot load field "TwoVal" into a "datastore.Val`))
-				assert.Loosely(t, tv, should.Resemble(&Val{ID: 10, Val: 100}))
-			})
-
-			t.Run("Unless you have an ,extra field!", func(t *ftt.Test) {
-				type Val struct {
-					ID int64 `gae:"$id"`
-
-					Val   int64
-					Extra PropertyMap `gae:",extra"`
-				}
-				tv := &Val{ID: 10}
-				assert.Loosely(t, Get(c, tv), should.BeNil)
-				assert.Loosely(t, tv, should.Resemble(&Val{
-					ID:  10,
-					Val: 100,
-					Extra: PropertyMap{
-						"TwoVal": PropertySlice{mp(200)},
-					},
-				}))
-			})
-		})
-
-		t.Run("Can round-trip extra fields", func(t *ftt.Test) {
-			type Expando struct {
+		t.Run("is normally an error", func(t *testing.T) {
+			c := setupRemoving(t)
+			type Val struct {
 				ID int64 `gae:"$id"`
 
-				Something int
-				Extra     PropertyMap `gae:",extra"`
+				Val int64
 			}
-			ex := &Expando{10, 17, PropertyMap{
-				"Hello": mp("Hello"),
-				"World": mp(true),
-			}}
-			assert.Loosely(t, Put(c, ex), should.BeNil)
-
-			ex = &Expando{ID: 10}
-			assert.Loosely(t, Get(c, ex), should.BeNil)
-			assert.Loosely(t, ex, should.Resemble(&Expando{
-				ID:        10,
-				Something: 17,
-				Extra: PropertyMap{
-					"Hello": PropertySlice{mp("Hello")},
-					"World": PropertySlice{mp(true)},
-				},
-			}))
+			tv := &Val{ID: 10}
+			assert.Loosely(t, Get(c, tv), should.ErrLike(
+				`gae: cannot load field "TwoVal" into a "datastore.Val`))
+			assert.Loosely(t, tv, should.Resemble(&Val{ID: 10, Val: 100}))
 		})
 
-		t.Run("Can read-but-not-write", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key":   mpNI(MakeKey(c, "Convert", 10)),
-				"Val":    mp(100),
-				"TwoVal": mp(200),
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
-			type Convert struct {
+		t.Run("Unless you have an ,extra field!", func(t *testing.T) {
+			c := setupRemoving(t)
+			type Val struct {
 				ID int64 `gae:"$id"`
 
-				Val    int64
-				NewVal int64
-				Extra  PropertyMap `gae:"-,extra"`
-			}
-			cnv := &Convert{ID: 10}
-			assert.Loosely(t, Get(c, cnv), should.BeNil)
-			assert.Loosely(t, cnv, should.Resemble(&Convert{
-				ID: 10, Val: 100, NewVal: 0, Extra: PropertyMap{"TwoVal": PropertySlice{mp(200)}},
-			}))
-			cnv.NewVal = cnv.Extra.Slice("TwoVal")[0].Value().(int64)
-			assert.Loosely(t, Put(c, cnv), should.BeNil)
-
-			cnv = &Convert{ID: 10}
-			assert.Loosely(t, Get(c, cnv), should.BeNil)
-			assert.Loosely(t, cnv, should.Resemble(&Convert{
-				ID: 10, Val: 100, NewVal: 200, Extra: nil,
-			}))
-		})
-
-		t.Run("Can black hole", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key":   mpNI(MakeKey(c, "BlackHole", 10)),
-				"Val":    mp(100),
-				"TwoVal": mp(200),
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
-			type BlackHole struct {
-				ID int64 `gae:"$id"`
-
-				NewStuff  string
-				blackHole PropertyMap `gae:"-,extra"`
-			}
-			b := &BlackHole{ID: 10}
-			assert.Loosely(t, Get(c, b), should.BeNil)
-			assert.Loosely(t, b, should.Resemble(&BlackHole{ID: 10}))
-		})
-
-		t.Run("Can change field types", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key": mpNI(MakeKey(c, "IntChange", 10)),
-				"Val":  mp(100),
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
-
-			type IntChange struct {
-				ID    int64 `gae:"$id"`
-				Val   string
-				Extra PropertyMap `gae:"-,extra"`
-			}
-			i := &IntChange{ID: 10}
-			assert.Loosely(t, Get(c, i), should.BeNil)
-			assert.Loosely(t, i, should.Resemble(&IntChange{ID: 10, Extra: PropertyMap{"Val": PropertySlice{mp(100)}}}))
-			i.Val = fmt.Sprint(i.Extra.Slice("Val")[0].Value())
-			assert.Loosely(t, Put(c, i), should.BeNil)
-
-			i = &IntChange{ID: 10}
-			assert.Loosely(t, Get(c, i), should.BeNil)
-			assert.Loosely(t, i, should.Resemble(&IntChange{ID: 10, Val: "100"}))
-		})
-
-		t.Run("Native fields have priority over Extra fields", func(t *ftt.Test) {
-			type Dup struct {
-				ID    int64 `gae:"$id"`
 				Val   int64
 				Extra PropertyMap `gae:",extra"`
 			}
-			d := &Dup{ID: 10, Val: 100, Extra: PropertyMap{
-				"Val":   PropertySlice{mp(200)},
-				"Other": PropertySlice{mp("other")},
-			}}
-			assert.Loosely(t, Put(c, d), should.BeNil)
-
-			d = &Dup{ID: 10}
-			assert.Loosely(t, Get(c, d), should.BeNil)
-			assert.Loosely(t, d, should.Resemble(&Dup{
-				ID: 10, Val: 100, Extra: PropertyMap{"Other": PropertySlice{mp("other")}},
-			}))
-		})
-
-		t.Run("Can change repeated field to non-repeating field", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key": mpNI(MakeKey(c, "NonRepeating", 10)),
-				"Val":  PropertySlice{mp(100), mp(200), mp(400)},
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
-
-			type NonRepeating struct {
-				ID    int64 `gae:"$id"`
-				Val   int64
-				Extra PropertyMap `gae:",extra"`
-			}
-			n := &NonRepeating{ID: 10}
-			assert.Loosely(t, Get(c, n), should.BeNil)
-			assert.Loosely(t, n, should.Resemble(&NonRepeating{
-				ID: 10, Val: 0, Extra: PropertyMap{
-					"Val": PropertySlice{mp(100), mp(200), mp(400)},
-				},
-			}))
-		})
-
-		t.Run("Deals correctly with recursive types", func(t *ftt.Test) {
-			initial := PropertyMap{
-				"$key": mpNI(MakeKey(c, "Outer", 10)),
-				"I.A":  PropertySlice{mp(1), mp(2), mp(4)},
-				"I.B":  PropertySlice{mp(10), mp(20), mp(40)},
-				"I.C":  PropertySlice{mp(100), mp(200), mp(400)},
-			}
-			assert.Loosely(t, Put(c, initial), should.BeNil)
-			type Inner struct {
-				A int64
-				B int64
-			}
-			type Outer struct {
-				ID int64 `gae:"$id"`
-
-				I     []Inner
-				Extra PropertyMap `gae:",extra"`
-			}
-			o := &Outer{ID: 10}
-			assert.Loosely(t, Get(c, o), should.BeNil)
-			assert.Loosely(t, o, should.Resemble(&Outer{
-				ID: 10,
-				I: []Inner{
-					{1, 10},
-					{2, 20},
-					{4, 40},
-				},
+			tv := &Val{ID: 10}
+			assert.Loosely(t, Get(c, tv), should.BeNil)
+			assert.Loosely(t, tv, should.Resemble(&Val{
+				ID:  10,
+				Val: 100,
 				Extra: PropertyMap{
-					"I.C": PropertySlice{mp(100), mp(200), mp(400)},
+					"TwoVal": PropertySlice{mp(200)},
 				},
 			}))
 		})
+	})
 
-		t.Run("Problems", func(t *ftt.Test) {
-			t.Run("multiple extra fields", func(t *ftt.Test) {
-				type Bad struct {
-					A PropertyMap `gae:",extra"`
-					B PropertyMap `gae:",extra"`
-				}
-				assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
-					"multiple fields tagged as 'extra'"))
-			})
+	t.Run("Can round-trip extra fields", func(t *testing.T) {
+		c := setup()
+		type Expando struct {
+			ID int64 `gae:"$id"`
 
-			t.Run("extra field with name", func(t *ftt.Test) {
-				type Bad struct {
-					A PropertyMap `gae:"wut,extra"`
-				}
-				assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
-					"struct 'extra' field has invalid name wut"))
-			})
+			Something int
+			Extra     PropertyMap `gae:",extra"`
+		}
+		ex := &Expando{10, 17, PropertyMap{
+			"Hello": mp("Hello"),
+			"World": mp(true),
+		}}
+		assert.Loosely(t, Put(c, ex), should.BeNil)
 
-			t.Run("extra field with bad type", func(t *ftt.Test) {
-				type Bad struct {
-					A int64 `gae:",extra"`
-				}
-				assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
-					"struct 'extra' field has invalid type int64"))
-			})
+		ex = &Expando{ID: 10}
+		assert.Loosely(t, Get(c, ex), should.BeNil)
+		assert.Loosely(t, ex, should.Resemble(&Expando{
+			ID:        10,
+			Something: 17,
+			Extra: PropertyMap{
+				"Hello": PropertySlice{mp("Hello")},
+				"World": PropertySlice{mp(true)},
+			},
+		}))
+	})
+
+	t.Run("Can read-but-not-write", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key":   mpNI(MakeKey(c, "Convert", 10)),
+			"Val":    mp(100),
+			"TwoVal": mp(200),
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
+		type Convert struct {
+			ID int64 `gae:"$id"`
+
+			Val    int64
+			NewVal int64
+			Extra  PropertyMap `gae:"-,extra"`
+		}
+		cnv := &Convert{ID: 10}
+		assert.Loosely(t, Get(c, cnv), should.BeNil)
+		assert.Loosely(t, cnv, should.Resemble(&Convert{
+			ID: 10, Val: 100, NewVal: 0, Extra: PropertyMap{"TwoVal": PropertySlice{mp(200)}},
+		}))
+		cnv.NewVal = cnv.Extra.Slice("TwoVal")[0].Value().(int64)
+		assert.Loosely(t, Put(c, cnv), should.BeNil)
+
+		cnv = &Convert{ID: 10}
+		assert.Loosely(t, Get(c, cnv), should.BeNil)
+		assert.Loosely(t, cnv, should.Resemble(&Convert{
+			ID: 10, Val: 100, NewVal: 200, Extra: nil,
+		}))
+	})
+
+	t.Run("Can black hole", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key":   mpNI(MakeKey(c, "BlackHole", 10)),
+			"Val":    mp(100),
+			"TwoVal": mp(200),
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
+		type BlackHole struct {
+			ID int64 `gae:"$id"`
+
+			NewStuff  string
+			blackHole PropertyMap `gae:"-,extra"`
+		}
+		b := &BlackHole{ID: 10}
+		assert.Loosely(t, Get(c, b), should.BeNil)
+		assert.Loosely(t, b, should.Resemble(&BlackHole{ID: 10}))
+	})
+
+	t.Run("Can change field types", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key": mpNI(MakeKey(c, "IntChange", 10)),
+			"Val":  mp(100),
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
+
+		type IntChange struct {
+			ID    int64 `gae:"$id"`
+			Val   string
+			Extra PropertyMap `gae:"-,extra"`
+		}
+		i := &IntChange{ID: 10}
+		assert.Loosely(t, Get(c, i), should.BeNil)
+		assert.Loosely(t, i, should.Resemble(&IntChange{ID: 10, Extra: PropertyMap{"Val": PropertySlice{mp(100)}}}))
+		i.Val = fmt.Sprint(i.Extra.Slice("Val")[0].Value())
+		assert.Loosely(t, Put(c, i), should.BeNil)
+
+		i = &IntChange{ID: 10}
+		assert.Loosely(t, Get(c, i), should.BeNil)
+		assert.Loosely(t, i, should.Resemble(&IntChange{ID: 10, Val: "100"}))
+	})
+
+	t.Run("Native fields have priority over Extra fields", func(t *testing.T) {
+		c := setup()
+		type Dup struct {
+			ID    int64 `gae:"$id"`
+			Val   int64
+			Extra PropertyMap `gae:",extra"`
+		}
+		d := &Dup{ID: 10, Val: 100, Extra: PropertyMap{
+			"Val":   PropertySlice{mp(200)},
+			"Other": PropertySlice{mp("other")},
+		}}
+		assert.Loosely(t, Put(c, d), should.BeNil)
+
+		d = &Dup{ID: 10}
+		assert.Loosely(t, Get(c, d), should.BeNil)
+		assert.Loosely(t, d, should.Resemble(&Dup{
+			ID: 10, Val: 100, Extra: PropertyMap{"Other": PropertySlice{mp("other")}},
+		}))
+	})
+
+	t.Run("Can change repeated field to non-repeating field", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key": mpNI(MakeKey(c, "NonRepeating", 10)),
+			"Val":  PropertySlice{mp(100), mp(200), mp(400)},
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
+
+		type NonRepeating struct {
+			ID    int64 `gae:"$id"`
+			Val   int64
+			Extra PropertyMap `gae:",extra"`
+		}
+		n := &NonRepeating{ID: 10}
+		assert.Loosely(t, Get(c, n), should.BeNil)
+		assert.Loosely(t, n, should.Resemble(&NonRepeating{
+			ID: 10, Val: 0, Extra: PropertyMap{
+				"Val": PropertySlice{mp(100), mp(200), mp(400)},
+			},
+		}))
+	})
+
+	t.Run("Deals correctly with recursive types", func(t *testing.T) {
+		c := setup()
+		initial := PropertyMap{
+			"$key": mpNI(MakeKey(c, "Outer", 10)),
+			"I.A":  PropertySlice{mp(1), mp(2), mp(4)},
+			"I.B":  PropertySlice{mp(10), mp(20), mp(40)},
+			"I.C":  PropertySlice{mp(100), mp(200), mp(400)},
+		}
+		assert.Loosely(t, Put(c, initial), should.BeNil)
+		type Inner struct {
+			A int64
+			B int64
+		}
+		type Outer struct {
+			ID int64 `gae:"$id"`
+
+			I     []Inner
+			Extra PropertyMap `gae:",extra"`
+		}
+		o := &Outer{ID: 10}
+		assert.Loosely(t, Get(c, o), should.BeNil)
+		assert.Loosely(t, o, should.Resemble(&Outer{
+			ID: 10,
+			I: []Inner{
+				{1, 10},
+				{2, 20},
+				{4, 40},
+			},
+			Extra: PropertyMap{
+				"I.C": PropertySlice{mp(100), mp(200), mp(400)},
+			},
+		}))
+	})
+
+	t.Run("Problems", func(t *testing.T) {
+		t.Run("multiple extra fields", func(t *testing.T) {
+			type Bad struct {
+				A PropertyMap `gae:",extra"`
+				B PropertyMap `gae:",extra"`
+			}
+			assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
+				"multiple fields tagged as 'extra'"))
+		})
+
+		t.Run("extra field with name", func(t *testing.T) {
+			type Bad struct {
+				A PropertyMap `gae:"wut,extra"`
+			}
+			assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
+				"struct 'extra' field has invalid name wut"))
+		})
+
+		t.Run("extra field with bad type", func(t *testing.T) {
+			type Bad struct {
+				A int64 `gae:",extra"`
+			}
+			assert.Loosely(t, func() { GetPLS(&Bad{}) }, should.PanicLike(
+				"struct 'extra' field has invalid type int64"))
 		})
 	})
 }
@@ -1737,7 +1732,7 @@ func TestSchemaChange(t *testing.T) {
 func TestParseIndexYAML(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("parses properly formatted YAML", t, func(t *ftt.Test) {
+	t.Run("parses properly formatted YAML", func(t *testing.T) {
 		yaml := `
 indexes:
 
@@ -1813,8 +1808,8 @@ indexes:
 		assert.Loosely(t, ids, should.Resemble(expected))
 	})
 
-	ftt.Run("returns non-nil error for incorrectly formatted YAML", t, func(t *ftt.Test) {
-		t.Run("missing top level `indexes` key", func(t *ftt.Test) {
+	t.Run("returns non-nil error for incorrectly formatted YAML", func(t *testing.T) {
+		t.Run("missing top level `indexes` key", func(t *testing.T) {
 			yaml := `
 - kind: Cat
   properties:
@@ -1826,7 +1821,7 @@ indexes:
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("missing `name` key in property", func(t *ftt.Test) {
+		t.Run("missing `name` key in property", func(t *testing.T) {
 			yaml := `
 indexes:
 
@@ -1845,9 +1840,8 @@ indexes:
 func TestFindAndParseIndexYAML(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("returns parsed index definitions for existing index YAML files", t, func(t *ftt.Test) {
-		// YAML content to write temporarily to disk
-		yaml1 := `
+	// YAML content to write temporarily to disk
+	yaml1 := `
 indexes:
 
 - kind: Test Same Level
@@ -1856,7 +1850,7 @@ indexes:
   - name: age
     direction: desc
 `
-		yaml2 := `
+	yaml2 := `
 indexes:
 
 - kind: Test Higher Level
@@ -1871,97 +1865,96 @@ indexes:
   - name: weight
     direction: asc
 `
-		// determine the directory of this test file
-		_, path, _, ok := runtime.Caller(0)
-		if !ok {
-			panic(fmt.Errorf("failed to determine test file path"))
+	// determine the directory of this test file
+	_, path, _, ok := runtime.Caller(0)
+	if !ok {
+		panic(fmt.Errorf("failed to determine test file path"))
+	}
+	sameLevelDir := filepath.Dir(path)
+
+	t.Run("picks YAML file at same level as test file instead of higher level YAML file", func(t *testing.T) {
+		writePath1 := filepath.Join(sameLevelDir, "index.yml")
+		writePath2 := filepath.Join(filepath.Dir(sameLevelDir), "index.yaml")
+
+		setup := func() {
+			os.WriteFile(writePath1, []byte(yaml1), 0600)
+			os.WriteFile(writePath2, []byte(yaml2), 0600)
 		}
-		sameLevelDir := filepath.Dir(path)
 
-		t.Run("picks YAML file at same level as test file instead of higher level YAML file", func(t *ftt.Test) {
-			writePath1 := filepath.Join(sameLevelDir, "index.yml")
-			writePath2 := filepath.Join(filepath.Dir(sameLevelDir), "index.yaml")
+		cleanup := func() {
+			os.Remove(writePath1)
+			os.Remove(writePath2)
+		}
 
-			setup := func() {
-				os.WriteFile(writePath1, []byte(yaml1), 0600)
-				os.WriteFile(writePath2, []byte(yaml2), 0600)
-			}
+		setup()
+		defer cleanup()
+		ids, err := FindAndParseIndexYAML(".")
+		assert.NoErr(t, err)
+		assert.Loosely(t, ids[0].Kind, should.Equal("Test Same Level"))
+	})
 
-			cleanup := func() {
-				os.Remove(writePath1)
-				os.Remove(writePath2)
-			}
+	t.Run("finds YAML file two levels up given an empty relative path", func(t *testing.T) {
+		writePath := filepath.Join(filepath.Dir(filepath.Dir(sameLevelDir)), "index.yaml")
 
-			setup()
-			defer cleanup()
-			ids, err := FindAndParseIndexYAML(".")
-			assert.NoErr(t, err)
-			assert.Loosely(t, ids[0].Kind, should.Equal("Test Same Level"))
-		})
+		setup := func() {
+			os.WriteFile(writePath, []byte(yaml2), 0600)
+		}
 
-		t.Run("finds YAML file two levels up given an empty relative path", func(t *ftt.Test) {
-			writePath := filepath.Join(filepath.Dir(filepath.Dir(sameLevelDir)), "index.yaml")
+		cleanup := func() {
+			os.Remove(writePath)
+		}
 
-			setup := func() {
-				os.WriteFile(writePath, []byte(yaml2), 0600)
-			}
+		setup()
+		defer cleanup()
+		ids, err := FindAndParseIndexYAML("")
+		assert.NoErr(t, err)
+		assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
+	})
 
-			cleanup := func() {
-				os.Remove(writePath)
-			}
+	t.Run("finds YAML file given a relative path", func(t *testing.T) {
+		writeDir, err := os.MkdirTemp(filepath.Dir(sameLevelDir), "temp-test-datastore-")
+		if err != nil {
+			panic(err)
+		}
+		writePath := filepath.Join(writeDir, "index.yml")
 
-			setup()
-			defer cleanup()
-			ids, err := FindAndParseIndexYAML("")
-			assert.NoErr(t, err)
-			assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
-		})
+		setup := func() {
+			os.WriteFile(writePath, []byte(yaml2), 0600)
+		}
 
-		t.Run("finds YAML file given a relative path", func(t *ftt.Test) {
-			writeDir, err := os.MkdirTemp(filepath.Dir(sameLevelDir), "temp-test-datastore-")
-			if err != nil {
-				panic(err)
-			}
-			writePath := filepath.Join(writeDir, "index.yml")
+		cleanup := func() {
+			os.RemoveAll(writeDir)
+		}
 
-			setup := func() {
-				os.WriteFile(writePath, []byte(yaml2), 0600)
-			}
+		setup()
+		defer cleanup()
+		ids, err := FindAndParseIndexYAML(filepath.Join("..", filepath.Base(writeDir)))
+		assert.NoErr(t, err)
+		assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
+	})
 
-			cleanup := func() {
-				os.RemoveAll(writeDir)
-			}
+	t.Run("finds YAML file given an absolute path", func(t *testing.T) {
+		writePath := filepath.Join(sameLevelDir, "index.yaml")
 
-			setup()
-			defer cleanup()
-			ids, err := FindAndParseIndexYAML(filepath.Join("..", filepath.Base(writeDir)))
-			assert.NoErr(t, err)
-			assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
-		})
+		setup := func() {
+			os.WriteFile(writePath, []byte(yaml2), 0600)
+		}
 
-		t.Run("finds YAML file given an absolute path", func(t *ftt.Test) {
-			writePath := filepath.Join(sameLevelDir, "index.yaml")
+		cleanup := func() {
+			os.Remove(writePath)
+		}
 
-			setup := func() {
-				os.WriteFile(writePath, []byte(yaml2), 0600)
-			}
+		setup()
+		defer cleanup()
 
-			cleanup := func() {
-				os.Remove(writePath)
-			}
+		abs, err := filepath.Abs(sameLevelDir)
+		if err != nil {
+			panic(fmt.Errorf("failed to find absolute path for `%s`", sameLevelDir))
+		}
 
-			setup()
-			defer cleanup()
-
-			abs, err := filepath.Abs(sameLevelDir)
-			if err != nil {
-				panic(fmt.Errorf("failed to find absolute path for `%s`", sameLevelDir))
-			}
-
-			ids, err := FindAndParseIndexYAML(abs)
-			assert.NoErr(t, err)
-			assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
-		})
+		ids, err := FindAndParseIndexYAML(abs)
+		assert.NoErr(t, err)
+		assert.Loosely(t, ids[1].Kind, should.Equal("Test Foo"))
 	})
 }
 

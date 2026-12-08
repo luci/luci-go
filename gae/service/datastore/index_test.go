@@ -23,7 +23,6 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -84,9 +83,9 @@ var indexDefinitionTests = []struct {
 func TestIndexDefinition(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test IndexDefinition", t, func(t *ftt.Test) {
+	t.Run("Test IndexDefinition", func(t *testing.T) {
 		for _, tc := range indexDefinitionTests {
-			t.Run(tc.str, func(t *ftt.Test) {
+			t.Run(tc.str, func(t *testing.T) {
 				assert.Loosely(t, tc.id.String(), should.Equal(tc.str))
 				assert.Loosely(t, tc.id.Builtin(), should.Equal(tc.builtin))
 				assert.Loosely(t, tc.id.Compound(), should.Equal(tc.compound))
@@ -96,9 +95,9 @@ func TestIndexDefinition(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Test MarshalYAML/UnmarshalYAML", t, func(t *ftt.Test) {
+	t.Run("Test MarshalYAML/UnmarshalYAML", func(t *testing.T) {
 		for _, tc := range indexDefinitionTests {
-			t.Run(fmt.Sprintf("marshallable index definition `%s` is marshalled and unmarshalled correctly", tc.str), func(t *ftt.Test) {
+			t.Run(fmt.Sprintf("marshallable index definition `%s` is marshalled and unmarshalled correctly", tc.str), func(t *testing.T) {
 				if tc.yaml != nil {
 					// marshal
 					_, err := yaml.Marshal(tc.id)
