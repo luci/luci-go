@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
 	"go.chromium.org/luci/common/testing/truth/failure"
@@ -576,24 +575,23 @@ var queryExecutionTests = []qExTest{
 func TestQueryExecution(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test query execution", t, func(t *ftt.Test) {
-		c, err := info.Namespace(Use(context.Background()), "ns")
-		if err != nil {
-			panic(err)
-		}
-
-		assert.Loosely(t, info.FullyQualifiedAppID(c), should.Equal("dev~app"))
-		assert.Loosely(t, info.GetNamespace(c), should.Equal("ns"))
-
-		testing := ds.GetTestable(c)
-
+	t.Run("Test query execution", func(t *testing.T) {
 		for _, tc := range queryExecutionTests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				for i, stage := range tc.test {
-					// outside of Convey, since these must always happen
-					testing.CatchupIndexes()
+			t.Run(tc.name, func(t *testing.T) {
+				c, err := info.Namespace(Use(context.Background()), "ns")
+				if err != nil {
+					panic(err)
+				}
 
-					testing.AddIndexes(stage.addIdxs...)
+				assert.Loosely(t, info.FullyQualifiedAppID(c), should.Equal("dev~app"))
+				assert.Loosely(t, info.GetNamespace(c), should.Equal("ns"))
+
+				testable := ds.GetTestable(c)
+
+				for i, stage := range tc.test {
+					testable.CatchupIndexes()
+
+					testable.AddIndexes(stage.addIdxs...)
 					byNs := map[string][]ds.PropertyMap{}
 					for _, ent := range stage.putEnts {
 						k := ds.GetMetaDefault(ent, "key", nil).(*ds.Key)
@@ -602,8 +600,6 @@ func TestQueryExecution(t *testing.T) {
 					for ns, ents := range byNs {
 						c := info.MustNamespace(c, ns)
 						if err := ds.Put(c, ents); err != nil {
-							// prevent Convey from thinking this assertion should show up in
-							// every test loop.
 							panic(err)
 						}
 					}
@@ -612,7 +608,7 @@ func TestQueryExecution(t *testing.T) {
 						panic(err)
 					}
 
-					t.Run(fmt.Sprintf("stage %d", i), func(t *ftt.Test) {
+					t.Run(fmt.Sprintf("stage %d", i), func(t *testing.T) {
 						for j, expect := range stage.expect {
 							runner := func(c context.Context, f func(ic context.Context) error, _ *ds.TransactionOptions) error {
 								return f(c)
@@ -630,7 +626,7 @@ func TestQueryExecution(t *testing.T) {
 							}
 
 							if expect.keys != nil {
-								t.Run(fmt.Sprintf("expect %d (keys)", j), func(t *ftt.Test) {
+								t.Run(fmt.Sprintf("expect %d (keys)", j), func(t *testing.T) {
 									err := runner(c, func(c context.Context) error {
 										count, err := ds.Count(c, expect.q)
 										assert.Loosely(t, err, shouldBeSuccessful)
@@ -649,7 +645,7 @@ func TestQueryExecution(t *testing.T) {
 							}
 
 							if expect.get != nil {
-								t.Run(fmt.Sprintf("expect %d (data)", j), func(t *ftt.Test) {
+								t.Run(fmt.Sprintf("expect %d (data)", j), func(t *testing.T) {
 									err := runner(c, func(c context.Context) error {
 										count, err := ds.Count(c, expect.q)
 										assert.Loosely(t, err, shouldBeSuccessful)
@@ -669,8 +665,8 @@ func TestQueryExecution(t *testing.T) {
 						}
 
 						for j, fn := range stage.extraFns {
-							t.Run(fmt.Sprintf("extraFn %d", j), func(t *ftt.Test) {
-								fn(c, t.T)
+							t.Run(fmt.Sprintf("extraFn %d", j), func(t *testing.T) {
+								fn(c, t)
 							})
 						}
 					})
@@ -679,14 +675,14 @@ func TestQueryExecution(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Test AutoIndex", t, func(t *ftt.Test) {
+	t.Run("Test AutoIndex", func(t *testing.T) {
 		c, err := info.Namespace(Use(context.Background()), "ns")
 		if err != nil {
 			panic(err)
 		}
 
-		testing := ds.GetTestable(c)
-		testing.Consistent(true)
+		testable := ds.GetTestable(c)
+		testable.Consistent(true)
 
 		assert.Loosely(t, ds.Put(c, pmap("$key", key("Kind", 1), Next,
 			"Val", 1, 2, 3, Next,
@@ -703,35 +699,35 @@ func TestQueryExecution(t *testing.T) {
 		count, err := ds.Count(c, q)
 		assert.Loosely(t, err, should.ErrLike("Insufficient indexes"))
 
-		testing.AutoIndex(true)
+		testable.AutoIndex(true)
 
 		count, err = ds.Count(c, q)
 		assert.Loosely(t, err, shouldBeSuccessful)
 		assert.Loosely(t, count, should.Equal(2))
 	})
 
-	ftt.Run("Test CurrentCursor", t, func(t *ftt.Test) {
+	t.Run("Test CurrentCursor", func(t *testing.T) {
 		c, err := info.Namespace(Use(context.Background()), "ns")
 		if err != nil {
 			panic(err)
 		}
 
-		testing := ds.GetTestable(c)
-		testing.Consistent(true)
-		testing.AutoIndex(true)
+		testable := ds.GetTestable(c)
+		testable.Consistent(true)
+		testable.AutoIndex(true)
 
 		for i := 1; i <= 5; i++ {
 			assert.Loosely(t, ds.Put(c, pmap("$key", key("Item", int64(i)), Next, "Val", int64(i*10))), shouldBeSuccessful)
 		}
 
-		t.Run("ErrNoCurrentCursor before iteration", func(t *ftt.Test) {
+		t.Run("ErrNoCurrentCursor before iteration", func(t *testing.T) {
 			q := nq("Item").Order("Val")
 			it := ds.RunQuery[ds.PropertyMap](c, q)
 			_, err := it.CurrentCursor()
 			assert.Loosely(t, err, should.Equal(ds.ErrNoCurrentCursor))
 		})
 
-		t.Run("ErrNoCurrentCursor on empty query", func(t *ftt.Test) {
+		t.Run("ErrNoCurrentCursor on empty query", func(t *testing.T) {
 			q := nq("NonExistent").Order("Val")
 			it := ds.RunQuery[ds.PropertyMap](c, q)
 			for range it.Results {
@@ -740,7 +736,7 @@ func TestQueryExecution(t *testing.T) {
 			assert.Loosely(t, err, should.Equal(ds.ErrNoCurrentCursor))
 		})
 
-		t.Run("Step by step CurrentCursor and resuming", func(t *ftt.Test) {
+		t.Run("Step by step CurrentCursor and resuming", func(t *testing.T) {
 			q := nq("Item").Order("Val")
 			it := ds.RunQuery[ds.PropertyMap](c, q)
 			idx := 0
@@ -782,7 +778,7 @@ func TestQueryExecution(t *testing.T) {
 			assert.Loosely(t, resLast[0].Slice("Val")[0].Value(), should.Equal(int64(50)))
 		})
 
-		t.Run("__namespace__ query returns cursor error", func(t *ftt.Test) {
+		t.Run("__namespace__ query returns cursor error", func(t *testing.T) {
 			q := nq("__namespace__")
 			it := ds.RunQuery[ds.PropertyMap](c, q)
 			for range it.Results {

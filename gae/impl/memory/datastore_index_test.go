@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -165,14 +164,16 @@ var rowGenTestCases = []struct {
 func TestIndexRowGen(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Index Row Generation", t, func(t *ftt.Test) {
+	t.Run("Test Index Row Generation", func(t *testing.T) {
 		for _, tc := range rowGenTestCases {
 			if tc.expected == nil {
-				t.Run(tc.name, nil) // shows up as 'skipped'
+				t.Run(tc.name, func(t *testing.T) {
+					t.SkipNow()
+				})
 				continue
 			}
 
-			t.Run(tc.name, func(t *ftt.Test) {
+			t.Run(tc.name, func(t *testing.T) {
 				mvals := ds.Serialize.IndexedProperties(fakeKey, tc.pmap)
 				idxs := []*ds.IndexDefinition(nil)
 				if tc.withBuiltin {
@@ -181,9 +182,9 @@ func TestIndexRowGen(t *testing.T) {
 					idxs = tc.idxs
 				}
 
-				m := matcher{}
 				for i, idx := range idxs {
-					t.Run(idx.String(), func(t *ftt.Test) {
+					t.Run(idx.String(), func(t *testing.T) {
+						m := matcher{}
 						iGen, ok := m.match(idx.GetFullSortOrder(), mvals)
 						if len(tc.expected[i]) > 0 {
 							assert.Loosely(t, ok, should.BeTrue)
@@ -205,15 +206,15 @@ func TestIndexRowGen(t *testing.T) {
 		}
 	})
 
-	ftt.Run("default indexes", t, func(t *ftt.Test) {
-		t.Run("nil collated", func(t *ftt.Test) {
-			t.Run("defaultIndexes (nil)", func(t *ftt.Test) {
+	t.Run("default indexes", func(t *testing.T) {
+		t.Run("nil collated", func(t *testing.T) {
+			t.Run("defaultIndexes (nil)", func(t *testing.T) {
 				idxs := defaultIndexes("knd", nil)
 				assert.Loosely(t, len(idxs), should.Equal(1))
 				assert.Loosely(t, idxs[0].String(), should.Equal("B:knd"))
 			})
 
-			t.Run("indexEntries", func(t *ftt.Test) {
+			t.Run("indexEntries", func(t *testing.T) {
 				sip := ds.Serialize.IndexedProperties(fakeKey, nil)
 				s := indexEntries(fakeKey, sip, defaultIndexes("knd", nil))
 				assert.Loosely(t, countItems(s.Snapshot().GetCollection("idx")), should.Equal(1))
@@ -222,7 +223,7 @@ func TestIndexRowGen(t *testing.T) {
 				assert.Loosely(t, countItems(s.Snapshot().GetCollection("idx:ns:"+string(itm.key))), should.Equal(1))
 			})
 
-			t.Run("defaultIndexes", func(t *ftt.Test) {
+			t.Run("defaultIndexes", func(t *testing.T) {
 				pm := ds.PropertyMap{
 					"wat":  ds.PropertySlice{propNI("thing"), prop("hat"), prop(100)},
 					"nerd": prop(103.7),
@@ -243,36 +244,36 @@ func TestIndexRowGen(t *testing.T) {
 func TestIndexEntries(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test indexEntriesWithBuiltins", t, func(t *ftt.Test) {
-		for _, tc := range rowGenTestCases {
-			if tc.collections == nil {
-				t.Run(tc.name, nil) // shows up as 'skipped'
-				continue
-			}
-
-			t.Run(tc.name, func(t *ftt.Test) {
-				store := (memStore)(nil)
-				if tc.withBuiltin {
-					store = indexEntriesWithBuiltins(fakeKey, tc.pmap, tc.idxs)
-				} else {
-					sip := ds.Serialize.IndexedProperties(fakeKey, tc.pmap)
-					store = indexEntries(fakeKey, sip, tc.idxs)
-				}
-				for colName, vals := range tc.collections {
-					i := 0
-					coll := store.Snapshot().GetCollection(colName)
-					assert.Loosely(t, countItems(coll), should.Equal(len(tc.collections[colName])))
-
-					coll.ForEachItem(func(k, _ []byte) bool {
-						assert.Loosely(t, k, should.Match(vals[i]))
-						i++
-						return true
-					})
-					assert.Loosely(t, i, should.Equal(len(vals)))
-				}
+	for _, tc := range rowGenTestCases {
+		if tc.collections == nil {
+			t.Run(tc.name, func(t *testing.T) {
+				t.SkipNow()
 			})
+			continue
 		}
-	})
+
+		t.Run(tc.name, func(t *testing.T) {
+			store := (memStore)(nil)
+			if tc.withBuiltin {
+				store = indexEntriesWithBuiltins(fakeKey, tc.pmap, tc.idxs)
+			} else {
+				sip := ds.Serialize.IndexedProperties(fakeKey, tc.pmap)
+				store = indexEntries(fakeKey, sip, tc.idxs)
+			}
+			for colName, vals := range tc.collections {
+				i := 0
+				coll := store.Snapshot().GetCollection(colName)
+				assert.Loosely(t, countItems(coll), should.Equal(len(tc.collections[colName])))
+
+				coll.ForEachItem(func(k, _ []byte) bool {
+					assert.Loosely(t, k, should.Match(vals[i]))
+					i++
+					return true
+				})
+				assert.Loosely(t, i, should.Equal(len(vals)))
+			}
+		})
+	}
 }
 
 type dumbItem struct {
@@ -358,36 +359,34 @@ var updateIndexesTests = []struct {
 func TestUpdateIndexes(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test updateIndexes", t, func(t *ftt.Test) {
-		for _, tc := range updateIndexesTests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				store := newMemStore()
-				idxColl := store.GetOrCreateCollection("idx")
-				for _, i := range tc.idxs {
-					idxColl.Set(cat(i.PrepForIdxTable()), []byte{})
-				}
+	for _, tc := range updateIndexesTests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMemStore()
+			idxColl := store.GetOrCreateCollection("idx")
+			for _, i := range tc.idxs {
+				idxColl.Set(cat(i.PrepForIdxTable()), []byte{})
+			}
 
-				tmpLoader := map[string]ds.PropertyMap{}
-				for _, itm := range tc.data {
-					ks := itm.key.String()
-					prev := tmpLoader[ks]
-					updateIndexes(store, itm.key, prev, itm.props)
-					tmpLoader[ks] = itm.props
-				}
-				tmpLoader = nil
+			tmpLoader := map[string]ds.PropertyMap{}
+			for _, itm := range tc.data {
+				ks := itm.key.String()
+				prev := tmpLoader[ks]
+				updateIndexes(store, itm.key, prev, itm.props)
+				tmpLoader[ks] = itm.props
+			}
+			tmpLoader = nil
 
-				for colName, data := range tc.expected {
-					coll := store.Snapshot().GetCollection(colName)
-					assert.Loosely(t, coll, should.NotBeNil)
-					i := 0
-					coll.ForEachItem(func(k, _ []byte) bool {
-						assert.Loosely(t, data[i], should.Match(k))
-						i++
-						return true
-					})
-					assert.Loosely(t, i, should.Equal(len(data)))
-				}
-			})
-		}
-	})
+			for colName, data := range tc.expected {
+				coll := store.Snapshot().GetCollection(colName)
+				assert.Loosely(t, coll, should.NotBeNil)
+				i := 0
+				coll.ForEachItem(func(k, _ []byte) bool {
+					assert.Loosely(t, data[i], should.Match(k))
+					i++
+					return true
+				})
+				assert.Loosely(t, i, should.Equal(len(data)))
+			}
+		})
+	}
 }

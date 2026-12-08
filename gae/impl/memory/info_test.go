@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -26,23 +25,21 @@ import (
 )
 
 func TestMustNamespace(t *testing.T) {
-	ftt.Run("Testable interface works", t, func(t *ftt.Test) {
-		c := UseWithAppID(context.Background(), "dev~app-id")
+	c := UseWithAppID(context.Background(), "dev~app-id")
 
-		// Default value.
-		assert.Loosely(t, info.AppID(c), should.Equal("app-id"))
-		assert.Loosely(t, info.FullyQualifiedAppID(c), should.Equal("dev~app-id"))
-		assert.Loosely(t, info.RequestID(c), should.Equal("test-request-id"))
-		sa, err := info.ServiceAccount(c)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, sa, should.Equal("gae_service_account@example.com"))
+	// Default value.
+	assert.Loosely(t, info.AppID(c), should.Equal("app-id"))
+	assert.Loosely(t, info.FullyQualifiedAppID(c), should.Equal("dev~app-id"))
+	assert.Loosely(t, info.RequestID(c), should.Equal("test-request-id"))
+	sa, err := info.ServiceAccount(c)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, sa, should.Equal("gae_service_account@example.com"))
 
-		// Setting to "override" applies to initial context.
-		c = info.GetTestable(c).SetRequestID("override")
-		assert.Loosely(t, info.RequestID(c), should.Equal("override"))
+	// Setting to "override" applies to initial context.
+	c = info.GetTestable(c).SetRequestID("override")
+	assert.Loosely(t, info.RequestID(c), should.Equal("override"))
 
-		// Derive inner context, "override" applies.
-		c = info.MustNamespace(c, "valid_namespace_name")
-		assert.Loosely(t, info.RequestID(c), should.Equal("override"))
-	})
+	// Derive inner context, "override" applies.
+	c = info.MustNamespace(c, "valid_namespace_name")
+	assert.Loosely(t, info.RequestID(c), should.Equal("override"))
 }

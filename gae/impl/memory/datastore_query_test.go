@@ -20,7 +20,6 @@ import (
 
 	"go.chromium.org/luci/common/data/cmpbin"
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -148,52 +147,50 @@ var queryTests = []queryTest{
 func TestQueries(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("queries have tons of condition checking", t, func(t *ftt.Test) {
-		kc := dstore.MkKeyContext("dev~app", "ns")
+	kc := dstore.MkKeyContext("dev~app", "ns")
 
-		t.Run("non-ancestor queries in a transaction", func(t *ftt.Test) {
-			fq, err := nq().Finalize()
-			assert.Loosely(t, err, should.ErrLike(nil))
-			_, err = reduce(fq, kc, true)
-			assert.Loosely(t, err, should.ErrLike("must include an Ancestor filter"))
-		})
+	t.Run("non-ancestor queries in a transaction", func(t *testing.T) {
+		fq, err := nq().Finalize()
+		assert.Loosely(t, err, should.ErrLike(nil))
+		_, err = reduce(fq, kc, true)
+		assert.Loosely(t, err, should.ErrLike("must include an Ancestor filter"))
+	})
 
-		t.Run("non-ancestor queries work in firestore mode in a transaction", func(t *ftt.Test) {
-			fq, err := nq().FirestoreMode(true).EventualConsistency(true).Finalize()
-			assert.Loosely(t, err, should.ErrLike(nil))
-			_, err = reduce(fq, kc, true)
-			assert.Loosely(t, err, should.ErrLike(nil))
-		})
+	t.Run("non-ancestor queries work in firestore mode in a transaction", func(t *testing.T) {
+		fq, err := nq().FirestoreMode(true).EventualConsistency(true).Finalize()
+		assert.Loosely(t, err, should.ErrLike(nil))
+		_, err = reduce(fq, kc, true)
+		assert.Loosely(t, err, should.ErrLike(nil))
+	})
 
-		t.Run("absurd numbers of filters are prohibited", func(t *ftt.Test) {
-			q := nq().Ancestor(key("thing", "wat"))
-			for i := range 100 {
-				q = q.Eq("something", i)
-			}
-			fq, err := q.Finalize()
-			assert.Loosely(t, err, should.ErrLike(nil))
-			_, err = reduce(fq, kc, false)
-			assert.Loosely(t, err, should.ErrLike("query is too large"))
-		})
+	t.Run("absurd numbers of filters are prohibited", func(t *testing.T) {
+		q := nq().Ancestor(key("thing", "wat"))
+		for i := range 100 {
+			q = q.Eq("something", i)
+		}
+		fq, err := q.Finalize()
+		assert.Loosely(t, err, should.ErrLike(nil))
+		_, err = reduce(fq, kc, false)
+		assert.Loosely(t, err, should.ErrLike("query is too large"))
+	})
 
-		t.Run("bulk check", func(t *ftt.Test) {
-			for _, tc := range queryTests {
-				t.Run(tc.name, func(t *ftt.Test) {
-					rq := (*reducedQuery)(nil)
-					fq, err := tc.q.Finalize()
+	t.Run("bulk check", func(t *testing.T) {
+		for _, tc := range queryTests {
+			t.Run(tc.name, func(t *testing.T) {
+				rq := (*reducedQuery)(nil)
+				fq, err := tc.q.Finalize()
+				if err == nil {
+					err = fq.Valid(kc)
 					if err == nil {
-						err = fq.Valid(kc)
-						if err == nil {
-							rq, err = reduce(fq, kc, false)
-						}
+						rq, err = reduce(fq, kc, false)
 					}
-					assert.Loosely(t, err, should.ErrLike(tc.err))
+				}
+				assert.Loosely(t, err, should.ErrLike(tc.err))
 
-					if tc.equivalentQuery != nil {
-						assert.Loosely(t, rq, should.Resemble(tc.equivalentQuery))
-					}
-				})
-			}
-		})
+				if tc.equivalentQuery != nil {
+					assert.Loosely(t, rq, should.Resemble(tc.equivalentQuery))
+				}
+			})
+		}
 	})
 }
