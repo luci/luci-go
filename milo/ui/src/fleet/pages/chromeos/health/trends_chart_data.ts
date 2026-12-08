@@ -12,12 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { Theme } from '@mui/material/styles';
 import { DateTime } from 'luxon';
+import { SVGProps } from 'react';
 
 import { toneColors } from '@/fleet/theme/tokens';
 import { TrendlineSeries } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { calculate24hDelta, TrendlinePointLike } from './ranking_utils';
+
+export const CHART_HEIGHT = 300;
+
+/**
+ * Layout shared by the main trends chart, its highlight layer, and Android's
+ * stacked utilization chart so plot areas and axes align cleanly.
+ */
+export const CHART_MARGIN = { top: 16, right: 24, bottom: 0, left: 0 } as const;
+export const TIME_AXIS_HEIGHT = 30;
+export const VALUE_AXIS_WIDTH = 48;
+
+export const getTrendsAxisTickStyle = (
+  theme: Theme,
+): SVGProps<SVGTextElement> => ({
+  fill: toneColors.neutral.main,
+  fontSize: theme.typography.caption.fontSize,
+  fontFamily: theme.typography.caption.fontFamily,
+});
 
 export const PALETTE = [
   toneColors.info.main,
@@ -280,7 +300,7 @@ export const buildTrendsChartRows = (
  * `maxTicks`, and make the final interval shorter than the rest.
  */
 export const buildTimeAxisTicks = (
-  rows: readonly TrendsChartRow[],
+  rows: readonly { readonly timestampMs: number }[],
   maxTicks = 6,
 ): number[] => {
   if (rows.length === 0) return [];
@@ -297,6 +317,22 @@ export const buildTimeAxisTicks = (
     ticks.push(last);
   }
   return ticks;
+};
+
+/**
+ * Computes the time-axis domain from ordered bucket rows. A single bucket
+ * would collapse the time axis to a point, so it gets half an hour of
+ * breathing room on either side.
+ */
+export const computeTimeAxisDomain = (
+  rows: readonly { readonly timestampMs: number }[],
+): [number, number] | undefined => {
+  if (rows.length === 0) return undefined;
+  const first = rows[0].timestampMs;
+  const last = rows[rows.length - 1].timestampMs;
+  return first === last
+    ? [first - BUCKET_INTERVAL_MS / 2, last + BUCKET_INTERVAL_MS / 2]
+    : [first, last];
 };
 
 /**

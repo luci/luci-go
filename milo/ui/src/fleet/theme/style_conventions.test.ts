@@ -25,7 +25,7 @@ import * as path from 'path';
  */
 const BASELINE = {
   rgba: 0,
-  radius: 48,
+  radius: 47,
   hex: 0,
   shadow: 0,
   hsl: 0,
