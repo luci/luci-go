@@ -33,7 +33,6 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
@@ -85,61 +84,70 @@ func testCtx(t testing.TB) (context.Context, func()) {
 }
 
 func TestAuth(t *testing.T) {
-	ftt.Run(`test auth environment`, t, func(t *ftt.Test) {
-		ctx, closer := testCtx(t)
-		defer closer()
+	t.Run(`default`, func(t *testing.T) {
+		run := func(t *testing.T, cb func(ctx context.Context)) {
+			t.Helper()
+			ctx, closer := testCtx(t)
+			defer closer()
 
-		t.Run(`default`, func(c *ftt.Test) {
 			ch, err := Run(ctx, nil, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
-				c.Run("Task account is available", func(c *ftt.Test) {
-					a := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
-						Method: auth.LUCIContextMethod,
-					})
-					email, err := a.GetEmail()
-					assert.Loosely(c, err, should.BeNil)
-					assert.Loosely(c, email, should.Equal("task@example.com"))
-					tok, err := a.GetAccessToken(time.Minute)
-					assert.Loosely(c, err, should.BeNil)
-					assert.Loosely(c, tok.AccessToken, convey.Adapt(tokenShouldStartWith)("task_token_"))
-				})
-
-				c.Run("Git config is set", func(c *ftt.Test) {
-					gitHome := os.Getenv("INFRA_GIT_WRAPPER_HOME")
-					assert.Loosely(c, gitHome, should.NotEqual(""))
-
-					cfg, err := os.ReadFile(filepath.Join(gitHome, ".gitconfig"))
-					assert.Loosely(c, err, should.BeNil)
-
-					assert.Loosely(c, string(cfg), should.ContainSubstring("email = task@example.com"))
-					assert.Loosely(c, string(cfg), should.ContainSubstring("helper = luci"))
-				})
-
-				c.Run("GCE metadata server is faked", func(c *ftt.Test) {
-					// Note: metadata.OnGCE() and other top-level functions in `metadata`
-					// package are unreliable in this test since their values may be
-					// cached in the process global memory the first time they are called
-					// and luciexe call them prior to the test.
-					//
-					// metadata.NewClient doesn't use any process-global caches and picks
-					// up the GCE_METADATA_HOST env var change done by the test.
-					md := metadata.NewClient(nil)
-
-					email, err := md.Email("default")
-					assert.Loosely(c, err, should.BeNil)
-					assert.Loosely(c, email, should.Equal("task@example.com"))
-
-					tokBody, err := md.Get("instance/service-accounts/default/token")
-					assert.Loosely(c, err, should.BeNil)
-
-					tok := &oauth2.Token{}
-					assert.Loosely(c, json.Unmarshal([]byte(tokBody), &tok), should.BeNil)
-					assert.Loosely(c, tok.AccessToken, convey.Adapt(tokenShouldStartWith)("task_token_"))
-				})
+				cb(ctx)
 			})
-			assert.Loosely(c, err, should.BeNil)
+			assert.Loosely(t, err, should.BeNil)
 			for range ch {
 				// TODO(iannucci): check for Build object contents
 			}
+		}
+
+		t.Run("Task account is available", func(t *testing.T) {
+			run(t, func(ctx context.Context) {
+				a := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
+					Method: auth.LUCIContextMethod,
+				})
+				email, err := a.GetEmail()
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, email, should.Equal("task@example.com"))
+				tok, err := a.GetAccessToken(time.Minute)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, tok.AccessToken, convey.Adapt(tokenShouldStartWith)("task_token_"))
+			})
+		})
+
+		t.Run("Git config is set", func(t *testing.T) {
+			run(t, func(ctx context.Context) {
+				gitHome := os.Getenv("INFRA_GIT_WRAPPER_HOME")
+				assert.Loosely(t, gitHome, should.NotEqual(""))
+
+				cfg, err := os.ReadFile(filepath.Join(gitHome, ".gitconfig"))
+				assert.Loosely(t, err, should.BeNil)
+
+				assert.Loosely(t, string(cfg), should.ContainSubstring("email = task@example.com"))
+				assert.Loosely(t, string(cfg), should.ContainSubstring("helper = luci"))
+			})
+		})
+
+		t.Run("GCE metadata server is faked", func(t *testing.T) {
+			run(t, func(ctx context.Context) {
+				// Note: metadata.OnGCE() and other top-level functions in `metadata`
+				// package are unreliable in this test since their values may be
+				// cached in the process global memory the first time they are called
+				// and luciexe call them prior to the test.
+				//
+				// metadata.NewClient doesn't use any process-global caches and picks
+				// up the GCE_METADATA_HOST env var change done by the test.
+				md := metadata.NewClient(nil)
+
+				email, err := md.Email("default")
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, email, should.Equal("task@example.com"))
+
+				tokBody, err := md.Get("instance/service-accounts/default/token")
+				assert.Loosely(t, err, should.BeNil)
+
+				tok := &oauth2.Token{}
+				assert.Loosely(t, json.Unmarshal([]byte(tokBody), &tok), should.BeNil)
+				assert.Loosely(t, tok.AccessToken, convey.Adapt(tokenShouldStartWith)("task_token_"))
+			})
 		})
 	})
 }

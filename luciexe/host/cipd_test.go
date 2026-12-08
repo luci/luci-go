@@ -27,7 +27,6 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -97,76 +96,76 @@ func TestHelperProcess(t *testing.T) {
 
 func TestPrependPath(t *testing.T) {
 	originalPathEnv := os.Getenv("PATH")
-	ftt.Run("prependPath", t, func(t *ftt.Test) {
-		defer func() {
-			_ = os.Setenv("PATH", originalPathEnv)
-		}()
+	defer func() {
+		_ = os.Setenv("PATH", originalPathEnv)
+	}()
 
-		build := &bbpb.Build{
-			Id: 123,
-			Infra: &bbpb.BuildInfra{
-				Buildbucket: &bbpb.BuildInfra_Buildbucket{
-					Agent: &bbpb.BuildInfra_Buildbucket_Agent{
-						Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
-							Data: map[string]*bbpb.InputDataRef{
-								"path_a": {
-									DataType: &bbpb.InputDataRef_Cipd{
-										Cipd: &bbpb.InputDataRef_CIPD{
-											Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
-										},
+	build := &bbpb.Build{
+		Id: 123,
+		Infra: &bbpb.BuildInfra{
+			Buildbucket: &bbpb.BuildInfra_Buildbucket{
+				Agent: &bbpb.BuildInfra_Buildbucket_Agent{
+					Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
+						Data: map[string]*bbpb.InputDataRef{
+							"path_a": {
+								DataType: &bbpb.InputDataRef_Cipd{
+									Cipd: &bbpb.InputDataRef_CIPD{
+										Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
 									},
-									OnPath: []string{"path_a/bin", "path_a"},
 								},
-								"path_b": {
-									DataType: &bbpb.InputDataRef_Cas{
-										Cas: &bbpb.InputDataRef_CAS{
-											CasInstance: "projects/project/instances/instance",
-											Digest: &bbpb.InputDataRef_CAS_Digest{
-												Hash:      "hash",
-												SizeBytes: 1,
-											},
-										},
-									},
-									OnPath: []string{"path_b/bin", "path_b"},
-								},
+								OnPath: []string{"path_a/bin", "path_a"},
 							},
-							CipdSource: map[string]*bbpb.InputDataRef{
-								"cipd": {
-									OnPath: []string{"cipd"},
+							"path_b": {
+								DataType: &bbpb.InputDataRef_Cas{
+									Cas: &bbpb.InputDataRef_CAS{
+										CasInstance: "projects/project/instances/instance",
+										Digest: &bbpb.InputDataRef_CAS_Digest{
+											Hash:      "hash",
+											SizeBytes: 1,
+										},
+									},
 								},
+								OnPath: []string{"path_b/bin", "path_b"},
 							},
 						},
-						Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
+						CipdSource: map[string]*bbpb.InputDataRef{
+							"cipd": {
+								OnPath: []string{"cipd"},
+							},
+						},
 					},
+					Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
 				},
 			},
-			Input: &bbpb.Build_Input{
-				Experiments: []string{"luci.buildbucket.agent.cipd_installation"},
-			},
-		}
+		},
+		Input: &bbpb.Build_Input{
+			Experiments: []string{"luci.buildbucket.agent.cipd_installation"},
+		},
+	}
 
-		cwd, err := os.Getwd()
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, prependPath(build, cwd), should.BeNil)
-		pathEnv := os.Getenv("PATH")
-		var expectedPath []string
-		for _, p := range []string{"path_a", "path_a/bin", "path_b", "path_b/bin"} {
-			expectedPath = append(expectedPath, filepath.Join(cwd, p))
-		}
-		assert.Loosely(t, strings.Contains(pathEnv, strings.Join(expectedPath, string(os.PathListSeparator))), should.BeTrue)
-	})
+	cwd, err := os.Getwd()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, prependPath(build, cwd), should.BeNil)
+	pathEnv := os.Getenv("PATH")
+	var expectedPath []string
+	for _, p := range []string{"path_a", "path_a/bin", "path_b", "path_b/bin"} {
+		expectedPath = append(expectedPath, filepath.Join(cwd, p))
+	}
+	assert.Loosely(t, strings.Contains(pathEnv, strings.Join(expectedPath, string(os.PathListSeparator))), should.BeTrue)
 }
 
 func TestInstallCipdPackages(t *testing.T) {
 	t.Parallel()
 	resultsFilePath = filepath.Join(t.TempDir(), "cipd_ensure_results.json")
 	caseBase := "cache"
-	ftt.Run("installCipdPackages", t, func(t *ftt.Test) {
+	execCommandContext = fakeExecCommand
+	defer func() { execCommandContext = exec.CommandContext }()
+
+	setup := func(t *testing.T) (context.Context, *memlogger.MemLogger, *bbpb.Build) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx = memlogger.Use(ctx)
 		logs := logging.Get(ctx).(*memlogger.MemLogger)
-		execCommandContext = fakeExecCommand
-		defer func() { execCommandContext = exec.CommandContext }()
 
 		build := &bbpb.Build{
 			Id: 123,
@@ -201,42 +200,12 @@ func TestInstallCipdPackages(t *testing.T) {
 				Experiments: []string{"luci.buildbucket.agent.cipd_installation"},
 			},
 		}
+		return ctx, logs, build
+	}
 
-		t.Run("without named cache", func(t *ftt.Test) {
-			t.Run("success", func(t *ftt.Test) {
-				testCase = "success"
-				cwd, err := os.Getwd()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, installCipdPackages(ctx, build, cwd, caseBase), should.BeNil)
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData["path_a"], should.Match(&bbpb.ResolvedDataRef{
-					DataType: &bbpb.ResolvedDataRef_Cipd{
-						Cipd: &bbpb.ResolvedDataRef_CIPD{
-							Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result["path_a"][0].Package, Version: successResult.Result["path_a"][0].InstanceID}},
-						},
-					},
-				}))
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData["path_b"], should.Match(&bbpb.ResolvedDataRef{
-					DataType: &bbpb.ResolvedDataRef_Cipd{
-						Cipd: &bbpb.ResolvedDataRef_CIPD{
-							Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result["path_b"][0].Package, Version: successResult.Result["path_b"][0].InstanceID}},
-						},
-					},
-				}))
-			})
-
-			t.Run("failure", func(t *ftt.Test) {
-				testCase = "failure"
-				err := installCipdPackages(ctx, build, ".", caseBase)
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData, should.BeNil)
-				assert.Loosely(t, err, should.ErrLike("Failed to run cipd ensure command"))
-			})
-		})
-
-		t.Run("with named cache", func(t *ftt.Test) {
-			build.Infra.Buildbucket.Agent.CipdPackagesCache = &bbpb.CacheEntry{
-				Name: "cipd_cache_hash",
-				Path: "cipd_cache",
-			}
+	t.Run("without named cache", func(t *testing.T) {
+		t.Run("success", func(t *testing.T) {
+			ctx, _, build := setup(t)
 			testCase = "success"
 			cwd, err := os.Getwd()
 			assert.Loosely(t, err, should.BeNil)
@@ -255,64 +224,104 @@ func TestInstallCipdPackages(t *testing.T) {
 					},
 				},
 			}))
-			assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
-				logging.Info, fmt.Sprintf(`Setting $CIPD_CACHE_DIR to %q`, filepath.Join(caseBase, "cipd_cache"))))
 		})
 
-		t.Run("handle kitchenCheckout", func(t *ftt.Test) {
-			t.Run("kitchenCheckout not in agent input", func(t *ftt.Test) {
-				testCase = "success"
-				build.Exe = &bbpb.Executable{
-					CipdPackage: "package",
-					CipdVersion: "version",
-				}
-				cwd, err := os.Getwd()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, installCipdPackages(ctx, build, cwd, "cache"), should.BeNil)
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Purposes[kitchenCheckout], should.Equal(bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD))
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData[kitchenCheckout], should.Match(&bbpb.ResolvedDataRef{
-					DataType: &bbpb.ResolvedDataRef_Cipd{
-						Cipd: &bbpb.ResolvedDataRef_CIPD{
-							Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result[kitchenCheckout][0].Package, Version: successResult.Result[kitchenCheckout][0].InstanceID}},
-						},
+		t.Run("failure", func(t *testing.T) {
+			ctx, _, build := setup(t)
+			testCase = "failure"
+			err := installCipdPackages(ctx, build, ".", caseBase)
+			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData, should.BeNil)
+			assert.Loosely(t, err, should.ErrLike("Failed to run cipd ensure command"))
+		})
+	})
+
+	t.Run("with named cache", func(t *testing.T) {
+		ctx, logs, build := setup(t)
+		build.Infra.Buildbucket.Agent.CipdPackagesCache = &bbpb.CacheEntry{
+			Name: "cipd_cache_hash",
+			Path: "cipd_cache",
+		}
+		testCase = "success"
+		cwd, err := os.Getwd()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, installCipdPackages(ctx, build, cwd, caseBase), should.BeNil)
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData["path_a"], should.Match(&bbpb.ResolvedDataRef{
+			DataType: &bbpb.ResolvedDataRef_Cipd{
+				Cipd: &bbpb.ResolvedDataRef_CIPD{
+					Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result["path_a"][0].Package, Version: successResult.Result["path_a"][0].InstanceID}},
+				},
+			},
+		}))
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData["path_b"], should.Match(&bbpb.ResolvedDataRef{
+			DataType: &bbpb.ResolvedDataRef_Cipd{
+				Cipd: &bbpb.ResolvedDataRef_CIPD{
+					Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result["path_b"][0].Package, Version: successResult.Result["path_b"][0].InstanceID}},
+				},
+			},
+		}))
+		assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
+			logging.Info, fmt.Sprintf(`Setting $CIPD_CACHE_DIR to %q`, filepath.Join(caseBase, "cipd_cache"))))
+	})
+
+	t.Run("handle kitchenCheckout", func(t *testing.T) {
+		t.Run("kitchenCheckout not in agent input", func(t *testing.T) {
+			ctx, _, build := setup(t)
+			testCase = "success"
+			build.Exe = &bbpb.Executable{
+				CipdPackage: "package",
+				CipdVersion: "version",
+			}
+			cwd, err := os.Getwd()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, installCipdPackages(ctx, build, cwd, "cache"), should.BeNil)
+			assert.Loosely(t, build.Infra.Buildbucket.Agent.Purposes[kitchenCheckout], should.Equal(bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD))
+			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData[kitchenCheckout], should.Match(&bbpb.ResolvedDataRef{
+				DataType: &bbpb.ResolvedDataRef_Cipd{
+					Cipd: &bbpb.ResolvedDataRef_CIPD{
+						Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result[kitchenCheckout][0].Package, Version: successResult.Result[kitchenCheckout][0].InstanceID}},
 					},
-				}))
-			})
-			t.Run("kitchenCheckout in agent input", func(t *ftt.Test) {
-				testCase = "success"
-				build.Exe = &bbpb.Executable{
-					CipdPackage: "package",
-					CipdVersion: "version",
-				}
-				build.Infra.Buildbucket.Agent.Input.Data[kitchenCheckout] = &bbpb.InputDataRef{
-					DataType: &bbpb.InputDataRef_Cipd{
-						Cipd: &bbpb.InputDataRef_CIPD{
-							Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "package", Version: "version"}},
-						},
+				},
+			}))
+		})
+		t.Run("kitchenCheckout in agent input", func(t *testing.T) {
+			ctx, _, build := setup(t)
+			testCase = "success"
+			build.Exe = &bbpb.Executable{
+				CipdPackage: "package",
+				CipdVersion: "version",
+			}
+			build.Infra.Buildbucket.Agent.Input.Data[kitchenCheckout] = &bbpb.InputDataRef{
+				DataType: &bbpb.InputDataRef_Cipd{
+					Cipd: &bbpb.InputDataRef_CIPD{
+						Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "package", Version: "version"}},
 					},
-				}
-				build.Infra.Buildbucket.Agent.Purposes = map[string]bbpb.BuildInfra_Buildbucket_Agent_Purpose{
-					kitchenCheckout: bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD,
-				}
-				cwd, err := os.Getwd()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, installCipdPackages(ctx, build, cwd, "cache"), should.BeNil)
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Purposes[kitchenCheckout], should.Equal(bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD))
-				assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData[kitchenCheckout], should.Match(&bbpb.ResolvedDataRef{
-					DataType: &bbpb.ResolvedDataRef_Cipd{
-						Cipd: &bbpb.ResolvedDataRef_CIPD{
-							Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result[kitchenCheckout][0].Package, Version: successResult.Result[kitchenCheckout][0].InstanceID}},
-						},
+				},
+			}
+			build.Infra.Buildbucket.Agent.Purposes = map[string]bbpb.BuildInfra_Buildbucket_Agent_Purpose{
+				kitchenCheckout: bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD,
+			}
+			cwd, err := os.Getwd()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, installCipdPackages(ctx, build, cwd, "cache"), should.BeNil)
+			assert.Loosely(t, build.Infra.Buildbucket.Agent.Purposes[kitchenCheckout], should.Equal(bbpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD))
+			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.ResolvedData[kitchenCheckout], should.Match(&bbpb.ResolvedDataRef{
+				DataType: &bbpb.ResolvedDataRef_Cipd{
+					Cipd: &bbpb.ResolvedDataRef_CIPD{
+						Specs: []*bbpb.ResolvedDataRef_CIPD_PkgSpec{{Package: successResult.Result[kitchenCheckout][0].Package, Version: successResult.Result[kitchenCheckout][0].InstanceID}},
 					},
-				}))
-			})
+				},
+			}))
 		})
 	})
 }
 
 func TestInstallCipd(t *testing.T) {
 	t.Parallel()
-	ftt.Run("InstallCipd", t, func(t *ftt.Test) {
+	cacheBase := "cache"
+	cipdURL := "https://chrome-infra-packages.appspot.com/client?platform=linux-amd64&version=latest"
+
+	setup := func(t *testing.T) (context.Context, *memlogger.MemLogger, *bbpb.Build, string) {
+		t.Helper()
 		ctx := context.Background()
 		ctx = memlogger.Use(ctx)
 		logs := logging.Get(ctx).(*memlogger.MemLogger)
@@ -365,27 +374,31 @@ func TestInstallCipd(t *testing.T) {
 				Experiments: []string{"luci.buildbucket.agent.cipd_installation"},
 			},
 		}
-		tempDir := t.TempDir()
-		cacheBase := "cache"
-		cipdURL := "https://chrome-infra-packages.appspot.com/client?platform=linux-amd64&version=latest"
-		t.Run("without cache", func(t *ftt.Test) {
-			err := installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
-			assert.Loosely(t, err, should.BeNil)
-			// check to make sure cipd is correctly saved in the directory
-			cipdDir := filepath.Join(tempDir, "cipd")
-			files, err := os.ReadDir(cipdDir)
-			assert.Loosely(t, err, should.BeNil)
-			for _, file := range files {
-				assert.Loosely(t, file.Name(), should.Equal("cipd"))
-			}
-			// check the cipd path in set in PATH
-			pathEnv := os.Getenv("PATH")
-			assert.Loosely(t, strings.Contains(pathEnv, "cipd"), should.BeTrue)
-			assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
-				logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdDir)))
-		})
+		return ctx, logs, build, t.TempDir()
+	}
 
-		t.Run("with cache", func(t *ftt.Test) {
+	t.Run("without cache", func(t *testing.T) {
+		ctx, logs, build, tempDir := setup(t)
+		err := installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
+		assert.Loosely(t, err, should.BeNil)
+		// check to make sure cipd is correctly saved in the directory
+		cipdDir := filepath.Join(tempDir, "cipd")
+		files, err := os.ReadDir(cipdDir)
+		assert.Loosely(t, err, should.BeNil)
+		for _, file := range files {
+			assert.Loosely(t, file.Name(), should.Equal("cipd"))
+		}
+		// check the cipd path in set in PATH
+		pathEnv := os.Getenv("PATH")
+		assert.Loosely(t, strings.Contains(pathEnv, "cipd"), should.BeTrue)
+		assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
+			logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdDir)))
+	})
+
+	t.Run("with cache", func(t *testing.T) {
+		setupWithCache := func(t *testing.T) (context.Context, *memlogger.MemLogger, *bbpb.Build, string, string) {
+			t.Helper()
+			ctx, logs, build, tempDir := setup(t)
 			build.Infra.Buildbucket.Agent.CipdClientCache = &bbpb.CacheEntry{
 				Name: "cipd_client_hash",
 				Path: "cipd_client",
@@ -393,43 +406,46 @@ func TestInstallCipd(t *testing.T) {
 			cipdCacheDir := filepath.Join(tempDir, cacheBase, "cipd_client")
 			err := os.MkdirAll(cipdCacheDir, 0750)
 			assert.Loosely(t, err, should.BeNil)
+			return ctx, logs, build, tempDir, cipdCacheDir
+		}
 
-			t.Run("hit", func(t *ftt.Test) {
-				// create an empty file as if it's the cipd client.
-				err := os.WriteFile(filepath.Join(cipdCacheDir, "cipd"), []byte(""), 0644)
-				assert.Loosely(t, err, should.BeNil)
-				err = installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
-				assert.Loosely(t, err, should.BeNil)
-				// check to make sure cipd is correctly saved in the directory
-				files, err := os.ReadDir(cipdCacheDir)
-				assert.Loosely(t, err, should.BeNil)
-				for _, file := range files {
-					assert.Loosely(t, file.Name(), should.Equal("cipd"))
-				}
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldNotHaveLog)(
-					logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdCacheDir)))
+		t.Run("hit", func(t *testing.T) {
+			ctx, logs, build, tempDir, cipdCacheDir := setupWithCache(t)
+			// create an empty file as if it's the cipd client.
+			err := os.WriteFile(filepath.Join(cipdCacheDir, "cipd"), []byte(""), 0644)
+			assert.Loosely(t, err, should.BeNil)
+			err = installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
+			assert.Loosely(t, err, should.BeNil)
+			// check to make sure cipd is correctly saved in the directory
+			files, err := os.ReadDir(cipdCacheDir)
+			assert.Loosely(t, err, should.BeNil)
+			for _, file := range files {
+				assert.Loosely(t, file.Name(), should.Equal("cipd"))
+			}
+			assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldNotHaveLog)(
+				logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdCacheDir)))
 
-				// check the cipd path in set in PATH
-				pathEnv := os.Getenv("PATH")
-				assert.Loosely(t, strings.Contains(pathEnv, strings.Join([]string{cipdCacheDir, filepath.Join(cipdCacheDir, "bin")}, string(os.PathListSeparator))), should.BeTrue)
-			})
+			// check the cipd path in set in PATH
+			pathEnv := os.Getenv("PATH")
+			assert.Loosely(t, strings.Contains(pathEnv, strings.Join([]string{cipdCacheDir, filepath.Join(cipdCacheDir, "bin")}, string(os.PathListSeparator))), should.BeTrue)
+		})
 
-			t.Run("miss", func(t *ftt.Test) {
-				err := installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
-				assert.Loosely(t, err, should.BeNil)
-				// check to make sure cipd is correctly saved in the directory
-				files, err := os.ReadDir(cipdCacheDir)
-				assert.Loosely(t, err, should.BeNil)
-				for _, file := range files {
-					assert.Loosely(t, file.Name(), should.Equal("cipd"))
-				}
-				assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
-					logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdCacheDir)))
+		t.Run("miss", func(t *testing.T) {
+			ctx, logs, build, tempDir, cipdCacheDir := setupWithCache(t)
+			err := installCipd(ctx, build, tempDir, cacheBase, "linux-amd64")
+			assert.Loosely(t, err, should.BeNil)
+			// check to make sure cipd is correctly saved in the directory
+			files, err := os.ReadDir(cipdCacheDir)
+			assert.Loosely(t, err, should.BeNil)
+			for _, file := range files {
+				assert.Loosely(t, file.Name(), should.Equal("cipd"))
+			}
+			assert.Loosely(t, logs, convey.Adapt(memlogger.ShouldHaveLog)(
+				logging.Info, fmt.Sprintf("Install CIPD client from URL: %s into %s", cipdURL, cipdCacheDir)))
 
-				// check the cipd path in set in PATH
-				pathEnv := os.Getenv("PATH")
-				assert.Loosely(t, strings.Contains(pathEnv, strings.Join([]string{cipdCacheDir, filepath.Join(cipdCacheDir, "bin")}, string(os.PathListSeparator))), should.BeTrue)
-			})
+			// check the cipd path in set in PATH
+			pathEnv := os.Getenv("PATH")
+			assert.Loosely(t, strings.Contains(pathEnv, strings.Join([]string{cipdCacheDir, filepath.Join(cipdCacheDir, "bin")}, string(os.PathListSeparator))), should.BeTrue)
 		})
 	})
 }

@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	pb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,8 +33,9 @@ func skipWin(t *testing.T) {
 
 func TestFindCasClient(t *testing.T) {
 	skipWin(t)
-	ftt.Run("findCasClient", t, func(t *ftt.Test) {
-		build := &pb.Build{
+
+	newBuild := func() *pb.Build {
+		return &pb.Build{
 			Id: 123,
 			Infra: &pb.BuildInfra{
 				Buildbucket: &pb.BuildInfra_Buildbucket{
@@ -71,18 +71,20 @@ func TestFindCasClient(t *testing.T) {
 				},
 			},
 		}
+	}
 
-		t.Run("pass", func(t *ftt.Test) {
-			casClient, err := findCasClient("", build)
-			assert.Loosely(t, err, should.BeNil)
-			cwd, _ := os.Getwd()
-			assert.Loosely(t, casClient, should.Equal(filepath.Join(cwd, "path_a/cas")))
-		})
+	t.Run("pass", func(t *testing.T) {
+		build := newBuild()
+		casClient, err := findCasClient("", build)
+		assert.Loosely(t, err, should.BeNil)
+		cwd, _ := os.Getwd()
+		assert.Loosely(t, casClient, should.Equal(filepath.Join(cwd, "path_a/cas")))
+	})
 
-		t.Run("fail", func(t *ftt.Test) {
-			build.Infra.Buildbucket.Agent.Purposes = nil
-			_, err := findCasClient("", build)
-			assert.Loosely(t, err, should.ErrLike("Failed to find bbagent utility packages"))
-		})
+	t.Run("fail", func(t *testing.T) {
+		build := newBuild()
+		build.Infra.Buildbucket.Agent.Purposes = nil
+		_, err := findCasClient("", build)
+		assert.Loosely(t, err, should.ErrLike("Failed to find bbagent utility packages"))
 	})
 }

@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/system/environ"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
@@ -40,29 +39,27 @@ func init() {
 }
 
 func TestButler(t *testing.T) {
-	ftt.Run(`test butler environment`, t, func(t *ftt.Test) {
+	t.Run(`butler active within Run`, func(t *testing.T) {
 		ctx, closer := testCtx(t)
 		defer closer()
 
-		t.Run(`butler active within Run`, func(c *ftt.Test) {
-			ch, err := Run(ctx, nil, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
-				bs, err := bootstrap.Get()
-				assert.Loosely(c, err, should.BeNil)
-				assert.Loosely(c, bs.Client, should.NotBeNil)
-				assert.Loosely(c, bs.Project, should.Equal("null"))
-				assert.Loosely(c, bs.Prefix, should.Equal(types.StreamName("null")))
-				assert.Loosely(c, bs.Namespace, should.Equal(types.StreamName("u")))
+		ch, err := Run(ctx, nil, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
+			bs, err := bootstrap.Get()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, bs.Client, should.NotBeNil)
+			assert.Loosely(t, bs.Project, should.Equal("null"))
+			assert.Loosely(t, bs.Prefix, should.Equal(types.StreamName("null")))
+			assert.Loosely(t, bs.Namespace, should.Equal(types.StreamName("u")))
 
-				stream, err := bs.Client.NewStream(ctx, "sup")
-				assert.Loosely(c, err, should.BeNil)
-				defer stream.Close()
-				_, err = stream.Write([]byte("HELLO"))
-				assert.Loosely(c, err, should.BeNil)
-			})
-			assert.Loosely(c, err, should.BeNil)
-			for range ch {
-				// TODO(iannucci): check for Build object contents
-			}
+			stream, err := bs.Client.NewStream(ctx, "sup")
+			assert.Loosely(t, err, should.BeNil)
+			defer stream.Close()
+			_, err = stream.Write([]byte("HELLO"))
+			assert.Loosely(t, err, should.BeNil)
 		})
+		assert.Loosely(t, err, should.BeNil)
+		for range ch {
+			// TODO(iannucci): check for Build object contents
+		}
 	})
 }

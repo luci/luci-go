@@ -21,21 +21,21 @@ import (
 	"testing"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/lucictx"
 )
 
 func TestDownloadInputs(t *testing.T) {
-	ftt.Run(`test download agent inputs`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Options) {
+		t.Helper()
 		resultsFilePath = filepath.Join(t.TempDir(), "cipd_ensure_results.json")
 
 		ctx, closer := testCtx(t)
-		defer closer()
+		t.Cleanup(closer)
 
 		execCommandContext = fakeExecCommand
-		defer func() { execCommandContext = exec.CommandContext }()
+		t.Cleanup(func() { execCommandContext = exec.CommandContext })
 
 		opts := &Options{
 			BaseBuild: &bbpb.Build{
@@ -45,105 +45,109 @@ func TestDownloadInputs(t *testing.T) {
 			},
 			DownloadAgentInputs: true,
 		}
+		return ctx, opts
+	}
 
-		t.Run(`empty`, func(t *ftt.Test) {
-			ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
-				assert.Loosely(t, "unreachable", should.BeEmpty)
-			})
-
-			assert.Loosely(t, err, should.BeNil)
-			build := opts.BaseBuild
-			for build = range ch {
-			}
-			assert.Loosely(t, build.Output.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_FAILURE))
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.SummaryMarkdown, should.ContainSubstring("Build Agent field is not set"))
+	t.Run(`empty`, func(t *testing.T) {
+		ctx, opts := setup(t)
+		ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
+			assert.Loosely(t, "unreachable", should.BeEmpty)
 		})
 
-		t.Run(`success`, func(t *ftt.Test) {
-			testCase = "success"
-			opts.BaseBuild.Infra.Buildbucket.Agent = &bbpb.BuildInfra_Buildbucket_Agent{
-				Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
-					CipdSource: map[string]*bbpb.InputDataRef{
-						"cipddir": {
-							DataType: &bbpb.InputDataRef_Cipd{
-								Cipd: &bbpb.InputDataRef_CIPD{
-									Server: "chrome-infra-packages.appspot.com",
-									Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{
-										{
-											Package: "infra/tools/cipd/${platform}",
-											Version: "latest",
-										},
+		assert.Loosely(t, err, should.BeNil)
+		build := opts.BaseBuild
+		for build = range ch {
+		}
+		assert.Loosely(t, build.Output.Status, should.Equal(bbpb.Status_INFRA_FAILURE))
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_FAILURE))
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.SummaryMarkdown, should.ContainSubstring("Build Agent field is not set"))
+	})
+
+	t.Run(`success`, func(t *testing.T) {
+		ctx, opts := setup(t)
+		testCase = "success"
+		opts.BaseBuild.Infra.Buildbucket.Agent = &bbpb.BuildInfra_Buildbucket_Agent{
+			Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
+				CipdSource: map[string]*bbpb.InputDataRef{
+					"cipddir": {
+						DataType: &bbpb.InputDataRef_Cipd{
+							Cipd: &bbpb.InputDataRef_CIPD{
+								Server: "chrome-infra-packages.appspot.com",
+								Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{
+									{
+										Package: "infra/tools/cipd/${platform}",
+										Version: "latest",
 									},
 								},
 							},
 						},
 					},
-					Data: map[string]*bbpb.InputDataRef{
-						"path_a": {
-							DataType: &bbpb.InputDataRef_Cipd{
-								Cipd: &bbpb.InputDataRef_CIPD{
-									Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
-								},
+				},
+				Data: map[string]*bbpb.InputDataRef{
+					"path_a": {
+						DataType: &bbpb.InputDataRef_Cipd{
+							Cipd: &bbpb.InputDataRef_CIPD{
+								Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
 							},
-							OnPath: []string{"path_a/bin", "path_a"},
 						},
+						OnPath: []string{"path_a/bin", "path_a"},
 					},
 				},
-				Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
-			}
-			ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
-			})
-
-			assert.Loosely(t, err, should.BeNil)
-			build := <-ch
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_STARTED))
-			for build = range ch {
-			}
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_SUCCESS))
+			},
+			Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
+		}
+		ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
 		})
 
-		t.Run(`failure`, func(t *ftt.Test) {
-			testCase = "failure"
-			opts.BaseBuild.Infra.Buildbucket.Agent = &bbpb.BuildInfra_Buildbucket_Agent{
-				Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
-					CipdSource: map[string]*bbpb.InputDataRef{
-						"cipddir": {
-							DataType: &bbpb.InputDataRef_Cipd{
-								Cipd: &bbpb.InputDataRef_CIPD{
-									Server: "chrome-infra-packages.appspot.com",
-									Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{
-										{
-											Package: "infra/tools/cipd/${platform}",
-											Version: "latest",
-										},
+		assert.Loosely(t, err, should.BeNil)
+		build := <-ch
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_STARTED))
+		for build = range ch {
+		}
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_SUCCESS))
+	})
+
+	t.Run(`failure`, func(t *testing.T) {
+		ctx, opts := setup(t)
+		testCase = "failure"
+		opts.BaseBuild.Infra.Buildbucket.Agent = &bbpb.BuildInfra_Buildbucket_Agent{
+			Input: &bbpb.BuildInfra_Buildbucket_Agent_Input{
+				CipdSource: map[string]*bbpb.InputDataRef{
+					"cipddir": {
+						DataType: &bbpb.InputDataRef_Cipd{
+							Cipd: &bbpb.InputDataRef_CIPD{
+								Server: "chrome-infra-packages.appspot.com",
+								Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{
+									{
+										Package: "infra/tools/cipd/${platform}",
+										Version: "latest",
 									},
 								},
 							},
 						},
 					},
-					Data: map[string]*bbpb.InputDataRef{
-						"path_a": {
-							DataType: &bbpb.InputDataRef_Cipd{
-								Cipd: &bbpb.InputDataRef_CIPD{
-									Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
-								},
+				},
+				Data: map[string]*bbpb.InputDataRef{
+					"path_a": {
+						DataType: &bbpb.InputDataRef_Cipd{
+							Cipd: &bbpb.InputDataRef_CIPD{
+								Specs: []*bbpb.InputDataRef_CIPD_PkgSpec{{Package: "pkg_a", Version: "latest"}},
 							},
-							OnPath: []string{"path_a/bin", "path_a"},
 						},
+						OnPath: []string{"path_a/bin", "path_a"},
 					},
 				},
-				Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
-			}
-			ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
-			})
-
-			assert.Loosely(t, err, should.BeNil)
-			build := opts.BaseBuild
-			for build = range ch {
-			}
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_FAILURE))
-			assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.SummaryMarkdown, should.ContainSubstring("cipd ensure"))
+			},
+			Output: &bbpb.BuildInfra_Buildbucket_Agent_Output{},
+		}
+		ch, err := Run(ctx, opts, func(ctx context.Context, _ Options, _ <-chan lucictx.DeadlineEvent, _ func()) {
 		})
+
+		assert.Loosely(t, err, should.BeNil)
+		build := opts.BaseBuild
+		for build = range ch {
+		}
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_FAILURE))
+		assert.Loosely(t, build.Infra.Buildbucket.Agent.Output.SummaryMarkdown, should.ContainSubstring("cipd ensure"))
 	})
 }

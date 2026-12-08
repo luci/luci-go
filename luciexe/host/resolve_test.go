@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,8 +29,8 @@ func TestResolveExeCmd(t *testing.T) {
 		t.Skip("unable to resolve luciexe")
 	}
 
-	ftt.Run(`test resolve exe cmd`, t, func(t *ftt.Test) {
-		opts := &Options{
+	newOpts := func() *Options {
+		return &Options{
 			BaseBuild: &buildbucketpb.Build{
 				Infra: &buildbucketpb.BuildInfra{Buildbucket: &buildbucketpb.BuildInfra_Buildbucket{}},
 				Exe: &buildbucketpb.Executable{
@@ -39,35 +38,38 @@ func TestResolveExeCmd(t *testing.T) {
 				},
 			},
 		}
+	}
 
-		t.Run("default", func(t *ftt.Test) {
-			args, err := ResolveExeCmd(opts, "/default")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, args, should.Match([]string{"/default/luciexe"}))
-		})
+	t.Run("default", func(t *testing.T) {
+		opts := newOpts()
+		args, err := ResolveExeCmd(opts, "/default")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, args, should.Match([]string{"/default/luciexe"}))
+	})
 
-		t.Run("agent", func(t *ftt.Test) {
-			opts.BaseBuild.Infra.Buildbucket.Agent = &buildbucketpb.BuildInfra_Buildbucket_Agent{
-				Purposes: map[string]buildbucketpb.BuildInfra_Buildbucket_Agent_Purpose{
-					"inputs": buildbucketpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD,
-				},
-			}
-			opts.DownloadAgentInputs = true
-			opts.agentInputsDir = "/base"
+	t.Run("agent", func(t *testing.T) {
+		opts := newOpts()
+		opts.BaseBuild.Infra.Buildbucket.Agent = &buildbucketpb.BuildInfra_Buildbucket_Agent{
+			Purposes: map[string]buildbucketpb.BuildInfra_Buildbucket_Agent_Purpose{
+				"inputs": buildbucketpb.BuildInfra_Buildbucket_Agent_PURPOSE_EXE_PAYLOAD,
+			},
+		}
+		opts.DownloadAgentInputs = true
+		opts.agentInputsDir = "/base"
 
-			args, err := ResolveExeCmd(opts, "/default")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, args, should.Match([]string{"/base/inputs/luciexe"}))
-		})
+		args, err := ResolveExeCmd(opts, "/default")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, args, should.Match([]string{"/base/inputs/luciexe"}))
+	})
 
-		t.Run("wrapper", func(t *ftt.Test) {
-			wrapper, err := os.Executable() // Resolve require wrapper exist; use the test binary.
-			assert.Loosely(t, err, should.BeNil)
-			opts.BaseBuild.Exe.Wrapper = []string{wrapper}
+	t.Run("wrapper", func(t *testing.T) {
+		opts := newOpts()
+		wrapper, err := os.Executable() // Resolve require wrapper exist; use the test binary.
+		assert.Loosely(t, err, should.BeNil)
+		opts.BaseBuild.Exe.Wrapper = []string{wrapper}
 
-			args, err := ResolveExeCmd(opts, "/default")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, args, should.Match([]string{wrapper, "--", "/default/luciexe"}))
-		})
+		args, err := ResolveExeCmd(opts, "/default")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, args, should.Match([]string{wrapper, "--", "/default/luciexe"}))
 	})
 }
