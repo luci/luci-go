@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -31,6 +30,7 @@ import (
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/gce/appengine/model"
 )
@@ -46,7 +46,8 @@ func (n *nonDevInfo) IsDevAppServer() bool {
 func TestCronSecurity(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Cron Security", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*router.Router, *tqtesting.Scheduler) {
+		t.Helper()
 		baseCtx := memory.Use(context.Background())
 		baseCtx = authtest.MockAuthConfig(baseCtx)
 		baseCtx = auth.WithState(baseCtx, &authtest.FakeState{
@@ -72,24 +73,27 @@ func TestCronSecurity(t *testing.T) {
 
 		r := router.New()
 		InstallHandlers(r, mw)
+		return r, sched
+	}
 
-		t.Run("Unauthenticated request fails with 403", func(t *ftt.Test) {
-			req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
+	t.Run("Unauthenticated request fails with 403", func(t *testing.T) {
+		r, sched := setup(t)
+		req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
 
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
-			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
-		})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusForbidden))
+		assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+	})
 
-		t.Run("Request with X-Appengine-Cron header succeeds", func(t *ftt.Test) {
-			req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
-			req.Header.Set("X-Appengine-Cron", "true")
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, req)
+	t.Run("Request with X-Appengine-Cron header succeeds", func(t *testing.T) {
+		r, sched := setup(t)
+		req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
+		req.Header.Set("X-Appengine-Cron", "true")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
 
-			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-		})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 	})
 }
