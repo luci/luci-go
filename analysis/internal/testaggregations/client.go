@@ -86,10 +86,11 @@ type Client struct {
 // schemaApplier ensures BQ schema matches the row proto definitions.
 var schemaApplier = bq.NewSchemaApplyer(bq.RegisterSchemaApplyerCache(1))
 
-func (c *Client) ensureSchema(ctx context.Context) error {
+// EnsureTable creates or updates the internal.test_aggregations BigQuery table.
+func EnsureTable(ctx context.Context, bqClient *bigquery.Client) error {
 	// On new deployments, the internal dataset may have to be manually
 	// created.
-	table := c.bqClient.Dataset(bqutil.InternalDatasetID).Table(tableName)
+	table := bqClient.Dataset(bqutil.InternalDatasetID).Table(tableName)
 	if err := schemaApplier.EnsureTable(ctx, table, tableMetadata, bq.UpdateMetadata()); err != nil {
 		return errors.Fmt("ensuring test aggregations table: %w", err)
 	}
@@ -98,7 +99,7 @@ func (c *Client) ensureSchema(ctx context.Context) error {
 
 // Insert inserts the given rows in BigQuery.
 func (c *Client) Insert(ctx context.Context, rows []*bqpb.TestAggregationRow) error {
-	if err := c.ensureSchema(ctx); err != nil {
+	if err := EnsureTable(ctx, c.bqClient); err != nil {
 		return errors.Fmt("ensure schema: %w", err)
 	}
 	tableName := fmt.Sprintf("projects/%s/datasets/%s/tables/%s", c.projectID, bqutil.InternalDatasetID, tableName)

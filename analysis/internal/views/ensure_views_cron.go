@@ -29,6 +29,7 @@ import (
 	"go.chromium.org/luci/common/logging"
 
 	"go.chromium.org/luci/analysis/internal/bqutil"
+	"go.chromium.org/luci/analysis/internal/testaggregations"
 	"go.chromium.org/luci/analysis/pbutil"
 )
 
@@ -155,6 +156,18 @@ var luciProjectViewQueries = map[string]makeTableMetadata{
 			Labels:    map[string]string{bq.MetadataVersionKey: "4"},
 		}
 	},
+	"test_aggregations": func(luciProject string) *bigquery.TableMetadata {
+		// Revalidate project as safeguard against SQL-Injection.
+		if err := pbutil.ValidateProject(luciProject); err != nil {
+			panic(err)
+		}
+		return &bigquery.TableMetadata{
+			Description: "Contains all test aggregations produced by " + luciProject + "." +
+				" See go/luci-reference#test-aggregations.",
+			ViewQuery: `SELECT * FROM internal.test_aggregations WHERE ` + projectWhereClause(luciProject),
+			Labels:    map[string]string{bq.MetadataVersionKey: "1"},
+		}
+	},
 	"test_results": func(luciProject string) *bigquery.TableMetadata {
 		// Revalidate project as safeguard against SQL-Injection.
 		if err := pbutil.ValidateProject(luciProject); err != nil {
@@ -257,6 +270,9 @@ func projectWhereClause(luciProject string) string {
 }
 
 func ensureViews(ctx context.Context, bqClient *bigquery.Client) error {
+	if err := testaggregations.EnsureTable(ctx, bqClient); err != nil {
+		return errors.Fmt("ensure test_aggregations table: %w", err)
+	}
 	// Get datasets for LUCI projects.
 	datasetIDs, err := projectDatasets(ctx, bqClient)
 	if err != nil {
