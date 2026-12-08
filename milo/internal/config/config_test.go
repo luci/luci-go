@@ -15,10 +15,10 @@
 package config
 
 import (
+	"context"
 	"testing"
 
 	"go.chromium.org/luci/appengine/gaetesting"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -30,32 +30,34 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test Environment", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		c := gaetesting.TestingContext()
 		datastore.GetTestable(c).Consistent(true)
+		return c
+	}
 
-		t.Run("Tests about global configs", func(t *ftt.Test) {
-			t.Run("Read a config before anything is set", func(t *ftt.Test) {
-				c = cfgclient.Use(c, memcfg.New(mockedConfigs))
-				_, err := UpdateServiceConfig(c)
-				assert.Loosely(t, err.Error(), should.Match("could not load settings.cfg from luci-config: no such config"))
-				settings := GetSettings(c)
-				assert.Loosely(t, settings.Buildbucket, should.BeNil)
-			})
+	t.Run("Read a config before anything is set", func(t *testing.T) {
+		c := cfgclient.Use(setup(t), memcfg.New(map[config.Set]memcfg.Files{}))
+		_, err := UpdateServiceConfig(c)
+		assert.Loosely(t, err.Error(), should.Match("could not load settings.cfg from luci-config: no such config"))
+		settings := GetSettings(c)
+		assert.Loosely(t, settings.Buildbucket, should.BeNil)
+	})
 
-			t.Run("Read a config", func(t *ftt.Test) {
-				mockedConfigs["services/${appid}"] = memcfg.Files{
-					"settings.cfg": settingsCfg,
-				}
-				c = cfgclient.Use(c, memcfg.New(mockedConfigs))
-				rSettings, err := UpdateServiceConfig(c)
-				assert.Loosely(t, err, should.BeNil)
-				settings := GetSettings(c)
-				assert.Loosely(t, rSettings, should.Match(settings))
-				assert.Loosely(t, settings.Buildbucket.Name, should.Equal("dev"))
-				assert.Loosely(t, settings.Buildbucket.Host, should.Equal("cr-buildbucket-dev.appspot.com"))
-			})
-		})
+	t.Run("Read a config", func(t *testing.T) {
+		mockedConfigs := map[config.Set]memcfg.Files{
+			"services/${appid}": {
+				"settings.cfg": settingsCfg,
+			},
+		}
+		c := cfgclient.Use(setup(t), memcfg.New(mockedConfigs))
+		rSettings, err := UpdateServiceConfig(c)
+		assert.Loosely(t, err, should.BeNil)
+		settings := GetSettings(c)
+		assert.Loosely(t, rSettings, should.Match(settings))
+		assert.Loosely(t, settings.Buildbucket.Name, should.Equal("dev"))
+		assert.Loosely(t, settings.Buildbucket.Host, should.Equal("cr-buildbucket-dev.appspot.com"))
 	})
 }
 
@@ -65,5 +67,3 @@ buildbucket: {
 	host: "cr-buildbucket-dev.appspot.com"
 }
 `
-
-var mockedConfigs = map[config.Set]memcfg.Files{}

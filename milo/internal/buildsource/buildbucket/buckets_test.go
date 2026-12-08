@@ -21,7 +21,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/buildbucket/bbperms"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -33,77 +32,75 @@ const testIdentity = identity.Identity("user:test@example.com")
 func TestFilterVisibleBuilders(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`FilterVisibleBuilders`, t, func(t *ftt.Test) {
-		s := &authtest.FakeState{
-			FakeDB: authtest.NewFakeDB(
-				authtest.MockPermission(testIdentity, "proj1:bucket1", bbperms.BuildersList),
-				authtest.MockPermission(testIdentity, "proj2:bucket1", bbperms.BuildersList),
-			),
-			Identity: testIdentity,
-		}
-		ctx := auth.WithState(context.Background(), s)
+	s := &authtest.FakeState{
+		FakeDB: authtest.NewFakeDB(
+			authtest.MockPermission(testIdentity, "proj1:bucket1", bbperms.BuildersList),
+			authtest.MockPermission(testIdentity, "proj2:bucket1", bbperms.BuildersList),
+		),
+		Identity: testIdentity,
+	}
+	ctx := auth.WithState(context.Background(), s)
 
-		builders := []*buildbucketpb.BuilderID{
-			{
-				Project: "proj1",
-				Bucket:  "bucket1",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj1",
-				Bucket:  "bucket2",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder2",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket2",
-				Builder: "builder1",
-			},
-		}
+	builders := []*buildbucketpb.BuilderID{
+		{
+			Project: "proj1",
+			Bucket:  "bucket1",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj1",
+			Bucket:  "bucket2",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder2",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket2",
+			Builder: "builder1",
+		},
+	}
 
-		visibleBuilders, err := FilterVisibleBuilders(ctx, builders, "")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, visibleBuilders, should.Match([]*buildbucketpb.BuilderID{
-			{
-				Project: "proj1",
-				Bucket:  "bucket1",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder2",
-			},
-		}))
+	visibleBuilders, err := FilterVisibleBuilders(ctx, builders, "")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, visibleBuilders, should.Match([]*buildbucketpb.BuilderID{
+		{
+			Project: "proj1",
+			Bucket:  "bucket1",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder2",
+		},
+	}))
 
-		visibleBuildersInProj2, err := FilterVisibleBuilders(ctx, builders, "proj2")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, visibleBuildersInProj2, should.Match([]*buildbucketpb.BuilderID{
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder1",
-			},
-			{
-				Project: "proj2",
-				Bucket:  "bucket1",
-				Builder: "builder2",
-			},
-		}))
-	})
+	visibleBuildersInProj2, err := FilterVisibleBuilders(ctx, builders, "proj2")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, visibleBuildersInProj2, should.Match([]*buildbucketpb.BuilderID{
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder1",
+		},
+		{
+			Project: "proj2",
+			Bucket:  "bucket1",
+			Builder: "builder2",
+		},
+	}))
 }

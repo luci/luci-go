@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,18 +25,16 @@ import (
 func TestProjectContext(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Context annotation works", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		_, ok := ProjectFromContext(ctx)
-		assert.Loosely(t, ok, should.BeFalse)
+	ctx := context.Background()
+	_, ok := ProjectFromContext(ctx)
+	assert.Loosely(t, ok, should.BeFalse)
 
-		WithProject(ctx, "")
-		_, ok = ProjectFromContext(ctx)
-		assert.Loosely(t, ok, should.BeFalse)
+	WithProject(ctx, "")
+	_, ok = ProjectFromContext(ctx)
+	assert.Loosely(t, ok, should.BeFalse)
 
-		ctx = WithProject(ctx, "luci-project")
-		project, ok := ProjectFromContext(ctx)
-		assert.Loosely(t, project, should.Match("luci-project"))
-		assert.Loosely(t, ok, should.BeTrue)
-	})
+	ctx = WithProject(ctx, "luci-project")
+	project, ok := ProjectFromContext(ctx)
+	assert.Loosely(t, project, should.Match("luci-project"))
+	assert.Loosely(t, ok, should.BeTrue)
 }

@@ -28,7 +28,6 @@ import (
 	gitpb "go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
 	"go.chromium.org/luci/common/proto/gitiles/mock_gitiles"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,11 +41,24 @@ import (
 func TestCombinedLogs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CombinedLogs", t, func(t *ftt.Test) {
+	type refTips map[string]string
+	type fixture struct {
+		host         string
+		impl         implementation
+		cAllowed     context.Context
+		cDenied      context.Context
+		fakeCommits  []*gitpb.Commit
+		epoch        time.Time
+		mockRefsCall func(prefix string, tips refTips) *gomock.Call
+		mockLogCall  func(reqCommit string, respCommits []*gitpb.Commit) *gomock.Call
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		c := memory.Use(context.Background())
 
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		gitilesMock := mock_gitiles.NewMockGitilesClient(ctl)
 
 		host := "limited.googlesource.com"
@@ -75,7 +87,6 @@ func TestCombinedLogs(t *testing.T) {
 			commitID[0]--
 		}
 
-		type refTips map[string]string
 		mockRefsCall := func(prefix string, tips refTips) *gomock.Call {
 			return gitilesMock.EXPECT().Refs(gomock.Any(), proto.MatcherEqual(&gitilespb.RefsRequest{
 				Project:  "project",
@@ -90,144 +101,162 @@ func TestCombinedLogs(t *testing.T) {
 			})).Return(&gitilespb.LogResponse{Log: respCommits}, nil)
 		}
 
-		t.Run("ACLs respected", func(t *ftt.Test) {
-			_, err := impl.CombinedLogs(
-				cDenied, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("not logged in"))
+		return &fixture{
+			host:         host,
+			impl:         impl,
+			cAllowed:     cAllowed,
+			cDenied:      cDenied,
+			fakeCommits:  fakeCommits,
+			epoch:        epoch,
+			mockRefsCall: mockRefsCall,
+			mockLogCall:  mockLogCall,
+		}
+	}
+
+	t.Run("ACLs respected", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CombinedLogs(
+			f.cDenied, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("not logged in"))
+	})
+
+	t.Run("no refs match", func(t *testing.T) {
+		f := setup(t)
+		f.mockRefsCall("refs/branch-heads", refTips{})
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(commits), should.BeZero)
+	})
+
+	t.Run("one ref matches", func(t *testing.T) {
+		f := setup(t)
+		f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
 		})
 
-		t.Run("no refs match", func(t *ftt.Test) {
-			mockRefsCall("refs/branch-heads", refTips{})
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(commits), should.BeZero)
+		f.mockLogCall(f.fakeCommits[0].Id, f.fakeCommits[0:5])
+
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match(f.fakeCommits[0:5]))
+	})
+
+	t.Run("multiple refs match and commits are merged correctly", func(t *testing.T) {
+		f := setup(t)
+		f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
+			"refs/branch-heads/1.2": f.fakeCommits[10].Id,
+		})
+		f.mockRefsCall("refs/heads", refTips{
+			"refs/heads/1.3.195": f.fakeCommits[20].Id,
 		})
 
-		t.Run("one ref matches", func(t *ftt.Test) {
-			mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-			})
+		// Change commit times in order to test merging logic. This still keeps
+		// the order of commits on each ref, but should change the order in the
+		// merged list by moving:
+		//  - commit 2 back in time between 22 and 23,
+		//  - commit 3 back in time past 23 (should be truncated by limit) and
+		//  - commit 20 forward in time between 0 and 1.
+		f.fakeCommits[2].Committer.Time = timestamppb.New(
+			f.epoch.Add(-time.Duration(22)*time.Minute - time.Second))
+		f.fakeCommits[3].Committer.Time = timestamppb.New(
+			f.epoch.Add(-time.Duration(23)*time.Minute - time.Second))
+		f.fakeCommits[20].Committer.Time = timestamppb.New(
+			f.epoch.Add(-time.Duration(0)*time.Minute - time.Second))
 
-			mockLogCall(fakeCommits[0].Id, fakeCommits[0:5])
+		f.mockLogCall(f.fakeCommits[0].Id, f.fakeCommits[0:4])
+		f.mockLogCall(f.fakeCommits[10].Id, f.fakeCommits[10:10]) // empty list
+		f.mockLogCall(f.fakeCommits[20].Id, f.fakeCommits[20:30])
 
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match(fakeCommits[0:5]))
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main", []string{
+				`regexp:refs/branch-heads/\d+\.\d+`,
+				`regexp:refs/heads/\d+\.\d+\.\d+`,
+			}, 7)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
+			f.fakeCommits[0], f.fakeCommits[20], f.fakeCommits[1], f.fakeCommits[21],
+			f.fakeCommits[22], f.fakeCommits[2], f.fakeCommits[23],
+		}))
+	})
+
+	t.Run("multiple refs match and their commits deduped", func(t *testing.T) {
+		f := setup(t)
+		f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
+			"refs/branch-heads/1.2": f.fakeCommits[5].Id,
 		})
 
-		t.Run("multiple refs match and commits are merged correctly", func(t *ftt.Test) {
-			mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-				"refs/branch-heads/1.2": fakeCommits[10].Id,
-			})
-			mockRefsCall("refs/heads", refTips{
-				"refs/heads/1.3.195": fakeCommits[20].Id,
-			})
+		f.mockLogCall(f.fakeCommits[0].Id, f.fakeCommits[0:10])
+		f.mockLogCall(f.fakeCommits[5].Id, f.fakeCommits[5:10])
 
-			// Change commit times in order to test merging logic. This still keeps
-			// the order of commits on each ref, but should change the order in the
-			// merged list by moving:
-			//  - commit 2 back in time between 22 and 23,
-			//  - commit 3 back in time past 23 (should be truncated by limit) and
-			//  - commit 20 forward in time between 0 and 1.
-			fakeCommits[2].Committer.Time = timestamppb.New(
-				epoch.Add(-time.Duration(22)*time.Minute - time.Second))
-			fakeCommits[3].Committer.Time = timestamppb.New(
-				epoch.Add(-time.Duration(23)*time.Minute - time.Second))
-			fakeCommits[20].Committer.Time = timestamppb.New(
-				epoch.Add(-time.Duration(0)*time.Minute - time.Second))
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match(f.fakeCommits[0:10]))
+	})
 
-			mockLogCall(fakeCommits[0].Id, fakeCommits[0:4])
-			mockLogCall(fakeCommits[10].Id, fakeCommits[10:10]) // empty list
-			mockLogCall(fakeCommits[20].Id, fakeCommits[20:30])
+	t.Run("use result from cache when available", func(t *testing.T) {
+		f := setup(t)
+		f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
+			"refs/branch-heads/1.2": f.fakeCommits[10].Id,
+		}).Times(2)
 
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main", []string{
-					`regexp:refs/branch-heads/\d+\.\d+`,
-					`regexp:refs/heads/\d+\.\d+\.\d+`,
-				}, 7)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
-				fakeCommits[0], fakeCommits[20], fakeCommits[1], fakeCommits[21],
-				fakeCommits[22], fakeCommits[2], fakeCommits[23],
-			}))
+		f.mockLogCall(f.fakeCommits[0].Id, f.fakeCommits[0:10]).Times(1)
+		f.mockLogCall(f.fakeCommits[10].Id, f.fakeCommits[10:20]).Times(1)
+
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match(f.fakeCommits[0:20]))
+
+		// This call should use logs from cache.
+		commits, err = f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match(f.fakeCommits[0:20]))
+	})
+
+	t.Run("invalidate cache when ref moves", func(t *testing.T) {
+		f := setup(t)
+		firstRefsCall := f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
+			"refs/branch-heads/1.2": f.fakeCommits[11].Id,
 		})
 
-		t.Run("multiple refs match and their commits deduped", func(t *ftt.Test) {
-			mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-				"refs/branch-heads/1.2": fakeCommits[5].Id,
-			})
+		f.mockRefsCall("refs/branch-heads", refTips{
+			"refs/branch-heads/1.1": f.fakeCommits[0].Id,
+			"refs/branch-heads/1.2": f.fakeCommits[10].Id,
+		}).After(firstRefsCall)
 
-			mockLogCall(fakeCommits[0].Id, fakeCommits[0:10])
-			mockLogCall(fakeCommits[5].Id, fakeCommits[5:10])
+		f.mockLogCall(f.fakeCommits[0].Id, f.fakeCommits[0:2])
+		f.mockLogCall(f.fakeCommits[11].Id, f.fakeCommits[11:13])
 
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match(fakeCommits[0:10]))
-		})
+		// This call is required due to moved ref.
+		f.mockLogCall(f.fakeCommits[10].Id, f.fakeCommits[10:13])
 
-		t.Run("use result from cache when available", func(t *ftt.Test) {
-			mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-				"refs/branch-heads/1.2": fakeCommits[10].Id,
-			}).Times(2)
+		commits, err := f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
+			f.fakeCommits[0], f.fakeCommits[1], f.fakeCommits[11], f.fakeCommits[12]}))
 
-			mockLogCall(fakeCommits[0].Id, fakeCommits[0:10]).Times(1)
-			mockLogCall(fakeCommits[10].Id, fakeCommits[10:20]).Times(1)
-
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match(fakeCommits[0:20]))
-
-			// This call should use logs from cache.
-			commits, err = impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match(fakeCommits[0:20]))
-		})
-
-		t.Run("invalidate cache when ref moves", func(t *ftt.Test) {
-			firstRefsCall := mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-				"refs/branch-heads/1.2": fakeCommits[11].Id,
-			})
-
-			mockRefsCall("refs/branch-heads", refTips{
-				"refs/branch-heads/1.1": fakeCommits[0].Id,
-				"refs/branch-heads/1.2": fakeCommits[10].Id,
-			}).After(firstRefsCall)
-
-			mockLogCall(fakeCommits[0].Id, fakeCommits[0:2])
-			mockLogCall(fakeCommits[11].Id, fakeCommits[11:13])
-
-			// This call is required due to moved ref.
-			mockLogCall(fakeCommits[10].Id, fakeCommits[10:13])
-
-			commits, err := impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
-				fakeCommits[0], fakeCommits[1], fakeCommits[11], fakeCommits[12]}))
-
-			commits, err = impl.CombinedLogs(
-				cAllowed, host, "project", "refs/heads/main",
-				[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
-				fakeCommits[0], fakeCommits[1], fakeCommits[10], fakeCommits[11],
-				fakeCommits[12]}))
-		})
+		commits, err = f.impl.CombinedLogs(
+			f.cAllowed, f.host, "project", "refs/heads/main",
+			[]string{`regexp:refs/branch-heads/\d+\.\d+`}, 50)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, commits, should.Match([]*gitpb.Commit{
+			f.fakeCommits[0], f.fakeCommits[1], f.fakeCommits[10], f.fakeCommits[11],
+			f.fakeCommits[12]}))
 	})
 }
