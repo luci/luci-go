@@ -59,14 +59,14 @@ func TestRemoteCalls(t *testing.T) {
 
 	t.Run("ServiceURL", func(t *testing.T) {
 		_, impl := setup(t)
-		assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "config.example.com"}))
+		assert.That(t, impl.ServiceURL(ctx), should.Match(&url.URL{Scheme: "https", Host: "config.example.com"}))
 		var nilImpl *remoteImpl
-		assert.That(t, nilImpl.ServiceURL(ctx), should.Equal(url.URL{}))
+		assert.Loosely(t, nilImpl.ServiceURL(ctx), should.BeNil)
 
 		c, err := New(ctx, Options{Host: "config.luci.app"})
 		assert.NoErr(t, err)
 		defer func() { _ = c.Close() }()
-		assert.That(t, c.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "config.luci.app"}))
+		assert.That(t, c.ServiceURL(ctx), should.Match(&url.URL{Scheme: "https", Host: "config.luci.app"}))
 	})
 
 	t.Run("GetConfig", func(t *testing.T) {

@@ -135,7 +135,7 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		CallerPermissions:   perms,
 		CanReadInstanceInfo: permsResp.Permissions[perm.ReadInstanceInfo.Perm().Name()],
 	}
-	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != (url.URL{}) && cfgURL.Scheme != "file" {
+	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != nil && cfgURL.Scheme != "file" {
 		if out.OwningLuciProject != "" {
 			out.OwningLuciProjectHref = cfgURL.JoinPath("config_set", "projects", out.OwningLuciProject).String()
 		}

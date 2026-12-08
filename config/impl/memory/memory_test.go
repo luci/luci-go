@@ -45,10 +45,10 @@ func TestMemoryImpl(t *testing.T) {
 
 	t.Run("ServiceURL works", func(t *testing.T) {
 		impl := newImpl()
-		assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{}))
+		assert.Loosely(t, impl.ServiceURL(ctx), should.BeNil)
 
-		SetServiceURL(impl, url.URL{Scheme: "https", Host: "example.com"})
-		assert.That(t, impl.ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "example.com"}))
+		SetServiceURL(impl, &url.URL{Scheme: "https", Host: "example.com"})
+		assert.That(t, impl.ServiceURL(ctx), should.Match(&url.URL{Scheme: "https", Host: "example.com"}))
 	})
 
 	t.Run("GetConfig works", func(t *testing.T) {

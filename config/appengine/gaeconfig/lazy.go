@@ -47,7 +47,7 @@ func (client *lazyConfigClient) lazyInit(ctx context.Context) {
 }
 
 // ServiceURL implements config.Interface.
-func (client *lazyConfigClient) ServiceURL(ctx context.Context) url.URL {
+func (client *lazyConfigClient) ServiceURL(ctx context.Context) *url.URL {
 	client.lazyInit(ctx)
 	return client.inner.ServiceURL(ctx)
 }

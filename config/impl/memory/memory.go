@@ -50,7 +50,7 @@ func SetError(impl config.Interface, err error) {
 //
 // impl must be a memory config instance created with New, else SetServiceURL
 // will panic.
-func SetServiceURL(impl config.Interface, serviceURL url.URL) {
+func SetServiceURL(impl config.Interface, serviceURL *url.URL) {
 	impl.(*memoryImpl).serviceURL = serviceURL
 }
 
@@ -63,11 +63,15 @@ func New(cfg map[config.Set]Files) config.Interface {
 type memoryImpl struct {
 	sets       map[config.Set]Files
 	err        error
-	serviceURL url.URL
+	serviceURL *url.URL
 }
 
-func (m *memoryImpl) ServiceURL(ctx context.Context) url.URL {
-	return m.serviceURL
+func (m *memoryImpl) ServiceURL(ctx context.Context) *url.URL {
+	if m.serviceURL == nil {
+		return nil
+	}
+	ret := *m.serviceURL
+	return &ret
 }
 
 func (m *memoryImpl) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {

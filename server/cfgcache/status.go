@@ -374,7 +374,7 @@ func (m *serverModule) renderStatusPage(c *router.Context, ingestRes *ingestActi
 	_, _ = c.Writer.Write(buf.Bytes())
 }
 
-func collectPipelineStatus(ctx context.Context, ic *ingestConfig, cfgServiceURL url.URL) pipelineStatus {
+func collectPipelineStatus(ctx context.Context, ic *ingestConfig, cfgServiceURL *url.URL) pipelineStatus {
 	hasMemoryRefresh := ic.toMemory != nil
 
 	snap := ic.state.snapshot()
@@ -482,8 +482,8 @@ func collectPipelineStatus(ctx context.Context, ic *ingestConfig, cfgServiceURL 
 	return ps
 }
 
-func configServiceSetURL(cfgURL url.URL, cs config.Set) string {
-	if (cfgURL.Scheme != "https" && cfgURL.Scheme != "http") || cfgURL.Host == "" {
+func configServiceSetURL(cfgURL *url.URL, cs config.Set) string {
+	if cfgURL == nil || (cfgURL.Scheme != "https" && cfgURL.Scheme != "http") || cfgURL.Host == "" {
 		return ""
 	}
 	if err := cs.Validate(); err != nil {

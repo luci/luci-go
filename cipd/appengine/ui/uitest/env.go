@@ -222,7 +222,7 @@ func New(ctx context.Context, opts *Options) (*Env, error) {
 		},
 	})
 	memCfg := cfgmem.New(serviceCfgFiles)
-	cfgmem.SetServiceURL(memCfg, url.URL{Path: "/_config"})
+	cfgmem.SetServiceURL(memCfg, &url.URL{Path: "/_config"})
 	ctx = cfgclient.Use(ctx, memCfg)
 
 	vs := &vars.VarSet{}

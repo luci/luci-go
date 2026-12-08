@@ -54,7 +54,7 @@ func (r *resolvingInterface) path(ctx context.Context, p string) (string, error)
 	return out, nil
 }
 
-func (r *resolvingInterface) ServiceURL(ctx context.Context) url.URL {
+func (r *resolvingInterface) ServiceURL(ctx context.Context) *url.URL {
 	return r.next.ServiceURL(ctx)
 }
 

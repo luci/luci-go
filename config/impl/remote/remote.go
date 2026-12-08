@@ -148,11 +148,11 @@ type remoteImpl struct {
 	httpClient *http.Client
 }
 
-func (r *remoteImpl) ServiceURL(ctx context.Context) url.URL {
+func (r *remoteImpl) ServiceURL(ctx context.Context) *url.URL {
 	if r == nil || r.host == "" {
-		return url.URL{}
+		return nil
 	}
-	return url.URL{Scheme: "https", Host: r.host}
+	return &url.URL{Scheme: "https", Host: r.host}
 }
 
 func (r *remoteImpl) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {

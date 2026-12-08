@@ -46,7 +46,7 @@ func TestStatusPageConfigServiceLinks(t *testing.T) {
 	render := func(t *testing.T, svcURL url.URL) string {
 		t.Helper()
 		ctx, ts := TestingContext(t.Context())
-		cfgmem.SetServiceURL(cfgclient.Client(ctx), svcURL)
+		cfgmem.SetServiceURL(cfgclient.Client(ctx), &svcURL)
 		ctx = secrets.Use(ctx, &testsecrets.Store{})
 		db := authtest.NewFakeDB()
 		ctx = auth.ModifyConfig(ctx, func(cfg auth.Config) auth.Config {

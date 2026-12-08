@@ -33,12 +33,12 @@ func TestHelpers(t *testing.T) {
 	t.Run("ServiceURL works", func(t *testing.T) {
 		t.Parallel()
 
-		assert.That(t, ServiceURL(t.Context()), should.Equal(url.URL{}))
+		assert.Loosely(t, ServiceURL(t.Context()), should.BeNil)
 
 		m := memory.New(nil)
-		memory.SetServiceURL(m, url.URL{Scheme: "https", Host: "example.com"})
+		memory.SetServiceURL(m, &url.URL{Scheme: "https", Host: "example.com"})
 		ctx := Use(t.Context(), m)
-		assert.That(t, ServiceURL(ctx), should.Equal(url.URL{Scheme: "https", Host: "example.com"}))
+		assert.That(t, ServiceURL(ctx), should.Match(&url.URL{Scheme: "https", Host: "example.com"}))
 	})
 
 	t.Run("ProjectsWithConfig works", func(t *testing.T) {

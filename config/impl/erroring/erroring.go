@@ -38,8 +38,8 @@ type erroringInterface struct {
 	err error
 }
 
-func (i erroringInterface) ServiceURL(ctx context.Context) url.URL {
-	return url.URL{}
+func (i erroringInterface) ServiceURL(ctx context.Context) *url.URL {
+	return nil
 }
 
 func (i erroringInterface) GetConfig(ctx context.Context, configSet config.Set, path string, metaOnly bool) (*config.Config, error) {
