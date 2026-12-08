@@ -20,7 +20,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -34,7 +33,7 @@ func (fakeRDS) Constraints() Constraints { return Constraints{} }
 func TestCheckFilter(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test checkFilter", t, func(t *ftt.Test) {
+	t.Run("Test checkFilter", func(t *testing.T) {
 		// Note that the way we have this context set up, any calls which aren't
 		// stopped at the checkFilter will nil-pointer panic. We use this panic
 		// behavior to indicate that the checkfilter has allowed a call to pass
@@ -45,7 +44,7 @@ func TestCheckFilter(t *testing.T) {
 		rds := Raw(c) // has checkFilter
 		assert.Loosely(t, rds, should.NotBeNil)
 
-		t.Run("RunInTransaction", func(t *ftt.Test) {
+		t.Run("RunInTransaction", func(t *testing.T) {
 			assert.Loosely(t, rds.RunInTransaction(nil, nil), should.ErrLike("is nil"))
 			hit := false
 			assert.Loosely(t, func() {
@@ -57,7 +56,7 @@ func TestCheckFilter(t *testing.T) {
 			assert.Loosely(t, hit, should.BeFalse)
 		})
 
-		t.Run("RunQuery", func(t *ftt.Test) {
+		t.Run("RunQuery", func(t *testing.T) {
 			assert.Loosely(t, rds.RunQuery(nil).Cursor, should.NotBeNil)
 			assert.Loosely(t, rds.RunQuery(nil).CurrentCursor, should.NotBeNil)
 			fq, err := NewQuery("sup").Finalize()
@@ -73,7 +72,7 @@ func TestCheckFilter(t *testing.T) {
 			assert.Loosely(t, hit, should.BeFalse)
 		})
 
-		t.Run("GetMulti", func(t *ftt.Test) {
+		t.Run("GetMulti", func(t *testing.T) {
 			assert.Loosely(t, rds.GetMulti(nil, nil, func(int, PropertyMap, error) {}), should.BeNil)
 			assert.Loosely(t, rds.GetMulti([]*Key{mkKey("", "", "", "")}, nil, nil), should.ErrLike("is nil"))
 
@@ -94,7 +93,7 @@ func TestCheckFilter(t *testing.T) {
 			assert.Loosely(t, hit, should.BeFalse)
 		})
 
-		t.Run("PutMulti", func(t *ftt.Test) {
+		t.Run("PutMulti", func(t *testing.T) {
 			nullCb := func(int, *Key, error) {}
 			keys := []*Key{}
 			vals := []PropertyMap{{}}
@@ -126,7 +125,7 @@ func TestCheckFilter(t *testing.T) {
 			assert.Loosely(t, hit, should.BeFalse)
 		})
 
-		t.Run("DeleteMulti", func(t *ftt.Test) {
+		t.Run("DeleteMulti", func(t *testing.T) {
 			assert.Loosely(t, rds.DeleteMulti(nil, func(int, error) {}), should.BeNil)
 
 			assert.Loosely(t, rds.DeleteMulti([]*Key{mkKey("", "", "", "")}, nil), should.ErrLike("is nil"))
@@ -144,7 +143,7 @@ func TestCheckFilter(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Test context done", t, func(t *ftt.Test) {
+	t.Run("Test context done", func(t *testing.T) {
 		ctx := info.Set(context.Background(), fakeInfo{})
 		fds := fakeDatastore{}
 		ctx = SetRawFactory(ctx, fds.factory())

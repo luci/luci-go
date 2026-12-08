@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -72,7 +71,7 @@ func (rc *counterFilterInst) DeleteMulti(keys []*Key, cb DeleteMultiCB) error {
 func TestQueryBatch(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("A testing datastore with a data set installed", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *counterFilter) {
 		c := info.Set(context.Background(), fakeInfo{})
 
 		fds := fakeDatastore{
@@ -80,91 +79,97 @@ func TestQueryBatch(t *testing.T) {
 		}
 		c = SetRawFactory(c, fds.factory())
 
-		cf := counterFilter{}
+		cf := &counterFilter{}
 		c = AddRawFilters(c, cf.filter())
+		return c, cf
+	}
 
-		// Given query batch size, how many Run calls will be executed to pull
-		// "total" results?
-		expectedBatchRunCalls := func(batchSize, total int32) int32 {
+	// Given query batch size, how many Run calls will be executed to pull
+	// "total" results?
+	expectedBatchRunCalls := func(batchSize, total int32) int32 {
+		if batchSize <= 0 {
+			return 1
+		}
+		exp := total / batchSize
+		if total%batchSize != 0 {
+			exp++
+		}
+		return exp
+	}
+
+	// Get all items in the query.
+	c0, _ := setup()
+	all, err := RunQuery[*CommonStruct](c0, NewQuery("")).AsSlice()
+	if err != nil {
+		panic(err)
+	}
+
+	for _, sizeBase := range []int32{
+		1,
+		16,
+		1024,
+		2048,
+	} {
+		// Adjust to hit edge cases.
+		for _, delta := range []int32{-1, 0, 1} {
+			batchSize := sizeBase + delta
 			if batchSize <= 0 {
-				return 1
+				continue
 			}
-			exp := total / batchSize
-			if total%batchSize != 0 {
-				exp++
-			}
-			return exp
-		}
 
-		// Get all items in the query, then reset the counter.
-		all, err := RunQuery[*CommonStruct](c, NewQuery("")).AsSlice()
-		if err != nil {
-			panic(err)
-		}
-		cf.run = 0
-
-		for _, sizeBase := range []int32{
-			1,
-			16,
-			1024,
-			2048,
-		} {
-			// Adjust to hit edge cases.
-			for _, delta := range []int32{-1, 0, 1} {
-				batchSize := sizeBase + delta
-				if batchSize <= 0 {
-					continue
-				}
-
-				getAllBatch := func(c context.Context, batchSize int32, query *Query) ([]*CommonStruct, error) {
-					var out []*CommonStruct
-					for cs, err := range RunBatchQuery[*CommonStruct](c, batchSize, query).Results {
-						if err != nil {
-							return nil, err
-						}
-						out = append(out, cs)
+			getAllBatch := func(c context.Context, batchSize int32, query *Query) ([]*CommonStruct, error) {
+				var out []*CommonStruct
+				for cs, err := range RunBatchQuery[*CommonStruct](c, batchSize, query).Results {
+					if err != nil {
+						return nil, err
 					}
-					return out, nil
+					out = append(out, cs)
 				}
+				return out, nil
+			}
 
-				t.Run(fmt.Sprintf(`Batching with size %d installed`, batchSize), func(t *ftt.Test) {
+			t.Run(fmt.Sprintf(`Batching with size %d installed`, batchSize), func(t *testing.T) {
+				t.Run(`Can retrieve all of the items.`, func(t *testing.T) {
+					c, cf := setup()
 					q := NewQuery("")
 
-					t.Run(`Can retrieve all of the items.`, func(t *ftt.Test) {
-						got, err := getAllBatch(c, batchSize, q)
+					got, err := getAllBatch(c, batchSize, q)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, got, should.Match(all))
+
+					// One call for every sub-query, plus one to hit Stop.
+					runCalls := (int32(len(all)) / batchSize) + 1
+					assert.Loosely(t, cf.run, should.Equal(runCalls))
+
+					var gotIter []*CommonStruct
+					for cs, err := range RunBatchQuery[*CommonStruct](c, batchSize, q).Results {
 						assert.Loosely(t, err, should.BeNil)
-						assert.Loosely(t, got, should.Match(all))
-
-						// One call for every sub-query, plus one to hit Stop.
-						runCalls := (int32(len(all)) / batchSize) + 1
-						assert.Loosely(t, cf.run, should.Equal(runCalls))
-
-						var gotIter []*CommonStruct
-						for cs, err := range RunBatchQuery[*CommonStruct](c, batchSize, q).Results {
-							assert.Loosely(t, err, should.BeNil)
-							gotIter = append(gotIter, cs)
-						}
-						assert.Loosely(t, gotIter, should.Match(all))
-					})
-
-					t.Run(`With a limit of 128, will retrieve 128 items.`, func(t *ftt.Test) {
-						const limit = 128
-						q = q.Limit(int32(limit))
-
-						got, err := getAllBatch(c, batchSize, q)
-						assert.Loosely(t, err, should.BeNil)
-						assert.Loosely(t, got, should.Match(all[:limit]))
-
-						assert.Loosely(t, cf.run, should.Equal(expectedBatchRunCalls(batchSize, limit)))
-					})
+						gotIter = append(gotIter, cs)
+					}
+					assert.Loosely(t, gotIter, should.Match(all))
 				})
-			}
-		}
 
-		t.Run(`RunBatchQuery has erroring CursorCB`, func(t *ftt.Test) {
-			_, err := RunBatchQuery[*Key](c, 10, NewQuery("")).Cursor()
-			assert.ErrIsLike(t, err, ErrCursorNotImplemented)
-		})
+				t.Run(`With a limit of 128, will retrieve 128 items.`, func(t *testing.T) {
+					c, cf := setup()
+					q := NewQuery("")
+
+					const limit = 128
+					q = q.Limit(int32(limit))
+
+					got, err := getAllBatch(c, batchSize, q)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, got, should.Match(all[:limit]))
+
+					assert.Loosely(t, cf.run, should.Equal(expectedBatchRunCalls(batchSize, limit)))
+				})
+			})
+		}
+	}
+
+	t.Run(`RunBatchQuery has erroring CursorCB`, func(t *testing.T) {
+		c, _ := setup()
+		_, err := RunBatchQuery[*Key](c, 10, NewQuery("")).Cursor()
+		assert.ErrIsLike(t, err, ErrCursorNotImplemented)
 	})
 }
 
@@ -178,29 +183,30 @@ func TestBatchFilter(t *testing.T) {
 		Value int64
 	}
 
-	ftt.Run("A testing datastore", t, func(t *ftt.Test) {
-		c := info.Set(context.Background(), fakeInfo{})
-
-		fds := fakeDatastore{}
-		c = SetRawFactory(c, fds.factory())
-
-		cf := counterFilter{}
-		c = AddRawFilters(c, cf.filter())
-
-		expectedRounds := func(constraint, size int) int {
-			v := size / constraint
-			if size%constraint != 0 {
-				v++
-			}
-			return v
+	expectedRounds := func(constraint, size int) int {
+		v := size / constraint
+		if size%constraint != 0 {
+			v++
 		}
+		return v
+	}
 
-		for _, sz := range []int32{11, 10, 7, 5, 2} {
-			t.Run(fmt.Sprintf("With maximunm Put size %d", sz), func(t *ftt.Test) {
-				fds.t = t
+	for _, sz := range []int32{11, 10, 7, 5, 2} {
+		t.Run(fmt.Sprintf("With maximunm Put size %d", sz), func(t *testing.T) {
+			setup := func(t *testing.T) (context.Context, *fakeDatastore, *counterFilter, []*IndexEntity) {
+				t.Helper()
+				c := info.Set(context.Background(), fakeInfo{})
+
+				fds := &fakeDatastore{
+					t: t,
+				}
 				fds.constraints.MaxGetSize = 10
 				fds.constraints.MaxPutSize = 10
 				fds.constraints.MaxDeleteSize = 10
+				c = SetRawFactory(c, fds.factory())
+
+				cf := &counterFilter{}
+				c = AddRawFilters(c, cf.filter())
 
 				css := make([]*IndexEntity, 10)
 				for i := range css {
@@ -215,41 +221,45 @@ func TestBatchFilter(t *testing.T) {
 					assert.Loosely(t, ent.Key.IntID(), should.Equal(i+1))
 				}
 
-				t.Run(`Get`, func(t *ftt.Test) {
-					// Clear Value and Get, populating Value from Key.IntID.
-					for _, ent := range css {
-						ent.Value = 0
-					}
+				return c, fds, cf, css
+			}
 
-					assert.Loosely(t, Get(c, css), should.BeNil)
-					assert.Loosely(t, cf.get, should.Equal(expectedRounds(fds.constraints.MaxGetSize, len(css))))
+			t.Run(`Get`, func(t *testing.T) {
+				c, fds, cf, css := setup(t)
+				// Clear Value and Get, populating Value from Key.IntID.
+				for _, ent := range css {
+					ent.Value = 0
+				}
 
-					for i, ent := range css {
-						assert.Loosely(t, ent.Value, should.Equal(i+1))
-					}
-				})
+				assert.Loosely(t, Get(c, css), should.BeNil)
+				assert.Loosely(t, cf.get, should.Equal(expectedRounds(fds.constraints.MaxGetSize, len(css))))
 
-				t.Run(`Delete`, func(t *ftt.Test) {
-					// Record which entities get deleted.
-					var lock sync.Mutex
-					deleted := make(map[int64]struct{}, len(css))
-					fds.onDelete = func(k *Key) {
-						lock.Lock()
-						defer lock.Unlock()
-						deleted[k.IntID()] = struct{}{}
-					}
-
-					assert.Loosely(t, Delete(c, css), should.BeNil)
-					assert.Loosely(t, cf.delete, should.Equal(expectedRounds(fds.constraints.MaxDeleteSize, len(css))))
-
-					// Confirm that all entities have been deleted.
-					assert.Loosely(t, len(deleted), should.Equal(len(css)))
-					for i := range css {
-						_, ok := deleted[int64(i+1)]
-						assert.Loosely(t, ok, should.BeTrue)
-					}
-				})
+				for i, ent := range css {
+					assert.Loosely(t, ent.Value, should.Equal(i+1))
+				}
 			})
-		}
-	})
+
+			t.Run(`Delete`, func(t *testing.T) {
+				c, fds, cf, css := setup(t)
+				// Record which entities get deleted.
+				var lock sync.Mutex
+				deleted := make(map[int64]struct{}, len(css))
+				fds.onDelete = func(k *Key) {
+					lock.Lock()
+					defer lock.Unlock()
+					deleted[k.IntID()] = struct{}{}
+				}
+
+				assert.Loosely(t, Delete(c, css), should.BeNil)
+				assert.Loosely(t, cf.delete, should.Equal(expectedRounds(fds.constraints.MaxDeleteSize, len(css))))
+
+				// Confirm that all entities have been deleted.
+				assert.Loosely(t, len(deleted), should.Equal(len(css)))
+				for i := range css {
+					_, ok := deleted[int64(i+1)]
+					assert.Loosely(t, ok, should.BeTrue)
+				}
+			})
+		})
+	}
 }

@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -52,27 +51,27 @@ func (f fakeCursor) String() string {
 func TestServices(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test service interfaces", t, func(t *ftt.Test) {
+	t.Run("without adding anything", func(t *testing.T) {
 		c := context.Background()
-		t.Run("without adding anything", func(t *ftt.Test) {
-			assert.Loosely(t, Raw(c), should.BeNil)
-		})
+		assert.Loosely(t, Raw(c), should.BeNil)
+	})
 
-		t.Run("adding a basic implementation", func(t *ftt.Test) {
-			c = SetRaw(info.Set(c, fakeInfo{}), fakeService{})
+	t.Run("adding a basic implementation", func(t *testing.T) {
+		c := SetRaw(info.Set(context.Background(), fakeInfo{}), fakeService{})
 
-			t.Run("and lets you add filters", func(t *ftt.Test) {
-				c = AddRawFilters(c, func(ic context.Context, rds RawInterface) RawInterface {
-					return fakeFilt{rds}
-				})
-
-				curs, err := DecodeCursor(c, "123")
-				assert.NoErr(t, err)
-				assert.Loosely(t, curs[0].String(), should.Equal("123"))
+		t.Run("and lets you add filters", func(t *testing.T) {
+			c := AddRawFilters(c, func(ic context.Context, rds RawInterface) RawInterface {
+				return fakeFilt{rds}
 			})
+
+			curs, err := DecodeCursor(c, "123")
+			assert.NoErr(t, err)
+			assert.Loosely(t, curs[0].String(), should.Equal("123"))
 		})
-		t.Run("adding zero filters does nothing", func(t *ftt.Test) {
-			assert.Loosely(t, AddRawFilters(c), should.Resemble(c))
-		})
+	})
+
+	t.Run("adding zero filters does nothing", func(t *testing.T) {
+		c := context.Background()
+		assert.Loosely(t, AddRawFilters(c), should.Resemble(c))
 	})
 }
