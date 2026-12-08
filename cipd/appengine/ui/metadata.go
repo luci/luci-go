@@ -17,8 +17,6 @@ package ui
 import (
 	"cmp"
 	"context"
-	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -30,7 +28,6 @@ import (
 	"go.chromium.org/luci/config/cfgclient"
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authdb"
-	"go.chromium.org/luci/server/auth/realms"
 
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
 	"go.chromium.org/luci/cipd/appengine/impl/perm"
@@ -92,14 +89,6 @@ func roleLabel(r repopb.Role) string {
 	}
 }
 
-var textFragmentReplacer = strings.NewReplacer("+", "%20", "-", "%2D")
-
-// escapeTextFragment percent-encodes s for a #:~:text= URL text fragment
-// directive, including encoding '-' as "%2D" per the WICG Text Fragments spec.
-func escapeTextFragment(s string) string {
-	return textFragmentReplacer.Replace(url.QueryEscape(s))
-}
-
 // fetchPrefixMetadata fetches and formats for UI metadata and permissions of
 // the given prefix.
 //
@@ -140,13 +129,7 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 			out.OwningLuciProjectHref = cfgURL.JoinPath("config_set", "projects", out.OwningLuciProject).String()
 		}
 		if out.Realm != "" {
-			proj, subrealm := realms.Split(out.Realm)
-			u := cfgURL.JoinPath("config_set", "projects", proj)
-			u.RawQuery = "path=realms.cfg"
-			out.RealmHref = fmt.Sprintf(
-				"%s#:~:text=name%%3A%%20%%22-,%s,-%%22",
-				u.String(), escapeTextFragment(subrealm),
-			)
+			out.RealmHref, _ = auth.RealmConfigURL(ctx, cfgURL, out.Realm)
 		}
 	}
 

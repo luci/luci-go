@@ -63,7 +63,7 @@ var predefinedCIPDRoles = func() map[string][]string {
 
 // buildSnapshotDB compiles groups.json and per-project realms.cfg definitions
 // into a validated authdb.SnapshotDB.
-func buildSnapshotDB(groups map[string][]string, projectRealms map[string]*realmsconf.RealmsCfg, users stringset.Set) (*authdb.SnapshotDB, error) {
+func buildSnapshotDB(groups map[string][]string, projectRealms map[string]*realmsconf.RealmsCfg, users stringset.Set, authServiceURL string) (*authdb.SnapshotDB, error) {
 	registered := realms.RegisteredPermissions()
 	knownPerms := stringset.New(len(registered))
 	for p := range registered {
@@ -253,7 +253,7 @@ func buildSnapshotDB(groups map[string][]string, projectRealms map[string]*realm
 			Conditions:  protoConds,
 			Realms:      protoRealms,
 		},
-	}, fakeAuthServiceURL, 1, true)
+	}, authServiceURL, 1, true)
 	if err != nil {
 		return nil, errors.Fmt("building SnapshotDB: %w", err)
 	}

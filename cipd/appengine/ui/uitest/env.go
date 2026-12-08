@@ -96,6 +96,9 @@ type Options struct {
 	// server uses real wall-clock time and anchors seeded timestamps relative to
 	// time.Now().
 	Now time.Time
+	// AuthServiceURL overrides the Auth Service root URL exposed by the fake
+	// AuthDB (defaults to "https://auth.example.com").
+	AuthServiceURL string
 	// ReloadTemplates, if true, reloads HTML templates from disk on every HTTP
 	// request (intended for single-user interactive uidemo development; not safe
 	// for concurrent requests).
@@ -201,7 +204,8 @@ func New(ctx context.Context, opts *Options) (*Env, error) {
 	}
 
 	users := stringset.New(16)
-	snapDB, err := buildSnapshotDB(groups, projectRealms, users)
+	authServiceURL := cmp.Or(opts.AuthServiceURL, fakeAuthServiceURL)
+	snapDB, err := buildSnapshotDB(groups, projectRealms, users, authServiceURL)
 	if err != nil {
 		return nil, err
 	}

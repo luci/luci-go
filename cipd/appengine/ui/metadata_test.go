@@ -53,6 +53,21 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.NotContainSubstring("<h6 class=\"mb-2\"><b>Legacy ACLs</b></h6>"))
 	})
 
+	t.Run("Dev auth service links realms to realms-dev.cfg", func(t *testing.T) {
+		t.Parallel()
+
+		devEnv, err := uitest.New(t.Context(), &uitest.Options{
+			Now:            uitest.DefaultTestTime,
+			AuthServiceURL: "https://chrome-infra-auth-dev.appspot.com",
+		})
+		assert.NoErr(t, err)
+
+		rec := devEnv.GetAs(t, "diagnose@example.com", "/p/chromium/refs_only_pkg")
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
+		body := rec.Body.String()
+		assert.That(t, body, should.ContainSubstring(`href="/_config/config_set/projects/chromium?path=realms-dev.cfg#:~:text=name%3A%20%22-,refs%2Donly,-%22"`))
+	})
+
 	t.Run("Realms-only unowned prefix without permissions", func(t *testing.T) {
 		t.Parallel()
 
