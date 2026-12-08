@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -38,89 +37,87 @@ func TestContextAccess(t *testing.T) {
 	// the contained string which lets us use should.PanicLikeString.
 	p := func() { panic(recover().(error).Error()) }
 
-	ftt.Run("Context Access", t, func(t *ftt.Test) {
+	t.Run("blank", func(t *testing.T) {
 		c := context.Background()
+		assert.Loosely(t, dsS.Raw(c), should.BeNil)
+		assert.Loosely(t, mcS.Raw(c), should.BeNil)
+		assert.Loosely(t, tqS.Raw(c), should.BeNil)
+		assert.Loosely(t, infoS.Raw(c), should.BeNil)
+	})
 
-		t.Run("blank", func(t *ftt.Test) {
-			assert.Loosely(t, dsS.Raw(c), should.BeNil)
-			assert.Loosely(t, mcS.Raw(c), should.BeNil)
-			assert.Loosely(t, tqS.Raw(c), should.BeNil)
-			assert.Loosely(t, infoS.Raw(c), should.BeNil)
+	// needed for everything else
+	baseCtx := infoS.Set(context.Background(), Info{})
+
+	t.Run("Info", func(t *testing.T) {
+		c := baseCtx
+		assert.Loosely(t, infoS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			infoS.Raw(c).Datacenter()
+		}, should.PanicLikeString("dummy: method Info.Datacenter is not implemented"))
+
+		t.Run("ModuleHostname", func(t *testing.T) {
+			host, err := infoS.ModuleHostname(c, "", "", "")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, host, should.Equal("version.module.dummy-appid.example.com"))
+
+			host, err = infoS.ModuleHostname(c, "wut", "10", "")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, host, should.Equal("10.wut.dummy-appid.example.com"))
 		})
+	})
 
-		// needed for everything else
-		c = infoS.Set(c, Info{})
+	t.Run("Datastore", func(t *testing.T) {
+		c := dsS.SetRaw(baseCtx, Datastore{})
+		assert.Loosely(t, dsS.Raw(c), should.NotBeNil)
+		assert.Loosely(t, func() {
+			defer p()
+			_, _ = dsS.Raw(c).DecodeCursor("wut")
+		}, should.PanicLikeString("dummy: method Datastore.DecodeCursor is not implemented"))
+	})
 
-		t.Run("Info", func(t *ftt.Test) {
-			assert.Loosely(t, infoS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				infoS.Raw(c).Datacenter()
-			}, should.PanicLikeString("dummy: method Info.Datacenter is not implemented"))
+	t.Run("Memcache", func(t *testing.T) {
+		c := mcS.SetRaw(baseCtx, Memcache{})
+		assert.Loosely(t, mcS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			_ = mcS.Add(c, nil)
+		}, should.PanicLikeString("dummy: method Memcache.AddMulti is not implemented"))
+	})
 
-			t.Run("ModuleHostname", func(t *ftt.Test) {
-				host, err := infoS.ModuleHostname(c, "", "", "")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, host, should.Equal("version.module.dummy-appid.example.com"))
+	t.Run("TaskQueue", func(t *testing.T) {
+		c := tqS.SetRaw(baseCtx, TaskQueue{})
+		assert.Loosely(t, tqS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			_ = tqS.Purge(c, "")
+		}, should.PanicLikeString("dummy: method TaskQueue.Purge is not implemented"))
+	})
 
-				host, err = infoS.ModuleHostname(c, "wut", "10", "")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, host, should.Equal("10.wut.dummy-appid.example.com"))
-			})
-		})
+	t.Run("User", func(t *testing.T) {
+		c := userS.Set(baseCtx, User{})
+		assert.Loosely(t, userS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			_ = userS.IsAdmin(c)
+		}, should.PanicLikeString("dummy: method User.IsAdmin is not implemented"))
+	})
 
-		t.Run("Datastore", func(t *ftt.Test) {
-			c = dsS.SetRaw(c, Datastore{})
-			assert.Loosely(t, dsS.Raw(c), should.NotBeNil)
-			assert.Loosely(t, func() {
-				defer p()
-				_, _ = dsS.Raw(c).DecodeCursor("wut")
-			}, should.PanicLikeString("dummy: method Datastore.DecodeCursor is not implemented"))
-		})
+	t.Run("Mail", func(t *testing.T) {
+		c := mailS.Set(baseCtx, Mail{})
+		assert.Loosely(t, mailS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			_ = mailS.Send(c, nil)
+		}, should.PanicLikeString("dummy: method Mail.Send is not implemented"))
+	})
 
-		t.Run("Memcache", func(t *ftt.Test) {
-			c = mcS.SetRaw(c, Memcache{})
-			assert.Loosely(t, mcS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				_ = mcS.Add(c, nil)
-			}, should.PanicLikeString("dummy: method Memcache.AddMulti is not implemented"))
-		})
-
-		t.Run("TaskQueue", func(t *ftt.Test) {
-			c = tqS.SetRaw(c, TaskQueue{})
-			assert.Loosely(t, tqS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				_ = tqS.Purge(c, "")
-			}, should.PanicLikeString("dummy: method TaskQueue.Purge is not implemented"))
-		})
-
-		t.Run("User", func(t *ftt.Test) {
-			c = userS.Set(c, User{})
-			assert.Loosely(t, userS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				_ = userS.IsAdmin(c)
-			}, should.PanicLikeString("dummy: method User.IsAdmin is not implemented"))
-		})
-
-		t.Run("Mail", func(t *ftt.Test) {
-			c = mailS.Set(c, Mail{})
-			assert.Loosely(t, mailS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				_ = mailS.Send(c, nil)
-			}, should.PanicLikeString("dummy: method Mail.Send is not implemented"))
-		})
-
-		t.Run("Module", func(t *ftt.Test) {
-			c = modS.Set(c, Module{})
-			assert.Loosely(t, modS.Raw(c), should.NotBeNilInterface)
-			assert.Loosely(t, func() {
-				defer p()
-				modS.List(c)
-			}, should.PanicLikeString("dummy: method Module.List is not implemented"))
-		})
+	t.Run("Module", func(t *testing.T) {
+		c := modS.Set(baseCtx, Module{})
+		assert.Loosely(t, modS.Raw(c), should.NotBeNilInterface)
+		assert.Loosely(t, func() {
+			defer p()
+			modS.List(c)
+		}, should.PanicLikeString("dummy: method Module.List is not implemented"))
 	})
 }

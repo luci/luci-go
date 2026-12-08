@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,45 +29,43 @@ import (
 func TestInfo(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing Info service`, t, func(t *ftt.Test) {
-		const maxNamespaceLen = 100
+	const maxNamespaceLen = 100
 
-		gi := serviceInstanceGlobalInfo{
-			IsDev:              false,
-			ProjectID:          "project-id",
-			ServiceName:        "service-name",
-			VersionName:        "version-name",
-			InstanceID:         "instance-id",
-			ServiceAccountName: "service-account@example.com",
-			RequestID:          "trace",
+	gi := serviceInstanceGlobalInfo{
+		IsDev:              false,
+		ProjectID:          "project-id",
+		ServiceName:        "service-name",
+		VersionName:        "version-name",
+		InstanceID:         "instance-id",
+		ServiceAccountName: "service-account@example.com",
+		RequestID:          "trace",
+	}
+	c := useInfo(context.Background(), &gi)
+
+	t.Run(`Can set valid namespaces.`, func(t *testing.T) {
+		for _, v := range []string{
+			"",
+			"test",
+			"0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ.abcdefghijklmnopqrstuvwxyz_",
+			strings.Repeat("X", maxNamespaceLen),
+		} {
+			t.Run(fmt.Sprintf(`Rejects %q`, v), func(t *testing.T) {
+				c, err := info.Namespace(c, v)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, info.GetNamespace(c), should.Equal(v))
+			})
 		}
-		c := useInfo(context.Background(), &gi)
+	})
 
-		t.Run(`Can set valid namespaces.`, func(t *ftt.Test) {
-			for _, v := range []string{
-				"",
-				"test",
-				"0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ.abcdefghijklmnopqrstuvwxyz_",
-				strings.Repeat("X", maxNamespaceLen),
-			} {
-				t.Run(fmt.Sprintf(`Rejects %q`, v), func(t *ftt.Test) {
-					c, err := info.Namespace(c, v)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, info.GetNamespace(c), should.Equal(v))
-				})
-			}
-		})
-
-		t.Run(`Rejects invalid namespaces on the client.`, func(t *ftt.Test) {
-			for _, v := range []string{
-				" ",
-				strings.Repeat("X", maxNamespaceLen+1),
-			} {
-				t.Run(fmt.Sprintf(`Rejects %q`, v), func(t *ftt.Test) {
-					_, err := info.Namespace(c, v)
-					assert.Loosely(t, err, should.ErrLike("does not match"))
-				})
-			}
-		})
+	t.Run(`Rejects invalid namespaces on the client.`, func(t *testing.T) {
+		for _, v := range []string{
+			" ",
+			strings.Repeat("X", maxNamespaceLen+1),
+		} {
+			t.Run(fmt.Sprintf(`Rejects %q`, v), func(t *testing.T) {
+				_, err := info.Namespace(c, v)
+				assert.Loosely(t, err, should.ErrLike("does not match"))
+			})
+		}
 	})
 }
