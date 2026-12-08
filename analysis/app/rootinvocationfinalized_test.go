@@ -65,6 +65,13 @@ func TestRootInvocationFinalizedHandler(t *testing.T) {
 				},
 				ResultdbHost: testRDBHost,
 			}
+			expectedAggregationIngestion := &taskspb.IngestTestAggregations{
+				RootInvocation:   fmt.Sprintf("rootInvocations/%s", testRootInvocationID),
+				Realm:            testRealm,
+				ResultdbHost:     testRDBHost,
+				AggregationLevel: resultpb.AggregationLevel_INVOCATION,
+				TaskIndex:        1,
+			}
 			h.joinRootInvocation = func(ctx context.Context, notification *resultpb.RootInvocationFinalizedNotification) (bool, error) {
 				assert.Loosely(t, called, should.BeFalse)
 				assert.Loosely(t, notification, should.Match(&resultpb.RootInvocationFinalizedNotification{
@@ -86,8 +93,8 @@ func TestRootInvocationFinalizedHandler(t *testing.T) {
 				assert.NoErr(t, err)
 				assert.Loosely(t, rootInvocationsFinalizedCounter.Get(ctx, testProject, "success"), should.Equal(1))
 				assert.Loosely(t, called, should.BeTrue)
-				// No task scheduled.
-				assert.That(t, taskScheduler.Tasks().Payloads(), should.Match([]proto.Message{}))
+				// Only the test aggregation ingestion task is scheduled.
+				assert.That(t, taskScheduler.Tasks().Payloads(), should.Match([]proto.Message{expectedAggregationIngestion}))
 			})
 			t.Run(`Not processed`, func(t *ftt.Test) {
 				processed = false
@@ -96,17 +103,18 @@ func TestRootInvocationFinalizedHandler(t *testing.T) {
 				assert.That(t, err, should.ErrLike("ignoring root invocation finalized notification"))
 				assert.Loosely(t, rootInvocationsFinalizedCounter.Get(ctx, testProject, "ignored"), should.Equal(1))
 				assert.Loosely(t, called, should.BeTrue)
-				// No task scheduled.
-				assert.That(t, taskScheduler.Tasks().Payloads(), should.Match([]proto.Message{}))
+				// Only the test aggregation ingestion task is scheduled.
+				assert.That(t, taskScheduler.Tasks().Payloads(), should.Match([]proto.Message{expectedAggregationIngestion}))
 			})
 			t.Run(`android root invocation`, func(t *ftt.Test) {
 				processed = true
 				notification.RootInvocation.Realm = "android:test"
+				expectedAggregationIngestion.Realm = "android:test"
 
 				err := h.Handle(ctx, message, notification)
 				assert.NoErr(t, err)
 				// Task scheduled.
-				assert.Loosely(t, taskScheduler.Tasks().Payloads(), should.HaveLength(2))
+				assert.Loosely(t, taskScheduler.Tasks().Payloads(), should.HaveLength(3))
 				expectedWorkUnitIngestion := &taskspb.IngestWorkUnits{
 					RootInvocation: fmt.Sprintf("rootInvocations/%s", testRootInvocationID),
 					Realm:          "android:test",
@@ -119,6 +127,7 @@ func TestRootInvocationFinalizedHandler(t *testing.T) {
 				}
 				assert.Loosely(t, taskScheduler.Tasks().Payloads(), should.Match([]proto.Message{
 					expectedArtifactIngestion,
+					expectedAggregationIngestion,
 					expectedWorkUnitIngestion,
 				}))
 			})

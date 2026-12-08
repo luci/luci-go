@@ -27,6 +27,7 @@ import (
 
 	"go.chromium.org/luci/analysis/internal/ingestion/join"
 	"go.chromium.org/luci/analysis/internal/services/artifactingester"
+	"go.chromium.org/luci/analysis/internal/services/testaggregationingester"
 	"go.chromium.org/luci/analysis/internal/services/workunitingester"
 	"go.chromium.org/luci/analysis/internal/tasks/taskspb"
 )
@@ -91,6 +92,18 @@ func (h *RootInvocationFinalizedHandler) Handle(ctx context.Context, message pub
 			TaskIndex:                  1,
 		}
 		artifactingester.Schedule(ctx, artifactPayload)
+	}
+
+	aggregationsPayload := &taskspb.IngestTestAggregations{
+		RootInvocation:   rootInvocation.Name,
+		Realm:            rootInvocation.Realm,
+		ResultdbHost:     notification.ResultdbHost,
+		AggregationLevel: rdbpb.AggregationLevel_INVOCATION,
+		TaskIndex:        1,
+	}
+	if err := testaggregationingester.Schedule(ctx, aggregationsPayload); err != nil {
+		status = errStatus(err)
+		return errors.Fmt("schedule test aggregation ingestion: %w", err)
 	}
 
 	// Handle join invocation.
