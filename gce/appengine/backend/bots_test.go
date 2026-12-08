@@ -27,12 +27,12 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 	swarmingpb "go.chromium.org/luci/swarming/proto/api_v2"
 	swarminggrpcpb "go.chromium.org/luci/swarming/proto/api_v2/grpcpb"
 
@@ -46,7 +46,8 @@ var someTimeAgo = timestamppb.New(time.Date(2022, 1, 1, 1, 1, 1, 0, time.UTC))
 func TestDeleteBot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("deleteBot", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *mockSwarmingBotsClient) {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 
@@ -55,115 +56,124 @@ func TestDeleteBot(t *testing.T) {
 		c, _ := tq.TestingContext(memory.Use(context.Background()), dsp)
 		c = withDispatcher(c, dsp)
 		c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+		return c, swr
+	}
 
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
-				err := deleteBot(c, nil)
-				assert.Loosely(t, err, should.ErrLike("unexpected payload"))
-			})
-
-			t.Run("empty", func(t *ftt.Test) {
-				err := deleteBot(c, &tasks.DeleteBot{})
-				assert.Loosely(t, err, should.ErrLike("ID is required"))
-			})
-
-			t.Run("hostname", func(t *ftt.Test) {
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id: "id",
-				})
-				assert.Loosely(t, err, should.ErrLike("hostname is required"))
-			})
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
+			c, _ := setup(t)
+			err := deleteBot(c, nil)
+			assert.Loosely(t, err, should.ErrLike("unexpected payload"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("missing", func(t *ftt.Test) {
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("empty", func(t *testing.T) {
+			c, _ := setup(t)
+			err := deleteBot(c, &tasks.DeleteBot{})
+			assert.Loosely(t, err, should.ErrLike("ID is required"))
+		})
 
-			t.Run("replaced", func(t *ftt.Test) {
-				assert.NoErr(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Hostname: "new",
-				}))
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id:       "id",
-					Hostname: "old",
-				})
-				assert.NoErr(t, err)
-				assert.That(t, swr.calls, should.Equal(0))
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.NoErr(t, datastore.Get(c, v))
-				assert.That(t, v.Hostname, should.Equal("new"))
+		t.Run("hostname", func(t *testing.T) {
+			c, _ := setup(t)
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id: "id",
 			})
+			assert.Loosely(t, err, should.ErrLike("hostname is required"))
+		})
+	})
 
-			t.Run("error", func(t *ftt.Test) {
-				swr.err = status.Errorf(codes.Internal, "boom")
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Created:  1,
-					Hostname: "name",
-					Lifetime: 1,
-					URL:      "url",
-				}), should.BeNil)
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.ErrLike("failed to delete bot"))
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.Created, should.Equal(1))
-				assert.Loosely(t, v.Hostname, should.Equal("name"))
-				assert.Loosely(t, v.URL, should.Equal("url"))
+	t.Run("valid", func(t *testing.T) {
+		t.Run("missing", func(t *testing.T) {
+			c, _ := setup(t)
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id:       "id",
+				Hostname: "name",
 			})
+			assert.Loosely(t, err, should.BeNil)
+		})
 
-			t.Run("deleted", func(t *ftt.Test) {
-				swr.err = status.Errorf(codes.NotFound, "not found")
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Created:  1,
-					Hostname: "name",
-					Lifetime: 1,
-					URL:      "url",
-				}), should.BeNil)
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
+		t.Run("replaced", func(t *testing.T) {
+			c, swr := setup(t)
+			assert.NoErr(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Hostname: "new",
+			}))
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id:       "id",
+				Hostname: "old",
 			})
+			assert.NoErr(t, err)
+			assert.That(t, swr.calls, should.Equal(0))
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.NoErr(t, datastore.Get(c, v))
+			assert.That(t, v.Hostname, should.Equal("new"))
+		})
 
-			t.Run("deletes", func(t *ftt.Test) {
-				swr.deleteBotResponse = &swarmingpb.DeleteResponse{}
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Created:  1,
-					Hostname: "name",
-					Lifetime: 1,
-					URL:      "url",
-				}), should.BeNil)
-				err := deleteBot(c, &tasks.DeleteBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
+		t.Run("error", func(t *testing.T) {
+			c, swr := setup(t)
+			swr.err = status.Errorf(codes.Internal, "boom")
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Created:  1,
+				Hostname: "name",
+				Lifetime: 1,
+				URL:      "url",
+			}), should.BeNil)
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id:       "id",
+				Hostname: "name",
 			})
+			assert.Loosely(t, err, should.ErrLike("failed to delete bot"))
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			assert.Loosely(t, v.Created, should.Equal(1))
+			assert.Loosely(t, v.Hostname, should.Equal("name"))
+			assert.Loosely(t, v.URL, should.Equal("url"))
+		})
+
+		t.Run("deleted", func(t *testing.T) {
+			c, swr := setup(t)
+			swr.err = status.Errorf(codes.NotFound, "not found")
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Created:  1,
+				Hostname: "name",
+				Lifetime: 1,
+				URL:      "url",
+			}), should.BeNil)
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id:       "id",
+				Hostname: "name",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
+		})
+
+		t.Run("deletes", func(t *testing.T) {
+			c, swr := setup(t)
+			swr.deleteBotResponse = &swarmingpb.DeleteResponse{}
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Created:  1,
+				Hostname: "name",
+				Lifetime: 1,
+				URL:      "url",
+			}), should.BeNil)
+			err := deleteBot(c, &tasks.DeleteBot{
+				Id:       "id",
+				Hostname: "name",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
 		})
 	})
 }
@@ -171,44 +181,44 @@ func TestDeleteBot(t *testing.T) {
 func TestDeleteVM(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("deleteVM", t, func(t *ftt.Test) {
+	t.Run("deletes", func(t *testing.T) {
 		c := memory.Use(context.Background())
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:       "id",
+			Hostname: "name",
+		}), should.BeNil)
+		assert.Loosely(t, deleteVM(c, "id", "name"), should.BeNil)
+		v := &model.VM{
+			ID: "id",
+		}
+		assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
+	})
 
-		t.Run("deletes", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(c, &model.VM{
-				ID:       "id",
-				Hostname: "name",
-			}), should.BeNil)
-			assert.Loosely(t, deleteVM(c, "id", "name"), should.BeNil)
-			v := &model.VM{
-				ID: "id",
-			}
-			assert.Loosely(t, datastore.Get(c, v), should.Equal(datastore.ErrNoSuchEntity))
-		})
+	t.Run("deleted", func(t *testing.T) {
+		c := memory.Use(context.Background())
+		assert.Loosely(t, deleteVM(c, "id", "name"), should.BeNil)
+	})
 
-		t.Run("deleted", func(t *ftt.Test) {
-			assert.Loosely(t, deleteVM(c, "id", "name"), should.BeNil)
-		})
-
-		t.Run("replaced", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(c, &model.VM{
-				ID:       "id",
-				Hostname: "name-2",
-			}), should.BeNil)
-			assert.Loosely(t, deleteVM(c, "id", "name-1"), should.BeNil)
-			v := &model.VM{
-				ID: "id",
-			}
-			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-			assert.Loosely(t, v.Hostname, should.Equal("name-2"))
-		})
+	t.Run("replaced", func(t *testing.T) {
+		c := memory.Use(context.Background())
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:       "id",
+			Hostname: "name-2",
+		}), should.BeNil)
+		assert.Loosely(t, deleteVM(c, "id", "name-1"), should.BeNil)
+		v := &model.VM{
+			ID: "id",
+		}
+		assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+		assert.Loosely(t, v.Hostname, should.Equal("name-2"))
 	})
 }
 
 func TestManageBot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("manageBot", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *mockSwarmingBotsClient) {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 
@@ -217,246 +227,270 @@ func TestManageBot(t *testing.T) {
 		c, sched := tq.TestingContext(memory.Use(context.Background()), dsp)
 		c = withDispatcher(c, dsp)
 		c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+		return c, sched, swr
+	}
 
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
-				err := manageBot(c, nil)
-				assert.Loosely(t, err, should.ErrLike("unexpected payload"))
-			})
-
-			t.Run("empty", func(t *ftt.Test) {
-				err := manageBot(c, &tasks.ManageBot{})
-				assert.Loosely(t, err, should.ErrLike("ID is required"))
-			})
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
+			c, _, _ := setup(t)
+			err := manageBot(c, nil)
+			assert.Loosely(t, err, should.ErrLike("unexpected payload"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
+			c, _, _ := setup(t)
+			err := manageBot(c, &tasks.ManageBot{})
+			assert.Loosely(t, err, should.ErrLike("ID is required"))
+		})
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		setupValid := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *mockSwarmingBotsClient) {
+			t.Helper()
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.Config{
 				ID: "config",
 				Config: &config.Config{
 					CurrentAmount: 1,
 				},
 			}), should.BeNil)
+			return c, sched, swr
+		}
 
-			t.Run("deleted", func(t *ftt.Test) {
-				err := manageBot(c, &tasks.ManageBot{
-					Id: "id",
-				})
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("deleted", func(t *testing.T) {
+			c, _, _ := setupValid(t)
+			err := manageBot(c, &tasks.ManageBot{
+				Id: "id",
 			})
+			assert.Loosely(t, err, should.BeNil)
+		})
 
-			t.Run("creating", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:     "id",
-					Config: "config",
-				}), should.BeNil)
-				err := manageBot(c, &tasks.ManageBot{
-					Id: "id",
-				})
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("creating", func(t *testing.T) {
+			c, _, _ := setupValid(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:     "id",
+				Config: "config",
+			}), should.BeNil)
+			err := manageBot(c, &tasks.ManageBot{
+				Id: "id",
 			})
+			assert.Loosely(t, err, should.BeNil)
+		})
 
-			t.Run("reimaging", func(t *ftt.Test) {
+		t.Run("reimaging", func(t *testing.T) {
+			c, sched, _ := setupValid(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:        "id",
+				Config:    "config",
+				URL:       "url",
+				Created:   50,
+				Reimaging: 100,
+			}), should.BeNil)
+			err := manageBot(c, &tasks.ManageBot{
+				Id: "id",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, sched.Tasks().Payloads()[0], should.Match(&tasks.ReimageInstance{
+				Id:      "id",
+				Url:     "url",
+				Created: 50,
+			}))
+		})
+
+		t.Run("error", func(t *testing.T) {
+			c, _, swr := setupValid(t)
+			swr.err = status.Errorf(codes.InvalidArgument, "unexpected error")
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:     "id",
+				Config: "config",
+				URL:    "url",
+			}), should.BeNil)
+			err := manageBot(c, &tasks.ManageBot{
+				Id: "id",
+			})
+			assert.Loosely(t, err, should.ErrLike("failed to fetch bot"))
+		})
+
+		t.Run("missing", func(t *testing.T) {
+			t.Run("deadline", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.err = status.Errorf(codes.NotFound, "not found")
 				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:        "id",
-					Config:    "config",
-					URL:       "url",
-					Created:   50,
-					Reimaging: 100,
+					ID:       "id",
+					Config:   "config",
+					Created:  1,
+					Hostname: "name",
+					Lifetime: 1,
+					URL:      "url",
 				}), should.BeNil)
 				err := manageBot(c, &tasks.ManageBot{
 					Id: "id",
 				})
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-				assert.Loosely(t, sched.Tasks().Payloads()[0], should.Match(&tasks.ReimageInstance{
-					Id:      "id",
-					Url:     "url",
-					Created: 50,
-				}))
+				assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
+				v := &model.VM{
+					ID: "id",
+				}
+				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
 			})
 
-			t.Run("error", func(t *ftt.Test) {
-				swr.err = status.Errorf(codes.InvalidArgument, "unexpected error")
+			t.Run("drained & new bots", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.err = status.Errorf(codes.NotFound, "not found")
 				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:     "id",
-					Config: "config",
-					URL:    "url",
+					ID:       "id",
+					Config:   "config",
+					Drained:  true,
+					Hostname: "name",
+					URL:      "url",
+					Created:  clock.Now(c).Unix() - 100,
 				}), should.BeNil)
 				err := manageBot(c, &tasks.ManageBot{
 					Id: "id",
 				})
-				assert.Loosely(t, err, should.ErrLike("failed to fetch bot"))
+				assert.Loosely(t, err, should.BeNil)
+				// For now, won't destroy a instance if it's set to drained or newly created but
+				// hasn't connected to swarming yet
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
 			})
 
-			t.Run("missing", func(t *ftt.Test) {
-				t.Run("deadline", func(t *ftt.Test) {
-					swr.err = status.Errorf(codes.NotFound, "not found")
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Created:  1,
-						Hostname: "name",
-						Lifetime: 1,
-						URL:      "url",
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-					assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
-					v := &model.VM{
-						ID: "id",
-					}
-					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			t.Run("timeout", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.err = status.Errorf(codes.NotFound, "not found")
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Created:  1,
+					Hostname: "name",
+					Timeout:  1,
+					URL:      "url",
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
 				})
-
-				t.Run("drained & new bots", func(t *ftt.Test) {
-					swr.err = status.Errorf(codes.NotFound, "not found")
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Drained:  true,
-						Hostname: "name",
-						URL:      "url",
-						Created:  clock.Now(c).Unix() - 100,
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					// For now, won't destroy a instance if it's set to drained or newly created but
-					// hasn't connected to swarming yet
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
-				})
-
-				t.Run("timeout", func(t *ftt.Test) {
-					swr.err = status.Errorf(codes.NotFound, "not found")
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Created:  1,
-						Hostname: "name",
-						Timeout:  1,
-						URL:      "url",
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-					assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
-				})
-
-				t.Run("wait", func(t *ftt.Test) {
-					swr.err = status.Errorf(codes.NotFound, "not found")
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Hostname: "name",
-						URL:      "url",
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-				})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+				assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
 			})
 
-			t.Run("found", func(t *ftt.Test) {
-				t.Run("deleted", func(t *ftt.Test) {
-					swr.getBotResponse = &swarmingpb.BotInfo{
-						BotId:   "id",
-						Deleted: true,
-					}
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Hostname: "name",
-						URL:      "url",
-						// Has to be older than clock.Now(c).Unix() - minPendingMinutesForBotConnected * 10
-						Created: clock.Now(c).Unix() - 10000,
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-					assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
-					v := &model.VM{
-						ID: "id",
-					}
-					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			t.Run("wait", func(t *testing.T) {
+				c, _, swr := setupValid(t)
+				swr.err = status.Errorf(codes.NotFound, "not found")
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Hostname: "name",
+					URL:      "url",
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
 				})
-				t.Run("deleted but newly created", func(t *ftt.Test) {
-					swr.getBotResponse = &swarmingpb.BotInfo{
-						BotId:   "id",
-						Deleted: true,
-					}
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Hostname: "name",
-						URL:      "url",
-						Created:  clock.Now(c).Unix() - 10,
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					// Won't destroy the instance if it's a newly created VM
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
-				})
+				assert.Loosely(t, err, should.BeNil)
+			})
+		})
 
-				t.Run("dead", func(t *ftt.Test) {
-					swr.getBotResponse = &swarmingpb.BotInfo{
-						BotId:       "id",
-						FirstSeenTs: someTimeAgo,
-						IsDead:      true,
-					}
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Hostname: "name",
-						URL:      "url",
-						// Has to be older than clock.Now(c).Unix() - minPendingMinutesForBotConnected * 10
-						Created: clock.Now(c).Unix() - 10000,
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-					assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
-					v := &model.VM{
-						ID: "id",
-					}
-					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+		t.Run("found", func(t *testing.T) {
+			t.Run("deleted", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.getBotResponse = &swarmingpb.BotInfo{
+					BotId:   "id",
+					Deleted: true,
+				}
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Hostname: "name",
+					URL:      "url",
+					// Has to be older than clock.Now(c).Unix() - minPendingMinutesForBotConnected * 10
+					Created: clock.Now(c).Unix() - 10000,
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
 				})
-
-				t.Run("dead but newly created", func(t *ftt.Test) {
-					swr.getBotResponse = &swarmingpb.BotInfo{
-						BotId:       "id",
-						FirstSeenTs: someTimeAgo,
-						IsDead:      true,
-					}
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Config:   "config",
-						Hostname: "name",
-						URL:      "url",
-						Created:  clock.Now(c).Unix() - 10,
-					}), should.BeNil)
-					err := manageBot(c, &tasks.ManageBot{
-						Id: "id",
-					})
-					assert.Loosely(t, err, should.BeNil)
-					// won't destroy the instance if it's a newly created VM
-					assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+				assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
+				v := &model.VM{
+					ID: "id",
+				}
+				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			})
+			t.Run("deleted but newly created", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.getBotResponse = &swarmingpb.BotInfo{
+					BotId:   "id",
+					Deleted: true,
+				}
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Hostname: "name",
+					URL:      "url",
+					Created:  clock.Now(c).Unix() - 10,
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
 				})
+				assert.Loosely(t, err, should.BeNil)
+				// Won't destroy the instance if it's a newly created VM
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
+			})
 
-				t.Run("previous lifetime", func(t *ftt.Test) {
+			t.Run("dead", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.getBotResponse = &swarmingpb.BotInfo{
+					BotId:       "id",
+					FirstSeenTs: someTimeAgo,
+					IsDead:      true,
+				}
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Hostname: "name",
+					URL:      "url",
+					// Has to be older than clock.Now(c).Unix() - minPendingMinutesForBotConnected * 10
+					Created: clock.Now(c).Unix() - 10000,
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
+				})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+				assert.Loosely(t, sched.Tasks().Payloads()[0], should.HaveType[*tasks.DestroyInstance])
+				v := &model.VM{
+					ID: "id",
+				}
+				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			})
+
+			t.Run("dead but newly created", func(t *testing.T) {
+				c, sched, swr := setupValid(t)
+				swr.getBotResponse = &swarmingpb.BotInfo{
+					BotId:       "id",
+					FirstSeenTs: someTimeAgo,
+					IsDead:      true,
+				}
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "config",
+					Hostname: "name",
+					URL:      "url",
+					Created:  clock.Now(c).Unix() - 10,
+				}), should.BeNil)
+				err := manageBot(c, &tasks.ManageBot{
+					Id: "id",
+				})
+				assert.Loosely(t, err, should.BeNil)
+				// won't destroy the instance if it's a newly created VM
+				assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
+			})
+
+			t.Run("previous lifetime", func(t *testing.T) {
+				setupPrev := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+					t.Helper()
+					c, sched, swr := setupValid(t)
 					c, _ = testclock.UseTime(c, time.Unix(120, 0).UTC())
 					swr.getBotResponse = &swarmingpb.BotInfo{
 						BotId:             "name",
@@ -464,37 +498,40 @@ func TestManageBot(t *testing.T) {
 						IsDead:            true,
 						TerminationTaskId: "term-1",
 					}
+					return c, sched
+				}
 
-					t.Run("within timeout", func(t *ftt.Test) {
-						assert.Loosely(t, datastore.Put(c, &model.VM{
-							ID:       "id",
-							Config:   "config",
-							Hostname: "name",
-							URL:      "url",
-							Created:  100,
-							Timeout:  60,
-						}), should.BeNil)
-						assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "id"}), should.BeNil)
-						assert.Loosely(t, sched.Tasks(), should.BeEmpty)
-					})
+				t.Run("within timeout", func(t *testing.T) {
+					c, sched := setupPrev(t)
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:       "id",
+						Config:   "config",
+						Hostname: "name",
+						URL:      "url",
+						Created:  100,
+						Timeout:  60,
+					}), should.BeNil)
+					assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "id"}), should.BeNil)
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+				})
 
-					t.Run("timeout exceeded destroys VM", func(t *ftt.Test) {
-						assert.Loosely(t, datastore.Put(c, &model.VM{
-							ID:       "id",
-							Config:   "config",
-							Hostname: "name",
-							URL:      "url",
-							Created:  100,
-							Timeout:  10,
-						}), should.BeNil)
-						assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "id"}), should.BeNil)
-						assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
-						assert.Loosely(t, sched.Tasks().Payloads()[0], should.Match(&tasks.DestroyInstance{
-							Id:      "id",
-							Url:     "url",
-							Created: 100,
-						}))
-					})
+				t.Run("timeout exceeded destroys VM", func(t *testing.T) {
+					c, sched := setupPrev(t)
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:       "id",
+						Config:   "config",
+						Hostname: "name",
+						URL:      "url",
+						Created:  100,
+						Timeout:  10,
+					}), should.BeNil)
+					assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "id"}), should.BeNil)
+					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+					assert.Loosely(t, sched.Tasks().Payloads()[0], should.Match(&tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					}))
 				})
 			})
 		})
@@ -504,7 +541,8 @@ func TestManageBot(t *testing.T) {
 func TestTerminateBot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("terminateBot", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *mockSwarmingBotsClient) {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 
@@ -513,71 +551,82 @@ func TestTerminateBot(t *testing.T) {
 		c, _ := tq.TestingContext(memory.Use(context.Background()), dsp)
 		c = withDispatcher(c, dsp)
 		c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+		return c, swr
+	}
 
-		t.Run("invalid", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
-				err := terminateBot(c, nil)
-				assert.Loosely(t, err, should.ErrLike("unexpected payload"))
-			})
-
-			t.Run("empty", func(t *ftt.Test) {
-				err := terminateBot(c, &tasks.TerminateBot{})
-				assert.Loosely(t, err, should.ErrLike("ID is required"))
-			})
-
-			t.Run("hostname", func(t *ftt.Test) {
-				err := terminateBot(c, &tasks.TerminateBot{
-					Id: "id",
-				})
-				assert.Loosely(t, err, should.ErrLike("hostname is required"))
-			})
+	t.Run("invalid", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
+			c, _ := setup(t)
+			err := terminateBot(c, nil)
+			assert.Loosely(t, err, should.ErrLike("unexpected payload"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("missing", func(t *ftt.Test) {
-				err := terminateBot(c, &tasks.TerminateBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("empty", func(t *testing.T) {
+			c, _ := setup(t)
+			err := terminateBot(c, &tasks.TerminateBot{})
+			assert.Loosely(t, err, should.ErrLike("ID is required"))
+		})
 
-			t.Run("replaced", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Hostname: "new",
-				}), should.BeNil)
-				err := terminateBot(c, &tasks.TerminateBot{
-					Id:       "id",
-					Hostname: "old",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.Hostname, should.Equal("new"))
+		t.Run("hostname", func(t *testing.T) {
+			c, _ := setup(t)
+			err := terminateBot(c, &tasks.TerminateBot{
+				Id: "id",
 			})
+			assert.Loosely(t, err, should.ErrLike("hostname is required"))
+		})
+	})
 
-			t.Run("error", func(t *ftt.Test) {
-				swr.err = status.Errorf(codes.Internal, "internal error")
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Hostname: "name",
-				}), should.BeNil)
-				err := terminateBot(c, &tasks.TerminateBot{
-					Id:       "id",
-					Hostname: "name",
-				})
-				assert.Loosely(t, err, should.ErrLike("terminate bot \"name\""))
-				v := &model.VM{
-					ID: "id",
-				}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.Hostname, should.Equal("name"))
+	t.Run("valid", func(t *testing.T) {
+		t.Run("missing", func(t *testing.T) {
+			c, _ := setup(t)
+			err := terminateBot(c, &tasks.TerminateBot{
+				Id:       "id",
+				Hostname: "name",
 			})
+			assert.Loosely(t, err, should.BeNil)
+		})
 
-			t.Run("terminates", func(t *ftt.Test) {
+		t.Run("replaced", func(t *testing.T) {
+			c, _ := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Hostname: "new",
+			}), should.BeNil)
+			err := terminateBot(c, &tasks.TerminateBot{
+				Id:       "id",
+				Hostname: "old",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			assert.Loosely(t, v.Hostname, should.Equal("new"))
+		})
+
+		t.Run("error", func(t *testing.T) {
+			c, swr := setup(t)
+			swr.err = status.Errorf(codes.Internal, "internal error")
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "id",
+				Hostname: "name",
+			}), should.BeNil)
+			err := terminateBot(c, &tasks.TerminateBot{
+				Id:       "id",
+				Hostname: "name",
+			})
+			assert.Loosely(t, err, should.ErrLike("terminate bot \"name\""))
+			v := &model.VM{
+				ID: "id",
+			}
+			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			assert.Loosely(t, v.Hostname, should.Equal("name"))
+		})
+
+		t.Run("terminates", func(t *testing.T) {
+			setupTerminates := func(t *testing.T) (context.Context, *mockSwarmingBotsClient, tasks.TerminateBot) {
+				t.Helper()
+				c, swr := setup(t)
 				c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC)
 				swr.terminateBotResponse = &swarmingpb.TerminateResponse{}
 				assert.Loosely(t, datastore.Put(c, &model.VM{
@@ -590,55 +639,59 @@ func TestTerminateBot(t *testing.T) {
 				}
 				assert.Loosely(t, terminateBot(c, &terminateTask), should.BeNil)
 				assert.Loosely(t, swr.calls, should.Equal(1))
+				return c, swr, terminateTask
+			}
 
-				t.Run("wait 1 hour before sending another terminate task", func(t *ftt.Test) {
-					c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC.Add(time.Hour-time.Second))
-					assert.Loosely(t, terminateBot(c, &terminateTask), should.BeNil)
-					assert.Loosely(t, swr.calls, should.Equal(1))
+			t.Run("wait 1 hour before sending another terminate task", func(t *testing.T) {
+				c, swr, terminateTask := setupTerminates(t)
+				c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC.Add(time.Hour-time.Second))
+				assert.Loosely(t, terminateBot(c, &terminateTask), should.BeNil)
+				assert.Loosely(t, swr.calls, should.Equal(1))
 
-					c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC.Add(time.Hour))
-					assert.Loosely(t, terminateBot(c, &terminateTask), should.BeNil)
-					assert.Loosely(t, swr.calls, should.Equal(2))
-				})
-
-				t.Run("new lifetime after in-place reimage ignores old task and bypasses old memcache", func(t *ftt.Test) {
-					assert.Loosely(t, datastore.Put(c, &model.VM{
-						ID:       "id",
-						Hostname: "name",
-						Created:  200,
-					}), should.BeNil)
-					// Late task from previous lifetime (Created=100) is ignored.
-					assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{
-						Id:       "id",
-						Hostname: "name",
-						Created:  100,
-					}), should.BeNil)
-					assert.Loosely(t, swr.calls, should.Equal(1))
-
-					// New lifetime's task (Created=200) terminates immediately within 1h.
-					assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{
-						Id:       "id",
-						Hostname: "name",
-						Created:  200,
-					}), should.BeNil)
-					assert.Loosely(t, swr.calls, should.Equal(2))
-				})
+				c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC.Add(time.Hour))
+				assert.Loosely(t, terminateBot(c, &terminateTask), should.BeNil)
+				assert.Loosely(t, swr.calls, should.Equal(2))
 			})
 
-			t.Run("reimaging", func(t *ftt.Test) {
+			t.Run("new lifetime after in-place reimage ignores old task and bypasses old memcache", func(t *testing.T) {
+				c, swr, _ := setupTerminates(t)
 				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:        "id",
-					Hostname:  "name",
-					Created:   100,
-					Reimaging: 150,
+					ID:       "id",
+					Hostname: "name",
+					Created:  200,
 				}), should.BeNil)
+				// Late task from previous lifetime (Created=100) is ignored.
 				assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{
 					Id:       "id",
 					Hostname: "name",
 					Created:  100,
 				}), should.BeNil)
-				assert.Loosely(t, swr.calls, should.BeZero)
+				assert.Loosely(t, swr.calls, should.Equal(1))
+
+				// New lifetime's task (Created=200) terminates immediately within 1h.
+				assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{
+					Id:       "id",
+					Hostname: "name",
+					Created:  200,
+				}), should.BeNil)
+				assert.Loosely(t, swr.calls, should.Equal(2))
 			})
+		})
+
+		t.Run("reimaging", func(t *testing.T) {
+			c, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:        "id",
+				Hostname:  "name",
+				Created:   100,
+				Reimaging: 150,
+			}), should.BeNil)
+			assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{
+				Id:       "id",
+				Hostname: "name",
+				Created:  100,
+			}), should.BeNil)
+			assert.Loosely(t, swr.calls, should.BeZero)
 		})
 	})
 }
@@ -646,20 +699,26 @@ func TestTerminateBot(t *testing.T) {
 func TestInspectSwarming(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("inspectSwarmingAsync", t, func(t *ftt.Test) {
-		dsp := &tq.Dispatcher{}
-		registerTasks(dsp)
-		c, sched := tq.TestingContext(memory.Use(context.Background()), dsp)
-		c = withDispatcher(c, dsp)
-		datastore.GetTestable(c).Consistent(true)
+	t.Run("inspectSwarmingAsync", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			dsp := &tq.Dispatcher{}
+			registerTasks(dsp)
+			c, sched := tq.TestingContext(memory.Use(context.Background()), dsp)
+			c = withDispatcher(c, dsp)
+			datastore.GetTestable(c).Consistent(true)
+			return c, sched
+		}
 
-		t.Run("none", func(t *ftt.Test) {
+		t.Run("none", func(t *testing.T) {
+			c, sched := setup(t)
 			err := inspectSwarmingAsync(c)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
 		})
 
-		t.Run("one", func(t *ftt.Test) {
+		t.Run("one", func(t *testing.T) {
+			c, sched := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.Config{
 				ID: "config-1",
 				Config: &config.Config{
@@ -671,7 +730,8 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 		})
 
-		t.Run("two", func(t *ftt.Test) {
+		t.Run("two", func(t *testing.T) {
+			c, sched := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.Config{
 				ID: "config-1",
 				Config: &config.Config{
@@ -690,36 +750,44 @@ func TestInspectSwarming(t *testing.T) {
 		})
 	})
 
-	ftt.Run("inspectSwarming", t, func(t *ftt.Test) {
-		dsp := &tq.Dispatcher{}
-		registerTasks(dsp)
+	t.Run("inspectSwarming", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *mockSwarmingBotsClient) {
+			t.Helper()
+			dsp := &tq.Dispatcher{}
+			registerTasks(dsp)
 
-		swr := &mockSwarmingBotsClient{}
+			swr := &mockSwarmingBotsClient{}
 
-		c, sched := tq.TestingContext(memory.Use(context.Background()), dsp)
-		c = withDispatcher(c, dsp)
-		c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
-		datastore.GetTestable(c).Consistent(true)
+			c, sched := tq.TestingContext(memory.Use(context.Background()), dsp)
+			c = withDispatcher(c, dsp)
+			c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+			datastore.GetTestable(c).Consistent(true)
+			return c, sched, swr
+		}
 
-		t.Run("BadInputs", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
+		t.Run("BadInputs", func(t *testing.T) {
+			t.Run("nil", func(t *testing.T) {
+				c, _, _ := setup(t)
 				err := inspectSwarming(c, nil)
 				assert.Loosely(t, err, should.NotBeNil)
 			})
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
+				c, _, _ := setup(t)
 				err := inspectSwarming(c, &tasks.InspectSwarming{})
 				assert.Loosely(t, err, should.NotBeNil)
 			})
 		})
 
-		t.Run("Swarming error", func(t *ftt.Test) {
+		t.Run("Swarming error", func(t *testing.T) {
+			c, _, swr := setup(t)
 			swr.err = status.Errorf(codes.Internal, "internal server error")
 			err := inspectSwarming(c, &tasks.InspectSwarming{
 				Swarming: "https://gce-swarming.appspot.com",
 			})
 			assert.Loosely(t, err, should.NotBeNil)
 		})
-		t.Run("Ignore non-gce bot", func(t *ftt.Test) {
+		t.Run("Ignore non-gce bot", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -755,7 +823,8 @@ func TestInspectSwarming(t *testing.T) {
 			// ignoring vm-3-abcd as we didn't see it in datastore
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 		})
-		t.Run("Delete dead or deleted bots", func(t *ftt.Test) {
+		t.Run("Delete dead or deleted bots", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -787,7 +856,8 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(2))
 		})
-		t.Run("HappyPath-1", func(t *ftt.Test) {
+		t.Run("HappyPath-1", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -822,7 +892,8 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 		})
-		t.Run("HappyPath-2", func(t *ftt.Test) {
+		t.Run("HappyPath-2", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -853,7 +924,8 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 		})
-		t.Run("HappyPath-3-pagination", func(t *ftt.Test) {
+		t.Run("HappyPath-3-pagination", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -889,7 +961,8 @@ func TestInspectSwarming(t *testing.T) {
 			// One DeleteStaleSwarmingBots tasks and one inspectSwarming task with cursor
 			assert.Loosely(t, sched.Tasks(), should.HaveLength(2))
 		})
-		t.Run("Skips reimaging and previous lifetime bots", func(t *ftt.Test) {
+		t.Run("Skips reimaging and previous lifetime bots", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:        "vm-1",
 				Hostname:  "vm-1-abcd",
@@ -922,7 +995,8 @@ func TestInspectSwarming(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
 		})
-		t.Run("Ignore bot belonging to another swarming", func(t *ftt.Test) {
+		t.Run("Ignore bot belonging to another swarming", func(t *testing.T) {
+			c, sched, swr := setup(t)
 			assert.Loosely(t, datastore.Put(c, &model.VM{
 				ID:       "vm-1",
 				Hostname: "vm-1-abcd",
@@ -968,7 +1042,8 @@ func TestInspectSwarming(t *testing.T) {
 func TestDeleteStaleSwarmingBot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("deleteStaleSwarmingBot", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *mockSwarmingBotsClient) {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 
@@ -978,193 +1053,206 @@ func TestDeleteStaleSwarmingBot(t *testing.T) {
 		c = withDispatcher(c, dsp)
 		c = withSwarming(c, func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
 		datastore.GetTestable(c).Consistent(true)
+		return c, sched, swr
+	}
 
-		t.Run("BadInputs", func(t *ftt.Test) {
-			t.Run("nil", func(t *ftt.Test) {
-				err := deleteStaleSwarmingBot(c, nil)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-			t.Run("empty", func(t *ftt.Test) {
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{})
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-			t.Run("missing timestamp", func(t *ftt.Test) {
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id: "id-1",
-				})
-				assert.Loosely(t, err, should.NotBeNil)
-			})
+	t.Run("BadInputs", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
+			c, _, _ := setup(t)
+			err := deleteStaleSwarmingBot(c, nil)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
-		t.Run("VM issues", func(t *ftt.Test) {
-			t.Run("Missing VM", func(t *ftt.Test) {
-				// Don't err if the VM is missing, prob deleted already
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "id-1",
-					FirstSeenTs: "onceUponATime",
-				})
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("Missing URL in VM", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-				}), should.BeNil)
-				// Don't err if the URL in VM is missing
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "id-1",
-					FirstSeenTs: "onceUponATime",
-				})
-				assert.Loosely(t, err, should.BeNil)
-			})
-			t.Run("Reimaging VM", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:        "vm-3",
-					Hostname:  "vm-3-abcd",
-					URL:       "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming:  "https://gce-swarming.appspot.com",
-					Reimaging: 100,
-				}), should.BeNil)
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, swr.calls, should.Equal(0))
-				assert.Loosely(t, sched.Tasks(), should.BeEmpty)
-			})
+		t.Run("empty", func(t *testing.T) {
+			c, _, _ := setup(t)
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{})
+			assert.Loosely(t, err, should.NotBeNil)
 		})
-		t.Run("Swarming Issues", func(t *ftt.Test) {
-			t.Run("Failed to fetch", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-				}), should.BeNil)
-				swr.err = status.Errorf(codes.NotFound, "not found")
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "id-1",
-					FirstSeenTs: "onceUponATime",
-				})
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("missing timestamp", func(t *testing.T) {
+			c, _, _ := setup(t)
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id: "id-1",
 			})
+			assert.Loosely(t, err, should.NotBeNil)
 		})
-		t.Run("Happy paths", func(t *ftt.Test) {
-			t.Run("Bot terminated", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-				}), should.BeNil)
-				swr.getBotResponse = &swarmingpb.BotInfo{
-					BotId:       "vm-3-abcd",
-					FirstSeenTs: someTimeAgo,
-				}
-				swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
-					Items: []*swarmingpb.BotEventResponse{
-						{EventType: "bot_terminate"},
-					},
-				}
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29.882948",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+	})
+	t.Run("VM issues", func(t *testing.T) {
+		t.Run("Missing VM", func(t *testing.T) {
+			c, _, _ := setup(t)
+			// Don't err if the VM is missing, prob deleted already
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "id-1",
+				FirstSeenTs: "onceUponATime",
 			})
-			t.Run("Bot retirement", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-					Lifetime: 99,
-					Created:  clock.Now(c).Unix() - 100,
-				}), should.BeNil)
-				swr.getBotResponse = &swarmingpb.BotInfo{
-					BotId:       "vm-3-abcd",
-					FirstSeenTs: someTimeAgo,
-				}
-				swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
-					Items: []*swarmingpb.BotEventResponse{},
-				}
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29.882948",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Missing URL in VM", func(t *testing.T) {
+			c, _, _ := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+			}), should.BeNil)
+			// Don't err if the URL in VM is missing
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "id-1",
+				FirstSeenTs: "onceUponATime",
 			})
-			t.Run("Bot drained", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-					Lifetime: 100000000,
-					Created:  clock.Now(c).Unix(),
-					Drained:  true,
-				}), should.BeNil)
-				swr.getBotResponse = &swarmingpb.BotInfo{
-					BotId:       "vm-3-abcd",
-					FirstSeenTs: someTimeAgo,
-				}
-				swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
-					Items: []*swarmingpb.BotEventResponse{},
-				}
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29.882948",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Reimaging VM", func(t *testing.T) {
+			c, sched, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:        "vm-3",
+				Hostname:  "vm-3-abcd",
+				URL:       "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming:  "https://gce-swarming.appspot.com",
+				Reimaging: 100,
+			}), should.BeNil)
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29",
 			})
-			t.Run("Clamps FirstSeenTs from previous lifetime", func(t *ftt.Test) {
-				now := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
-				c, _ = testclock.UseTime(c, now)
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-					Lifetime: 3600,
-					Created:  now.Unix() - 30,
-				}), should.BeNil)
-				swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{}
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29",
-					Created:     now.Unix() - 30,
-				})
-				assert.Loosely(t, err, should.BeNil)
-				v := &model.VM{ID: "vm-3"}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.Connected, should.Equal(now.Unix()))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, swr.calls, should.Equal(0))
+			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+		})
+	})
+	t.Run("Swarming Issues", func(t *testing.T) {
+		t.Run("Failed to fetch", func(t *testing.T) {
+			c, _, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+			}), should.BeNil)
+			swr.err = status.Errorf(codes.NotFound, "not found")
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "id-1",
+				FirstSeenTs: "onceUponATime",
 			})
-			t.Run("Ignores batch scheduled during previous lifetime", func(t *ftt.Test) {
-				now := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
-				c, _ = testclock.UseTime(c, now)
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "vm-3",
-					Hostname: "vm-3-abcd",
-					URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
-					Swarming: "https://gce-swarming.appspot.com",
-					Lifetime: 3600,
-					Created:  now.Unix(),
-				}), should.BeNil)
-				err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
-					Id:          "vm-3",
-					FirstSeenTs: "2019-03-13T00:12:29",
-					Created:     now.Unix() - 1800,
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, swr.calls, should.BeZero)
-				v := &model.VM{ID: "vm-3"}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.Connected, should.BeZero)
+			assert.Loosely(t, err, should.BeNil)
+		})
+	})
+	t.Run("Happy paths", func(t *testing.T) {
+		t.Run("Bot terminated", func(t *testing.T) {
+			c, sched, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+			}), should.BeNil)
+			swr.getBotResponse = &swarmingpb.BotInfo{
+				BotId:       "vm-3-abcd",
+				FirstSeenTs: someTimeAgo,
+			}
+			swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
+				Items: []*swarmingpb.BotEventResponse{
+					{EventType: "bot_terminate"},
+				},
+			}
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29.882948",
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		})
+		t.Run("Bot retirement", func(t *testing.T) {
+			c, sched, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+				Lifetime: 99,
+				Created:  clock.Now(c).Unix() - 100,
+			}), should.BeNil)
+			swr.getBotResponse = &swarmingpb.BotInfo{
+				BotId:       "vm-3-abcd",
+				FirstSeenTs: someTimeAgo,
+			}
+			swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
+				Items: []*swarmingpb.BotEventResponse{},
+			}
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29.882948",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		})
+		t.Run("Bot drained", func(t *testing.T) {
+			c, sched, swr := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+				Lifetime: 100000000,
+				Created:  clock.Now(c).Unix(),
+				Drained:  true,
+			}), should.BeNil)
+			swr.getBotResponse = &swarmingpb.BotInfo{
+				BotId:       "vm-3-abcd",
+				FirstSeenTs: someTimeAgo,
+			}
+			swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{
+				Items: []*swarmingpb.BotEventResponse{},
+			}
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29.882948",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		})
+		t.Run("Clamps FirstSeenTs from previous lifetime", func(t *testing.T) {
+			c, _, swr := setup(t)
+			now := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
+			c, _ = testclock.UseTime(c, now)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+				Lifetime: 3600,
+				Created:  now.Unix() - 30,
+			}), should.BeNil)
+			swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{}
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29",
+				Created:     now.Unix() - 30,
+			})
+			assert.Loosely(t, err, should.BeNil)
+			v := &model.VM{ID: "vm-3"}
+			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			assert.Loosely(t, v.Connected, should.Equal(now.Unix()))
+		})
+		t.Run("Ignores batch scheduled during previous lifetime", func(t *testing.T) {
+			c, _, swr := setup(t)
+			now := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
+			c, _ = testclock.UseTime(c, now)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:       "vm-3",
+				Hostname: "vm-3-abcd",
+				URL:      "https://www.googleapis.com/compute/v1/projects/vmleaser/zones/us-numba1-c/instances/vm-3-abcd",
+				Swarming: "https://gce-swarming.appspot.com",
+				Lifetime: 3600,
+				Created:  now.Unix(),
+			}), should.BeNil)
+			err := deleteStaleSwarmingBot(c, &tasks.DeleteStaleSwarmingBot{
+				Id:          "vm-3",
+				FirstSeenTs: "2019-03-13T00:12:29",
+				Created:     now.Unix() - 1800,
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, swr.calls, should.BeZero)
+			v := &model.VM{ID: "vm-3"}
+			assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+			assert.Loosely(t, v.Connected, should.BeZero)
 		})
 	})
 }

@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/api/googleapi"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,14 +27,14 @@ import (
 func TestErrors(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("isStockoutGoogleAPIError", t, func(t *ftt.Test) {
-		t.Run("nil error", func(t *ftt.Test) {
+	t.Run("isStockoutGoogleAPIError", func(t *testing.T) {
+		t.Run("nil error", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(nil)
 			assert.Loosely(t, stockout, should.BeFalse)
 			assert.Loosely(t, reason, should.Equal(errReasonHTTPError))
 		})
 
-		t.Run("HTTP 503 Service Unavailable without stockout code is not stockout", func(t *ftt.Test) {
+		t.Run("HTTP 503 Service Unavailable without stockout code is not stockout", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusServiceUnavailable,
 			})
@@ -43,7 +42,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errReasonHTTPError))
 		})
 
-		t.Run("HTTP 503 backendError is not stockout", func(t *ftt.Test) {
+		t.Run("HTTP 503 backendError is not stockout", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code:    http.StatusServiceUnavailable,
 				Message: "Internal error. Please try again or contact Google Support.",
@@ -58,7 +57,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal("backendError"))
 		})
 
-		t.Run("explicit stockout reason", func(t *ftt.Test) {
+		t.Run("explicit stockout reason", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusConflict,
 				Errors: []googleapi.ErrorItem{
@@ -69,7 +68,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhausted))
 		})
 
-		t.Run("RESOURCE_POOL_EXHAUSTED reason without ZONE prefix", func(t *ftt.Test) {
+		t.Run("RESOURCE_POOL_EXHAUSTED reason without ZONE prefix", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusConflict,
 				Errors: []googleapi.ErrorItem{
@@ -80,7 +79,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeResourcePoolExhausted))
 		})
 
-		t.Run("stockout message without explicit reason", func(t *ftt.Test) {
+		t.Run("stockout message without explicit reason", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusBadRequest,
 				Errors: []googleapi.ErrorItem{
@@ -91,7 +90,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhausted))
 		})
 
-		t.Run("top-level stockout message without Errors slice", func(t *ftt.Test) {
+		t.Run("top-level stockout message without Errors slice", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code:    http.StatusServiceUnavailable,
 				Message: "The zone 'projects/p/zones/z' does not have enough resources available to fulfill the request.",
@@ -100,7 +99,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhausted))
 		})
 
-		t.Run("rate limit error is not stockout", func(t *ftt.Test) {
+		t.Run("rate limit error is not stockout", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusServiceUnavailable,
 				Errors: []googleapi.ErrorItem{
@@ -111,7 +110,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errReasonRateLimitExceeded))
 		})
 
-		t.Run("non-stockout HTTP error", func(t *ftt.Test) {
+		t.Run("non-stockout HTTP error", func(t *testing.T) {
 			stockout, reason := isStockoutGoogleAPIError(&googleapi.Error{
 				Code: http.StatusForbidden,
 				Errors: []googleapi.ErrorItem{
@@ -123,8 +122,8 @@ func TestErrors(t *testing.T) {
 		})
 	})
 
-	ftt.Run("isStockoutOperationErrors", t, func(t *ftt.Test) {
-		t.Run("ZONE_RESOURCE_POOL_EXHAUSTED code", func(t *ftt.Test) {
+	t.Run("isStockoutOperationErrors", func(t *testing.T) {
+		t.Run("ZONE_RESOURCE_POOL_EXHAUSTED code", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{
 				{Code: errCodeZoneResourcePoolExhausted, Message: errMsgZoneResourcePoolExhausted},
 			})
@@ -132,7 +131,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhausted))
 		})
 
-		t.Run("ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS code", func(t *ftt.Test) {
+		t.Run("ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS code", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{
 				{Code: errCodeZoneResourcePoolExhaustedWithDetails, Message: errMsgZoneResourcePoolExhausted},
 			})
@@ -140,7 +139,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhaustedWithDetails))
 		})
 
-		t.Run("RESOURCE_POOL_EXHAUSTED code without ZONE prefix", func(t *ftt.Test) {
+		t.Run("RESOURCE_POOL_EXHAUSTED code without ZONE prefix", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{
 				{Code: errCodeResourcePoolExhausted, Message: "Resource pool exhausted."},
 			})
@@ -148,7 +147,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeResourcePoolExhausted))
 		})
 
-		t.Run("stockout message only", func(t *ftt.Test) {
+		t.Run("stockout message only", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{
 				{Message: "The zone does not have enough resources available."},
 			})
@@ -156,7 +155,7 @@ func TestErrors(t *testing.T) {
 			assert.Loosely(t, reason, should.Equal(errCodeZoneResourcePoolExhausted))
 		})
 
-		t.Run("non-stockout operation error", func(t *ftt.Test) {
+		t.Run("non-stockout operation error", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{
 				{Code: errCodeQuotaExceeded, Message: "Quota 'CPUS' exceeded."},
 			})

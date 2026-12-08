@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,32 +41,38 @@ func (f *fakeBQDataset) putToTable(c context.Context, table string, src []proto.
 func TestDumper(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("dumpDatastore", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *fakeBQDataset) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		datastore.GetTestable(c).Consistent(true)
 		bq := &fakeBQDataset{result: make(map[string]any)}
-		t.Run("none", func(t *ftt.Test) {
-			assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
-			assert.Loosely(t, bq.result, should.Match(map[string]any{}))
-		})
-		t.Run("one config", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(c, &model.Config{
-				ID: "id",
-			}), should.BeNil)
+		return c, bq
+	}
 
-			assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
-			assert.Loosely(t, bq.result["config"], should.HaveLength(1))
-			assert.Loosely(t, bq.result["instance_count"], should.BeNil)
-		})
-		t.Run("one config one instance_count", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(c, &model.Config{
-				ID: "id",
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(c, &metrics.InstanceCount{ID: "id"}), should.BeNil)
+	t.Run("none", func(t *testing.T) {
+		c, bq := setup(t)
+		assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
+		assert.Loosely(t, bq.result, should.Match(map[string]any{}))
+	})
+	t.Run("one config", func(t *testing.T) {
+		c, bq := setup(t)
+		assert.Loosely(t, datastore.Put(c, &model.Config{
+			ID: "id",
+		}), should.BeNil)
 
-			assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
-			assert.Loosely(t, bq.result["config"], should.HaveLength(1))
-			assert.Loosely(t, bq.result["instance_count"], should.HaveLength(1))
-		})
+		assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
+		assert.Loosely(t, bq.result["config"], should.HaveLength(1))
+		assert.Loosely(t, bq.result["instance_count"], should.BeNil)
+	})
+	t.Run("one config one instance_count", func(t *testing.T) {
+		c, bq := setup(t)
+		assert.Loosely(t, datastore.Put(c, &model.Config{
+			ID: "id",
+		}), should.BeNil)
+		assert.Loosely(t, datastore.Put(c, &metrics.InstanceCount{ID: "id"}), should.BeNil)
+
+		assert.Loosely(t, uploadToBQ(c, bq), should.BeNil)
+		assert.Loosely(t, bq.result["config"], should.HaveLength(1))
+		assert.Loosely(t, bq.result["instance_count"], should.HaveLength(1))
 	})
 }
