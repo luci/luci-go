@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -62,83 +61,94 @@ const (
 var testRequestID = trace.TraceID{1, 2, 3, 4, 5}
 
 func TestMintServiceAccountToken(t *testing.T) {
-	ctx := gaetesting.TestingContext()
-	ctx = trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID: testRequestID,
-	}))
-	ctx = logging.SetLevel(ctx, logging.Debug) // coverage for logRequest
-	ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
+	type testFixture struct {
+		ctx                 context.Context
+		mapping             *Mapping
+		lastAccessTokenCall auth.MintAccessTokenParams
+		lastIDTokenCall     auth.MintIDTokenParams
+		loggedTok           *MintedTokenInfo
+		rpc                 MintServiceAccountTokenRPC
+	}
 
-	// Will be changed on per test case basis.
-	ctx = auth.WithState(ctx, &authtest.FakeState{
-		Identity:             testCaller,
-		PeerIdentityOverride: testPeer,
-		PeerIPOverride:       net.ParseIP(testPeerIP),
-		FakeDB: authtest.NewFakeDB(
-			authtest.MockPermission(testCaller, testRealm, permMintToken),
-			authtest.MockPermission(testAccount, testRealm, permExistInRealm),
-			authtest.MockPermission(testCaller, testRealmScoped, permMintToken),
-			authtest.MockPermission(testAccount, testRealmScoped, permExistInRealm),
-			authtest.MockPermission(testCaller, testInternalRealm, permMintToken),
-			authtest.MockPermission(testAccount, testInternalRealm, permExistInRealm),
-		),
-	})
-	mapping, _ := loadMapping(ctx, fmt.Sprintf(`
-		mapping {
-			project: "%s"
-			service_account: "%s"
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
+		ctx := gaetesting.TestingContext()
+		ctx = trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+			TraceID: testRequestID,
+		}))
+		ctx = logging.SetLevel(ctx, logging.Debug) // coverage for logRequest
+		ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
+
+		// Will be changed on per test case basis.
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity:             testCaller,
+			PeerIdentityOverride: testPeer,
+			PeerIPOverride:       net.ParseIP(testPeerIP),
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(testCaller, testRealm, permMintToken),
+				authtest.MockPermission(testAccount, testRealm, permExistInRealm),
+				authtest.MockPermission(testCaller, testRealmScoped, permMintToken),
+				authtest.MockPermission(testAccount, testRealmScoped, permExistInRealm),
+				authtest.MockPermission(testCaller, testInternalRealm, permMintToken),
+				authtest.MockPermission(testAccount, testInternalRealm, permExistInRealm),
+			),
+		})
+		mapping, _ := loadMapping(ctx, fmt.Sprintf(`
+			mapping {
+				project: "%s"
+				service_account: "%s"
+			}
+
+			use_project_scoped_account: "%s"
+			use_project_scoped_account: "%s"
+		`, testProject, testAccount.Email(), testProjectScoped, realms.InternalProject))
+
+		err := projectidentity.ProjectIdentities(ctx).Update(ctx, &projectidentity.ProjectIdentity{
+			Project: testProjectScoped,
+			Email:   "scoped@example.com",
+		})
+		if err != nil {
+			panic(err)
 		}
 
-		use_project_scoped_account: "%s"
-		use_project_scoped_account: "%s"
-	`, testProject, testAccount.Email(), testProjectScoped, realms.InternalProject))
-
-	err := projectidentity.ProjectIdentities(ctx).Update(ctx, &projectidentity.ProjectIdentity{
-		Project: testProjectScoped,
-		Email:   "scoped@example.com",
-	})
-	if err != nil {
-		panic(err)
+		f := &testFixture{
+			ctx:     ctx,
+			mapping: mapping,
+		}
+		f.rpc = MintServiceAccountTokenRPC{
+			Signer: signingtest.NewSigner(&signing.ServiceInfo{
+				AppID:      testAppID,
+				AppVersion: testAppVer,
+			}),
+			Mapping: func(context.Context) (*Mapping, error) {
+				return f.mapping, nil
+			},
+			ProjectIdentities: projectidentity.ProjectIdentities,
+			MintAccessToken: func(ctx context.Context, params auth.MintAccessTokenParams) (*auth.Token, error) {
+				f.lastAccessTokenCall = params
+				return &auth.Token{
+					Token:  "access-token-for-" + params.ServiceAccount,
+					Expiry: clock.Now(ctx).Add(time.Hour).Truncate(time.Second),
+				}, nil
+			},
+			MintIDToken: func(ctx context.Context, params auth.MintIDTokenParams) (*auth.Token, error) {
+				f.lastIDTokenCall = params
+				return &auth.Token{
+					Token:  "id-token-for-" + params.ServiceAccount,
+					Expiry: clock.Now(ctx).Add(time.Hour).Truncate(time.Second),
+				}, nil
+			},
+			LogToken: func(ctx context.Context, info *MintedTokenInfo) error {
+				f.loggedTok = info
+				return nil
+			},
+		}
+		return f
 	}
 
-	// Records last received arguments of Mint*Token.
-	var lastAccessTokenCall auth.MintAccessTokenParams
-	var lastIDTokenCall auth.MintIDTokenParams
-
-	// Records last call to LogToken.
-	var loggedTok *MintedTokenInfo
-
-	rpc := MintServiceAccountTokenRPC{
-		Signer: signingtest.NewSigner(&signing.ServiceInfo{
-			AppID:      testAppID,
-			AppVersion: testAppVer,
-		}),
-		Mapping: func(context.Context) (*Mapping, error) {
-			return mapping, nil
-		},
-		ProjectIdentities: projectidentity.ProjectIdentities,
-		MintAccessToken: func(ctx context.Context, params auth.MintAccessTokenParams) (*auth.Token, error) {
-			lastAccessTokenCall = params
-			return &auth.Token{
-				Token:  "access-token-for-" + params.ServiceAccount,
-				Expiry: clock.Now(ctx).Add(time.Hour).Truncate(time.Second),
-			}, nil
-		},
-		MintIDToken: func(ctx context.Context, params auth.MintIDTokenParams) (*auth.Token, error) {
-			lastIDTokenCall = params
-			return &auth.Token{
-				Token:  "id-token-for-" + params.ServiceAccount,
-				Expiry: clock.Now(ctx).Add(time.Hour).Truncate(time.Second),
-			}, nil
-		},
-		LogToken: func(ctx context.Context, info *MintedTokenInfo) error {
-			loggedTok = info
-			return nil
-		},
-	}
-
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
-		t.Run("Access token", func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
+		t.Run("Access token", func(t *testing.T) {
+			f := setup(t)
 			req := &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
@@ -146,7 +156,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				OauthScope:     []string{"scope-z", "scope-a", "scope-a"},
 				AuditTags:      []string{"k:v1", "k:v2"},
 			}
-			resp, err := rpc.MintServiceAccountToken(ctx, req)
+			resp, err := f.rpc.MintServiceAccountToken(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&minter.MintServiceAccountTokenResponse{
 				Token:          "access-token-for-" + testAccount.Email(),
@@ -154,7 +164,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				ServiceVersion: testServiceVer,
 			}))
 
-			assert.Loosely(t, lastAccessTokenCall, should.Match(auth.MintAccessTokenParams{
+			assert.Loosely(t, f.lastAccessTokenCall, should.Match(auth.MintAccessTokenParams{
 				ServiceAccount: testAccount.Email(),
 				Scopes:         []string{"scope-a", "scope-z"},
 				MinTTL:         5 * time.Minute,
@@ -162,19 +172,20 @@ func TestMintServiceAccountToken(t *testing.T) {
 
 			// We can't use ShouldResemble here because it contains proto messages.
 			// Compare field-by-field instead.
-			assert.Loosely(t, loggedTok.Request, should.Equal(req))
-			assert.Loosely(t, loggedTok.Response, should.Equal(resp))
-			assert.Loosely(t, loggedTok.RequestedAt, should.Match(clock.Now(ctx)))
-			assert.Loosely(t, loggedTok.OAuthScopes, should.Match([]string{"scope-a", "scope-z"}))
-			assert.Loosely(t, loggedTok.RequestIdentity, should.Equal(testCaller))
-			assert.Loosely(t, loggedTok.PeerIdentity, should.Equal(testPeer))
-			assert.Loosely(t, loggedTok.ConfigRev, should.Equal("fake-revision"))
-			assert.Loosely(t, loggedTok.PeerIP.String(), should.Equal(testPeerIP))
-			assert.Loosely(t, loggedTok.RequestID, should.Equal(testRequestID.String()))
-			assert.Loosely(t, loggedTok.AuthDBRev, should.BeZero) // FakeDB is always 0
+			assert.Loosely(t, f.loggedTok.Request, should.Equal(req))
+			assert.Loosely(t, f.loggedTok.Response, should.Equal(resp))
+			assert.Loosely(t, f.loggedTok.RequestedAt, should.Match(clock.Now(f.ctx)))
+			assert.Loosely(t, f.loggedTok.OAuthScopes, should.Match([]string{"scope-a", "scope-z"}))
+			assert.Loosely(t, f.loggedTok.RequestIdentity, should.Equal(testCaller))
+			assert.Loosely(t, f.loggedTok.PeerIdentity, should.Equal(testPeer))
+			assert.Loosely(t, f.loggedTok.ConfigRev, should.Equal("fake-revision"))
+			assert.Loosely(t, f.loggedTok.PeerIP.String(), should.Equal(testPeerIP))
+			assert.Loosely(t, f.loggedTok.RequestID, should.Equal(testRequestID.String()))
+			assert.Loosely(t, f.loggedTok.AuthDBRev, should.BeZero) // FakeDB is always 0
 		})
 
-		t.Run("ID token", func(t *ftt.Test) {
+		t.Run("ID token", func(t *testing.T) {
+			f := setup(t)
 			req := &minter.MintServiceAccountTokenRequest{
 				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
 				ServiceAccount:  testAccount.Email(),
@@ -182,7 +193,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				IdTokenAudience: "test-audience",
 				AuditTags:       []string{"k:v1", "k:v2"},
 			}
-			resp, err := rpc.MintServiceAccountToken(ctx, req)
+			resp, err := f.rpc.MintServiceAccountToken(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&minter.MintServiceAccountTokenResponse{
 				Token:          "id-token-for-" + testAccount.Email(),
@@ -190,14 +201,15 @@ func TestMintServiceAccountToken(t *testing.T) {
 				ServiceVersion: testServiceVer,
 			}))
 
-			assert.Loosely(t, lastIDTokenCall, should.Match(auth.MintIDTokenParams{
+			assert.Loosely(t, f.lastIDTokenCall, should.Match(auth.MintIDTokenParams{
 				ServiceAccount: testAccount.Email(),
 				Audience:       "test-audience",
 				MinTTL:         5 * time.Minute,
 			}))
 		})
 
-		t.Run("Delegation through project-scoped account", func(t *ftt.Test) {
+		t.Run("Delegation through project-scoped account", func(t *testing.T) {
+			f := setup(t)
 			req := &minter.MintServiceAccountTokenRequest{
 				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
 				ServiceAccount:  testAccount.Email(),
@@ -205,7 +217,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				IdTokenAudience: "test-audience",
 				AuditTags:       []string{"k:v1", "k:v2"},
 			}
-			resp, err := rpc.MintServiceAccountToken(ctx, req)
+			resp, err := f.rpc.MintServiceAccountToken(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&minter.MintServiceAccountTokenResponse{
 				Token:          "id-token-for-" + testAccount.Email(),
@@ -213,7 +225,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				ServiceVersion: testServiceVer,
 			}))
 
-			assert.Loosely(t, lastIDTokenCall, should.Match(auth.MintIDTokenParams{
+			assert.Loosely(t, f.lastIDTokenCall, should.Match(auth.MintIDTokenParams{
 				ServiceAccount: testAccount.Email(),
 				Audience:       "test-audience",
 				Delegates:      []string{"scoped@example.com"},
@@ -221,7 +233,8 @@ func TestMintServiceAccountToken(t *testing.T) {
 			}))
 		})
 
-		t.Run("Delegation through project-scoped account in @internal", func(t *ftt.Test) {
+		t.Run("Delegation through project-scoped account in @internal", func(t *testing.T) {
+			f := setup(t)
 			req := &minter.MintServiceAccountTokenRequest{
 				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
 				ServiceAccount:  testAccount.Email(),
@@ -229,7 +242,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				IdTokenAudience: "test-audience",
 				AuditTags:       []string{"k:v1", "k:v2"},
 			}
-			resp, err := rpc.MintServiceAccountToken(ctx, req)
+			resp, err := f.rpc.MintServiceAccountToken(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&minter.MintServiceAccountTokenResponse{
 				Token:          "id-token-for-" + testAccount.Email(),
@@ -237,7 +250,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				ServiceVersion: testServiceVer,
 			}))
 
-			assert.Loosely(t, lastIDTokenCall, should.Match(auth.MintIDTokenParams{
+			assert.Loosely(t, f.lastIDTokenCall, should.Match(auth.MintIDTokenParams{
 				ServiceAccount: testAccount.Email(),
 				Audience:       "test-audience",
 				MinTTL:         5 * time.Minute,
@@ -245,64 +258,69 @@ func TestMintServiceAccountToken(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Request validation", t, func(t *ftt.Test) {
-		call := func(req *minter.MintServiceAccountTokenRequest) error {
-			resp, err := rpc.MintServiceAccountToken(ctx, req)
+	t.Run("Request validation", func(t *testing.T) {
+		call := func(t *testing.T, f *testFixture, req *minter.MintServiceAccountTokenRequest) error {
+			t.Helper()
+			resp, err := f.rpc.MintServiceAccountToken(f.ctx, req)
 			assert.Loosely(t, err, should.NotBeNil)
 			assert.Loosely(t, resp, should.BeNil)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
 			return err
 		}
 
-		t.Run("Bad token kind", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad token kind", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind: 0,
 			}), should.ErrLike("token_kind is required"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind: 1234,
 			}), should.ErrLike("unrecognized token_kind"))
 		})
 
-		t.Run("Bad service account", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad service account", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind: minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 			}), should.ErrLike("service_account is required"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: "bad email",
 			}), should.ErrLike("bad service_account"))
 		})
 
-		t.Run("Bad realm", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad realm", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 			}), should.ErrLike("realm is required"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          "not-global",
 			}), should.ErrLike("bad realm"))
 		})
 
-		t.Run("Bad access token request", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad access token request", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealm,
 			}), should.ErrLike("oauth_scope is required"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealm,
 				OauthScope:     []string{"zzz", ""},
 			}), should.ErrLike("bad oauth_scope: got an empty string"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount:  testAccount.Email(),
 				Realm:           testRealm,
@@ -311,14 +329,15 @@ func TestMintServiceAccountToken(t *testing.T) {
 			}), should.ErrLike("id_token_audience must not be used"))
 		})
 
-		t.Run("Bad ID token request", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad ID token request", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealm,
 			}), should.ErrLike("id_token_audience is required"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
 				ServiceAccount:  testAccount.Email(),
 				Realm:           testRealm,
@@ -327,8 +346,9 @@ func TestMintServiceAccountToken(t *testing.T) {
 			}), should.ErrLike("oauth_scope must not be used"))
 		})
 
-		t.Run("Bad min_validity_duration", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad min_validity_duration", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:           minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount:      testAccount.Email(),
 				Realm:               testRealm,
@@ -336,7 +356,7 @@ func TestMintServiceAccountToken(t *testing.T) {
 				MinValidityDuration: -1,
 			}), should.ErrLike("must be positive"))
 
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:           minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount:      testAccount.Email(),
 				Realm:               testRealm,
@@ -345,8 +365,9 @@ func TestMintServiceAccountToken(t *testing.T) {
 			}), should.ErrLike("must be not greater than 3600"))
 		})
 
-		t.Run("Bad audit_tags", func(t *ftt.Test) {
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Bad audit_tags", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealm,
@@ -355,9 +376,10 @@ func TestMintServiceAccountToken(t *testing.T) {
 			}), should.ErrLike("bad audit_tags"))
 		})
 
-		t.Run("Missing project-scoped identity", func(t *ftt.Test) {
-			assert.Loosely(t, projectidentity.ProjectIdentities(ctx).Delete(ctx, testProjectScoped), should.BeNil)
-			assert.Loosely(t, call(&minter.MintServiceAccountTokenRequest{
+		t.Run("Missing project-scoped identity", func(t *testing.T) {
+			f := setup(t)
+			assert.Loosely(t, projectidentity.ProjectIdentities(f.ctx).Delete(f.ctx, testProjectScoped), should.BeNil)
+			assert.Loosely(t, call(t, f, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealmScoped,
@@ -366,9 +388,10 @@ func TestMintServiceAccountToken(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ACL checks", t, func(t *ftt.Test) {
-		call := func(ctx context.Context) error {
-			resp, err := rpc.MintServiceAccountToken(ctx, &minter.MintServiceAccountTokenRequest{
+	t.Run("ACL checks", func(t *testing.T) {
+		call := func(t *testing.T, f *testFixture, ctx context.Context) error {
+			t.Helper()
+			resp, err := f.rpc.MintServiceAccountToken(ctx, &minter.MintServiceAccountTokenRequest{
 				TokenKind:      minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 				ServiceAccount: testAccount.Email(),
 				Realm:          testRealm,
@@ -380,31 +403,34 @@ func TestMintServiceAccountToken(t *testing.T) {
 			return err
 		}
 
-		t.Run("No mint permission", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
+		t.Run("No mint permission", func(t *testing.T) {
+			f := setup(t)
+			ctx := auth.WithState(f.ctx, &authtest.FakeState{
 				Identity: testCaller,
 				FakeDB: authtest.NewFakeDB(
 					// Note: no perm permMintToken here.
 					authtest.MockPermission(testAccount, testRealm, permExistInRealm),
 				),
 			})
-			assert.Loosely(t, call(ctx), should.ErrLike("unknown realm or no permission to use service accounts there"))
+			assert.Loosely(t, call(t, f, ctx), should.ErrLike("unknown realm or no permission to use service accounts there"))
 		})
 
-		t.Run("No existInRealm permission", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
+		t.Run("No existInRealm permission", func(t *testing.T) {
+			f := setup(t)
+			ctx := auth.WithState(f.ctx, &authtest.FakeState{
 				Identity: testCaller,
 				FakeDB: authtest.NewFakeDB(
 					authtest.MockPermission(testCaller, testRealm, permMintToken),
 					// Note: no perm permExistInRealm here.
 				),
 			})
-			assert.Loosely(t, call(ctx), should.ErrLike("is not in the realm"))
+			assert.Loosely(t, call(t, f, ctx), should.ErrLike("is not in the realm"))
 		})
 
-		t.Run("Not in the mapping", func(t *ftt.Test) {
-			mapping, _ = loadMapping(ctx, fmt.Sprintf(`mapping {}`))
-			assert.Loosely(t, call(ctx), should.ErrLike("is not allowed to be used"))
+		t.Run("Not in the mapping", func(t *testing.T) {
+			f := setup(t)
+			f.mapping, _ = loadMapping(f.ctx, fmt.Sprintf(`mapping {}`))
+			assert.Loosely(t, call(t, f, f.ctx), should.ErrLike("is not allowed to be used"))
 		})
 	})
 }

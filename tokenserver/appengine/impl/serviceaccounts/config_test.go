@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/encoding/prototext"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -52,32 +51,30 @@ use_project_scoped_account: "proj6"
 func TestMapping(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		mapping, err := loadMapping(ctx, fakeMappingConfig)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, mapping, should.NotBeNil)
+	mapping, err := loadMapping(ctx, fakeMappingConfig)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, mapping, should.NotBeNil)
 
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa1@example.com"), should.BeTrue)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa1@example.com"), should.BeTrue)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa1@example.com"), should.BeFalse)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa1@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa1@example.com"), should.BeTrue)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa1@example.com"), should.BeTrue)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa1@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa1@example.com"), should.BeFalse)
 
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa2@example.com"), should.BeTrue)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa2@example.com"), should.BeTrue)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa2@example.com"), should.BeFalse)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa2@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa2@example.com"), should.BeTrue)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa2@example.com"), should.BeTrue)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa2@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa2@example.com"), should.BeFalse)
 
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa3@example.com"), should.BeFalse)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa3@example.com"), should.BeFalse)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa3@example.com"), should.BeTrue)
-		assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa3@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj1", "sa3@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj2", "sa3@example.com"), should.BeFalse)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj3", "sa3@example.com"), should.BeTrue)
+	assert.Loosely(t, mapping.CanProjectUseAccount("proj4", "sa3@example.com"), should.BeFalse)
 
-		assert.Loosely(t, mapping.UseProjectScopedAccount("proj1"), should.BeFalse)
-		assert.Loosely(t, mapping.UseProjectScopedAccount("proj5"), should.BeTrue)
-		assert.Loosely(t, mapping.UseProjectScopedAccount("proj6"), should.BeTrue)
-	})
+	assert.Loosely(t, mapping.UseProjectScopedAccount("proj1"), should.BeFalse)
+	assert.Loosely(t, mapping.UseProjectScopedAccount("proj5"), should.BeTrue)
+	assert.Loosely(t, mapping.UseProjectScopedAccount("proj6"), should.BeTrue)
 }
 
 func loadMapping(ctx context.Context, text string) (*Mapping, error) {

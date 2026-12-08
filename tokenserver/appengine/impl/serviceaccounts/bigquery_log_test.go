@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,48 +31,46 @@ import (
 func TestMintedTokenInfo(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Conversion to row", t, func(t *ftt.Test) {
-		info := MintedTokenInfo{
-			Request: &minter.MintServiceAccountTokenRequest{
-				TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
-				ServiceAccount:  "acc@example.com",
-				Realm:           "proj:realm",
-				OauthScope:      []string{"ignored"},
-				IdTokenAudience: "aud",
-				AuditTags:       []string{"k:v"},
-			},
-			Response: &minter.MintServiceAccountTokenResponse{
-				Token:          "some-token",
-				Expiry:         &timestamppb.Timestamp{Seconds: 123456},
-				ServiceVersion: "unit-tests/mocked-ver",
-			},
-			RequestedAt:     time.Unix(1234, 0),
-			OAuthScopes:     []string{"a", "b"},
-			RequestIdentity: "user:req@example.com",
-			PeerIdentity:    "user:peer@example.com",
-			ConfigRev:       "config-rev",
-			PeerIP:          net.ParseIP("127.1.1.1"),
-			RequestID:       "request-id",
-			AuthDBRev:       111,
-		}
-
-		assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.ServiceAccountToken{
-			Fingerprint:     "308eda9daf26b7446b284449a5895ab9",
-			Kind:            minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
+	info := MintedTokenInfo{
+		Request: &minter.MintServiceAccountTokenRequest{
+			TokenKind:       minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
 			ServiceAccount:  "acc@example.com",
 			Realm:           "proj:realm",
-			OauthScopes:     []string{"a", "b"},
+			OauthScope:      []string{"ignored"},
 			IdTokenAudience: "aud",
-			RequestIdentity: "user:req@example.com",
-			PeerIdentity:    "user:peer@example.com",
-			RequestedAt:     &timestamppb.Timestamp{Seconds: 1234},
-			Expiration:      &timestamppb.Timestamp{Seconds: 123456},
 			AuditTags:       []string{"k:v"},
-			ConfigRev:       "config-rev",
-			PeerIp:          "127.1.1.1",
-			ServiceVersion:  "unit-tests/mocked-ver",
-			GaeRequestId:    "request-id",
-			AuthDbRev:       111,
-		}))
-	})
+		},
+		Response: &minter.MintServiceAccountTokenResponse{
+			Token:          "some-token",
+			Expiry:         &timestamppb.Timestamp{Seconds: 123456},
+			ServiceVersion: "unit-tests/mocked-ver",
+		},
+		RequestedAt:     time.Unix(1234, 0),
+		OAuthScopes:     []string{"a", "b"},
+		RequestIdentity: "user:req@example.com",
+		PeerIdentity:    "user:peer@example.com",
+		ConfigRev:       "config-rev",
+		PeerIP:          net.ParseIP("127.1.1.1"),
+		RequestID:       "request-id",
+		AuthDBRev:       111,
+	}
+
+	assert.Loosely(t, info.toBigQueryMessage(), should.Match(&bqpb.ServiceAccountToken{
+		Fingerprint:     "308eda9daf26b7446b284449a5895ab9",
+		Kind:            minter.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
+		ServiceAccount:  "acc@example.com",
+		Realm:           "proj:realm",
+		OauthScopes:     []string{"a", "b"},
+		IdTokenAudience: "aud",
+		RequestIdentity: "user:req@example.com",
+		PeerIdentity:    "user:peer@example.com",
+		RequestedAt:     &timestamppb.Timestamp{Seconds: 1234},
+		Expiration:      &timestamppb.Timestamp{Seconds: 123456},
+		AuditTags:       []string{"k:v"},
+		ConfigRev:       "config-rev",
+		PeerIp:          "127.1.1.1",
+		ServiceVersion:  "unit-tests/mocked-ver",
+		GaeRequestId:    "request-id",
+		AuthDbRev:       111,
+	}))
 }

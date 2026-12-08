@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/encoding/prototext"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -177,27 +176,25 @@ func TestValidation(t *testing.T) {
 		},
 	}
 
-	ftt.Run("Validation works", t, func(c *ftt.Test) {
-		for idx, cs := range cases {
-			c.Logf("Case #%d\n", idx)
+	for idx, cs := range cases {
+		t.Logf("Case #%d\n", idx)
 
-			cfg := &admin.ServiceAccountsProjectMapping{}
-			err := prototext.Unmarshal([]byte(cs.Cfg), cfg)
-			assert.Loosely(c, err, should.BeNil)
+		cfg := &admin.ServiceAccountsProjectMapping{}
+		err := prototext.Unmarshal([]byte(cs.Cfg), cfg)
+		assert.Loosely(t, err, should.BeNil)
 
-			ctx := &validation.Context{Context: context.Background()}
-			validateConfigBundle(ctx, policy.ConfigBundle{configFileName: cfg})
-			verr := ctx.Finalize()
+		ctx := &validation.Context{Context: context.Background()}
+		validateConfigBundle(ctx, policy.ConfigBundle{configFileName: cfg})
+		verr := ctx.Finalize()
 
-			if len(cs.Errors) == 0 {
-				assert.Loosely(c, verr, should.BeNil)
-			} else {
-				verr := verr.(*validation.Error)
-				assert.Loosely(c, verr.Errors, should.HaveLength(len(cs.Errors)))
-				for i, err := range verr.Errors {
-					assert.Loosely(c, err, should.ErrLike(cs.Errors[i]))
-				}
+		if len(cs.Errors) == 0 {
+			assert.Loosely(t, verr, should.BeNil)
+		} else {
+			verr := verr.(*validation.Error)
+			assert.Loosely(t, verr.Errors, should.HaveLength(len(cs.Errors)))
+			for i, err := range verr.Errors {
+				assert.Loosely(t, err, should.ErrLike(cs.Errors[i]))
 			}
 		}
-	})
+	}
 }
