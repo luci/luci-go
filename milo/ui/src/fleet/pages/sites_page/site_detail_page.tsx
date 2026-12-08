@@ -38,12 +38,14 @@ import * as tk from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 
+import { SiteDeviceBreakdownSection } from './site_device_breakdown_section';
 import { findPhysicalSiteById, formatSiteUpdatedAt } from './site_helpers';
 import { SitePlatformSummary } from './site_platform_summary';
 import { SiteCodeBadge, SiteCrudDialogs, SiteMoreMenu } from './site_shared';
 import * as st from './site_styles';
 import { usePhysicalSites, useSitePlatformMetrics } from './use_physical_sites';
 import { useSiteCrudDialogs } from './use_site_crud_dialogs';
+import { useSiteBreakdownUrlState } from './use_site_device_breakdown';
 
 export const SiteDetailPage = () => {
   const { siteId = '' } = useParams();
@@ -55,6 +57,7 @@ export const SiteDetailPage = () => {
   });
   const rollup = useSitePlatformMetrics(site?.platformFilters, site?.id);
   const updated = formatSiteUpdatedAt(site?.updatedAt);
+  const breakdownNav = useSiteBreakdownUrlState(site?.platformFilters);
 
   return (
     <Box
@@ -139,12 +142,22 @@ export const SiteDetailPage = () => {
             bugErrorMessage={`Physical site not found: ${siteId}`}
           />
         ) : (
-          <SitePlatformSummary
-            site={site}
-            rollup={rollup}
-            onManagePhotos={crud.openPhotosDialog}
-            onAddFilters={() => crud.openForm(site)}
-          />
+          <>
+            <SitePlatformSummary
+              site={site}
+              rollup={rollup}
+              onManagePhotos={crud.openPhotosDialog}
+              onAddFilters={() => crud.openForm(site)}
+              activePlatform={breakdownNav.activePlatform}
+              onSelectPlatform={breakdownNav.selectPlatform}
+            />
+            <SiteDeviceBreakdownSection
+              rollup={rollup}
+              activePlatform={breakdownNav.activePlatform}
+              activeDimension={breakdownNav.activeDimension}
+              onSelectDimension={breakdownNav.selectDimension}
+            />
+          </>
         )}
       </Box>
       <SiteCrudDialogs sites={api.sites} crud={crud} />

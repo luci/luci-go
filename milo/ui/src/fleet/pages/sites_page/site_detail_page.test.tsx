@@ -19,6 +19,7 @@ import {
   SITES_DETAILS_PATH,
 } from '@/fleet/constants/paths';
 import { getUser } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
@@ -30,9 +31,13 @@ import { given } from './sites_page_given';
 import { then } from './sites_page_then';
 import { when } from './sites_page_when';
 
-const renderDetailPage = (siteId: string, useRouteComponent = false) => {
+const renderDetailPage = (
+  siteId: string,
+  useRouteComponent = false,
+  search = '',
+) => {
   given.mountedPath(SITES_DETAILS_PATH);
-  given.initialUrl(generateSiteDetailsURL(siteId));
+  given.initialUrl(`${generateSiteDetailsURL(siteId)}${search}`);
   return when.renderPage(
     useRouteComponent ? <SiteDetailRouteComponent /> : <SiteDetailPage />,
   );
@@ -269,6 +274,246 @@ describe('<SiteDetailPage /> (Full Page Integration)', () => {
     then.mainLandmarkIsNotVisible();
   });
 
+  it('renders grouped pool/board/model breakdown, sorts and filters groups, and switches to Browser via scorecard row', async () => {
+    given.rpcResponse('CountDevices', {
+      total: 100,
+      taskState: { busy: 20, idle: 80 },
+      deviceState: { ready: 85, needRepair: 5, needManualRepair: 10 },
+      records: [
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-a',
+            'labels."dut_state"': 'ready',
+          },
+          count: '65',
+        },
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-a',
+            'labels."dut_state"': 'needs_manual_repair',
+          },
+          count: '10',
+        },
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-b',
+            'labels."dut_state"': 'ready',
+          },
+          count: '20',
+        },
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-b',
+            'labels."dut_state"': 'needs_repair',
+          },
+          count: '5',
+        },
+      ],
+    });
+    given.rpcResponse('CountBrowserDevices', {
+      total: 40,
+      records: [
+        { dimensions: { 'sw."pool"': 'browser-pool-a' }, count: '30' },
+        { dimensions: { 'sw."pool"': 'browser-pool-b' }, count: '10' },
+      ],
+    });
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."ufs_zone" = "ZONE_TEST_OS")',
+          },
+          {
+            platform: Platform.CHROMIUM,
+            filter: '(ufs."zone" = "TEST_BROWSER")',
+          },
+        ],
+      },
+    ]);
+
+    renderDetailPage('US-PAO-EM25');
+
+    const hero = await screen.findByTestId('site-detail-hero-US-PAO-EM25');
+    const section = await screen.findByTestId('site-breakdown-section');
+    await waitFor(() => {
+      expect(
+        within(section).getByRole('link', { name: 'pool-a' }),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole('link', { name: 'pool-b' }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(section).getByRole('link', {
+        name: '10 manual repair in pool-a',
+      }),
+    ).toHaveAttribute(
+      'href',
+      '/ui/fleet/p/chromeos/devices?filters=' +
+        '%28%28%28labels.%22ufs_zone%22+%3D+%22ZONE_TEST_OS%22%29%29+AND+' +
+        '%28labels.%22label-pool%22+%3D+%22pool-a%22%29%29+AND+' +
+        '%28labels.%22dut_state%22+%3D+%22needs_manual_repair%22%29',
+    );
+
+    // Client-side sort by Devices ascending (verifies manualSorting: false).
+    await getUser().click(within(section).getByText('Devices'));
+    await waitFor(() => {
+      const poolLinks = within(section)
+        .getAllByRole('link')
+        .map((el) => el.textContent)
+        .filter((t) => t === 'pool-a' || t === 'pool-b');
+      expect(poolLinks).toEqual(['pool-b', 'pool-a']);
+    });
+
+    // Filter pools client-side.
+    await getUser().type(
+      within(section).getByLabelText('Filter pools'),
+      'pool-b',
+    );
+    expect(
+      within(section).queryByRole('link', { name: 'pool-a' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(section).getByRole('link', { name: 'pool-b' }),
+    ).toBeInTheDocument();
+
+    // Switch Group by -> Board and verify backend groupBy request.
+    await getUser().click(
+      within(section).getByRole('button', { name: 'Board' }),
+    );
+    await waitFor(() => {
+      then.rpcWasCalledWith('CountDevices', {
+        groupBy: ['labels."label-board"', 'labels."dut_state"'],
+      });
+    });
+
+    // Click accessible Browser selector button in top scorecard and verify
+    // Browser breakdown + default total-descending sort reset + muted TBD cells.
+    const browserSelector = within(hero).getByRole('button', {
+      name: /Browser: 40 devices/i,
+    });
+    expect(browserSelector).toHaveAttribute('aria-pressed', 'false');
+    await getUser().click(browserSelector);
+    expect(browserSelector).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const browserPoolLinks = within(section)
+        .getAllByRole('link')
+        .map((el) => el.textContent)
+        .filter((t) => t === 'browser-pool-a' || t === 'browser-pool-b');
+      expect(browserPoolLinks).toEqual(['browser-pool-a', 'browser-pool-b']);
+      expect(within(section).getAllByText('TBD').length).toBeGreaterThan(0);
+      expect(within(section).getByText('75.0%')).toBeInTheDocument();
+    });
+    expect(
+      within(hero).getByRole('link', { name: 'Open Browser devices' }),
+    ).toHaveAttribute(
+      'href',
+      '/ui/fleet/p/chromium/devices?filters=%28ufs.%22zone%22+%3D+%22TEST_BROWSER%22%29',
+    );
+  }, 30000);
+
+  it('renders single-platform Android host group breakdown and switches to Run target', async () => {
+    given.rpcResponse('CountAndroidDevices', {
+      totalDevices: 50,
+      totalHosts: 10,
+      labMissingHosts: 1,
+      healthCategoryInService: { total: 45 },
+      healthCategoryNeedManualRepair: { total: 5 },
+      records: [
+        {
+          dimensions: {
+            'labels."host_group"': 'host-group-a',
+            '"health_category"': 'HEALTH_CATEGORY_IN_SERVICE',
+          },
+          count: '45',
+        },
+        {
+          dimensions: {
+            'labels."host_group"': 'host-group-a',
+            '"health_category"': 'HEALTH_CATEGORY_NEED_MANUAL_REPAIR',
+          },
+          count: '5',
+        },
+      ],
+    });
+    given.sites([
+      {
+        id: 'SITE-ANDROID-BREAKDOWN',
+        name: 'Android Lab',
+        platformFilters: [
+          { platform: Platform.ANDROID, filter: '("lab_name" = "lab-a")' },
+        ],
+      },
+    ]);
+
+    renderDetailPage('SITE-ANDROID-BREAKDOWN');
+
+    const section = await screen.findByTestId('site-breakdown-section');
+    await waitFor(() => {
+      expect(
+        within(section).getByRole('link', { name: 'host-group-a' }),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole('link', {
+          name: '5 manual repair in host-group-a',
+        }),
+      ).toBeInTheDocument();
+    });
+    expect(within(section).queryByRole('tab')).not.toBeInTheDocument();
+
+    await getUser().click(
+      within(section).getByRole('button', { name: 'Run target' }),
+    );
+    await waitFor(() => {
+      then.rpcWasCalledWith('CountAndroidDevices', {
+        groupBy: ['"run_target"', '"health_category"'],
+      });
+    });
+  }, 30000);
+
+  it('shows more than 10 breakdown groups on the first page by default (100 rows per page)', async () => {
+    const poolRecords = Array.from({ length: 12 }, (_, idx) => ({
+      dimensions: {
+        'labels."label-pool"': `pool-${String(idx + 1).padStart(2, '0')}`,
+        'labels."dut_state"': 'ready',
+      },
+      count: String(100 - idx),
+    }));
+    given.rpcResponse('CountDevices', {
+      total: 1134,
+      taskState: { busy: 100, idle: 1034 },
+      deviceState: { ready: 1134, needRepair: 0, needManualRepair: 0 },
+      records: poolRecords,
+    });
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."ufs_zone" = "ZONE_TEST_OS")',
+          },
+        ],
+      },
+    ]);
+
+    renderDetailPage('US-PAO-EM25');
+
+    const section = await screen.findByTestId('site-breakdown-section');
+    await waitFor(() => {
+      expect(
+        within(section).getByRole('link', { name: 'pool-01' }),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole('link', { name: 'pool-12' }),
+      ).toBeInTheDocument();
+    });
+  }, 30000);
+
   it('renders route Component wrapper and tracks analytics when enabled', async () => {
     given.physicalSitesEnabled();
     given.sites([{ id: 'EM25', name: 'Palo Alto EM25' }]);
@@ -361,4 +606,146 @@ describe('<SiteDetailPage /> (Full Page Integration)', () => {
       expect(crosRow).not.toHaveTextContent('NaN');
     });
   });
+
+  it('handles breakdown RPC error with Retry, empty/zero-match states, and truncated badge', async () => {
+    given.rpcError('CountDevices', 13, 'Breakdown query failed');
+    given.rpcResponse('CountBrowserDevices', {
+      total: 25,
+      records: [
+        { dimensions: { 'sw."os"': 'Linux' }, count: '20' },
+        { dimensions: { 'sw."os"': 'Mac' }, count: '5' },
+      ],
+    });
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."ufs_zone" = "ZONE_TEST_OS")',
+          },
+          {
+            platform: Platform.CHROMIUM,
+            filter: '(ufs."zone" = "TEST_BROWSER")',
+          },
+        ],
+      },
+    ]);
+
+    renderDetailPage('US-PAO-EM25');
+    const section = await screen.findByTestId('site-breakdown-section');
+    await waitFor(() => {
+      expect(within(section).getByRole('alert')).toHaveTextContent(
+        /Breakdown query failed/i,
+      );
+    });
+
+    // Retry after fixing backend error renders the empty state when no groups return.
+    fakeFleetConsoleBackend.clearError('CountDevices');
+    given.rpcResponse('CountDevices', {
+      total: 0,
+      taskState: { busy: 0, idle: 0 },
+      deviceState: { ready: 0, needRepair: 0, needManualRepair: 0 },
+      records: [],
+    });
+    await getUser().click(
+      within(section).getByRole('button', { name: 'Retry' }),
+    );
+    await waitFor(() => {
+      expect(
+        within(section).getByText('No pools found for this site.'),
+      ).toBeInTheDocument();
+    });
+
+    // Zero-match filter state when groups exist but search excludes them.
+    given.rpcResponse('CountDevices', {
+      total: 5000,
+      taskState: { busy: 100, idle: 4900 },
+      deviceState: { ready: 5000, needRepair: 0, needManualRepair: 0 },
+      records: [
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-a',
+            'labels."dut_state"': 'ready',
+          },
+          count: '10',
+        },
+        {
+          dimensions: {
+            'labels."label-pool"': 'pool-z',
+            'labels."dut_state"': 'ready',
+          },
+          count: '5',
+        },
+      ],
+      nextPageToken: 'always-more',
+    });
+    await getUser().click(
+      within(section).getByRole('button', { name: 'Board' }),
+    );
+    await getUser().click(
+      within(section).getByRole('button', { name: 'Pool' }),
+    );
+    await waitFor(() => {
+      expect(
+        within(section).getByText('Partial (first 5,000 records)'),
+      ).toBeInTheDocument();
+    });
+
+    await getUser().type(
+      within(section).getByLabelText('Filter pools'),
+      'zzz-no-match',
+    );
+    expect(
+      within(section).getByText('No pools match "zzz-no-match".'),
+    ).toBeInTheDocument();
+  }, 30000);
+
+  it('honors ?platform= and ?groupBy= query params on initial render', async () => {
+    given.rpcResponse('CountDevices', {
+      total: 10,
+      taskState: { busy: 0, idle: 10 },
+      deviceState: { ready: 10, needRepair: 0, needManualRepair: 0 },
+      records: [],
+    });
+    given.rpcResponse('CountBrowserDevices', {
+      total: 25,
+      records: [
+        { dimensions: { 'sw."os"': 'Linux' }, count: '20' },
+        { dimensions: { 'sw."os"': 'Mac' }, count: '5' },
+      ],
+    });
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."ufs_zone" = "ZONE_TEST_OS")',
+          },
+          {
+            platform: Platform.CHROMIUM,
+            filter: '(ufs."zone" = "TEST_BROWSER")',
+          },
+        ],
+      },
+    ]);
+
+    renderDetailPage('US-PAO-EM25', false, '?platform=chromium&groupBy=os');
+
+    const section = await screen.findByTestId('site-breakdown-section');
+    await waitFor(() => {
+      expect(
+        within(section).getByRole('button', { name: 'OS' }),
+      ).toHaveAttribute('aria-pressed', 'true');
+      expect(
+        within(section).getByRole('link', { name: 'Linux' }),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole('link', { name: 'Mac' }),
+      ).toBeInTheDocument();
+    });
+  }, 30000);
 });

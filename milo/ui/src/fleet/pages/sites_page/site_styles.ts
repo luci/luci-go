@@ -14,7 +14,9 @@
 
 import {
   actionRowSx,
+  datePresetChipSx,
   focusRingSx,
+  pillInputSx,
   surfaceCardClippedSx,
 } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
@@ -208,3 +210,78 @@ export const summaryEmptySx = {
   gap: 2,
   flexWrap: 'wrap',
 } as const;
+
+export const monoCodeSx = {
+  fontFamily: tk.fontFamilies.mono,
+  fontSize: tk.fontSizes.caption,
+  fontWeight: 500,
+} as const;
+
+export const smallLogoSx = {
+  width: 16,
+  height: 16,
+  objectFit: 'contain',
+  flexShrink: 0,
+} as const;
+
+export const rightAlignColProps = {
+  muiTableHeadCellProps: { align: 'right' as const },
+  muiTableBodyCellProps: { align: 'right' as const },
+};
+
+export const sectionBarBaseSx = {
+  ...actionRowSx,
+  justifyContent: 'space-between',
+  borderBottom: tk.borders.divider,
+  px: 2,
+  gap: 1.5,
+  flexWrap: 'wrap',
+} as const;
+
+export const breakdownSectionCardSx = {
+  ...outlinedCardSx,
+  display: 'flex',
+  flexDirection: 'column',
+} as const;
+
+export const breakdownSearchInputSx = {
+  ...pillInputSx,
+  minHeight: tk.controlHeights.button,
+  height: tk.controlHeights.button,
+  boxShadow: 'none',
+} as const;
+
+export const dimensionChipSx = {
+  ...datePresetChipSx,
+  '& .MuiChip-label, & .MuiChip-labelSmall': {
+    px: 1.25,
+  },
+} as const;
+
+export const inlineBaselineSx = {
+  display: 'inline-flex',
+  alignItems: 'baseline',
+  gap: 0.75,
+  ...tnumSx,
+} as const;
+
+export const breakdownTableOptions = {
+  enableTopToolbar: false,
+  enableColumnActions: false,
+  enableColumnFilters: false,
+  enableColumnResizing: false,
+  enableGlobalFilter: false,
+  enableSorting: true,
+  manualSorting: false,
+  enablePagination: true,
+  enableRowVirtualization: false,
+  enableBottomToolbar: true,
+  initialState: {
+    pagination: { pageSize: 100, pageIndex: 0 },
+  },
+  muiTableContainerProps: { sx: { maxHeight: 'none' } },
+  muiTablePaperProps: {
+    elevation: 0,
+    sx: { boxShadow: 'none', borderRadius: 0, border: 'none' },
+  },
+};
