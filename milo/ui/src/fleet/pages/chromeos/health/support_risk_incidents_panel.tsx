@@ -20,14 +20,18 @@ import {
   CardContent,
   CardHeader,
   Divider,
+  Link,
   List,
   ListItem,
   Skeleton,
   Typography,
 } from '@mui/material';
 
-import { elevations, fleetColors } from '@/fleet/theme/tokens';
+import { getBugUrl } from '@/fleet/components/repair_queue/utils';
+import { StatusPill } from '@/fleet/components/status_pill/status_pill';
+import { elevations, fleetColors, radii } from '@/fleet/theme/tokens';
 
+import { HealthTooltip } from './health_tooltip';
 import { useSupportRiskIncidents } from './use_support_risk_incidents';
 
 export interface SupportRiskIncidentsPanelProps {
@@ -148,71 +152,146 @@ export const SupportRiskIncidentsPanel = ({
 
         {!isLoading && !isError && incidents.length > 0 && (
           <List dense sx={{ p: 0 }}>
-            {incidents.map((incident) => (
-              <ListItem
-                key={incident.id}
-                sx={{
-                  py: 1.25,
-                  px: 2,
-                  borderBottom: '1px solid',
-                  borderColor: 'divider',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  '&:hover': { bgcolor: 'action.hover' },
-                  '&:last-child': { borderBottom: 'none' },
-                }}
-              >
-                <Box sx={{ minWidth: 0, flex: 1, mr: 1 }}>
-                  <Typography
-                    variant="body2"
-                    title={`b/${incident.buganizerId} - ${incident.title}`}
-                    sx={{
-                      fontWeight: 'bold',
-                      color: 'primary.main',
-                      fontSize: 13,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    b/{incident.buganizerId} - {incident.title}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: 'block', fontSize: 12, mt: 0.25 }}
-                  >
-                    Model: <b>{incident.model}</b>
-                  </Typography>
-                </Box>
-                <Box
+            {incidents.map((incident) => {
+              const explicitModel = incident.model.trim();
+              const heuristicModel = incident.heuristicModel.trim();
+              const effectiveModel = explicitModel || heuristicModel;
+              const isHeuristicModel =
+                !explicitModel && Boolean(heuristicModel);
+
+              return (
+                <ListItem
+                  key={incident.id}
                   sx={{
+                    py: 1.25,
+                    px: 2,
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
                     display: 'flex',
-                    gap: 0.5,
+                    justifyContent: 'space-between',
                     alignItems: 'center',
-                    flexShrink: 0,
+                    '&:hover': { bgcolor: 'action.hover' },
+                    '&:last-child': { borderBottom: 'none' },
                   }}
                 >
-                  {/* The Show button is currently a no-op placeholder callback,
-                      but in future iterations its role will be to apply a filter
-                      to only show that model in the dashboard/devices list */}
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={() => onShowModel?.(incident.model)}
+                  <Box sx={{ minWidth: 0, flex: 1, mr: 1 }}>
+                    <Link
+                      href={getBugUrl(incident.buganizerId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      underline="hover"
+                      variant="body2"
+                      title={`b/${incident.buganizerId} - ${incident.title}`}
+                      sx={{
+                        display: 'block',
+                        fontWeight: 'bold',
+                        color: 'primary.main',
+                        fontSize: 13,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      b/{incident.buganizerId} - {incident.title}
+                    </Link>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 0.75,
+                        mt: 0.25,
+                      }}
+                    >
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ fontSize: 12 }}
+                      >
+                        Model: <b>{effectiveModel || '—'}</b>
+                      </Typography>
+                      {isHeuristicModel && (
+                        <HealthTooltip
+                          leaveDelay={200}
+                          title={
+                            <Box sx={{ p: 0.5 }}>
+                              <Typography
+                                variant="caption"
+                                display="block"
+                                sx={{ fontWeight: 'bold', mb: 0.5 }}
+                              >
+                                Auto-matched model
+                              </Typography>
+                              <Typography variant="caption" display="block">
+                                Inferred from the bug title. Set the{' '}
+                                <b>Model</b> custom field on{' '}
+                                <Link
+                                  href={getBugUrl(incident.buganizerId)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  underline="hover"
+                                >
+                                  b/{incident.buganizerId}
+                                </Link>{' '}
+                                to override it with an exact match.
+                              </Typography>
+                            </Box>
+                          }
+                        >
+                          <Box
+                            component="span"
+                            tabIndex={0}
+                            data-testid="heuristic-model-badge"
+                            sx={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              cursor: 'help',
+                              borderRadius: radii.pill,
+                              '&:focus-visible': {
+                                outline: '2px solid',
+                                outlineColor: 'primary.main',
+                                outlineOffset: '1px',
+                              },
+                            }}
+                          >
+                            <StatusPill
+                              tone="warning"
+                              dot={false}
+                              size="compact"
+                            >
+                              Auto-matched
+                            </StatusPill>
+                          </Box>
+                        </HealthTooltip>
+                      )}
+                    </Box>
+                  </Box>
+                  <Box
                     sx={{
-                      textTransform: 'none',
-                      fontSize: 11,
-                      py: 0.2,
-                      px: 1.2,
+                      display: 'flex',
+                      gap: 0.5,
+                      alignItems: 'center',
+                      flexShrink: 0,
                     }}
                   >
-                    Show
-                  </Button>
-                </Box>
-              </ListItem>
-            ))}
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={!effectiveModel}
+                      onClick={() => onShowModel?.(effectiveModel)}
+                      sx={{
+                        textTransform: 'none',
+                        fontSize: 12,
+                        py: 0.2,
+                        px: 1.2,
+                      }}
+                    >
+                      Show
+                    </Button>
+                  </Box>
+                </ListItem>
+              );
+            })}
           </List>
         )}
       </CardContent>

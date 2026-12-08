@@ -1009,9 +1009,12 @@ export interface GetWorkforceActivityResponse {
 
 export interface SupportRiskIncident {
   readonly id: string;
+  /** Explicit model from the Buganizer Model custom field, if set. */
   readonly model: string;
   readonly buganizerId: string;
   readonly title: string;
+  /** Model inferred heuristically from the title and validated against Devices. */
+  readonly heuristicModel: string;
 }
 
 export interface ListSupportRiskIncidentsRequest {
@@ -10152,7 +10155,7 @@ export const GetWorkforceActivityResponse: MessageFns<GetWorkforceActivityRespon
 };
 
 function createBaseSupportRiskIncident(): SupportRiskIncident {
-  return { id: "0", model: "", buganizerId: "", title: "" };
+  return { id: "0", model: "", buganizerId: "", title: "", heuristicModel: "" };
 }
 
 export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
@@ -10168,6 +10171,9 @@ export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
     }
     if (message.title !== "") {
       writer.uint32(34).string(message.title);
+    }
+    if (message.heuristicModel !== "") {
+      writer.uint32(42).string(message.heuristicModel);
     }
     return writer;
   },
@@ -10217,6 +10223,14 @@ export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
             message.title = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.heuristicModel = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10239,6 +10253,11 @@ export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
         ? globalThis.String(object.buganizer_id)
         : "",
       title: isSet(object.title) ? globalThis.String(object.title) : "",
+      heuristicModel: isSet(object.heuristicModel)
+        ? globalThis.String(object.heuristicModel)
+        : isSet(object.heuristic_model)
+        ? globalThis.String(object.heuristic_model)
+        : "",
     };
   },
 
@@ -10256,6 +10275,9 @@ export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
     if (message.title !== "") {
       obj.title = message.title;
     }
+    if (message.heuristicModel !== "") {
+      obj.heuristicModel = message.heuristicModel;
+    }
     return obj;
   },
 
@@ -10268,6 +10290,7 @@ export const SupportRiskIncident: MessageFns<SupportRiskIncident> = {
     message.model = object.model ?? "";
     message.buganizerId = object.buganizerId ?? "";
     message.title = object.title ?? "";
+    message.heuristicModel = object.heuristicModel ?? "";
     return message;
   },
 };

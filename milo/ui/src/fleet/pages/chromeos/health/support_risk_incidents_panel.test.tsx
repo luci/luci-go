@@ -15,6 +15,7 @@
 import { UseQueryResult } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { getBugUrl } from '@/fleet/components/repair_queue/utils';
 import {
   ListSupportRiskIncidentsResponse,
   SupportRiskIncident,
@@ -31,12 +32,14 @@ describe('SupportRiskIncidentsPanel', () => {
       model: 'brya',
       buganizerId: '1001',
       title: 'Brya trackpad failure batch',
+      heuristicModel: '',
     },
     {
       id: '2',
       model: 'brask',
       buganizerId: '1002',
       title: 'Brask USB controller glitch',
+      heuristicModel: '',
     },
   ];
 
@@ -145,5 +148,78 @@ describe('SupportRiskIncidentsPanel', () => {
     expect(
       screen.getByText('Failed to load support risk incidents.'),
     ).toBeInTheDocument();
+  });
+
+  it('shows auto-matched badge and override tooltip for heuristic matches', async () => {
+    const heuristicIncidents: SupportRiskIncident[] = [
+      {
+        id: '10',
+        model: '',
+        buganizerId: '500000001',
+        title:
+          '[Support Risk] [Demo-Board-Alpha.Demo-Model-One] At Risk for EOL Support',
+        heuristicModel: 'demo-model-one',
+      },
+      {
+        id: '11',
+        model: 'sim-model-nine',
+        buganizerId: '500000002',
+        title:
+          '[Support Risk] mock-board-epsilon.mock-model-two At Risk for EOL Support',
+        heuristicModel: 'mock-model-two',
+      },
+      {
+        id: '12',
+        model: '',
+        buganizerId: '500000003',
+        title: '[Support Risk] Missing model',
+        heuristicModel: '',
+      },
+    ];
+
+    jest
+      .spyOn(UseSupportRiskIncidentsModule, 'useSupportRiskIncidents')
+      .mockReturnValue({
+        data: {
+          incidents: heuristicIncidents,
+        } as ListSupportRiskIncidentsResponse,
+        isLoading: false,
+        isError: false,
+        error: null,
+      } as unknown as UseQueryResult<ListSupportRiskIncidentsResponse, Error>);
+
+    const onShowModel = jest.fn();
+
+    render(
+      <FakeContextProvider>
+        <SupportRiskIncidentsPanel onShowModel={onShowModel} />
+      </FakeContextProvider>,
+    );
+
+    const badges = screen.getAllByTestId('heuristic-model-badge');
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent('Auto-matched');
+
+    fireEvent.mouseOver(badges[0]);
+    expect(await screen.findByText('Auto-matched model')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Inferred from the bug title/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'b/500000001' })).toHaveAttribute(
+      'href',
+      getBugUrl('500000001'),
+    );
+
+    const showButtons = screen.getAllByRole('button', { name: /^show$/i });
+    expect(showButtons).toHaveLength(3);
+    expect(showButtons[0]).toBeEnabled();
+    expect(showButtons[1]).toBeEnabled();
+    expect(showButtons[2]).toBeDisabled();
+
+    fireEvent.click(showButtons[0]);
+    expect(onShowModel).toHaveBeenCalledWith('demo-model-one');
+
+    fireEvent.click(showButtons[1]);
+    expect(onShowModel).toHaveBeenCalledWith('sim-model-nine');
   });
 });
