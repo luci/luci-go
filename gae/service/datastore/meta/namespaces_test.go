@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,63 +29,67 @@ import (
 func TestNamespaces(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing datastore`, t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-
-		// Call to add a datastore entry under the supplied namespace.
-		addNamespace := func(ns string) {
-			if ns != "" {
-				ctx = info.MustNamespace(ctx, ns)
-			}
-
-			err := ds.Raw(ctx).PutMulti(
-				[]*ds.Key{
-					ds.NewKey(ctx, "Warblegarble", "", 1, nil),
-				},
-				[]ds.PropertyMap{
-					make(ds.PropertyMap),
-				},
-				func(int, *ds.Key, error) {})
-			if err != nil {
-				panic(err)
-			}
-
-			ds.GetTestable(ctx).CatchupIndexes()
+	// Call to add a datastore entry under the supplied namespace.
+	addNamespace := func(ctx context.Context, ns string) context.Context {
+		if ns != "" {
+			ctx = info.MustNamespace(ctx, ns)
 		}
 
-		t.Run(`A datastore with no namespaces returns {}.`, func(t *ftt.Test) {
+		err := ds.Raw(ctx).PutMulti(
+			[]*ds.Key{
+				ds.NewKey(ctx, "Warblegarble", "", 1, nil),
+			},
+			[]ds.PropertyMap{
+				make(ds.PropertyMap),
+			},
+			func(int, *ds.Key, error) {})
+		if err != nil {
+			panic(err)
+		}
+
+		ds.GetTestable(ctx).CatchupIndexes()
+		return ctx
+	}
+
+	t.Run(`A datastore with no namespaces returns {}.`, func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		var coll []string
+		for ns, err := range Namespaces(ctx) {
+			assert.NoErr(t, err)
+			coll = append(coll, ns)
+		}
+		assert.Loosely(t, coll, should.BeNil)
+	})
+
+	t.Run(`With namespaces {<default>, foo, bar, baz-a, baz-b}`, func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := memory.Use(context.Background())
+			ctx = addNamespace(ctx, "")
+			ctx = addNamespace(ctx, "foo")
+			ctx = addNamespace(ctx, "bar")
+			ctx = addNamespace(ctx, "baz-a")
+			ctx = addNamespace(ctx, "baz-b")
+			return ctx
+		}
+
+		t.Run(`Can collect all namespaces.`, func(t *testing.T) {
+			ctx := setup()
 			var coll []string
 			for ns, err := range Namespaces(ctx) {
 				assert.NoErr(t, err)
 				coll = append(coll, ns)
 			}
-			assert.Loosely(t, coll, should.BeNil)
+			assert.Loosely(t, coll, should.Match([]string{"", "bar", "baz-a", "baz-b", "foo"}))
 		})
 
-		t.Run(`With namespaces {<default>, foo, bar, baz-a, baz-b}`, func(t *ftt.Test) {
-			addNamespace("")
-			addNamespace("foo")
-			addNamespace("bar")
-			addNamespace("baz-a")
-			addNamespace("baz-b")
-
-			t.Run(`Can collect all namespaces.`, func(t *ftt.Test) {
-				var coll []string
-				for ns, err := range Namespaces(ctx) {
-					assert.NoErr(t, err)
-					coll = append(coll, ns)
-				}
-				assert.Loosely(t, coll, should.Match([]string{"", "bar", "baz-a", "baz-b", "foo"}))
-			})
-
-			t.Run(`Can get namespaces with prefix "baz-".`, func(t *ftt.Test) {
-				var coll []string
-				for ns, err := range NamespacesWithPrefix(ctx, "baz-") {
-					assert.NoErr(t, err)
-					coll = append(coll, ns)
-				}
-				assert.Loosely(t, coll, should.Match([]string{"baz-a", "baz-b"}))
-			})
+		t.Run(`Can get namespaces with prefix "baz-".`, func(t *testing.T) {
+			ctx := setup()
+			var coll []string
+			for ns, err := range NamespacesWithPrefix(ctx, "baz-") {
+				assert.NoErr(t, err)
+				coll = append(coll, ns)
+			}
+			assert.Loosely(t, coll, should.Match([]string{"baz-a", "baz-b"}))
 		})
 	})
 }

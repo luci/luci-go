@@ -19,7 +19,6 @@ import (
 	"errors"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,35 +30,33 @@ import (
 func TestGetEntityGroupVersion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetEntityGroupVersion", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		c, fb := featureBreaker.FilterRDS(c, errors.New("INTERNAL_ERROR"))
+	c := memory.Use(context.Background())
+	c, fb := featureBreaker.FilterRDS(c, errors.New("INTERNAL_ERROR"))
 
-		pm := ds.PropertyMap{
-			"$key": ds.MkPropertyNI(ds.MakeKey(c, "A", "")),
-			"Val":  ds.MkProperty(10),
-		}
-		assert.Loosely(t, ds.Put(c, pm), should.BeNil)
-		aKey := ds.KeyForObj(c, pm)
-		assert.Loosely(t, aKey, should.NotBeNil)
+	pm := ds.PropertyMap{
+		"$key": ds.MkPropertyNI(ds.MakeKey(c, "A", "")),
+		"Val":  ds.MkProperty(10),
+	}
+	assert.Loosely(t, ds.Put(c, pm), should.BeNil)
+	aKey := ds.KeyForObj(c, pm)
+	assert.Loosely(t, aKey, should.NotBeNil)
 
-		v, err := GetEntityGroupVersion(c, aKey)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, v, should.Equal(1))
+	v, err := GetEntityGroupVersion(c, aKey)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, v, should.Equal(1))
 
-		assert.Loosely(t, ds.Delete(c, aKey), should.BeNil)
+	assert.Loosely(t, ds.Delete(c, aKey), should.BeNil)
 
-		v, err = GetEntityGroupVersion(c, ds.NewKey(c, "madeUp", "thing", 0, aKey))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, v, should.Equal(2))
+	v, err = GetEntityGroupVersion(c, ds.NewKey(c, "madeUp", "thing", 0, aKey))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, v, should.Equal(2))
 
-		v, err = GetEntityGroupVersion(c, ds.NewKey(c, "madeUp", "thing", 0, nil))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, v, should.BeZero)
+	v, err = GetEntityGroupVersion(c, ds.NewKey(c, "madeUp", "thing", 0, nil))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, v, should.BeZero)
 
-		fb.BreakFeatures(nil, "GetMulti")
+	fb.BreakFeatures(nil, "GetMulti")
 
-		v, err = GetEntityGroupVersion(c, aKey)
-		assert.Loosely(t, err.Error(), should.ContainSubstring("INTERNAL_ERROR"))
-	})
+	v, err = GetEntityGroupVersion(c, aKey)
+	assert.Loosely(t, err.Error(), should.ContainSubstring("INTERNAL_ERROR"))
 }
