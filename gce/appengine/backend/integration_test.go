@@ -37,7 +37,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -46,6 +45,7 @@ import (
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 	swarmingpb "go.chromium.org/luci/swarming/proto/api_v2"
 	swarminggrpcpb "go.chromium.org/luci/swarming/proto/api_v2/grpcpb"
 
@@ -525,7 +525,18 @@ func gceErrorHTTPResponse(status int, reason, message string) *http.Response {
 func TestVMCreationIntegration(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("end-to-end VM creation from config ingestion to GCE instance", t, func(t *ftt.Test) {
+	type creationEnv struct {
+		c                      context.Context
+		sched                  *tqtesting.Scheduler
+		fakeGCE                *fakeGCEServer
+		receiveConfig          func(*config.Config)
+		runExpandAndCreateVMs  func()
+		runCreateInstancesTick func() map[string]error
+		runCountVMs            func()
+	}
+
+	setup := func(t *testing.T) *creationEnv {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 		fakeGCE := newFakeGCEServer()
@@ -545,25 +556,30 @@ func TestVMCreationIntegration(t *testing.T) {
 		datastore.GetTestable(c).Consistent(true)
 
 		cfgServer := &rpc.Config{}
+		e := &creationEnv{
+			c:       c,
+			sched:   sched,
+			fakeGCE: fakeGCE,
+		}
 
 		// resetScheduler clears previously queued tasks from the in-memory task
 		// queue scheduler before running the next pipeline stage.
 		resetScheduler := func() {
-			c, sched = tq.TestingContext(c, dsp)
-			c = withCompute(withDispatcher(c, dsp), ComputeService{Stable: gceSrv})
+			e.c, e.sched = tq.TestingContext(e.c, dsp)
+			e.c = withCompute(withDispatcher(e.c, dsp), ComputeService{Stable: gceSrv})
 		}
 
 		// receiveConfig simulates gce-provider receiving a VM config (and optional
 		// CloudBots DUT list update) and storing it in Datastore.
-		receiveConfig := func(cfg *config.Config) {
+		e.receiveConfig = func(cfg *config.Config) {
 			duts := cfg.GetDuts()
-			_, err := cfgServer.Ensure(c, &config.EnsureRequest{
+			_, err := cfgServer.Ensure(e.c, &config.EnsureRequest{
 				Id:     cfg.GetPrefix(),
 				Config: cfg,
 			})
 			assert.Loosely(t, err, should.BeNil)
 			if len(duts) > 0 {
-				_, err := cfgServer.Update(c, &config.UpdateRequest{
+				_, err := cfgServer.Update(e.c, &config.UpdateRequest{
 					Id: cfg.GetPrefix(),
 					Config: &config.Config{
 						Duts: duts,
@@ -578,492 +594,511 @@ func TestVMCreationIntegration(t *testing.T) {
 
 		// runExpandAndCreateVMs runs the expand-configs cron and executes all
 		// resulting expand-config and create-vm tasks in the task queue.
-		runExpandAndCreateVMs := func() {
+		e.runExpandAndCreateVMs = func() {
 			resetScheduler()
-			assert.Loosely(t, expandConfigsAsync(c), should.BeNil)
-			expandTasks := sched.Tasks().Payloads()
+			assert.Loosely(t, expandConfigsAsync(e.c), should.BeNil)
+			expandTasks := e.sched.Tasks().Payloads()
 			resetScheduler()
 			for _, payload := range expandTasks {
 				if _, ok := payload.(*tasks.ExpandConfig); ok {
-					assert.Loosely(t, expandConfig(c, payload), should.BeNil)
+					assert.Loosely(t, expandConfig(e.c, payload), should.BeNil)
 				}
 			}
-			createVMTasks := sched.Tasks().Payloads()
+			createVMTasks := e.sched.Tasks().Payloads()
 			resetScheduler()
 			for _, payload := range createVMTasks {
 				if _, ok := payload.(*tasks.CreateVM); ok {
-					assert.Loosely(t, createVM(c, payload), should.BeNil)
+					assert.Loosely(t, createVM(e.c, payload), should.BeNil)
 				}
 			}
 		}
 
 		// runCreateInstancesTick runs one tick of the create-instances cron and
 		// executes each scheduled CreateInstance task once.
-		runCreateInstancesTick := func() map[string]error {
+		e.runCreateInstancesTick = func() map[string]error {
 			resetScheduler()
-			assert.Loosely(t, createInstancesAsync(c), should.BeNil)
-			pending := sched.Tasks().Payloads()
+			assert.Loosely(t, createInstancesAsync(e.c), should.BeNil)
+			pending := e.sched.Tasks().Payloads()
 			resetScheduler()
 			errs := make(map[string]error, len(pending))
 			for _, payload := range pending {
 				if tk, ok := payload.(*tasks.CreateInstance); ok {
-					errs[tk.GetId()] = createInstance(c, tk)
+					errs[tk.GetId()] = createInstance(e.c, tk)
 				}
 			}
 			return errs
 		}
 
 		// runCountVMs runs the count-vms cron and executes all CountVMs tasks.
-		runCountVMs := func() {
+		e.runCountVMs = func() {
 			resetScheduler()
-			assert.Loosely(t, countVMsAsync(c), should.BeNil)
-			countTasks := sched.Tasks().Payloads()
+			assert.Loosely(t, countVMsAsync(e.c), should.BeNil)
+			countTasks := e.sched.Tasks().Payloads()
 			resetScheduler()
 			for _, payload := range countTasks {
 				if _, ok := payload.(*tasks.CountVMs); ok {
-					assert.Loosely(t, countVMs(c, payload), should.BeNil)
+					assert.Loosely(t, countVMs(e.c, payload), should.BeNil)
 				}
 			}
 		}
 
-		// makeFallbackConfig builds a VM pool config with {{.Zone}} templates in
-		// MachineType and Disk.Type for testing both single-zone and multi-zone
-		// fallback creation flows.
-		makeFallbackConfig := func(prefix, primaryZone string, fallbackZones []string, amount int32) *config.Config {
-			return &config.Config{
-				Prefix:   prefix,
-				Revision: "rev-1",
-				Swarming: "chromium-swarm-dev.appspot.com",
-				Owner:    []string{"owners"},
-				Amount: &config.Amount{
-					Min: amount,
-					Max: amount,
-				},
-				Lifetime: &config.TimePeriod{
-					Time: &config.TimePeriod_Seconds{Seconds: 3600},
-				},
-				Timeout: &config.TimePeriod{
-					Time: &config.TimePeriod_Seconds{Seconds: 600},
-				},
-				Attributes: &config.VM{
-					Project:       "test-project",
-					Zone:          primaryZone,
-					FallbackZones: fallbackZones,
-					MachineType:   "zones/{{.Zone}}/machineTypes/n2-standard-8",
-					Disk: []*config.Disk{
-						{
-							Image: "projects/test-project/global/images/chrome-bot",
-							Type:  "zones/{{.Zone}}/diskTypes/pd-ssd",
-							Size:  100,
-						},
+		return e
+	}
+
+	// makeFallbackConfig builds a VM pool config with {{.Zone}} templates in
+	// MachineType and Disk.Type for testing both single-zone and multi-zone
+	// fallback creation flows.
+	makeFallbackConfig := func(prefix, primaryZone string, fallbackZones []string, amount int32) *config.Config {
+		return &config.Config{
+			Prefix:   prefix,
+			Revision: "rev-1",
+			Swarming: "chromium-swarm-dev.appspot.com",
+			Owner:    []string{"owners"},
+			Amount: &config.Amount{
+				Min: amount,
+				Max: amount,
+			},
+			Lifetime: &config.TimePeriod{
+				Time: &config.TimePeriod_Seconds{Seconds: 3600},
+			},
+			Timeout: &config.TimePeriod{
+				Time: &config.TimePeriod_Seconds{Seconds: 600},
+			},
+			Attributes: &config.VM{
+				Project:       "test-project",
+				Zone:          primaryZone,
+				FallbackZones: fallbackZones,
+				MachineType:   "zones/{{.Zone}}/machineTypes/n2-standard-8",
+				Disk: []*config.Disk{
+					{
+						Image: "projects/test-project/global/images/chrome-bot",
+						Type:  "zones/{{.Zone}}/diskTypes/pd-ssd",
+						Size:  100,
 					},
 				},
-			}
+			},
+		}
+	}
+
+	// Scenario 1: Standard VM creation without fallback_zones.
+	// Verifies that when a config has no fallback_zones (both a static
+	// amount-based pool and a dynamic CloudBots DUT-based pool):
+	//   - createVM expands {{.Zone}} placeholders immediately into the
+	//     configured zone before saving model.VM in Datastore.
+	//   - createInstance inserts each VM in the configured zone, fetches the
+	//     created instance metadata (IPs, selfLink, creation timestamp), and
+	//     persists URL and Created on model.VM.
+	//   - Subsequent create-instances ticks skip already-created VMs, and
+	//     countVMs records the created instance counts per zone.
+	t.Run("simple VM creation flow without fallback zones (amount and DUT configs)", func(t *testing.T) {
+		e := setup(t)
+		// 1. Receive a standard amount-based config (2 VMs) and a CloudBots DUT config (1 VM).
+		e.receiveConfig(makeFallbackConfig("simple-pool", "us-central1-a", nil, 2))
+		dutCfg := makeFallbackConfig("cloudbots-pool", "us-central1-a", nil, 0)
+		dutCfg.Duts = map[string]*emptypb.Empty{"chromeos8-row1-rack2-host3": {}}
+		dutCfg.Attributes.EnableDisplay = true
+		e.receiveConfig(dutCfg)
+
+		// 2. Expand configs into model.VM Datastore entities.
+		e.runExpandAndCreateVMs()
+
+		vm0 := &model.VM{ID: "simple-pool-0"}
+		vm1 := &model.VM{ID: "simple-pool-1"}
+		vmDUT := &model.VM{ID: "cloudbots-pool-c8-r1-r2-h3"}
+		assert.Loosely(t, datastore.Get(e.c, vm0), should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vm1), should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vmDUT), should.BeNil)
+		assert.Loosely(t, vm0.URL, should.BeEmpty)
+		// Without fallback_zones, {{.Zone}} is expanded during createVM.
+		assert.Loosely(t, vm0.Attributes.GetMachineType(), should.Equal("zones/us-central1-a/machineTypes/n2-standard-8"))
+		assert.Loosely(t, vmDUT.DUT, should.Equal("chromeos8-row1-rack2-host3"))
+
+		// 3. Run create-instances cron tick: GCE creates all 3 VMs in us-central1-a.
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, len(errs), should.Equal(3))
+		for _, err := range errs {
+			assert.Loosely(t, err, should.BeNil)
 		}
 
-		// Scenario 1: Standard VM creation without fallback_zones.
-		// Verifies that when a config has no fallback_zones (both a static
-		// amount-based pool and a dynamic CloudBots DUT-based pool):
-		//   - createVM expands {{.Zone}} placeholders immediately into the
-		//     configured zone before saving model.VM in Datastore.
-		//   - createInstance inserts each VM in the configured zone, fetches the
-		//     created instance metadata (IPs, selfLink, creation timestamp), and
-		//     persists URL and Created on model.VM.
-		//   - Subsequent create-instances ticks skip already-created VMs, and
-		//     countVMs records the created instance counts per zone.
-		t.Run("simple VM creation flow without fallback zones (amount and DUT configs)", func(t *ftt.Test) {
-			// 1. Receive a standard amount-based config (2 VMs) and a CloudBots DUT config (1 VM).
-			receiveConfig(makeFallbackConfig("simple-pool", "us-central1-a", nil, 2))
-			dutCfg := makeFallbackConfig("cloudbots-pool", "us-central1-a", nil, 0)
-			dutCfg.Duts = map[string]*emptypb.Empty{"chromeos8-row1-rack2-host3": {}}
-			dutCfg.Attributes.EnableDisplay = true
-			receiveConfig(dutCfg)
+		assert.Loosely(t, datastore.Get(e.c, vm0), should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vm1), should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vmDUT), should.BeNil)
+		assert.Loosely(t, vm0.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vm0.Hostname))
+		assert.Loosely(t, vm1.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vm1.Hostname))
+		assert.Loosely(t, vmDUT.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vmDUT.Hostname))
+		assert.Loosely(t, vm0.Created, should.BeGreaterThan(int64(0)))
+		assert.Loosely(t, vm0.FallbackZoneRotations, should.Equal(int64(0)))
+		assert.Loosely(t, len(vm0.NetworkInterfaces), should.Equal(1))
+		assert.Loosely(t, vm0.NetworkInterfaces[0].InternalIP, should.Equal("10.0.0.10"))
 
-			// 2. Expand configs into model.VM Datastore entities.
-			runExpandAndCreateVMs()
-
-			vm0 := &model.VM{ID: "simple-pool-0"}
-			vm1 := &model.VM{ID: "simple-pool-1"}
-			vmDUT := &model.VM{ID: "cloudbots-pool-c8-r1-r2-h3"}
-			assert.Loosely(t, datastore.Get(c, vm0), should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vm1), should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vmDUT), should.BeNil)
-			assert.Loosely(t, vm0.URL, should.BeEmpty)
-			// Without fallback_zones, {{.Zone}} is expanded during createVM.
-			assert.Loosely(t, vm0.Attributes.GetMachineType(), should.Equal("zones/us-central1-a/machineTypes/n2-standard-8"))
-			assert.Loosely(t, vmDUT.DUT, should.Equal("chromeos8-row1-rack2-host3"))
-
-			// 3. Run create-instances cron tick: GCE creates all 3 VMs in us-central1-a.
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, len(errs), should.Equal(3))
-			for _, err := range errs {
-				assert.Loosely(t, err, should.BeNil)
+		// Verify DisplayDevice is omitted by default and populated when EnableDisplay is true.
+		postDisplayByHost := map[string]*compute.DisplayDevice{}
+		for _, call := range e.fakeGCE.calls {
+			if call.Method == http.MethodPost {
+				postDisplayByHost[call.Name] = call.DisplayDevice
 			}
+		}
+		assert.Loosely(t, postDisplayByHost[vm0.Hostname], should.BeNil)
+		assert.Loosely(t, postDisplayByHost[vmDUT.Hostname], should.Match(&compute.DisplayDevice{
+			EnableDisplay: true,
+		}))
 
-			assert.Loosely(t, datastore.Get(c, vm0), should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vm1), should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vmDUT), should.BeNil)
-			assert.Loosely(t, vm0.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vm0.Hostname))
-			assert.Loosely(t, vm1.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vm1.Hostname))
-			assert.Loosely(t, vmDUT.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+vmDUT.Hostname))
-			assert.Loosely(t, vm0.Created, should.BeGreaterThan(int64(0)))
-			assert.Loosely(t, vm0.FallbackZoneRotations, should.Equal(int64(0)))
-			assert.Loosely(t, len(vm0.NetworkInterfaces), should.Equal(1))
-			assert.Loosely(t, vm0.NetworkInterfaces[0].InternalIP, should.Equal("10.0.0.10"))
+		// Next create-instances cron tick is a no-op since all VMs now have URLs.
+		assert.Loosely(t, e.runCreateInstancesTick(), should.BeEmpty)
 
-			// Verify DisplayDevice is omitted by default and populated when EnableDisplay is true.
-			postDisplayByHost := map[string]*compute.DisplayDevice{}
-			for _, call := range fakeGCE.calls {
-				if call.Method == http.MethodPost {
-					postDisplayByHost[call.Name] = call.DisplayDevice
-				}
-			}
-			assert.Loosely(t, postDisplayByHost[vm0.Hostname], should.BeNil)
-			assert.Loosely(t, postDisplayByHost[vmDUT.Hostname], should.Match(&compute.DisplayDevice{
-				EnableDisplay: true,
-			}))
+		// 4. Run count-vms cron tick: verifies 2 created VMs in simple-pool.
+		e.runCountVMs()
+		ic := &metrics.InstanceCount{ID: "simple-pool"}
+		assert.Loosely(t, datastore.Get(e.c, ic), should.BeNil)
+		assert.Loosely(t, len(ic.Created), should.Equal(1))
+		assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, ic.Created[0].Count, should.Equal(2))
+		assert.Loosely(t, ic.Connected, should.BeEmpty)
+	})
 
-			// Next create-instances cron tick is a no-op since all VMs now have URLs.
-			assert.Loosely(t, runCreateInstancesTick(), should.BeEmpty)
+	// Scenario 2: Multi-zone fallback config succeeding on the root zone.
+	// Verifies that when fallback_zones is configured and the root (primary)
+	// zone has available capacity:
+	//   - createVM preserves {{.Zone}} templates unexpanded in Datastore and
+	//     records FallbackOriginalZone.
+	//   - createInstance attempts the root zone first using requestId
+	//     "create-<hostname>-fz-0", succeeds without rotating, and expands
+	//     {{.Zone}} templates into the root zone inside setCreated.
+	//   - countVMs reports 1 created instance in the root zone and 0 in each
+	//     unused fallback zone so Monarch gauges zero-initialize all candidate
+	//     zones.
+	t.Run("fallback zones config succeeds on root zone when capacity is available", func(t *testing.T) {
+		e := setup(t)
+		e.receiveConfig(makeFallbackConfig(
+			"fb-root-ok",
+			"us-central1-c",
+			[]string{"us-central1-a", "us-central1-b"},
+			1,
+		))
 
-			// 4. Run count-vms cron tick: verifies 2 created VMs in simple-pool.
-			runCountVMs()
-			ic := &metrics.InstanceCount{ID: "simple-pool"}
-			assert.Loosely(t, datastore.Get(c, ic), should.BeNil)
-			assert.Loosely(t, len(ic.Created), should.Equal(1))
-			assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, ic.Created[0].Count, should.Equal(2))
-			assert.Loosely(t, ic.Connected, should.BeEmpty)
-		})
+		// Step 1: Expand config -> createVM keeps {{.Zone}} templates unexpanded.
+		e.runExpandAndCreateVMs()
+		vm := &model.VM{ID: "fb-root-ok-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
+		assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/{{.Zone}}/diskTypes/pd-ssd"))
 
-		// Scenario 2: Multi-zone fallback config succeeding on the root zone.
-		// Verifies that when fallback_zones is configured and the root (primary)
-		// zone has available capacity:
-		//   - createVM preserves {{.Zone}} templates unexpanded in Datastore and
-		//     records FallbackOriginalZone.
-		//   - createInstance attempts the root zone first using requestId
-		//     "create-<hostname>-fz-0", succeeds without rotating, and expands
-		//     {{.Zone}} templates into the root zone inside setCreated.
-		//   - countVMs reports 1 created instance in the root zone and 0 in each
-		//     unused fallback zone so Monarch gauges zero-initialize all candidate
-		//     zones.
-		t.Run("fallback zones config succeeds on root zone when capacity is available", func(t *ftt.Test) {
-			receiveConfig(makeFallbackConfig(
-				"fb-root-ok",
-				"us-central1-c",
-				[]string{"us-central1-a", "us-central1-b"},
-				1,
-			))
+		// Step 2: Create instance -> root zone us-central1-c succeeds on first try.
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-root-ok-0"], should.BeNil)
 
-			// Step 1: Expand config -> createVM keeps {{.Zone}} templates unexpanded.
-			runExpandAndCreateVMs()
-			vm := &model.VM{ID: "fb-root-ok-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
-			assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/{{.Zone}}/diskTypes/pd-ssd"))
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(2))
+		assert.Loosely(t, e.fakeGCE.calls[0].Method, should.Equal(http.MethodPost))
+		assert.Loosely(t, e.fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
+		assert.Loosely(t, e.fakeGCE.calls[0].MachineType, should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
+		assert.Loosely(t, e.fakeGCE.calls[0].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-0", vm.Hostname))).String()))
+		assert.Loosely(t, e.fakeGCE.calls[1].Method, should.Equal(http.MethodGet))
+		assert.Loosely(t, e.fakeGCE.calls[1].Zone, should.Equal("us-central1-c"))
 
-			// Step 2: Create instance -> root zone us-central1-c succeeds on first try.
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-root-ok-0"], should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackFailedZones, should.BeEmpty)
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(0)))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
+		assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/us-central1-c/diskTypes/pd-ssd"))
 
-			assert.Loosely(t, len(fakeGCE.calls), should.Equal(2))
-			assert.Loosely(t, fakeGCE.calls[0].Method, should.Equal(http.MethodPost))
-			assert.Loosely(t, fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
-			assert.Loosely(t, fakeGCE.calls[0].MachineType, should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
-			assert.Loosely(t, fakeGCE.calls[0].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-0", vm.Hostname))).String()))
-			assert.Loosely(t, fakeGCE.calls[1].Method, should.Equal(http.MethodGet))
-			assert.Loosely(t, fakeGCE.calls[1].Zone, should.Equal("us-central1-c"))
+		// Step 3: Count VMs -> reports 1 in root zone and 0 in unused fallback zones.
+		e.runCountVMs()
+		ic := &metrics.InstanceCount{ID: "fb-root-ok"}
+		assert.Loosely(t, datastore.Get(e.c, ic), should.BeNil)
+		assert.Loosely(t, len(ic.Created), should.Equal(3))
+		assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-c"))
+		assert.Loosely(t, ic.Created[0].Count, should.Equal(1))
+		assert.Loosely(t, ic.Created[1].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, ic.Created[1].Count, should.Equal(0))
+		assert.Loosely(t, ic.Created[2].Zone, should.Equal("us-central1-b"))
+		assert.Loosely(t, ic.Created[2].Count, should.Equal(0))
+	})
 
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackFailedZones, should.BeEmpty)
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(0)))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
-			assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/us-central1-c/diskTypes/pd-ssd"))
+	// Scenario 3: Multi-zone fallback rotation on root and intermediate zone stockouts.
+	// Verifies that when the root zone (us-central1-c) fails with a synchronous
+	// HTTP 503 stockout error and the first fallback zone (us-central1-a) fails
+	// with an asynchronous DONE operation stockout
+	// (ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS):
+	//   - createInstance sequentially rotates across candidate zones within the
+	//     same task execution (us-central1-c -> us-central1-a -> us-central1-b)
+	//     using distinct rotation-scoped requestIds (fz-0, fz-1, fz-2).
+	//   - Upon succeeding in us-central1-b, setCreated expands {{.Zone}} into
+	//     us-central1-b, preserves FallbackOriginalZone ("us-central1-c"),
+	//     records FallbackFailedZones (["us-central1-c", "us-central1-a"]), and
+	//     sets FallbackZoneRotations to 2.
+	//   - countVMs attributes the created instance to us-central1-b and reports
+	//     0 for the stocked-out zones.
+	t.Run("fallback zones config rotates when root zone fails with stockout and succeeds on fallback zone", func(t *testing.T) {
+		e := setup(t)
+		// Root zone us-central1-c fails with HTTP 503 stockout message;
+		// Fallback 1 (us-central1-a) fails with async operation ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS;
+		// Fallback 2 (us-central1-b) succeeds.
+		e.fakeGCE.scriptZone("us-central1-c", gceHTTPError(
+			http.StatusServiceUnavailable,
+			errCodeZoneResourcePoolExhausted,
+			"The zone 'projects/test-project/zones/us-central1-c' does not have enough resources available to fulfill the request.",
+		))
+		e.fakeGCE.scriptZone("us-central1-a", gceOpError(
+			errCodeZoneResourcePoolExhaustedWithDetails,
+			"The zone 'projects/test-project/zones/us-central1-a' does not have enough resources available to fulfill the request.",
+		))
+		e.fakeGCE.scriptZone("us-central1-b", gceDone())
 
-			// Step 3: Count VMs -> reports 1 in root zone and 0 in unused fallback zones.
-			runCountVMs()
-			ic := &metrics.InstanceCount{ID: "fb-root-ok"}
-			assert.Loosely(t, datastore.Get(c, ic), should.BeNil)
-			assert.Loosely(t, len(ic.Created), should.Equal(3))
-			assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-c"))
-			assert.Loosely(t, ic.Created[0].Count, should.Equal(1))
-			assert.Loosely(t, ic.Created[1].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, ic.Created[1].Count, should.Equal(0))
-			assert.Loosely(t, ic.Created[2].Zone, should.Equal("us-central1-b"))
-			assert.Loosely(t, ic.Created[2].Count, should.Equal(0))
-		})
+		e.receiveConfig(makeFallbackConfig(
+			"fb-rotate",
+			"us-central1-c",
+			[]string{"us-central1-a", "us-central1-b"},
+			1,
+		))
+		e.runExpandAndCreateVMs()
 
-		// Scenario 3: Multi-zone fallback rotation on root and intermediate zone stockouts.
-		// Verifies that when the root zone (us-central1-c) fails with a synchronous
-		// HTTP 503 stockout error and the first fallback zone (us-central1-a) fails
-		// with an asynchronous DONE operation stockout
-		// (ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS):
-		//   - createInstance sequentially rotates across candidate zones within the
-		//     same task execution (us-central1-c -> us-central1-a -> us-central1-b)
-		//     using distinct rotation-scoped requestIds (fz-0, fz-1, fz-2).
-		//   - Upon succeeding in us-central1-b, setCreated expands {{.Zone}} into
-		//     us-central1-b, preserves FallbackOriginalZone ("us-central1-c"),
-		//     records FallbackFailedZones (["us-central1-c", "us-central1-a"]), and
-		//     sets FallbackZoneRotations to 2.
-		//   - countVMs attributes the created instance to us-central1-b and reports
-		//     0 for the stocked-out zones.
-		t.Run("fallback zones config rotates when root zone fails with stockout and succeeds on fallback zone", func(t *ftt.Test) {
-			// Root zone us-central1-c fails with HTTP 503 stockout message;
-			// Fallback 1 (us-central1-a) fails with async operation ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS;
-			// Fallback 2 (us-central1-b) succeeds.
-			fakeGCE.scriptZone("us-central1-c", gceHTTPError(
-				http.StatusServiceUnavailable,
-				errCodeZoneResourcePoolExhausted,
-				"The zone 'projects/test-project/zones/us-central1-c' does not have enough resources available to fulfill the request.",
-			))
-			fakeGCE.scriptZone("us-central1-a", gceOpError(
-				errCodeZoneResourcePoolExhaustedWithDetails,
-				"The zone 'projects/test-project/zones/us-central1-a' does not have enough resources available to fulfill the request.",
-			))
-			fakeGCE.scriptZone("us-central1-b", gceDone())
+		vm := &model.VM{ID: "fb-rotate-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		host := vm.Hostname
 
-			receiveConfig(makeFallbackConfig(
-				"fb-rotate",
-				"us-central1-c",
-				[]string{"us-central1-a", "us-central1-b"},
-				1,
-			))
-			runExpandAndCreateVMs()
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-rotate-0"], should.BeNil)
 
-			vm := &model.VM{ID: "fb-rotate-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			host := vm.Hostname
+		// Verify GCE received 3 Insert calls (c -> a -> b) with incrementing fz-N requestIds,
+		// followed by 1 Get call in the winning fallback zone us-central1-b.
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(4))
+		assert.Loosely(t, e.fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
+		assert.Loosely(t, e.fakeGCE.calls[0].MachineType, should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
+		assert.Loosely(t, e.fakeGCE.calls[0].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-0", host))).String()))
 
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-rotate-0"], should.BeNil)
+		assert.Loosely(t, e.fakeGCE.calls[1].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, e.fakeGCE.calls[1].MachineType, should.Equal("zones/us-central1-a/machineTypes/n2-standard-8"))
+		assert.Loosely(t, e.fakeGCE.calls[1].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-1", host))).String()))
 
-			// Verify GCE received 3 Insert calls (c -> a -> b) with incrementing fz-N requestIds,
-			// followed by 1 Get call in the winning fallback zone us-central1-b.
-			assert.Loosely(t, len(fakeGCE.calls), should.Equal(4))
-			assert.Loosely(t, fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
-			assert.Loosely(t, fakeGCE.calls[0].MachineType, should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
-			assert.Loosely(t, fakeGCE.calls[0].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-0", host))).String()))
+		assert.Loosely(t, e.fakeGCE.calls[2].Zone, should.Equal("us-central1-b"))
+		assert.Loosely(t, e.fakeGCE.calls[2].MachineType, should.Equal("zones/us-central1-b/machineTypes/n2-standard-8"))
+		assert.Loosely(t, e.fakeGCE.calls[2].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-2", host))).String()))
 
-			assert.Loosely(t, fakeGCE.calls[1].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, fakeGCE.calls[1].MachineType, should.Equal("zones/us-central1-a/machineTypes/n2-standard-8"))
-			assert.Loosely(t, fakeGCE.calls[1].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-1", host))).String()))
+		assert.Loosely(t, e.fakeGCE.calls[3].Method, should.Equal(http.MethodGet))
+		assert.Loosely(t, e.fakeGCE.calls[3].Zone, should.Equal("us-central1-b"))
 
-			assert.Loosely(t, fakeGCE.calls[2].Zone, should.Equal("us-central1-b"))
-			assert.Loosely(t, fakeGCE.calls[2].MachineType, should.Equal("zones/us-central1-b/machineTypes/n2-standard-8"))
-			assert.Loosely(t, fakeGCE.calls[2].RequestID, should.Equal(uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-2", host))).String()))
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-b"))
+		assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackFailedZones, should.Match([]string{"us-central1-c", "us-central1-a"}))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-b/machineTypes/n2-standard-8"))
+		assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/us-central1-b/diskTypes/pd-ssd"))
+		assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-b/instances/"+host))
 
-			assert.Loosely(t, fakeGCE.calls[3].Method, should.Equal(http.MethodGet))
-			assert.Loosely(t, fakeGCE.calls[3].Zone, should.Equal("us-central1-b"))
+		e.runCountVMs()
+		ic := &metrics.InstanceCount{ID: "fb-rotate"}
+		assert.Loosely(t, datastore.Get(e.c, ic), should.BeNil)
+		assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-c"))
+		assert.Loosely(t, ic.Created[0].Count, should.Equal(0))
+		assert.Loosely(t, ic.Created[1].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, ic.Created[1].Count, should.Equal(0))
+		assert.Loosely(t, ic.Created[2].Zone, should.Equal("us-central1-b"))
+		assert.Loosely(t, ic.Created[2].Count, should.Equal(1))
+	})
 
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-b"))
-			assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackFailedZones, should.Match([]string{"us-central1-c", "us-central1-a"}))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-b/machineTypes/n2-standard-8"))
-			assert.Loosely(t, vm.Attributes.GetDisk()[0].GetType(), should.Equal("zones/us-central1-b/diskTypes/pd-ssd"))
-			assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-b/instances/"+host))
+	// Scenario 4: Transient HTTP 503 backendError during in-flight RUNNING operation.
+	// Reproduces b/574158175: when an InsertInstance call in a fallback zone
+	// (us-central1-a) creates the VM and returns RUNNING on Tick 1, and the
+	// follow-up poll on Tick 2 encounters a transient HTTP 503 backendError:
+	//   - handleInsertError must classify the 503 backendError as a transient
+	//     retryable error rather than a capacity stockout, keeping the active
+	//     zone cursor on us-central1-a and leaving FallbackZoneRotations at 1.
+	//   - On Tick 3, createInstance retries us-central1-a with the exact same
+	//     requestId ("create-<hostname>-fz-1"), allowing fakeGCEServer to
+	//     return the completed DONE operation without triggering an HTTP 409
+	//     alreadyExists conflict or leaking the running VM.
+	t.Run("special GCE responses: transient HTTP 503 backendError after RUNNING retries same zone without 409 conflict", func(t *testing.T) {
+		e := setup(t)
+		// Root zone us-central1-c is stocked out;
+		// Fallback zone us-central1-a starts creating the VM (RUNNING) on Tick 1,
+		// returns a transient HTTP 503 backendError on Tick 2, and returns DONE on Tick 3.
+		e.fakeGCE.scriptZone("us-central1-c", gceOpError(
+			errCodeZoneResourcePoolExhausted,
+			"The zone 'projects/test-project/zones/us-central1-c' does not have enough resources available to fulfill the request.",
+		))
+		e.fakeGCE.scriptZone("us-central1-a",
+			gceRunning(),
+			gceHTTPError(http.StatusServiceUnavailable, "backendError", "Internal error. Please try again or contact Google Support."),
+			gceDone(),
+		)
 
-			runCountVMs()
-			ic := &metrics.InstanceCount{ID: "fb-rotate"}
-			assert.Loosely(t, datastore.Get(c, ic), should.BeNil)
-			assert.Loosely(t, ic.Created[0].Zone, should.Equal("us-central1-c"))
-			assert.Loosely(t, ic.Created[0].Count, should.Equal(0))
-			assert.Loosely(t, ic.Created[1].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, ic.Created[1].Count, should.Equal(0))
-			assert.Loosely(t, ic.Created[2].Zone, should.Equal("us-central1-b"))
-			assert.Loosely(t, ic.Created[2].Count, should.Equal(1))
-		})
+		e.receiveConfig(makeFallbackConfig(
+			"fb-503-backend",
+			"us-central1-c",
+			[]string{"us-central1-a", "us-central1-b"},
+			1,
+		))
+		e.runExpandAndCreateVMs()
 
-		// Scenario 4: Transient HTTP 503 backendError during in-flight RUNNING operation.
-		// Reproduces b/574158175: when an InsertInstance call in a fallback zone
-		// (us-central1-a) creates the VM and returns RUNNING on Tick 1, and the
-		// follow-up poll on Tick 2 encounters a transient HTTP 503 backendError:
-		//   - handleInsertError must classify the 503 backendError as a transient
-		//     retryable error rather than a capacity stockout, keeping the active
-		//     zone cursor on us-central1-a and leaving FallbackZoneRotations at 1.
-		//   - On Tick 3, createInstance retries us-central1-a with the exact same
-		//     requestId ("create-<hostname>-fz-1"), allowing fakeGCEServer to
-		//     return the completed DONE operation without triggering an HTTP 409
-		//     alreadyExists conflict or leaking the running VM.
-		t.Run("special GCE responses: transient HTTP 503 backendError after RUNNING retries same zone without 409 conflict", func(t *ftt.Test) {
-			// Root zone us-central1-c is stocked out;
-			// Fallback zone us-central1-a starts creating the VM (RUNNING) on Tick 1,
-			// returns a transient HTTP 503 backendError on Tick 2, and returns DONE on Tick 3.
-			fakeGCE.scriptZone("us-central1-c", gceOpError(
-				errCodeZoneResourcePoolExhausted,
-				"The zone 'projects/test-project/zones/us-central1-c' does not have enough resources available to fulfill the request.",
-			))
-			fakeGCE.scriptZone("us-central1-a",
-				gceRunning(),
-				gceHTTPError(http.StatusServiceUnavailable, "backendError", "Internal error. Please try again or contact Google Support."),
-				gceDone(),
-			)
+		vm := &model.VM{ID: "fb-503-backend-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		host := vm.Hostname
+		expectedReqID := uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-1", host))).String()
 
-			receiveConfig(makeFallbackConfig(
-				"fb-503-backend",
-				"us-central1-c",
-				[]string{"us-central1-a", "us-central1-b"},
-				1,
-			))
-			runExpandAndCreateVMs()
+		// Tick 1: us-central1-c stocks out -> rotates to us-central1-a (RUNNING).
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-503-backend-0"], should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
+		assert.Loosely(t, vm.URL, should.BeEmpty)
 
-			vm := &model.VM{ID: "fb-503-backend-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			host := vm.Hostname
-			expectedReqID := uuid.NewSHA1(uuid.Nil, []byte(fmt.Sprintf("create-%s-fz-1", host))).String()
+		// Tick 2: polling us-central1-a hits HTTP 503 backendError.
+		// Must NOT rotate to us-central1-b or increment FallbackZoneRotations.
+		errs = e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-503-backend-0"], should.ErrLike("transiently failed to create instance"))
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
 
-			// Tick 1: us-central1-c stocks out -> rotates to us-central1-a (RUNNING).
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-503-backend-0"], should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
-			assert.Loosely(t, vm.URL, should.BeEmpty)
+		// Tick 3: retries us-central1-a with the exact same requestId (fz-1) -> DONE (no 409 alreadyExists!).
+		errs = e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-503-backend-0"], should.BeNil)
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
+		assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+host))
 
-			// Tick 2: polling us-central1-a hits HTTP 503 backendError.
-			// Must NOT rotate to us-central1-b or increment FallbackZoneRotations.
-			errs = runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-503-backend-0"], should.ErrLike("transiently failed to create instance"))
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
+		// Verify all 3 Insert calls in us-central1-a used the exact same requestId.
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(5))
+		assert.Loosely(t, e.fakeGCE.calls[1].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, e.fakeGCE.calls[1].RequestID, should.Equal(expectedReqID))
+		assert.Loosely(t, e.fakeGCE.calls[2].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, e.fakeGCE.calls[2].RequestID, should.Equal(expectedReqID))
+		assert.Loosely(t, e.fakeGCE.calls[3].Zone, should.Equal("us-central1-a"))
+		assert.Loosely(t, e.fakeGCE.calls[3].RequestID, should.Equal(expectedReqID))
+	})
 
-			// Tick 3: retries us-central1-a with the exact same requestId (fz-1) -> DONE (no 409 alreadyExists!).
-			errs = runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-503-backend-0"], should.BeNil)
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(1)))
-			assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-a/instances/"+host))
+	// Scenario 5: Multi-tick asynchronous RUNNING operations with full wrap-around.
+	// Verifies that when an asynchronous RUNNING operation in the root zone
+	// later fails with ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2, and all
+	// remaining fallback zones also fail with stockout:
+	//   - createInstance wraps the zone cursor back around to
+	//     FallbackOriginalZone ("us-central1-c"), clears FallbackFailedZones
+	//     for the new pass, preserves {{.Zone}} templates, and increments
+	//     FallbackZoneRotations to 2.
+	//   - On Tick 3, createInstance retries the root zone with a fresh
+	//     rotation-scoped requestId ("create-<hostname>-fz-2") so GCE does not
+	//     replay the cached failed operation from Tick 2, succeeding once
+	//     capacity becomes available.
+	t.Run("special GCE responses: multi-tick async RUNNING operations and wrap-around back to root zone", func(t *testing.T) {
+		e := setup(t)
+		// Pass 1 across 2 ticks:
+		// - us-central1-c returns RUNNING on Tick 1, then ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2.
+		// - us-central1-a returns ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2 -> all zones exhausted -> wraps back to us-central1-c.
+		// Pass 2 on Tick 3:
+		// - us-central1-c now has capacity and returns DONE.
+		e.fakeGCE.scriptZone("us-central1-c",
+			gceRunning(),
+			gceOpError(errCodeZoneResourcePoolExhausted, "The zone does not have enough resources available."),
+			gceDone(),
+		)
+		e.fakeGCE.scriptZone("us-central1-a",
+			gceOpError(errCodeZoneResourcePoolExhausted, "The zone does not have enough resources available."),
+		)
 
-			// Verify all 3 Insert calls in us-central1-a used the exact same requestId.
-			assert.Loosely(t, len(fakeGCE.calls), should.Equal(5))
-			assert.Loosely(t, fakeGCE.calls[1].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, fakeGCE.calls[1].RequestID, should.Equal(expectedReqID))
-			assert.Loosely(t, fakeGCE.calls[2].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, fakeGCE.calls[2].RequestID, should.Equal(expectedReqID))
-			assert.Loosely(t, fakeGCE.calls[3].Zone, should.Equal("us-central1-a"))
-			assert.Loosely(t, fakeGCE.calls[3].RequestID, should.Equal(expectedReqID))
-		})
+		e.receiveConfig(makeFallbackConfig(
+			"fb-wrap",
+			"us-central1-c",
+			[]string{"us-central1-a"},
+			1,
+		))
+		e.runExpandAndCreateVMs()
 
-		// Scenario 5: Multi-tick asynchronous RUNNING operations with full wrap-around.
-		// Verifies that when an asynchronous RUNNING operation in the root zone
-		// later fails with ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2, and all
-		// remaining fallback zones also fail with stockout:
-		//   - createInstance wraps the zone cursor back around to
-		//     FallbackOriginalZone ("us-central1-c"), clears FallbackFailedZones
-		//     for the new pass, preserves {{.Zone}} templates, and increments
-		//     FallbackZoneRotations to 2.
-		//   - On Tick 3, createInstance retries the root zone with a fresh
-		//     rotation-scoped requestId ("create-<hostname>-fz-2") so GCE does not
-		//     replay the cached failed operation from Tick 2, succeeding once
-		//     capacity becomes available.
-		t.Run("special GCE responses: multi-tick async RUNNING operations and wrap-around back to root zone", func(t *ftt.Test) {
-			// Pass 1 across 2 ticks:
-			// - us-central1-c returns RUNNING on Tick 1, then ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2.
-			// - us-central1-a returns ZONE_RESOURCE_POOL_EXHAUSTED on Tick 2 -> all zones exhausted -> wraps back to us-central1-c.
-			// Pass 2 on Tick 3:
-			// - us-central1-c now has capacity and returns DONE.
-			fakeGCE.scriptZone("us-central1-c",
-				gceRunning(),
-				gceOpError(errCodeZoneResourcePoolExhausted, "The zone does not have enough resources available."),
-				gceDone(),
-			)
-			fakeGCE.scriptZone("us-central1-a",
-				gceOpError(errCodeZoneResourcePoolExhausted, "The zone does not have enough resources available."),
-			)
+		// Tick 1: root zone us-central1-c is RUNNING.
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-wrap-0"], should.BeNil)
 
-			receiveConfig(makeFallbackConfig(
-				"fb-wrap",
-				"us-central1-c",
-				[]string{"us-central1-a"},
-				1,
-			))
-			runExpandAndCreateVMs()
+		// Tick 2: root zone fails with async stockout -> rotates to us-central1-a -> also fails -> wraps back to us-central1-c.
+		errs = e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-wrap-0"], should.ErrLike("all candidate zones exhausted, rotating back to original zone us-central1-c"))
 
-			// Tick 1: root zone us-central1-c is RUNNING.
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-wrap-0"], should.BeNil)
+		vm := &model.VM{ID: "fb-wrap-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackFailedZones, should.BeEmpty)
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
 
-			// Tick 2: root zone fails with async stockout -> rotates to us-central1-a -> also fails -> wraps back to us-central1-c.
-			errs = runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-wrap-0"], should.ErrLike("all candidate zones exhausted, rotating back to original zone us-central1-c"))
+		// Tick 3: retries root zone us-central1-c with new requestId (fz-2) and succeeds.
+		errs = e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-wrap-0"], should.BeNil)
 
-			vm := &model.VM{ID: "fb-wrap-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackOriginalZone, should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackFailedZones, should.BeEmpty)
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/{{.Zone}}/machineTypes/n2-standard-8"))
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
+		assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
+		assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-c/instances/"+vm.Hostname))
+	})
 
-			// Tick 3: retries root zone us-central1-c with new requestId (fz-2) and succeeds.
-			errs = runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-wrap-0"], should.BeNil)
+	// Scenario 6: Permanent non-stockout GCE operation error (QUOTA_EXCEEDED).
+	// Verifies that when GCE returns a non-stockout operation error (such as
+	// regional QUOTA_EXCEEDED):
+	//   - handleOperationErrors does not rotate to sibling zones in the same
+	//     region and instead deletes the unassigned model.VM entity from
+	//     Datastore.
+	//   - The next expand-configs and create-instances cycle recreates a fresh
+	//     model.VM entity that succeeds in the root zone once quota is
+	//     available.
+	t.Run("special GCE responses: permanent non-stockout error deletes VM without fallback and recreates on next expand", func(t *testing.T) {
+		e := setup(t)
+		// Attempt 1 in root zone us-central1-c fails with QUOTA_EXCEEDED (non-stockout),
+		// Attempt 2 succeeds once quota is available.
+		e.fakeGCE.scriptZone("us-central1-c",
+			gceOpError(errCodeQuotaExceeded, "Quota 'CPUS' exceeded. Limit: 100.0 in region us-central1."),
+			gceDone(),
+		)
 
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(2)))
-			assert.Loosely(t, vm.Attributes.GetMachineType(), should.Equal("zones/us-central1-c/machineTypes/n2-standard-8"))
-			assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-c/instances/"+vm.Hostname))
-		})
+		e.receiveConfig(makeFallbackConfig(
+			"fb-quota",
+			"us-central1-c",
+			[]string{"us-central1-a"},
+			1,
+		))
+		e.runExpandAndCreateVMs()
 
-		// Scenario 6: Permanent non-stockout GCE operation error (QUOTA_EXCEEDED).
-		// Verifies that when GCE returns a non-stockout operation error (such as
-		// regional QUOTA_EXCEEDED):
-		//   - handleOperationErrors does not rotate to sibling zones in the same
-		//     region and instead deletes the unassigned model.VM entity from
-		//     Datastore.
-		//   - The next expand-configs and create-instances cycle recreates a fresh
-		//     model.VM entity that succeeds in the root zone once quota is
-		//     available.
-		t.Run("special GCE responses: permanent non-stockout error deletes VM without fallback and recreates on next expand", func(t *ftt.Test) {
-			// Attempt 1 in root zone us-central1-c fails with QUOTA_EXCEEDED (non-stockout),
-			// Attempt 2 succeeds once quota is available.
-			fakeGCE.scriptZone("us-central1-c",
-				gceOpError(errCodeQuotaExceeded, "Quota 'CPUS' exceeded. Limit: 100.0 in region us-central1."),
-				gceDone(),
-			)
+		// Tick 1: QUOTA_EXCEEDED does not rotate to us-central1-a; deletes the failed VM entity.
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-quota-0"], should.ErrLike("failed to create instance"))
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(1))
+		assert.Loosely(t, e.fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
+		assert.Loosely(t, datastore.Get(e.c, &model.VM{ID: "fb-quota-0"}), should.Equal(datastore.ErrNoSuchEntity))
 
-			receiveConfig(makeFallbackConfig(
-				"fb-quota",
-				"us-central1-c",
-				[]string{"us-central1-a"},
-				1,
-			))
-			runExpandAndCreateVMs()
+		// Next expand-configs + create-instances cycle creates a fresh VM entity that succeeds in us-central1-c.
+		e.runExpandAndCreateVMs()
+		errs = e.runCreateInstancesTick()
+		assert.Loosely(t, errs["fb-quota-0"], should.BeNil)
 
-			// Tick 1: QUOTA_EXCEEDED does not rotate to us-central1-a; deletes the failed VM entity.
-			errs := runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-quota-0"], should.ErrLike("failed to create instance"))
-			assert.Loosely(t, len(fakeGCE.calls), should.Equal(1))
-			assert.Loosely(t, fakeGCE.calls[0].Zone, should.Equal("us-central1-c"))
-			assert.Loosely(t, datastore.Get(c, &model.VM{ID: "fb-quota-0"}), should.Equal(datastore.ErrNoSuchEntity))
-
-			// Next expand-configs + create-instances cycle creates a fresh VM entity that succeeds in us-central1-c.
-			runExpandAndCreateVMs()
-			errs = runCreateInstancesTick()
-			assert.Loosely(t, errs["fb-quota-0"], should.BeNil)
-
-			vm := &model.VM{ID: "fb-quota-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
-			assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(0)))
-			assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-c/instances/"+vm.Hostname))
-		})
+		vm := &model.VM{ID: "fb-quota-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
+		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(0)))
+		assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-c/instances/"+vm.Hostname))
 	})
 }
 
 func TestVMReimageIntegration(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("end-to-end in-place VM reimaging and DOA timeout fallback", t, func(t *ftt.Test) {
+	type reimageEnv struct {
+		c          context.Context
+		tc         testclock.TestClock
+		sched      *tqtesting.Scheduler
+		fakeGCE    *fakeGCEServer
+		swr        *mockSwarmingBotsClient
+		cfgServer  *rpc.Config
+		drainQueue func()
+	}
+
+	setup := func(t *testing.T) *reimageEnv {
+		t.Helper()
 		dsp := &tq.Dispatcher{}
 		registerTasks(dsp)
 		fakeGCE := newFakeGCEServer()
@@ -1085,247 +1120,258 @@ func TestVMReimageIntegration(t *testing.T) {
 		datastore.GetTestable(c).AutoIndex(true)
 		datastore.GetTestable(c).Consistent(true)
 
-		cfgServer := &rpc.Config{}
+		e := &reimageEnv{
+			c:         c,
+			tc:        tc,
+			sched:     sched,
+			fakeGCE:   fakeGCE,
+			swr:       swr,
+			cfgServer: &rpc.Config{},
+		}
 		resetScheduler := func() {
-			c, sched = tq.TestingContext(c, dsp)
-			c = withSwarming(withCompute(withDispatcher(c, dsp), ComputeService{Stable: gceSrv}), func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+			e.c, e.sched = tq.TestingContext(e.c, dsp)
+			e.c = withSwarming(withCompute(withDispatcher(e.c, dsp), ComputeService{Stable: gceSrv}), func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
 		}
 
-		drainQueue := func() {
-			for len(sched.Tasks()) > 0 {
-				pending := sched.Tasks().Payloads()
+		e.drainQueue = func() {
+			for len(e.sched.Tasks()) > 0 {
+				pending := e.sched.Tasks().Payloads()
 				resetScheduler()
 				for _, p := range pending {
 					switch tk := p.(type) {
 					case *tasks.ExpandConfig:
-						assert.Loosely(t, expandConfig(c, tk), should.BeNil)
+						assert.Loosely(t, expandConfig(e.c, tk), should.BeNil)
 					case *tasks.CreateVM:
-						assert.Loosely(t, createVM(c, tk), should.BeNil)
+						assert.Loosely(t, createVM(e.c, tk), should.BeNil)
 					case *tasks.CreateInstance:
-						assert.Loosely(t, createInstance(c, tk), should.BeNil)
+						assert.Loosely(t, createInstance(e.c, tk), should.BeNil)
 					case *tasks.ManageBot:
-						assert.Loosely(t, manageBot(c, tk), should.BeNil)
+						assert.Loosely(t, manageBot(e.c, tk), should.BeNil)
 					case *tasks.InspectSwarming:
-						assert.Loosely(t, inspectSwarming(c, tk), should.BeNil)
+						assert.Loosely(t, inspectSwarming(e.c, tk), should.BeNil)
 					case *tasks.DeleteStaleSwarmingBots:
-						assert.Loosely(t, deleteStaleSwarmingBots(c, tk), should.BeNil)
+						assert.Loosely(t, deleteStaleSwarmingBots(e.c, tk), should.BeNil)
 					case *tasks.TerminateBot:
-						assert.Loosely(t, terminateBot(c, tk), should.BeNil)
+						assert.Loosely(t, terminateBot(e.c, tk), should.BeNil)
 					case *tasks.ReimageInstance:
-						assert.Loosely(t, reimageInstance(c, tk), should.BeNil)
+						assert.Loosely(t, reimageInstance(e.c, tk), should.BeNil)
 					case *tasks.DestroyInstance:
-						assert.Loosely(t, destroyInstance(c, tk), should.BeNil)
+						assert.Loosely(t, destroyInstance(e.c, tk), should.BeNil)
 					case *tasks.DeleteBot:
-						assert.Loosely(t, deleteBot(c, tk), should.BeNil)
+						assert.Loosely(t, deleteBot(e.c, tk), should.BeNil)
 					}
 				}
 			}
 		}
 
-		makeReimageConfig := func(prefix, rev, img string) *config.Config {
-			return &config.Config{
-				Prefix:          prefix,
-				Revision:        rev,
-				Swarming:        "chromium-swarm-dev.appspot.com",
-				Owner:           []string{"owners"},
-				RecycleStrategy: config.RecycleStrategy_RECYCLE_STRATEGY_REIMAGE_IN_PLACE,
-				Amount:          &config.Amount{Min: 1, Max: 1},
-				Lifetime:        &config.TimePeriod{Time: &config.TimePeriod_Seconds{Seconds: 1800}},
-				Timeout:         &config.TimePeriod{Time: &config.TimePeriod_Seconds{Seconds: 600}},
-				Attributes: &config.VM{
-					Project:       "test-project",
-					Zone:          "us-central1-c",
-					FallbackZones: []string{"us-central1-a"},
-					MachineType:   "zones/{{.Zone}}/machineTypes/n2-standard-8",
-					Disk: []*config.Disk{
-						{
-							Image: img,
-							Type:  "zones/{{.Zone}}/diskTypes/pd-ssd",
-							Size:  100,
-						},
+		return e
+	}
+
+	makeReimageConfig := func(prefix, rev, img string) *config.Config {
+		return &config.Config{
+			Prefix:          prefix,
+			Revision:        rev,
+			Swarming:        "chromium-swarm-dev.appspot.com",
+			Owner:           []string{"owners"},
+			RecycleStrategy: config.RecycleStrategy_RECYCLE_STRATEGY_REIMAGE_IN_PLACE,
+			Amount:          &config.Amount{Min: 1, Max: 1},
+			Lifetime:        &config.TimePeriod{Time: &config.TimePeriod_Seconds{Seconds: 1800}},
+			Timeout:         &config.TimePeriod{Time: &config.TimePeriod_Seconds{Seconds: 600}},
+			Attributes: &config.VM{
+				Project:       "test-project",
+				Zone:          "us-central1-c",
+				FallbackZones: []string{"us-central1-a"},
+				MachineType:   "zones/{{.Zone}}/machineTypes/n2-standard-8",
+				Disk: []*config.Disk{
+					{
+						Image: img,
+						Type:  "zones/{{.Zone}}/diskTypes/pd-ssd",
+						Size:  100,
 					},
 				},
+			},
+		}
+	}
+
+	t.Run("reimages fallback-zone VM in place across image uprev and 2 short lifetimes without losing capacity", func(t *testing.T) {
+		e := setup(t)
+		// Primary zone us-central1-c stays stocked out; fallback us-central1-a
+		// creates the VM, starts an async RUNNING reimage on PUT, and completes on poll.
+		e.fakeGCE.scriptZone("us-central1-c",
+			gceOpError(errCodeZoneResourcePoolExhausted, "us-central1-c exhausted"),
+			gceOpError(errCodeZoneResourcePoolExhausted, "us-central1-c still exhausted"),
+		)
+		e.fakeGCE.scriptZone("us-central1-a",
+			gceDone(),    // Initial POST in fallback zone
+			gceRunning(), // PUT instances.update returns RUNNING
+			gceDone(),    // GET operations/op-reimage-1 returns DONE
+		)
+
+		_, err := e.cfgServer.Ensure(e.c, &config.EnsureRequest{
+			Id:     "reimage-fb",
+			Config: makeReimageConfig("reimage-fb", "rev-1", "projects/test-project/global/images/jammy-v1"),
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, expandConfigsAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, createInstancesAsync(e.c), should.BeNil)
+		e.drainQueue()
+
+		vm := &model.VM{ID: "reimage-fb-0"}
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		origHost, origURL, firstCreated := vm.Hostname, vm.URL, vm.Created
+		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
+
+		// Lifetime 1: Swarming bot connects.
+		e.tc.Add(30 * time.Second)
+		firstSeen := e.tc.Now()
+		e.swr.listBotsResponse = &swarmingpb.BotInfoListResponse{
+			Items: []*swarmingpb.BotInfo{{
+				BotId:       origHost,
+				FirstSeenTs: timestamppb.New(firstSeen),
+				LastSeenTs:  timestamppb.New(firstSeen),
+			}},
+		}
+		e.swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{}
+		assert.Loosely(t, inspectSwarmingAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Connected, should.Equal(firstSeen.Unix()))
+
+		// Config updates disk image to jammy-v2 and Lifetime 1 (30m) expires.
+		_, err = e.cfgServer.Ensure(e.c, &config.EnsureRequest{
+			Id:     "reimage-fb",
+			Config: makeReimageConfig("reimage-fb", "rev-2", "projects/test-project/global/images/jammy-v2"),
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, expandConfigsAsync(e.c), should.BeNil)
+		e.drainQueue()
+
+		e.tc.Add(35 * time.Minute)
+		e.swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(e.tc.Now())
+		e.swr.terminateBotResponse = &swarmingpb.TerminateResponse{TaskId: "term-1"}
+		assert.Loosely(t, inspectSwarmingAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, e.swr.calls, should.BeGreaterThan(0))
+
+		// Bot finishes terminating -> manageBot triggers in-place reimage PUT (RUNNING).
+		deadAt := e.tc.Now()
+		e.swr.getBotResponse = &swarmingpb.BotInfo{
+			BotId:             origHost,
+			FirstSeenTs:       timestamppb.New(firstSeen),
+			LastSeenTs:        timestamppb.New(deadAt),
+			IsDead:            true,
+			TerminationTaskId: "term-1",
+		}
+		assert.Loosely(t, manageBot(e.c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
+		e.drainQueue()
+
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Reimaging, should.Equal(deadAt.Unix()))
+		assert.Loosely(t, vm.ReimageOp, should.Equal("op-reimage-1"))
+
+		// Next 1-minute manageBot tick polls ZoneOperations.Get -> DONE -> finishes reimage.
+		e.tc.Add(time.Minute)
+		reimageDoneAt := e.tc.Now()
+		assert.Loosely(t, manageBot(e.c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
+		e.drainQueue()
+
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Hostname, should.Equal(origHost))
+		assert.Loosely(t, vm.URL, should.Equal(origURL))
+		assert.Loosely(t, vm.Created, should.Equal(reimageDoneAt.Unix()))
+		assert.Loosely(t, vm.Created, should.BeGreaterThan(firstCreated))
+		assert.Loosely(t, vm.Connected, should.Equal(int64(0)))
+		assert.Loosely(t, vm.Reimaging, should.Equal(int64(0)))
+		assert.Loosely(t, vm.Revision, should.Equal("rev-2"))
+		assert.Loosely(t, vm.Attributes.GetDisk()[0].GetImage(), should.Equal("projects/test-project/global/images/jammy-v2"))
+		assert.Loosely(t, reimageMetricCount(e.c, "success", "none"), should.Equal(int64(1)))
+
+		// Delayed duplicate tasks from Lifetime 1 must be clean no-ops in Lifetime 2.
+		prevGCECalls, prevSwrCalls := len(e.fakeGCE.calls), e.swr.calls
+		assert.Loosely(t, reimageInstance(e.c, &tasks.ReimageInstance{Id: vm.ID, Url: origURL, Created: firstCreated}), should.BeNil)
+		assert.Loosely(t, terminateBot(e.c, &tasks.TerminateBot{Id: vm.ID, Hostname: origHost, Created: firstCreated}), should.BeNil)
+		assert.Loosely(t, deleteStaleSwarmingBots(e.c, &tasks.DeleteStaleSwarmingBots{
+			Bots: []*tasks.DeleteStaleSwarmingBot{{
+				Id:          vm.ID,
+				FirstSeenTs: firstSeen.UTC().Format(utcRFC3339),
+				Created:     firstCreated,
+			}},
+		}), should.BeNil)
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(prevGCECalls))
+		assert.Loosely(t, e.swr.calls, should.Equal(prevSwrCalls))
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Connected, should.Equal(int64(0)))
+
+		// Before the rebooted bot reconnects, Swarming still returns Lifetime 1's dead BotInfo;
+		// manageBot must NOT destroy the VM before Timeout (600s).
+		e.tc.Add(2 * time.Minute)
+		assert.Loosely(t, manageBot(e.c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
+		assert.Loosely(t, e.sched.Tasks(), should.BeEmpty)
+
+		// Rebooted bot reconnects in Lifetime 2 (preserving Lifetime 1's FirstSeenTs).
+		reconnectAt := e.tc.Now()
+		e.swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(reconnectAt)
+		assert.Loosely(t, inspectSwarmingAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, datastore.Get(e.c, vm), should.BeNil)
+		assert.Loosely(t, vm.Connected, should.Equal(reconnectAt.Unix()))
+
+		// Lifetime 2 expires <1h after Lifetime 1's terminateBot; scoped terminate memcache key allows a second TerminateBot RPC.
+		prevCalls := e.swr.calls
+		e.tc.Add(35 * time.Minute)
+		e.swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(e.tc.Now())
+		assert.Loosely(t, inspectSwarmingAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, e.swr.calls, should.Equal(prevCalls+3))
+
+		// Verify GCE saw PUT in us-central1-a with RESTART and jammy-v2, and zero DELETE calls.
+		var putCalls, deleteCalls int
+		for _, call := range e.fakeGCE.calls {
+			switch call.Method {
+			case http.MethodPut:
+				putCalls++
+				assert.Loosely(t, call.Zone, should.Equal("us-central1-a"))
+				assert.Loosely(t, call.Action, should.Equal("RESTART"))
+				assert.Loosely(t, call.SourceImage, should.Equal("projects/test-project/global/images/jammy-v2"))
+			case http.MethodDelete:
+				deleteCalls++
 			}
 		}
+		assert.Loosely(t, putCalls, should.Equal(1))
+		assert.Loosely(t, deleteCalls, should.Equal(0))
+	})
 
-		t.Run("reimages fallback-zone VM in place across image uprev and 2 short lifetimes without losing capacity", func(t *ftt.Test) {
-			// Primary zone us-central1-c stays stocked out; fallback us-central1-a
-			// creates the VM, starts an async RUNNING reimage on PUT, and completes on poll.
-			fakeGCE.scriptZone("us-central1-c",
-				gceOpError(errCodeZoneResourcePoolExhausted, "us-central1-c exhausted"),
-				gceOpError(errCodeZoneResourcePoolExhausted, "us-central1-c still exhausted"),
-			)
-			fakeGCE.scriptZone("us-central1-a",
-				gceDone(),    // Initial POST in fallback zone
-				gceRunning(), // PUT instances.update returns RUNNING
-				gceDone(),    // GET operations/op-reimage-1 returns DONE
-			)
-
-			_, err := cfgServer.Ensure(c, &config.EnsureRequest{
-				Id:     "reimage-fb",
-				Config: makeReimageConfig("reimage-fb", "rev-1", "projects/test-project/global/images/jammy-v1"),
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, expandConfigsAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, createInstancesAsync(c), should.BeNil)
-			drainQueue()
-
-			vm := &model.VM{ID: "reimage-fb-0"}
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			origHost, origURL, firstCreated := vm.Hostname, vm.URL, vm.Created
-			assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-a"))
-
-			// Lifetime 1: Swarming bot connects.
-			tc.Add(30 * time.Second)
-			firstSeen := tc.Now()
-			swr.listBotsResponse = &swarmingpb.BotInfoListResponse{
-				Items: []*swarmingpb.BotInfo{{
-					BotId:       origHost,
-					FirstSeenTs: timestamppb.New(firstSeen),
-					LastSeenTs:  timestamppb.New(firstSeen),
-				}},
-			}
-			swr.listBotEventsResponse = &swarmingpb.BotEventsResponse{}
-			assert.Loosely(t, inspectSwarmingAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Connected, should.Equal(firstSeen.Unix()))
-
-			// Config updates disk image to jammy-v2 and Lifetime 1 (30m) expires.
-			_, err = cfgServer.Ensure(c, &config.EnsureRequest{
-				Id:     "reimage-fb",
-				Config: makeReimageConfig("reimage-fb", "rev-2", "projects/test-project/global/images/jammy-v2"),
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, expandConfigsAsync(c), should.BeNil)
-			drainQueue()
-
-			tc.Add(35 * time.Minute)
-			swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(tc.Now())
-			swr.terminateBotResponse = &swarmingpb.TerminateResponse{TaskId: "term-1"}
-			assert.Loosely(t, inspectSwarmingAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, swr.calls, should.BeGreaterThan(0))
-
-			// Bot finishes terminating -> manageBot triggers in-place reimage PUT (RUNNING).
-			deadAt := tc.Now()
-			swr.getBotResponse = &swarmingpb.BotInfo{
-				BotId:             origHost,
-				FirstSeenTs:       timestamppb.New(firstSeen),
-				LastSeenTs:        timestamppb.New(deadAt),
-				IsDead:            true,
-				TerminationTaskId: "term-1",
-			}
-			assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
-			drainQueue()
-
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Reimaging, should.Equal(deadAt.Unix()))
-			assert.Loosely(t, vm.ReimageOp, should.Equal("op-reimage-1"))
-
-			// Next 1-minute manageBot tick polls ZoneOperations.Get -> DONE -> finishes reimage.
-			tc.Add(time.Minute)
-			reimageDoneAt := tc.Now()
-			assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
-			drainQueue()
-
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Hostname, should.Equal(origHost))
-			assert.Loosely(t, vm.URL, should.Equal(origURL))
-			assert.Loosely(t, vm.Created, should.Equal(reimageDoneAt.Unix()))
-			assert.Loosely(t, vm.Created, should.BeGreaterThan(firstCreated))
-			assert.Loosely(t, vm.Connected, should.Equal(int64(0)))
-			assert.Loosely(t, vm.Reimaging, should.Equal(int64(0)))
-			assert.Loosely(t, vm.Revision, should.Equal("rev-2"))
-			assert.Loosely(t, vm.Attributes.GetDisk()[0].GetImage(), should.Equal("projects/test-project/global/images/jammy-v2"))
-			assert.Loosely(t, reimageMetricCount(c, "success", "none"), should.Equal(int64(1)))
-
-			// Delayed duplicate tasks from Lifetime 1 must be clean no-ops in Lifetime 2.
-			prevGCECalls, prevSwrCalls := len(fakeGCE.calls), swr.calls
-			assert.Loosely(t, reimageInstance(c, &tasks.ReimageInstance{Id: vm.ID, Url: origURL, Created: firstCreated}), should.BeNil)
-			assert.Loosely(t, terminateBot(c, &tasks.TerminateBot{Id: vm.ID, Hostname: origHost, Created: firstCreated}), should.BeNil)
-			assert.Loosely(t, deleteStaleSwarmingBots(c, &tasks.DeleteStaleSwarmingBots{
-				Bots: []*tasks.DeleteStaleSwarmingBot{{
-					Id:          vm.ID,
-					FirstSeenTs: firstSeen.UTC().Format(utcRFC3339),
-					Created:     firstCreated,
-				}},
-			}), should.BeNil)
-			assert.Loosely(t, len(fakeGCE.calls), should.Equal(prevGCECalls))
-			assert.Loosely(t, swr.calls, should.Equal(prevSwrCalls))
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Connected, should.Equal(int64(0)))
-
-			// Before the rebooted bot reconnects, Swarming still returns Lifetime 1's dead BotInfo;
-			// manageBot must NOT destroy the VM before Timeout (600s).
-			tc.Add(2 * time.Minute)
-			assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: vm.ID}), should.BeNil)
-			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
-
-			// Rebooted bot reconnects in Lifetime 2 (preserving Lifetime 1's FirstSeenTs).
-			reconnectAt := tc.Now()
-			swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(reconnectAt)
-			assert.Loosely(t, inspectSwarmingAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, datastore.Get(c, vm), should.BeNil)
-			assert.Loosely(t, vm.Connected, should.Equal(reconnectAt.Unix()))
-
-			// Lifetime 2 expires <1h after Lifetime 1's terminateBot; scoped terminate memcache key allows a second TerminateBot RPC.
-			prevCalls := swr.calls
-			tc.Add(35 * time.Minute)
-			swr.listBotsResponse.Items[0].LastSeenTs = timestamppb.New(tc.Now())
-			assert.Loosely(t, inspectSwarmingAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, swr.calls, should.Equal(prevCalls+3))
-
-			// Verify GCE saw PUT in us-central1-a with RESTART and jammy-v2, and zero DELETE calls.
-			var putCalls, deleteCalls int
-			for _, call := range fakeGCE.calls {
-				switch call.Method {
-				case http.MethodPut:
-					putCalls++
-					assert.Loosely(t, call.Zone, should.Equal("us-central1-a"))
-					assert.Loosely(t, call.Action, should.Equal("RESTART"))
-					assert.Loosely(t, call.SourceImage, should.Equal("projects/test-project/global/images/jammy-v2"))
-				case http.MethodDelete:
-					deleteCalls++
-				}
-			}
-			assert.Loosely(t, putCalls, should.Equal(1))
-			assert.Loosely(t, deleteCalls, should.Equal(0))
+	t.Run("dead-on-arrival unconnected VM exceeding Timeout is deleted instead of reimaged", func(t *testing.T) {
+		e := setup(t)
+		e.fakeGCE.scriptZone("us-central1-c", gceDone())
+		_, err := e.cfgServer.Ensure(e.c, &config.EnsureRequest{
+			Id:     "reimage-doa",
+			Config: makeReimageConfig("reimage-doa", "rev-1", "projects/test-project/global/images/jammy-v1"),
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, expandConfigsAsync(e.c), should.BeNil)
+		e.drainQueue()
+		assert.Loosely(t, createInstancesAsync(e.c), should.BeNil)
+		e.drainQueue()
 
-		t.Run("dead-on-arrival unconnected VM exceeding Timeout is deleted instead of reimaged", func(t *ftt.Test) {
-			fakeGCE.scriptZone("us-central1-c", gceDone())
-			_, err := cfgServer.Ensure(c, &config.EnsureRequest{
-				Id:     "reimage-doa",
-				Config: makeReimageConfig("reimage-doa", "rev-1", "projects/test-project/global/images/jammy-v1"),
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, expandConfigsAsync(c), should.BeNil)
-			drainQueue()
-			assert.Loosely(t, createInstancesAsync(c), should.BeNil)
-			drainQueue()
+		// Bot never registers in Swarming (NotFound) and exceeds 600s Timeout.
+		e.swr.err = status.Errorf(codes.NotFound, "bot not found")
+		e.tc.Add(601 * time.Second)
+		assert.Loosely(t, manageBot(e.c, &tasks.ManageBot{Id: "reimage-doa-0"}), should.BeNil)
+		e.drainQueue()
 
-			// Bot never registers in Swarming (NotFound) and exceeds 600s Timeout.
-			swr.err = status.Errorf(codes.NotFound, "bot not found")
-			tc.Add(601 * time.Second)
-			assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "reimage-doa-0"}), should.BeNil)
-			drainQueue()
-
-			assert.Loosely(t, datastore.Get(c, &model.VM{ID: "reimage-doa-0"}), should.Equal(datastore.ErrNoSuchEntity))
-			var putCalls, deleteCalls int
-			for _, call := range fakeGCE.calls {
-				if call.Method == http.MethodPut {
-					putCalls++
-				}
-				if call.Method == http.MethodDelete {
-					deleteCalls++
-				}
+		assert.Loosely(t, datastore.Get(e.c, &model.VM{ID: "reimage-doa-0"}), should.Equal(datastore.ErrNoSuchEntity))
+		var putCalls, deleteCalls int
+		for _, call := range e.fakeGCE.calls {
+			if call.Method == http.MethodPut {
+				putCalls++
 			}
-			assert.Loosely(t, putCalls, should.Equal(0))
-			assert.Loosely(t, deleteCalls, should.Equal(1))
-		})
+			if call.Method == http.MethodDelete {
+				deleteCalls++
+			}
+		}
+		assert.Loosely(t, putCalls, should.Equal(0))
+		assert.Loosely(t, deleteCalls, should.Equal(1))
 	})
 }
