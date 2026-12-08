@@ -1,6 +1,6 @@
 ---
 name: add-editable-field
-description: Orchestrates adding a new editable inventory field to Fleet Console across three distinct CLs (proto, backend handler, frontend UI) using a universal Field Archetype Matrix. Enforces copying both the Progress Checklist and the Field Technical Context block across all execution turns. Use when you need to make a UFS inventory field editable in ChromeOS Device Details cards.
+description: End-to-end workflow (proto, backend UFS mapping, editable UI card, and Shivas preview) for making a UFS inventory field (e.g., hive, zone, RPM, servo) editable on Fleet Console ChromeOS DUT and labstation Device Details pages. Don't use for only researching a UFS field (use ufs-field-researcher) or read-only Device Details UI edits.
 ---
 
 # Add Editable Field Orchestrator Skill

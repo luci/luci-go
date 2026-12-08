@@ -1,11 +1,9 @@
 ---
 name: high-density-ui
 description: >-
-  Guidelines for building high-density enterprise UIs in Fleet Console using the
-  shared theme tokens, recipes, and variants in src/fleet/theme/. Use when
-  designing, styling, or modifying React components, tables, filters, and
-  dashboard layouts in Fleet Console. Don't use for Go backend code or
-  non-visual utility functions.
+  High-density styling, layout, and light/dark theming for Fleet Console UI
+  (tables, filters, dashboards, page layouts, colors, and contrast). Don't use
+  for Go backend code or non-visual logic and utilities.
 ---
 
 # High-Density UI Skill

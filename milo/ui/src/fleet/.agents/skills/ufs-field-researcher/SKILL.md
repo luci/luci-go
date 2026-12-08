@@ -1,6 +1,6 @@
 ---
 name: ufs-field-researcher
-description: Researches a Unified Fleet System (UFS) and Shivas inventory field by searching exact controller functions, protobuf messages, and CLI flag registrations. Outputs a formatted Field Technical Context block for use in chat. Use when adding a new editable inventory field to Fleet Console or when investigating UFS field mechanics and history.
+description: Researching a ChromeOS DUT or labstation inventory field in Unified Fleet System (UFS) and Shivas—definition, sibling fields, validation, history, Shivas flag, redeploy impact, and whether Fleet Console backend already exposes it—before making it editable or when investigating how it works.
 ---
 
 # UFS Field Researcher Skill

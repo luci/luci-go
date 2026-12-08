@@ -1,10 +1,9 @@
 ---
 name: senior-reviewer
 description: >-
-  Performs a self-review of changed code using a Senior Reviewer subagent. Use
-  before uploading a CL or completing a feature to identify bugs, security
-  issues, styling drift, or style inconsistencies. Don't use for initial
-  exploration, draft code spikes, or non-Fleet repositories.
+  Pre-upload self-review of Fleet Console frontend code diffs, CL descriptions,
+  and visual Demo proof. Don't use for initial exploration, draft spikes,
+  reviewing other people's CLs, or non-Fleet repositories.
 ---
 
 # Senior Reviewer Skill

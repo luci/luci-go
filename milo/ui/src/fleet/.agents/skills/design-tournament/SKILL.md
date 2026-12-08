@@ -1,6 +1,6 @@
 ---
 name: design-tournament
-description: Organizes, executes, and judges multi-persona UX Design Tournaments to explore alternative UI architectures, visual treatments, and interaction models across Fleet Console features. Use when creating new complex UI views, overhauling existing pages, or resolving open-ended UX design decisions.
+description: Exploring competing layout or UX design options for a new complex Fleet Console view, major page overhaul, or open-ended design decision. Don't use for small UI fixes or styling tweaks.
 ---
 
 # UX Design Tournament Skill

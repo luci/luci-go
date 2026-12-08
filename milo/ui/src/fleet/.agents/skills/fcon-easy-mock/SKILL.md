@@ -1,6 +1,6 @@
 ---
 name: fcon-easy-mock
-description: Instructions for building and packaging standalone static Fleet Console UI prototype bundles (dist_proto/) with client-side mock data and reproducible git patches for any static host.
+description: Building, previewing, and sharing a standalone static Fleet Console UI prototype with mocked backend data—for multi-page UX explorations, major redesigns, or features whose backend RPCs don't exist yet. Don't use for routine fixes, small 1-CL changes, or production CL demos (use prepare-cl and deploy-ui-demo).
 ---
 
 # FCon Easy Mock Skill (`fcon-easy-mock`)

@@ -15,8 +15,8 @@ Follow these standards when creating or updating agentic skills in this reposito
 
 2. **YAML Frontmatter**:
    - `name`: Must exactly match the directory name.
-   - `description`: A clear, concise summary of what the skill does and **exactly when to trigger it**, written in the third person.
-     *Example:* `description: Verifies, commits, and uploads code changes as a Gerrit CL. Use when you have completed a task, fixed a bug, or are ready to submit changes for review.`
+   - `description`: Give an agent just enough context to decide whether to read the skill (when it applies and, where helpful, when it does not). **Never explain how the skill works**—omit internal steps, subagents/personas, checklists, output formats, named frameworks, CLI flags, or file paths.
+     *Example:* `description: Committing and uploading Fleet Console code changes as a Gerrit CL for review once a task or bug fix is complete. Don't use for read-only exploration.`
 
 3. **Checklist Copy Pattern**:
    - If the skill represents a multi-step workflow, you MUST define a **Progress Checklist** block.
@@ -59,7 +59,7 @@ Before checking in a new or modified skill, you MUST validate that it works as e
 ```
 Progress:
 - [ ] Step 1: Ensure directory name matches frontmatter name in spinal-case
-- [ ] Step 2: Confirm trigger conditions are explicitly stated in description
+- [ ] Step 2: Confirm description provides only decision context (when to read/skip) and never explains how the skill works
 - [ ] Step 3: Implement Checklist Copy Pattern for any sequential step execution
 - [ ] Step 4: Verify all links to sibling skills are portable relative paths
 - [ ] Step 5: Enforce .tmp/ usage for all transient/generated test files

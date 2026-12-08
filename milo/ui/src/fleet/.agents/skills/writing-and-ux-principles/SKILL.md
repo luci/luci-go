@@ -1,6 +1,11 @@
 ---
 name: writing-and-ux-principles
-description: Standardizes UI copy writing guidelines (George Orwell's Writing Rules & Material Design Writing Spec) and cognitive UX principles (Laws of UX & Gestalt Laws) across all Fleet Console features. Use whenever authoring user-facing text, tooltips, status badges, dialogs, or establishing visual layout hierarchy.
+description: >-
+  Wording and cognitive-UX rules for Fleet Console: writing or reviewing
+  user-facing copy (labels, buttons, tooltips, dialogs, status chips, formats),
+  plain-English docs, code comments, logs, or commit messages, and reducing
+  page-level clutter and cognitive load. Don't use for table density, row
+  height, or compact padding (use high-density-ui).
 ---
 
 # Writing & UX Principles Skill

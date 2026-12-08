@@ -1,6 +1,6 @@
 ---
 name: skill-reviewer
-description: Evaluates, audits, and validates agent skills for Fleet Console against official best practices for portability, discoverability, scope isolation, duplication, writing quality, and empirical trial verification.
+description: Auditing or reviewing a Fleet Console agent skill (frontend or backend) for quality, duplication, and placement when writing, updating, or landing a SKILL.md. Don't use for reviewing application code (use senior-reviewer).
 ---
 
 # Fleet Console Skill Quality Audit & Review Protocol
@@ -24,7 +24,7 @@ Every agent skill MUST pass the following 11 quality gates before landing in the
 ### Gate 3: Frontmatter & Discoverability Audit
 - [ ] **Valid Frontmatter**: Must include YAML frontmatter with `name` and `description`.
 - [ ] **Kebab-Case Naming**: The `name` field must be concise kebab-case matching the directory name (e.g., `name: skill-reviewer` in `.agents/skills/skill-reviewer/SKILL.md`).
-- [ ] **Actionable Description**: The `description` MUST clearly specify **WHEN** and **WHY** an AI assistant should activate this skill.
+- [ ] **Trigger-Only Description**: The `description` MUST give an agent just enough context to decide whether to read the skill (when it applies and, where helpful, when it does not). It MUST NOT explain how the skill works (no internal steps, subagents/personas, checklists, named frameworks, output formats, or file paths).
 
 ### Gate 4: Operational Safety & Verification Audit
 - [ ] **Destructive Command Guard**: If the skill contains destructive commands (`rm`, `gcloud delete`, `git reset`), it MUST include explicit safety warnings or require explicit user confirmation.

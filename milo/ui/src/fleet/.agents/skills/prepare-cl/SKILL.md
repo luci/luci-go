@@ -1,11 +1,12 @@
 ---
 name: prepare-cl
 description: >-
-  Verifies, commits, and uploads Fleet Console code changes as a Gerrit CL with
-  top-of-description App Engine Demo, http://go/ui-diff Before/After proof, and
-  a concise 15-second Why/Context description. Use when completing a task,
-  fixing a bug, or preparing a CL for review. Don't use for read-only code
-  exploration or early static ideation mocks.
+  Preparing and uploading finished Fleet Console frontend changes as a Gerrit
+  CL: pre-upload checks, CL descriptions and visual proof, splitting mixed
+  commits, building on in-flight CLs, and rebasing before review. Don't use for
+  read-only exploration, early static mocks (use fcon-easy-mock), deploying a
+  demo alone (use deploy-ui-demo), or detailed stacked-CL rebase mechanics (use
+  gerrit-workflows).
 ---
 
 # Prepare CL Skill

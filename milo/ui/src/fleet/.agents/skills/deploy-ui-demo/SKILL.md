@@ -1,10 +1,11 @@
 ---
 name: deploy-ui-demo
 description: >-
-  Builds and deploys Fleet Console UI demos to Google App Engine (luci-milo-dev)
-  and captures unedited full-app Before/After screenshots for http://go/ui-diff.
-  Use when deploying local UI changes for manual verification or Gerrit CL
-  review. Don't use for backend-only Go changes or non-visual refactors.
+  Deploying local Fleet Console UI changes as a live demo on App Engine
+  (luci-milo-dev) and capturing Before/After screenshots for a Gerrit CL's Demo
+  and UI Diff links, or troubleshooting broken/blank luci-milo-dev demo deploys.
+  Don't use for backend-only Go changes, non-visual refactors, or static mock
+  prototypes (use fcon-easy-mock).
 ---
 
 # Deploy UI Demo Skill
