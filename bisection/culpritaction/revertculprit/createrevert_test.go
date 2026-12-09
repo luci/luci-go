@@ -21,7 +21,6 @@ import (
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,7 +35,8 @@ import (
 func TestGenerateRevertDescription(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("generateRevertDescription", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *model.Suspect, *gerritpb.ChangeInfo, string, string, string) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		// Setup datastore
@@ -86,15 +86,19 @@ func TestGenerateRevertDescription(t *testing.T) {
 				},
 			},
 		}
-		t.Run("culprit has no bug specified", func(t *ftt.Test) {
-			culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
+		return ctx, suspect, culprit, analysisURL, buildURL, bugURL
+	}
+
+	t.Run("culprit has no bug specified", func(t *testing.T) {
+		ctx, suspect, culprit, analysisURL, buildURL, bugURL := setup(t)
+		culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
 
 This is the body of the culprit CL.
 
 Change-Id: I100deadbeef`
-			description, err := generateRevertDescription(ctx, suspect, culprit)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, description, should.Equal(fmt.Sprintf(`Revert "[TestTag] Added new feature"
+		description, err := generateRevertDescription(ctx, suspect, culprit)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, description, should.Equal(fmt.Sprintf(`Revert "[TestTag] Added new feature"
 
 This reverts commit deadbeef.
 
@@ -115,19 +119,20 @@ Original change's description:
 No-Presubmit: true
 No-Tree-Checks: true
 No-Try: true`, analysisURL, buildURL, bugURL)))
-		})
+	})
 
-		t.Run("culprit has a bug specified with BUG =", func(t *ftt.Test) {
-			culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
+	t.Run("culprit has a bug specified with BUG =", func(t *testing.T) {
+		ctx, suspect, culprit, analysisURL, buildURL, bugURL := setup(t)
+		culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
 
 This is the body of the culprit CL.
 
 BUG = 563412
 Change-Id: I100deadbeef`
-			description, err := generateRevertDescription(ctx, suspect, culprit)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, description, should.Equal(fmt.Sprintf(
-				`Revert "[TestTag] Added new feature"
+		description, err := generateRevertDescription(ctx, suspect, culprit)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, description, should.Equal(fmt.Sprintf(
+			`Revert "[TestTag] Added new feature"
 
 This reverts commit deadbeef.
 
@@ -150,20 +155,21 @@ BUG = 563412
 No-Presubmit: true
 No-Tree-Checks: true
 No-Try: true`, analysisURL, buildURL, bugURL)))
-		})
+	})
 
-		t.Run("culprit has bugs specified with Bug:", func(t *ftt.Test) {
-			culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
+	t.Run("culprit has bugs specified with Bug:", func(t *testing.T) {
+		ctx, suspect, culprit, analysisURL, buildURL, bugURL := setup(t)
+		culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
 
 This is the body of the culprit CL.
 
 Bug: 123
 Bug: 765
 Change-Id: I100deadbeef`
-			description, err := generateRevertDescription(ctx, suspect, culprit)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, description, should.Equal(fmt.Sprintf(
-				`Revert "[TestTag] Added new feature"
+		description, err := generateRevertDescription(ctx, suspect, culprit)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, description, should.Equal(fmt.Sprintf(
+			`Revert "[TestTag] Added new feature"
 
 This reverts commit deadbeef.
 
@@ -188,20 +194,21 @@ Bug: 765
 No-Presubmit: true
 No-Tree-Checks: true
 No-Try: true`, analysisURL, buildURL, bugURL)))
-		})
+	})
 
-		t.Run("culprit has bug delimiter in description", func(t *ftt.Test) {
-			culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
+	t.Run("culprit has bug delimiter in description", func(t *testing.T) {
+		ctx, suspect, culprit, analysisURL, buildURL, bugURL := setup(t)
+		culprit.Revisions["deadbeef"].Commit.Message = `[TestTag] Added new feature
 
 This is the body of the culprit CL.
 Bug link: https://bug-handler.test.com/b/id=1000123.
 
 Bug: 123
 Change-Id: I100deadbeef`
-			description, err := generateRevertDescription(ctx, suspect, culprit)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, description, should.Equal(fmt.Sprintf(
-				`Revert "[TestTag] Added new feature"
+		description, err := generateRevertDescription(ctx, suspect, culprit)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, description, should.Equal(fmt.Sprintf(
+			`Revert "[TestTag] Added new feature"
 
 This reverts commit deadbeef.
 
@@ -225,6 +232,5 @@ Bug: 123
 No-Presubmit: true
 No-Tree-Checks: true
 No-Try: true`, analysisURL, buildURL, bugURL)))
-		})
 	})
 }

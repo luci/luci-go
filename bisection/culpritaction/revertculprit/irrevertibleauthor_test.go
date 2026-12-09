@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,8 +26,8 @@ import (
 func TestHasIrrevertibleAuthor(t *testing.T) {
 	ctx := context.Background()
 
-	ftt.Run("HasIrrevertibleAuthor", t, func(t *ftt.Test) {
-		change := &gerritpb.ChangeInfo{
+	newChange := func(author *gerritpb.GitPersonInfo) *gerritpb.ChangeInfo {
+		return &gerritpb.ChangeInfo{
 			Project:         "chromium/test/src",
 			Number:          234567,
 			CurrentRevision: "deadbeef",
@@ -59,53 +58,57 @@ func TestHasIrrevertibleAuthor(t *testing.T) {
 						Parents: []*gerritpb.CommitInfo_Parent{
 							{Id: "deadbeef00"},
 						},
+						Author: author,
 					},
 				},
 			},
 		}
+	}
 
-		t.Run("author is revertible", func(t *ftt.Test) {
-			change.Revisions["deadbeef"].Commit.Author = &gerritpb.GitPersonInfo{
+	cases := []struct {
+		name   string
+		author *gerritpb.GitPersonInfo
+		want   bool
+	}{
+		{
+			name: "author is revertible",
+			author: &gerritpb.GitPersonInfo{
 				Name:  "John Doe",
 				Email: "jdoe@example.com",
-			}
-
-			cannotRevert, err := HasIrrevertibleAuthor(ctx, change)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cannotRevert, should.Equal(false))
-		})
-
-		t.Run("author is irrevertible with exact match", func(t *ftt.Test) {
-			change.Revisions["deadbeef"].Commit.Author = &gerritpb.GitPersonInfo{
+			},
+			want: false,
+		},
+		{
+			name: "author is irrevertible with exact match",
+			author: &gerritpb.GitPersonInfo{
 				Name:  "ChromeOS Commit Bot",
 				Email: "chromeos-commit-bot@chromium.org",
-			}
-
-			cannotRevert, err := HasIrrevertibleAuthor(ctx, change)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cannotRevert, should.Equal(true))
-		})
-
-		t.Run("author is irrevertible with pattern match", func(t *ftt.Test) {
-			change.Revisions["deadbeef"].Commit.Author = &gerritpb.GitPersonInfo{
+			},
+			want: true,
+		},
+		{
+			name: "author is irrevertible with pattern match",
+			author: &gerritpb.GitPersonInfo{
 				Name:  "Example Service Account",
 				Email: "examplechromiumtest-autoroll@skia-buildbots.iam.gserviceaccount.com",
-			}
-
-			cannotRevert, err := HasIrrevertibleAuthor(ctx, change)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cannotRevert, should.Equal(true))
-		})
-
-		t.Run("author is irrevertible with pattern match extended", func(t *ftt.Test) {
-			change.Revisions["deadbeef"].Commit.Author = &gerritpb.GitPersonInfo{
+			},
+			want: true,
+		},
+		{
+			name: "author is irrevertible with pattern match extended",
+			author: &gerritpb.GitPersonInfo{
 				Name:  "Another Example Service Account",
 				Email: "chromium-autoroll@skia-corp.google.com.iam.gserviceaccount.com",
-			}
+			},
+			want: true,
+		},
+	}
 
-			cannotRevert, err := HasIrrevertibleAuthor(ctx, change)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cannotRevert, err := HasIrrevertibleAuthor(ctx, newChange(tc.author))
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cannotRevert, should.Equal(true))
+			assert.Loosely(t, cannotRevert, should.Equal(tc.want))
 		})
-	})
+	}
 }
