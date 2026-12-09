@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -38,38 +37,37 @@ func repeated(a ...any) []any {
 func TestMarshal(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Marshal", t, func(t *ftt.Test) {
-		test := func(m map[string]any, flags ...string) {
-			t.Run(strings.Join(flags, " "), func(t *ftt.Test) {
-				actualFlags, err := MarshalUntyped(m)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actualFlags, should.Match(flags))
-			})
-		}
+	test := func(m map[string]any, flags ...string) {
+		t.Helper()
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			actualFlags, err := MarshalUntyped(m)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actualFlags, should.Match(flags))
+		})
+	}
 
-		test(nil)
-		test(
-			msg("x", 1),
-			"-x", "1")
-		test(
-			msg("x", "a b"),
-			"-x", "a b")
-		test(
-			msg("x", repeated(1, 2)),
-			"-x", "1", "-x", "2")
-		test(
-			msg("b", true),
-			"-b")
-		test(
-			msg("b", false),
-			"-b=false")
-		test(
-			msg("m", msg("x", 1)),
-			"-m.x", "1")
-		test(
-			msg(
-				"m", repeated(msg("x", 1), msg("x", 2)),
-			),
-			"-m.x", "1", "-m", "-m.x", "2")
-	})
+	test(nil)
+	test(
+		msg("x", 1),
+		"-x", "1")
+	test(
+		msg("x", "a b"),
+		"-x", "a b")
+	test(
+		msg("x", repeated(1, 2)),
+		"-x", "1", "-x", "2")
+	test(
+		msg("b", true),
+		"-b")
+	test(
+		msg("b", false),
+		"-b=false")
+	test(
+		msg("m", msg("x", 1)),
+		"-m.x", "1")
+	test(
+		msg(
+			"m", repeated(msg("x", 1), msg("x", 2)),
+		),
+		"-m.x", "1", "-m", "-m.x", "2")
 }

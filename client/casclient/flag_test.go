@@ -17,7 +17,6 @@ package casclient
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,7 +24,7 @@ import (
 func TestParseCASInstance(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Basic`, t, func(t *ftt.Test) {
+	t.Run(`Basic`, func(t *testing.T) {
 		ins, err := parseCASInstance("abc-123")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, ins, should.Match("projects/abc-123/instances/default_instance"))
@@ -35,7 +34,7 @@ func TestParseCASInstance(t *testing.T) {
 		assert.Loosely(t, ins, should.Match("projects/foo/instances/bar"))
 	})
 
-	ftt.Run(`Invalid`, t, func(t *ftt.Test) {
+	t.Run(`Invalid`, func(t *testing.T) {
 		_, err := parseCASInstance("ABC")
 		assert.Loosely(t, err, should.NotBeNil)
 

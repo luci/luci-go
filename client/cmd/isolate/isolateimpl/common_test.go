@@ -29,7 +29,6 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/client/isolate"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -42,7 +41,7 @@ func TestElideNestedPaths(t *testing.T) {
 		return elideNestedPaths(deps, "/")
 	}
 
-	ftt.Run(`Mixed`, t, func(t *ftt.Test) {
+	t.Run(`Mixed`, func(t *testing.T) {
 		deps := []string{
 			"ab/foo",
 			"ab/",
@@ -55,7 +54,7 @@ func TestElideNestedPaths(t *testing.T) {
 		assert.Loosely(t, doElision(deps), should.Match([]string{"ab/", "b/a", "b/c/", "foo"}))
 	})
 
-	ftt.Run(`All files`, t, func(t *ftt.Test) {
+	t.Run(`All files`, func(t *testing.T) {
 		deps := []string{
 			"ab/foo",
 			"ab/cd/foo",
@@ -65,7 +64,7 @@ func TestElideNestedPaths(t *testing.T) {
 		assert.Loosely(t, doElision(deps), should.Match([]string{"ab/bar", "ab/cd/foo", "ab/foo", "foo"}))
 	})
 
-	ftt.Run(`Cousin paths`, t, func(t *ftt.Test) {
+	t.Run(`Cousin paths`, func(t *testing.T) {
 		deps := []string{
 			"ab/foo", // This is a file
 			"ab/cd/",
@@ -75,7 +74,7 @@ func TestElideNestedPaths(t *testing.T) {
 		assert.Loosely(t, doElision(deps), should.Match([]string{"ab/bar", "ab/cd/", "ab/ef/", "ab/foo"}))
 	})
 
-	ftt.Run(`Interesting dirs`, t, func(t *ftt.Test) {
+	t.Run(`Interesting dirs`, func(t *testing.T) {
 		deps := []string{
 			"a/b/",
 			"a/b/c/",
@@ -90,7 +89,7 @@ func TestElideNestedPaths(t *testing.T) {
 		assert.Loosely(t, doElision(deps), should.Match([]string{"a/b/", "a/bc/", "a/bcd/", "a/c/"}))
 	})
 
-	ftt.Run(`Interesting files`, t, func(t *ftt.Test) {
+	t.Run(`Interesting files`, func(t *testing.T) {
 		deps := []string{
 			"a/b",
 			"a/bc",
@@ -103,23 +102,22 @@ func TestElideNestedPaths(t *testing.T) {
 }
 
 func TestUploadToCAS(t *testing.T) {
-	ftt.Run(`Top-level Setup`, t, func(t *ftt.Test) {
-		// We need a top-level Convey so that the fake env is reset for each test cases.
-		// See https://github.com/smartystreets/goconvey/wiki/Execution-order
+	fooContent := []byte("foo")
+	barContent := []byte("bar")
+	bazContent := []byte("baz")
+	fooDg := digest.NewFromBlob(fooContent)
+	barDg := digest.NewFromBlob(barContent)
+	bazDg := digest.NewFromBlob(bazContent)
+	var opts auth.Options
+
+	setup := func(t *testing.T) (string, casclient.Flags, baseCommandRun, *fakes.TestEnv) {
+		t.Helper()
 		tmpDir := t.TempDir()
-		fooContent := []byte("foo")
-		barContent := []byte("bar")
-		bazContent := []byte("baz")
-		fooDg := digest.NewFromBlob(fooContent)
-		barDg := digest.NewFromBlob(barContent)
-		bazDg := digest.NewFromBlob(bazContent)
 		fakeFlags := casclient.Flags{
 			Instance: "foo",
 		}
-		var opts auth.Options
-
 		e, cleanup := fakes.NewTestEnv(t)
-		defer cleanup()
+		t.Cleanup(cleanup)
 		run := baseCommandRun{
 			clientFactory: func(ctx context.Context, addr string, instance string, opts auth.Options, readOnly bool) (*cas.Client, error) {
 				conn, err := e.Server.NewClientConn(ctx)
@@ -129,140 +127,149 @@ func TestUploadToCAS(t *testing.T) {
 				return cas.NewClientWithConfig(ctx, conn, "instance", casclient.DefaultConfig())
 			},
 		}
+		return tmpDir, fakeFlags, run, e
+	}
+
+	t.Run(`Basic`, func(t *testing.T) {
+		tmpDir, fakeFlags, run, e := setup(t)
 		cas := e.Server.CAS
 
-		t.Run(`Basic`, func(t *ftt.Test) {
-			isol1Content := `{
-			  'variables': {
-			    'files': [
-			      'foo',
-			      'bar',
-			    ],
-			  },
-			}`
-			isol2Content := `{
-			  'variables': {
-			    'files': [
-			      'foo2',
-			      'baz',
-			    ],
-			  },
-			}`
+		isol1Content := `{
+		  'variables': {
+		    'files': [
+		      'foo',
+		      'bar',
+		    ],
+		  },
+		}`
+		isol2Content := `{
+		  'variables': {
+		    'files': [
+		      'foo2',
+		      'baz',
+		    ],
+		  },
+		}`
 
-			writeFile(t, tmpDir, "foo", fooContent)
-			writeFile(t, tmpDir, "foo2", fooContent)
-			writeFile(t, tmpDir, "bar", barContent)
-			writeFile(t, tmpDir, "baz", bazContent)
-			isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
-			isol2Path := writeFile(t, tmpDir, "isol2.isolate", []byte(isol2Content))
+		writeFile(t, tmpDir, "foo", fooContent)
+		writeFile(t, tmpDir, "foo2", fooContent)
+		writeFile(t, tmpDir, "bar", barContent)
+		writeFile(t, tmpDir, "baz", bazContent)
+		isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
+		isol2Path := writeFile(t, tmpDir, "isol2.isolate", []byte(isol2Content))
 
-			dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
-				Isolate: isol1Path,
-			}, &isolate.ArchiveOptions{
-				Isolate: isol2Path,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, dgs, should.HaveLength(2))
-
-			isol1Dir := &repb.Directory{Files: []*repb.FileNode{
-				{Name: "bar", Digest: barDg.ToProto()},
-				{Name: "foo", Digest: fooDg.ToProto()},
-			}}
-			isol2Dir := &repb.Directory{Files: []*repb.FileNode{
-				{Name: "baz", Digest: bazDg.ToProto()},
-				{Name: "foo2", Digest: fooDg.ToProto()},
-			}}
-			blob, ok := cas.Get(dgs[0])
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, blob, should.Match(mustMarshal(t, isol1Dir)))
-			blob, ok = cas.Get(dgs[1])
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, blob, should.Match(mustMarshal(t, isol2Dir)))
-
-			assert.Loosely(t, cas.BlobWrites(fooDg), should.Equal(1))
-			assert.Loosely(t, cas.BlobWrites(barDg), should.Equal(1))
-			assert.Loosely(t, cas.BlobWrites(bazDg), should.Equal(1))
+		dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
+			Isolate: isol1Path,
+		}, &isolate.ArchiveOptions{
+			Isolate: isol2Path,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, dgs, should.HaveLength(2))
 
-		t.Run(`No upload if already on the server`, func(t *ftt.Test) {
-			isol1Content := `{
-			  'variables': {
-			    'files': [
-			      'foo',
-			      'bar',
-			      'baz',
-			    ],
-			  },
-			}`
+		isol1Dir := &repb.Directory{Files: []*repb.FileNode{
+			{Name: "bar", Digest: barDg.ToProto()},
+			{Name: "foo", Digest: fooDg.ToProto()},
+		}}
+		isol2Dir := &repb.Directory{Files: []*repb.FileNode{
+			{Name: "baz", Digest: bazDg.ToProto()},
+			{Name: "foo2", Digest: fooDg.ToProto()},
+		}}
+		blob, ok := cas.Get(dgs[0])
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, blob, should.Match(mustMarshal(t, isol1Dir)))
+		blob, ok = cas.Get(dgs[1])
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, blob, should.Match(mustMarshal(t, isol2Dir)))
 
-			writeFile(t, tmpDir, "foo", fooContent)
-			writeFile(t, tmpDir, "bar", barContent)
-			writeFile(t, tmpDir, "baz", bazContent)
-			isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
+		assert.Loosely(t, cas.BlobWrites(fooDg), should.Equal(1))
+		assert.Loosely(t, cas.BlobWrites(barDg), should.Equal(1))
+		assert.Loosely(t, cas.BlobWrites(bazDg), should.Equal(1))
+	})
 
-			// Upload `foo` and `bar` to the server
-			cas.Put(fooContent)
-			cas.Put(barContent)
+	t.Run(`No upload if already on the server`, func(t *testing.T) {
+		tmpDir, fakeFlags, run, e := setup(t)
+		cas := e.Server.CAS
 
-			dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
-				Isolate: isol1Path,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, dgs, should.HaveLength(1))
+		isol1Content := `{
+		  'variables': {
+		    'files': [
+		      'foo',
+		      'bar',
+		      'baz',
+		    ],
+		  },
+		}`
 
-			isol1Dir := &repb.Directory{Files: []*repb.FileNode{
-				{Name: "bar", Digest: barDg.ToProto()},
-				{Name: "baz", Digest: bazDg.ToProto()},
-				{Name: "foo", Digest: fooDg.ToProto()},
-			}}
-			blob, ok := cas.Get(dgs[0])
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, blob, should.Match(mustMarshal(t, isol1Dir)))
+		writeFile(t, tmpDir, "foo", fooContent)
+		writeFile(t, tmpDir, "bar", barContent)
+		writeFile(t, tmpDir, "baz", bazContent)
+		isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
 
-			assert.Loosely(t, cas.BlobWrites(fooDg), should.BeZero)
-			assert.Loosely(t, cas.BlobWrites(barDg), should.BeZero)
-			assert.Loosely(t, cas.BlobWrites(bazDg), should.Equal(1))
+		// Upload `foo` and `bar` to the server
+		cas.Put(fooContent)
+		cas.Put(barContent)
+
+		dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
+			Isolate: isol1Path,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, dgs, should.HaveLength(1))
 
-		t.Run(`Filter files`, func(t *ftt.Test) {
-			isol1Content := `{
-			  'variables': {
-			    'files': [
-			      'filtered/foo',
-			      'filtered/foo2',
-			      'bar',
-			    ],
-			  },
-			}`
+		isol1Dir := &repb.Directory{Files: []*repb.FileNode{
+			{Name: "bar", Digest: barDg.ToProto()},
+			{Name: "baz", Digest: bazDg.ToProto()},
+			{Name: "foo", Digest: fooDg.ToProto()},
+		}}
+		blob, ok := cas.Get(dgs[0])
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, blob, should.Match(mustMarshal(t, isol1Dir)))
 
-			filteredDir := filepath.Join(tmpDir, "filtered")
-			assert.Loosely(t, os.Mkdir(filteredDir, 0700), should.BeNil)
-			writeFile(t, filteredDir, "foo", fooContent)
-			writeFile(t, filteredDir, "foo2", fooContent)
-			writeFile(t, tmpDir, "bar", barContent)
-			isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
+		assert.Loosely(t, cas.BlobWrites(fooDg), should.BeZero)
+		assert.Loosely(t, cas.BlobWrites(barDg), should.BeZero)
+		assert.Loosely(t, cas.BlobWrites(bazDg), should.Equal(1))
+	})
 
-			dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
-				Isolate:             isol1Path,
-				IgnoredPathFilterRe: "filtered/foo",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, dgs, should.HaveLength(1))
+	t.Run(`Filter files`, func(t *testing.T) {
+		tmpDir, fakeFlags, run, e := setup(t)
+		cas := e.Server.CAS
 
-			// `foo*` files are filtered away
-			isol1Dir := &repb.Directory{Files: []*repb.FileNode{
-				{Name: "bar", Digest: barDg.ToProto()},
-			}}
-			blob, ok := cas.Get(dgs[0])
-			assert.Loosely(t, ok, should.BeTrue)
+		isol1Content := `{
+		  'variables': {
+		    'files': [
+		      'filtered/foo',
+		      'filtered/foo2',
+		      'bar',
+		    ],
+		  },
+		}`
 
-			gotDir := &repb.Directory{}
-			assert.Loosely(t, proto.Unmarshal(blob, gotDir), should.BeNil)
-			assert.Loosely(t, gotDir, should.Match(isol1Dir))
+		filteredDir := filepath.Join(tmpDir, "filtered")
+		assert.Loosely(t, os.Mkdir(filteredDir, 0700), should.BeNil)
+		writeFile(t, filteredDir, "foo", fooContent)
+		writeFile(t, filteredDir, "foo2", fooContent)
+		writeFile(t, tmpDir, "bar", barContent)
+		isol1Path := writeFile(t, tmpDir, "isol1.isolate", []byte(isol1Content))
 
-			assert.Loosely(t, cas.BlobWrites(fooDg), should.BeZero)
-			assert.Loosely(t, cas.BlobWrites(barDg), should.Equal(1))
+		dgs, err := run.uploadToCAS(context.Background(), "", opts, &fakeFlags, nil, &isolate.ArchiveOptions{
+			Isolate:             isol1Path,
+			IgnoredPathFilterRe: "filtered/foo",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, dgs, should.HaveLength(1))
+
+		// `foo*` files are filtered away
+		isol1Dir := &repb.Directory{Files: []*repb.FileNode{
+			{Name: "bar", Digest: barDg.ToProto()},
+		}}
+		blob, ok := cas.Get(dgs[0])
+		assert.Loosely(t, ok, should.BeTrue)
+
+		gotDir := &repb.Directory{}
+		assert.Loosely(t, proto.Unmarshal(blob, gotDir), should.BeNil)
+		assert.Loosely(t, gotDir, should.Match(isol1Dir))
+
+		assert.Loosely(t, cas.BlobWrites(fooDg), should.BeZero)
+		assert.Loosely(t, cas.BlobWrites(barDg), should.Equal(1))
 	})
 }
 
