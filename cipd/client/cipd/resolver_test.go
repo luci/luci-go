@@ -23,7 +23,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -54,13 +53,17 @@ func TestResolve(t *testing.T) {
 		panic(err)
 	}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
-		mc := newMockedClient()
-		mc.mockResolve("pkg1/zzz", "ref1", iid1)
-		mc.mockResolve("pkg1/zzz", "ref2", iid1) // same iid
-		mc.mockPin("pkg2", iid2)
+	t.Run("Happy path", func(t *testing.T) {
+		setup := func() *mockedClient {
+			mc := newMockedClient()
+			mc.mockResolve("pkg1/zzz", "ref1", iid1)
+			mc.mockResolve("pkg1/zzz", "ref2", iid1) // same iid
+			mc.mockPin("pkg2", iid2)
+			return mc
+		}
 
-		t.Run("With VerifyPresence == true and visitor", func(t *ftt.Test) {
+		t.Run("With VerifyPresence == true and visitor", func(t *testing.T) {
+			mc := setup()
 			mu := sync.Mutex{}
 			visited := []string{}
 
@@ -97,7 +100,8 @@ func TestResolve(t *testing.T) {
 			}))
 		})
 
-		t.Run("With VerifyPresence == false", func(t *ftt.Test) {
+		t.Run("With VerifyPresence == false", func(t *testing.T) {
+			mc := setup()
 			r := Resolver{Client: mc, VerifyPresence: false}
 
 			res, err := r.Resolve(ctx, file, exp)
@@ -117,7 +121,7 @@ func TestResolve(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ResolveVersion error", t, func(t *ftt.Test) {
+	t.Run("ResolveVersion error", func(t *testing.T) {
 		mc := newMockedClient()
 		mc.mockResolve("pkg1/zzz", "ref1", iid1) // no ref2
 		mc.mockPin("pkg2", iid2)
@@ -129,7 +133,7 @@ func TestResolve(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`failed to resolve pkg1/zzz@ref2 (line 6): no version "ref2"`))
 	})
 
-	ftt.Run("DescribeInstance error", t, func(t *ftt.Test) {
+	t.Run("DescribeInstance error", func(t *testing.T) {
 		mc := newMockedClient()
 		mc.mockResolve("pkg1/zzz", "ref1", iid1)
 		mc.mockResolve("pkg1/zzz", "ref2", iid1) // same iid
@@ -142,7 +146,7 @@ func TestResolve(t *testing.T) {
 			fmt.Sprintf(`failed to resolve pkg2@%s (line 7): no such instance`, iid2)))
 	})
 
-	ftt.Run("Many errors", t, func(t *ftt.Test) {
+	t.Run("Many errors", func(t *testing.T) {
 		mc := newMockedClient()
 		r := Resolver{Client: mc, VerifyPresence: true}
 
@@ -177,7 +181,7 @@ func TestResolveAllPlatforms(t *testing.T) {
 		panic(err)
 	}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		mc := newMockedClient()
 		mc.mockResolve("pkg1/windows-amd64", "latest", iid1)
 		mc.mockResolve("pkg1/linux-amd64", "latest", iid2)
@@ -203,7 +207,7 @@ func TestResolveAllPlatforms(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Unhappy path", t, func(t *ftt.Test) {
+	t.Run("Unhappy path", func(t *testing.T) {
 		mc := newMockedClient()
 		r := Resolver{Client: mc}
 

@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,7 +30,7 @@ import (
 func TestLoadPackageDef(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("LoadPackageDef empty works", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef empty works", func(t *testing.T) {
 		body := strings.NewReader(`{"package": "package/name"}`)
 		def, err := LoadPackageDef(body, nil)
 		assert.Loosely(t, err, should.BeNil)
@@ -41,7 +40,7 @@ func TestLoadPackageDef(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("LoadPackageDef works", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef works", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "package/${var1}",
 			"root": "../..",
@@ -102,19 +101,19 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, def.VersionFile(), should.Equal("some/path/version_value1.json"))
 	})
 
-	ftt.Run("LoadPackageDef not yaml", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef not yaml", func(t *testing.T) {
 		body := strings.NewReader(`{ not yaml)`)
 		_, err := LoadPackageDef(body, nil)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef bad type", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef bad type", func(t *testing.T) {
 		body := strings.NewReader(`{"package": []}`)
 		_, err := LoadPackageDef(body, nil)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef missing variable", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef missing variable", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "abd",
 			"data": [{"file": "${missing_var}"}]
@@ -123,7 +122,7 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef space in missing variable", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef space in missing variable", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "abd",
 			"data": [{"file": "${missing var}"}]
@@ -132,13 +131,13 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef bad package name", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef bad package name", func(t *testing.T) {
 		body := strings.NewReader(`{"package": "not a valid name"}`)
 		_, err := LoadPackageDef(body, nil)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef bad file section (no dir or file)", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef bad file section (no dir or file)", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "package/name",
 			"data": [
@@ -149,7 +148,7 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef bad file section (both dir and file)", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef bad file section (both dir and file)", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "package/name",
 			"data": [
@@ -160,7 +159,7 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef bad version_file", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef bad version_file", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "package/name",
 			"data": [
@@ -171,7 +170,7 @@ func TestLoadPackageDef(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("LoadPackageDef two version_file entries", t, func(t *ftt.Test) {
+	t.Run("LoadPackageDef two version_file entries", func(t *testing.T) {
 		body := strings.NewReader(`{
 			"package": "package/name",
 			"data": [
@@ -187,7 +186,7 @@ func TestLoadPackageDef(t *testing.T) {
 func TestExclusion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("makeExclusionFilter works", t, func(t *ftt.Test) {
+	t.Run("makeExclusionFilter works", func(t *testing.T) {
 		filter, err := makeExclusionFilter([]string{
 			".*\\.pyc",
 			".*/pip-.*-build/.*",
@@ -216,7 +215,7 @@ func TestExclusion(t *testing.T) {
 		assert.Loosely(t, filter(filepath.FromSlash(p)), should.BeTrue)
 	})
 
-	ftt.Run("makeExclusionFilter bad regexp", t, func(t *ftt.Test) {
+	t.Run("makeExclusionFilter bad regexp", func(t *testing.T) {
 		_, err := makeExclusionFilter([]string{"****"})
 		assert.Loosely(t, err, should.NotBeNil)
 	})
@@ -225,113 +224,117 @@ func TestExclusion(t *testing.T) {
 func TestFindFiles(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Given a temp directory", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (string, PackageDef) {
+		t.Helper()
 		tempDir := t.TempDir()
 
 		mkF := func(path string) { writeFile(tempDir, path, "", 0666) }
 		mkD := func(path string) { mkDir(tempDir, path) }
 		mkL := func(path, target string) { writeSymlink(tempDir, path, target) }
 
-		t.Run("FindFiles works", func(t *ftt.Test) {
-			mkF("ENV/abc.py")
-			mkF("ENV/abc.pyc") // excluded via "exclude: '.*\.pyc'"
-			mkF("ENV/abc.pyo")
-			mkF("ENV/dir/def.py")
-			mkD("ENV/empty")      // will be skipped
-			mkF("ENV/exclude_me") // excluded via "exclude: 'exclude_me'"
+		mkF("ENV/abc.py")
+		mkF("ENV/abc.pyc") // excluded via "exclude: '.*\.pyc'"
+		mkF("ENV/abc.pyo")
+		mkF("ENV/dir/def.py")
+		mkD("ENV/empty")      // will be skipped
+		mkF("ENV/exclude_me") // excluded via "exclude: 'exclude_me'"
 
-			// Symlinks do not work on Windows.
-			if runtime.GOOS != "windows" {
-				mkL("ENV/abs_link", filepath.Dir(tempDir))
-				mkL("ENV/rel_link", "abc.py")
-				mkL("ENV/abs_in_root", filepath.Join(tempDir, "ENV", "dir", "def.py"))
-			}
+		// Symlinks do not work on Windows.
+		if runtime.GOOS != "windows" {
+			mkL("ENV/abs_link", filepath.Dir(tempDir))
+			mkL("ENV/rel_link", "abc.py")
+			mkL("ENV/abs_in_root", filepath.Join(tempDir, "ENV", "dir", "def.py"))
+		}
 
-			mkF("infra/xyz.py")
-			mkF("infra/zzz.pyo")
-			mkF("infra/excluded.py")
-			mkF("infra/excluded_dir/a")
-			mkF("infra/excluded_dir/b")
+		mkF("infra/xyz.py")
+		mkF("infra/zzz.pyo")
+		mkF("infra/excluded.py")
+		mkF("infra/excluded_dir/a")
+		mkF("infra/excluded_dir/b")
 
-			mkF("file1.py")
-			mkF("dir/file2.py")
+		mkF("file1.py")
+		mkF("dir/file2.py")
 
-			mkF("garbage/a")
-			mkF("garbage/b")
+		mkF("garbage/a")
+		mkF("garbage/b")
 
-			assertFiles := func(pkgDef PackageDef, cwd string) {
-				files, err := pkgDef.FindFiles(cwd)
-				assert.Loosely(t, err, should.BeNil)
-				names := make([]string, len(files))
-				byName := make(map[string]fs.File, len(files))
-				for i, f := range files {
-					names[i] = f.Name()
-					byName[f.Name()] = f
-				}
-
-				if runtime.GOOS == "windows" {
-					assert.Loosely(t, names, should.Match([]string{
-						"ENV/abc.py",
-						"ENV/abc.pyo",
-						"ENV/dir/def.py",
-						"dir/file2.py",
-						"file1.py",
-						"infra/xyz.py",
-					}))
-				} else {
-					assert.Loosely(t, names, should.Match([]string{
-						"ENV/abc.py",
-						"ENV/abc.pyo",
-						"ENV/abs_in_root",
-						"ENV/abs_link",
-						"ENV/dir/def.py",
-						"ENV/rel_link",
-						"dir/file2.py",
-						"file1.py",
-						"infra/xyz.py",
-					}))
-					// Separately check symlinks.
-					ensureSymlinkTarget(t, byName["ENV/abs_in_root"], "dir/def.py")
-					ensureSymlinkTarget(t, byName["ENV/abs_link"], filepath.ToSlash(filepath.Dir(tempDir)))
-					ensureSymlinkTarget(t, byName["ENV/rel_link"], "abc.py")
-				}
-			}
-
-			pkgDef := PackageDef{
-				Package: "test",
-				Data: []PackageChunkDef{
-					{
-						Dir:     "ENV",
-						Exclude: []string{".*\\.pyc", "exclude_me"},
-					},
-					{
-						Dir: "infra",
-						Exclude: []string{
-							".*\\.pyo",
-							"excluded.py",
-							"excluded_dir",
-						},
-					},
-					{File: "file1.py"},
-					{File: "dir/file2.py"},
-					// Will be "deduplicated", because already matched by first entry.
-					{File: "ENV/abc.py"},
+		pkgDef := PackageDef{
+			Package: "test",
+			Data: []PackageChunkDef{
+				{
+					Dir:     "ENV",
+					Exclude: []string{".*\\.pyc", "exclude_me"},
 				},
-			}
+				{
+					Dir: "infra",
+					Exclude: []string{
+						".*\\.pyo",
+						"excluded.py",
+						"excluded_dir",
+					},
+				},
+				{File: "file1.py"},
+				{File: "dir/file2.py"},
+				// Will be "deduplicated", because already matched by first entry.
+				{File: "ENV/abc.py"},
+			},
+		}
 
-			t.Run("with relative root", func(t *ftt.Test) {
-				pkgDef.Root = "../../"
+		return tempDir, pkgDef
+	}
 
-				assertFiles(pkgDef, filepath.Join(tempDir, "a", "b"))
-			})
+	assertFiles := func(t *testing.T, tempDir string, pkgDef PackageDef, cwd string) {
+		t.Helper()
+		files, err := pkgDef.FindFiles(cwd)
+		assert.Loosely(t, err, should.BeNil)
+		names := make([]string, len(files))
+		byName := make(map[string]fs.File, len(files))
+		for i, f := range files {
+			names[i] = f.Name()
+			byName[f.Name()] = f
+		}
 
-			t.Run("with absolute root", func(t *ftt.Test) {
-				pkgDef.Root = tempDir
+		if runtime.GOOS == "windows" {
+			assert.Loosely(t, names, should.Match([]string{
+				"ENV/abc.py",
+				"ENV/abc.pyo",
+				"ENV/dir/def.py",
+				"dir/file2.py",
+				"file1.py",
+				"infra/xyz.py",
+			}))
+		} else {
+			assert.Loosely(t, names, should.Match([]string{
+				"ENV/abc.py",
+				"ENV/abc.pyo",
+				"ENV/abs_in_root",
+				"ENV/abs_link",
+				"ENV/dir/def.py",
+				"ENV/rel_link",
+				"dir/file2.py",
+				"file1.py",
+				"infra/xyz.py",
+			}))
+			// Separately check symlinks.
+			ensureSymlinkTarget(t, byName["ENV/abs_in_root"], "dir/def.py")
+			ensureSymlinkTarget(t, byName["ENV/abs_link"], filepath.ToSlash(filepath.Dir(tempDir)))
+			ensureSymlinkTarget(t, byName["ENV/rel_link"], "abc.py")
+		}
+	}
 
-				someOtherTmpDir := t.TempDir()
-				assertFiles(pkgDef, someOtherTmpDir)
-			})
-		})
+	t.Run("with relative root", func(t *testing.T) {
+		tempDir, pkgDef := setup(t)
+		pkgDef.Root = "../../"
+
+		assertFiles(t, tempDir, pkgDef, filepath.Join(tempDir, "a", "b"))
+	})
+
+	t.Run("with absolute root", func(t *testing.T) {
+		tempDir, pkgDef := setup(t)
+		pkgDef.Root = tempDir
+
+		someOtherTmpDir := t.TempDir()
+		assertFiles(t, tempDir, pkgDef, someOtherTmpDir)
 	})
 }
 

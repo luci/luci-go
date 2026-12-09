@@ -26,7 +26,6 @@ import (
 
 	"github.com/klauspost/compress/zip"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -38,7 +37,7 @@ import (
 func TestBuildInstance(t *testing.T) {
 	ctx := context.Background()
 
-	ftt.Run("Building empty package", t, func(t *ftt.Test) {
+	t.Run("Building empty package", func(t *testing.T) {
 		out := bytes.Buffer{}
 		pin, err := BuildInstance(ctx, Options{
 			Input:            []fs.File{},
@@ -73,7 +72,7 @@ func TestBuildInstance(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Building package with a bunch of files at different deflate levels", t, func(t *ftt.Test) {
+	t.Run("Building package with a bunch of files at different deflate levels", func(t *testing.T) {
 		testMTime := time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC)
 		makeOpts := func(out io.Writer, level int) Options {
 			return Options{
@@ -170,7 +169,7 @@ func TestBuildInstance(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Building package with a bunch of files preserving mtime and u+w", t, func(t *ftt.Test) {
+	t.Run("Building package with a bunch of files preserving mtime and u+w", func(t *testing.T) {
 		testMTime := time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC)
 		makeOpts := func(out io.Writer, level int) Options {
 			return Options{
@@ -267,7 +266,7 @@ func TestBuildInstance(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Duplicate files fail", t, func(t *ftt.Test) {
+	t.Run("Duplicate files fail", func(t *testing.T) {
 		_, err := BuildInstance(ctx, Options{
 			Input: []fs.File{
 				fs.NewTestFile("a", "12345", fs.TestFileOpts{}),
@@ -279,7 +278,7 @@ func TestBuildInstance(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Writing to service dir fails", t, func(t *ftt.Test) {
+	t.Run("Writing to service dir fails", func(t *testing.T) {
 		_, err := BuildInstance(ctx, Options{
 			Input: []fs.File{
 				fs.NewTestFile(".cipdpkg/stuff", "12345", fs.TestFileOpts{}),
@@ -290,7 +289,7 @@ func TestBuildInstance(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Bad name fails", t, func(t *ftt.Test) {
+	t.Run("Bad name fails", func(t *testing.T) {
 		_, err := BuildInstance(ctx, Options{
 			Output:      &bytes.Buffer{},
 			PackageName: "../../asdad",
@@ -298,7 +297,7 @@ func TestBuildInstance(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Bad version file fails", t, func(t *ftt.Test) {
+	t.Run("Bad version file fails", func(t *testing.T) {
 		_, err := BuildInstance(ctx, Options{
 			Output:      &bytes.Buffer{},
 			PackageName: "abc",

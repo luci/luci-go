@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,62 +31,60 @@ func TestPrefixMetadataToACLs(t *testing.T) {
 
 	epoch := time.Date(2018, time.February, 1, 2, 3, 0, 0, time.UTC)
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		out := prefixMetadataToACLs(&repopb.InheritedPrefixMetadata{
-			PerPrefixMetadata: []*repopb.PrefixMetadata{
-				{
-					Prefix: "a",
-					Acls: []*repopb.PrefixMetadata_ACL{
-						{Role: repopb.Role_READER, Principals: []string{"group:a"}},
-						{Role: repopb.Role_READER, Principals: []string{"group:b"}},
-						{Role: repopb.Role_WRITER, Principals: []string{"group:b"}},
-						{Role: repopb.Role_OWNER, Principals: []string{"group:c"}},
-					},
-					UpdateUser: "user:a-updater@example.com",
-					UpdateTime: timestamppb.New(epoch),
+	out := prefixMetadataToACLs(&repopb.InheritedPrefixMetadata{
+		PerPrefixMetadata: []*repopb.PrefixMetadata{
+			{
+				Prefix: "a",
+				Acls: []*repopb.PrefixMetadata_ACL{
+					{Role: repopb.Role_READER, Principals: []string{"group:a"}},
+					{Role: repopb.Role_READER, Principals: []string{"group:b"}},
+					{Role: repopb.Role_WRITER, Principals: []string{"group:b"}},
+					{Role: repopb.Role_OWNER, Principals: []string{"group:c"}},
 				},
-				{
-					Prefix: "a/b/c",
-					Acls: []*repopb.PrefixMetadata_ACL{
-						{Role: repopb.Role_OWNER, Principals: []string{"group:c"}},
-					},
-					UpdateUser: "user:c-updater@example.com",
-					UpdateTime: timestamppb.New(epoch),
+				UpdateUser: "user:a-updater@example.com",
+				UpdateTime: timestamppb.New(epoch),
+			},
+			{
+				Prefix: "a/b/c",
+				Acls: []*repopb.PrefixMetadata_ACL{
+					{Role: repopb.Role_OWNER, Principals: []string{"group:c"}},
 				},
+				UpdateUser: "user:c-updater@example.com",
+				UpdateTime: timestamppb.New(epoch),
 			},
-		})
-
-		assert.Loosely(t, out, should.Resemble([]PackageACL{
-			{
-				PackagePath: "a",
-				Role:        "READER",
-				Principals:  []string{"group:a", "group:b"}, // merged into one PackageACL
-				ModifiedBy:  "user:a-updater@example.com",
-				ModifiedTs:  UnixTime(epoch),
-			},
-			{
-				PackagePath: "a",
-				Role:        "WRITER",
-				Principals:  []string{"group:b"},
-				ModifiedBy:  "user:a-updater@example.com",
-				ModifiedTs:  UnixTime(epoch),
-			},
-			{
-				PackagePath: "a",
-				Role:        "OWNER",
-				Principals:  []string{"group:c"},
-				ModifiedBy:  "user:a-updater@example.com",
-				ModifiedTs:  UnixTime(epoch),
-			},
-			{
-				PackagePath: "a/b/c",
-				Role:        "OWNER",
-				Principals:  []string{"group:c"},
-				ModifiedBy:  "user:c-updater@example.com",
-				ModifiedTs:  UnixTime(epoch),
-			},
-		}))
+		},
 	})
+
+	assert.Loosely(t, out, should.Resemble([]PackageACL{
+		{
+			PackagePath: "a",
+			Role:        "READER",
+			Principals:  []string{"group:a", "group:b"}, // merged into one PackageACL
+			ModifiedBy:  "user:a-updater@example.com",
+			ModifiedTs:  UnixTime(epoch),
+		},
+		{
+			PackagePath: "a",
+			Role:        "WRITER",
+			Principals:  []string{"group:b"},
+			ModifiedBy:  "user:a-updater@example.com",
+			ModifiedTs:  UnixTime(epoch),
+		},
+		{
+			PackagePath: "a",
+			Role:        "OWNER",
+			Principals:  []string{"group:c"},
+			ModifiedBy:  "user:a-updater@example.com",
+			ModifiedTs:  UnixTime(epoch),
+		},
+		{
+			PackagePath: "a/b/c",
+			Role:        "OWNER",
+			Principals:  []string{"group:c"},
+			ModifiedBy:  "user:c-updater@example.com",
+			ModifiedTs:  UnixTime(epoch),
+		},
+	}))
 }
 
 func TestMutateACLs(t *testing.T) {
@@ -101,7 +98,7 @@ func TestMutateACLs(t *testing.T) {
 		}
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		meta := original()
 		dirty, err := mutateACLs(meta, []PackageACLChange{
 			{Action: GrantRole, Role: "OWNER", Principal: "group:b"},
@@ -116,7 +113,7 @@ func TestMutateACLs(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Noop change", t, func(t *ftt.Test) {
+	t.Run("Noop change", func(t *testing.T) {
 		meta := original()
 		dirty, err := mutateACLs(meta, []PackageACLChange{
 			{Action: GrantRole, Role: "READER", Principal: "group:a"},
@@ -126,7 +123,7 @@ func TestMutateACLs(t *testing.T) {
 		assert.That(t, meta, should.Match(original()))
 	})
 
-	ftt.Run("Bad role", t, func(t *ftt.Test) {
+	t.Run("Bad role", func(t *testing.T) {
 		meta := original()
 		dirty, err := mutateACLs(meta, []PackageACLChange{
 			{Action: GrantRole, Role: "OWNER", Principal: "group:a"},
@@ -136,7 +133,7 @@ func TestMutateACLs(t *testing.T) {
 		assert.Loosely(t, dirty, should.BeTrue) // granted OWNER before failing
 	})
 
-	ftt.Run("Bad action", t, func(t *ftt.Test) {
+	t.Run("Bad action", func(t *testing.T) {
 		meta := original()
 		dirty, err := mutateACLs(meta, []PackageACLChange{
 			{Action: GrantRole, Role: "OWNER", Principal: "group:a"},
@@ -150,7 +147,7 @@ func TestMutateACLs(t *testing.T) {
 func TestGrantRevokeRole(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Grant role", t, func(t *ftt.Test) {
+	t.Run("Grant role", func(t *testing.T) {
 		m := &repopb.PrefixMetadata{}
 
 		assert.Loosely(t, grantRole(m, repopb.Role_READER, "group:a"), should.BeTrue)
@@ -166,7 +163,7 @@ func TestGrantRevokeRole(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Revoke role", t, func(t *ftt.Test) {
+	t.Run("Revoke role", func(t *testing.T) {
 		m := &repopb.PrefixMetadata{
 			Acls: []*repopb.PrefixMetadata_ACL{
 				{Role: repopb.Role_READER, Principals: []string{"group:a", "group:b"}},
