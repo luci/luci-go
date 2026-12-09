@@ -19,7 +19,6 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -32,22 +31,20 @@ import (
 func TestEnumeratePackages(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx, admin, sched := SetupTest()
-		ctx = memlogger.Use(ctx)
-		log := logging.Get(ctx).(*memlogger.MemLogger)
+	ctx, admin, sched := SetupTest()
+	ctx = memlogger.Use(ctx)
+	log := logging.Get(ctx).(*memlogger.MemLogger)
 
-		assert.Loosely(t, datastore.Put(ctx, []*model.Package{
-			{Name: "a/b"},
-			{Name: "a/b/c"},
-		}), should.BeNil)
+	assert.Loosely(t, datastore.Put(ctx, []*model.Package{
+		{Name: "a/b"},
+		{Name: "a/b/c"},
+	}), should.BeNil)
 
-		_, err := RunMapper(ctx, admin, sched, &adminpb.JobConfig{
-			Kind: adminpb.MapperKind_ENUMERATE_PACKAGES,
-		})
-		assert.Loosely(t, err, should.BeNil)
-
-		assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "Found package: a/b"))
-		assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "Found package: a/b/c"))
+	_, err := RunMapper(ctx, admin, sched, &adminpb.JobConfig{
+		Kind: adminpb.MapperKind_ENUMERATE_PACKAGES,
 	})
+	assert.Loosely(t, err, should.BeNil)
+
+	assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "Found package: a/b"))
+	assert.Loosely(t, log, convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "Found package: a/b/c"))
 }
