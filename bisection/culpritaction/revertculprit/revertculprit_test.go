@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/proto"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -996,875 +995,834 @@ func TestRevertCulprit(t *testing.T) {
 		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
 	})
 
-	ftt.Run("RevertCulprit", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		testutil.UpdateIndices(ctx)
-
-		// Set test clock
-		cl := testclock.New(testclock.TestTimeUTC)
-		ctx = clock.Set(ctx, cl)
-
-		// Setup tsmon
-		ctx, _ = tsmon.WithDummyInMemory(ctx)
-
-		// Setup datastore
-		failedBuild, _, analysis := testutil.CreateCompileFailureAnalysisAnalysisChain(
-			ctx, t, 88128398584903, "chromium", 444)
-		genaiAnalysis := &model.CompileGenAIAnalysis{
-			ParentAnalysis: datastore.KeyForObj(ctx, analysis),
+	t.Run("revert was from an irrevertible author", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient, analysisURL, buildURL, bugURL := env.ctx, env.genaiAnalysis, env.mockClient, env.analysisURL, env.buildURL, env.bugURL
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             7,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
 		}
-		assert.Loosely(t, datastore.Put(ctx, genaiAnalysis), should.BeNil)
-
-		nsa := &model.CompileNthSectionAnalysis{
-			ParentAnalysis: datastore.KeyForObj(ctx, analysis),
-		}
-		assert.Loosely(t, datastore.Put(ctx, nsa), should.BeNil)
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
 		datastore.GetTestable(ctx).CatchupIndexes()
 
-		analysisURL := util.ConstructCompileAnalysisURL("chromium", failedBuild.Id)
-		buildURL := util.ConstructBuildURL(ctx, failedBuild.Id)
-		bugURL := util.ConstructBuganizerURLForAnalysis(analysisURL,
-			"https://test-review.googlesource.com/c/chromium/test/+/876543")
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "ChromeOS Commit Bot",
+								Email: "chromeos-commit-bot@chromium.org",
+							},
+						},
+					},
+				},
+			}},
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    culpritRes.Changes[0].Project,
+				Number:     culpritRes.Changes[0].Number,
+				RevisionId: "current",
+				Message: fmt.Sprintf("LUCI Bisection has identified this"+
+					" change as the culprit of a build failure. See the analysis: %s\n\n"+
+					"A revert for this change was not created because"+
+					" LUCI Bisection cannot revert changes from this CL's author.\n\n"+
+					"Sample failed build: %s\n\nIf this is a false positive, please report"+
+					" it at %s", analysisURL, buildURL, bugURL),
+			},
+		)).Times(1)
 
-		// Set up mock Gerrit client
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mockClient := gerrit.NewMockedClient(ctx, ctl)
-		ctx = rotationproxy.MockedRotationProxyClientContext(mockClient.Ctx, map[string]string{
-			"oncallator:chrome-build-sheriff": `{"emails":["jdoe@example.com", "esmith@example.com"],"updated_unix_timestamp":1669331526}`,
-		})
-		// Set the project-level config for this test
-		gerritConfig := &configpb.GerritConfig{
-			ActionsEnabled: true,
-			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
-				Enabled:    true,
-				DailyLimit: 10,
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "",
+			IsRevertCreated:         false,
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       true,
+			CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
+	})
+
+	t.Run("culprit has a downstream dependency", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient, analysisURL, buildURL, bugURL := env.ctx, env.genaiAnalysis, env.mockClient, env.analysisURL, env.buildURL, env.bugURL
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             8,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
 			},
-			SubmitRevertSettings: &configpb.GerritConfig_RevertActionSettings{
-				Enabled:    true,
-				DailyLimit: 4,
-			},
-			MaxRevertibleCulpritAge: 21600, // 6 hours
-			NthsectionSettings: &configpb.GerritConfig_NthSectionSettings{
-				Enabled:                     true,
-				ActionWhenVerificationError: false,
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{},
+		}
+		relatedChanges := &gerritpb.GetRelatedChangesResponse{
+			Changes: []*gerritpb.GetRelatedChangesResponse_ChangeAndCommit{
+				{
+					Project: "chromium/src",
+					Number:  876544,
+					Status:  gerritpb.ChangeStatus_MERGED,
+				},
+				{
+					Project: "chromium/src",
+					Number:  876543,
+					Status:  gerritpb.ChangeStatus_MERGED,
+				},
 			},
 		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(relatedChanges, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    culpritRes.Changes[0].Project,
+				Number:     culpritRes.Changes[0].Number,
+				RevisionId: "current",
+				Message: fmt.Sprintf("LUCI Bisection has identified this"+
+					" change as the culprit of a build failure. See the analysis: %s\n\n"+
+					"A revert for this change was not created because there are merged"+
+					" changes depending on it.\n\nSample failed build: %s\n\nIf this is"+
+					" a false positive, please report it at %s",
+					analysisURL, buildURL, bugURL),
+			},
+		)).Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "",
+			IsRevertCreated:         false,
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       true,
+			CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
+	})
+
+	t.Run("revert creation is disabled", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient, gerritConfig, analysisURL, buildURL, bugURL := env.ctx, env.genaiAnalysis, env.mockClient, env.gerritConfig, env.analysisURL, env.buildURL, env.bugURL
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             9,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set the project-level config for this test
+		gerritConfig.CreateRevertSettings.Enabled = false
 		projectCfg := config.CreatePlaceholderProjectConfig()
 		projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
 		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
 		assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
 
-		t.Run("revert was from an irrevertible author", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             7,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "ChromeOS Commit Bot",
-									Email: "chromeos-commit-bot@chromium.org",
-								},
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
 							},
 						},
 					},
-				}},
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    culpritRes.Changes[0].Project,
-					Number:     culpritRes.Changes[0].Number,
-					RevisionId: "current",
-					Message: fmt.Sprintf("LUCI Bisection has identified this"+
-						" change as the culprit of a build failure. See the analysis: %s\n\n"+
-						"A revert for this change was not created because"+
-						" LUCI Bisection cannot revert changes from this CL's author.\n\n"+
-						"Sample failed build: %s\n\nIf this is a false positive, please report"+
-						" it at %s", analysisURL, buildURL, bugURL),
 				},
-			)).Times(1)
+			}},
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    culpritRes.Changes[0].Project,
+				Number:     culpritRes.Changes[0].Number,
+				RevisionId: "current",
+				Message: fmt.Sprintf("LUCI Bisection has identified this"+
+					" change as the culprit of a build failure. See the analysis: %s\n\n"+
+					"A revert for this change was not created because"+
+					" LUCI Bisection's revert creation has been disabled.\n\n"+
+					"Sample failed build: %s\n\nIf this is a false positive, please"+
+					" report it at %s", analysisURL, buildURL, bugURL),
+			},
+		)).Times(1)
 
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
 
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "",
-				IsRevertCreated:         false,
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       true,
-				CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
-		})
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "",
+			IsRevertCreated:         false,
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       true,
+			CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
+	})
 
-		t.Run("culprit has a downstream dependency", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             8,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+	t.Run("culprit was committed too long ago", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient := env.ctx, env.genaiAnalysis, env.mockClient
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             10,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
 
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 30)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
 							},
 						},
 					},
-				}},
-			}
-			revertRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{},
-			}
-			relatedChanges := &gerritpb.GetRelatedChangesResponse{
-				Changes: []*gerritpb.GetRelatedChangesResponse_ChangeAndCommit{
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{revertRes},
+			}, nil).Times(1)
+		mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    revertRes.Project,
+				Number:     revertRes.Number,
+				RevisionId: "current",
+				Message: "LUCI Bisection could not automatically submit this revert" +
+					" because the target of this revert was not committed recently.",
+				Reviewers: []*gerritpb.ReviewerInput{
 					{
+						Reviewer: "jdoe@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+					{
+						Reviewer: "esmith@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+					{
+						Reviewer: "rubber-stamper@appspot.gserviceaccount.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+				},
+			},
+		)).Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+	})
+
+	t.Run("revert commit is disabled", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient, gerritConfig := env.ctx, env.genaiAnalysis, env.mockClient, env.gerritConfig
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             11,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set the project-level config for this test
+		gerritConfig.SubmitRevertSettings.Enabled = false
+		projectCfg := config.CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
+		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
+		assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{revertRes},
+			}, nil).Times(1)
+		mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    revertRes.Project,
+				Number:     revertRes.Number,
+				RevisionId: "current",
+				Message: "LUCI Bisection could not automatically submit this revert" +
+					" because LUCI Bisection's revert submission has been disabled.",
+				Reviewers: []*gerritpb.ReviewerInput{
+					{
+						Reviewer: "jdoe@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+					{
+						Reviewer: "esmith@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+					{
+						Reviewer: "rubber-stamper@appspot.gserviceaccount.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
+					},
+				},
+			},
+		)).Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+	})
+
+	t.Run("revert for culprit is created and bot-committed", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient := env.ctx, env.genaiAnalysis, env.mockClient
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             12,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		pureRevertRes := &gerritpb.PureRevertInfo{
+			IsPureRevert: true,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{revertRes},
+			}, nil).Times(1)
+		mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
+			Return(pureRevertRes, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    revertRes.Project,
+				Number:     revertRes.Number,
+				RevisionId: "current",
+				Message:    "LUCI Bisection is automatically submitting this revert.",
+				Labels: map[string]int32{
+					"Owners-Override": 1,
+					"Bot-Commit":      1,
+					"Commit-Queue":    2,
+				},
+				Reviewers: []*gerritpb.ReviewerInput{
+					{
+						Reviewer: "jdoe@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
+					},
+					{
+						Reviewer: "esmith@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
+					},
+				},
+			},
+		)).Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       true,
+			RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
+	})
+
+	t.Run("revert for culprit is created then manually committed", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient := env.ctx, env.genaiAnalysis, env.mockClient
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             13,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{
+					{
+						Number:  876549,
 						Project: "chromium/src",
-						Number:  876544,
 						Status:  gerritpb.ChangeStatus_MERGED,
 					},
+				},
+			}, nil).Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+	})
+
+	t.Run("revert for culprit is created but another revert was merged in the meantime", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient := env.ctx, env.genaiAnalysis, env.mockClient
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             14,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{
 					{
+						Number:  876549,
 						Project: "chromium/src",
-						Number:  876543,
+						Status:  gerritpb.ChangeStatus_NEW,
+					},
+					{
+						Number:  876551,
+						Project: "chromium/src",
 						Status:  gerritpb.ChangeStatus_MERGED,
 					},
 				},
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(relatedChanges, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    culpritRes.Changes[0].Project,
-					Number:     culpritRes.Changes[0].Number,
-					RevisionId: "current",
-					Message: fmt.Sprintf("LUCI Bisection has identified this"+
-						" change as the culprit of a build failure. See the analysis: %s\n\n"+
-						"A revert for this change was not created because there are merged"+
-						" changes depending on it.\n\nSample failed build: %s\n\nIf this is"+
-						" a false positive, please report it at %s",
-						analysisURL, buildURL, bugURL),
-				},
-			)).Times(1)
+			}, nil).Times(1)
 
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
 
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "",
-				IsRevertCreated:         false,
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       true,
-				CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
-		})
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+	})
 
-		t.Run("revert creation is disabled", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             9,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set the project-level config for this test
-			gerritConfig.CreateRevertSettings.Enabled = false
-			projectCfg := config.CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
-			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-			assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    culpritRes.Changes[0].Project,
-					Number:     culpritRes.Changes[0].Number,
-					RevisionId: "current",
-					Message: fmt.Sprintf("LUCI Bisection has identified this"+
-						" change as the culprit of a build failure. See the analysis: %s\n\n"+
-						"A revert for this change was not created because"+
-						" LUCI Bisection's revert creation has been disabled.\n\n"+
-						"Sample failed build: %s\n\nIf this is a false positive, please"+
-						" report it at %s", analysisURL, buildURL, bugURL),
-				},
-			)).Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "",
-				IsRevertCreated:         false,
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       true,
-				CulpritCommentTime:      testclock.TestTimeUTC.Round(time.Second),
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "comment_culprit"), should.Equal(1))
-		})
-
-		t.Run("culprit was committed too long ago", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             10,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 30)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
+	t.Run("revert can be created and bot-committed even if creation request times out", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient, analysisURL, buildURL, bugURL := env.ctx, env.genaiAnalysis, env.mockClient, env.analysisURL, env.buildURL, env.bugURL
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             15,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
 				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{revertRes},
-				}, nil).Times(1)
-			mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    revertRes.Project,
-					Number:     revertRes.Number,
-					RevisionId: "current",
-					Message: "LUCI Bisection could not automatically submit this revert" +
-						" because the target of this revert was not committed recently.",
-					Reviewers: []*gerritpb.ReviewerInput{
-						{
-							Reviewer: "jdoe@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-						{
-							Reviewer: "esmith@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-						{
-							Reviewer: "rubber-stamper@appspot.gserviceaccount.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-					},
-				},
-			)).Times(1)
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
 
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-		})
-
-		t.Run("revert commit is disabled", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             11,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set the project-level config for this test
-			gerritConfig.SubmitRevertSettings.Enabled = false
-			projectCfg := config.CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
-			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-			assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
-				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{revertRes},
-				}, nil).Times(1)
-			mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    revertRes.Project,
-					Number:     revertRes.Number,
-					RevisionId: "current",
-					Message: "LUCI Bisection could not automatically submit this revert" +
-						" because LUCI Bisection's revert submission has been disabled.",
-					Reviewers: []*gerritpb.ReviewerInput{
-						{
-							Reviewer: "jdoe@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-						{
-							Reviewer: "esmith@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-						{
-							Reviewer: "rubber-stamper@appspot.gserviceaccount.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_REVIEWER,
-						},
-					},
-				},
-			)).Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-		})
-
-		t.Run("revert for culprit is created and bot-committed", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             12,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
-				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			pureRevertRes := &gerritpb.PureRevertInfo{
-				IsPureRevert: true,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{revertRes},
-				}, nil).Times(1)
-			mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
-				Return(pureRevertRes, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    revertRes.Project,
-					Number:     revertRes.Number,
-					RevisionId: "current",
-					Message:    "LUCI Bisection is automatically submitting this revert.",
-					Labels: map[string]int32{
-						"Owners-Override": 1,
-						"Bot-Commit":      1,
-						"Commit-Queue":    2,
-					},
-					Reviewers: []*gerritpb.ReviewerInput{
-						{
-							Reviewer: "jdoe@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
-						},
-						{
-							Reviewer: "esmith@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
-						},
-					},
-				},
-			)).Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       true,
-				RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
-		})
-
-		t.Run("revert for culprit is created then manually committed", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             13,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
-				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{
-						{
-							Number:  876549,
-							Project: "chromium/src",
-							Status:  gerritpb.ChangeStatus_MERGED,
-						},
-					},
-				}, nil).Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-		})
-
-		t.Run("revert for culprit is created but another revert was merged in the meantime", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             14,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
-				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{
-						{
-							Number:  876549,
-							Project: "chromium/src",
-							Status:  gerritpb.ChangeStatus_NEW,
-						},
-						{
-							Number:  876551,
-							Project: "chromium/src",
-							Status:  gerritpb.ChangeStatus_MERGED,
-						},
-					},
-				}, nil).Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-		})
-
-		t.Run("revert can be created and bot-committed even if creation request times out", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             15,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					Subject:         "Title.",
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: `Title.
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				Subject:         "Title.",
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: `Title.
 
 Body is here.
 
 Change-Id: I100deadbeef`,
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
 							},
 						},
 					},
-				}},
-			}
-			lbEmail, err := gerrit.ServiceAccountEmail(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
-				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-				Owner: &gerritpb.AccountInfo{
-					Email: lbEmail,
 				},
-				CurrentRevision: "deadbeff",
-				Revisions: map[string]*gerritpb.RevisionInfo{
-					"deadbeff": {
-						Commit: &gerritpb.CommitInfo{
-							Message: fmt.Sprintf(
-								`Revert "Title."
+			}},
+		}
+		lbEmail, err := gerrit.ServiceAccountEmail(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+			Owner: &gerritpb.AccountInfo{
+				Email: lbEmail,
+			},
+			CurrentRevision: "deadbeff",
+			Revisions: map[string]*gerritpb.RevisionInfo{
+				"deadbeff": {
+					Commit: &gerritpb.CommitInfo{
+						Message: fmt.Sprintf(
+							`Revert "Title."
 
 This reverts commit 12ab34cd56ef.
 
@@ -1886,344 +1844,349 @@ Change-Id: 987654321abcdef
 No-Presubmit: true
 No-Tree-Checks: true
 No-Try: true`, analysisURL, buildURL, bugURL),
-						},
 					},
 				},
-			}
-			pureRevertRes := &gerritpb.PureRevertInfo{
-				IsPureRevert: true,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(nil, status.Errorf(codes.DeadlineExceeded, "revert creation timed out")).
-				Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{revertRes},
-				}, nil).Times(2)
-			mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
-				Return(pureRevertRes, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    revertRes.Project,
-					Number:     revertRes.Number,
-					RevisionId: "current",
-					Message:    "LUCI Bisection is automatically submitting this revert.",
-					Labels: map[string]int32{
-						"Owners-Override": 1,
-						"Bot-Commit":      1,
-						"Commit-Queue":    2,
+			},
+		}
+		pureRevertRes := &gerritpb.PureRevertInfo{
+			IsPureRevert: true,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(nil, status.Errorf(codes.DeadlineExceeded, "revert creation timed out")).
+			Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{revertRes},
+			}, nil).Times(2)
+		mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
+			Return(pureRevertRes, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    revertRes.Project,
+				Number:     revertRes.Number,
+				RevisionId: "current",
+				Message:    "LUCI Bisection is automatically submitting this revert.",
+				Labels: map[string]int32{
+					"Owners-Override": 1,
+					"Bot-Commit":      1,
+					"Commit-Queue":    2,
+				},
+				Reviewers: []*gerritpb.ReviewerInput{
+					{
+						Reviewer: "jdoe@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
 					},
-					Reviewers: []*gerritpb.ReviewerInput{
-						{
-							Reviewer: "jdoe@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
-						},
-						{
-							Reviewer: "esmith@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
-						},
+					{
+						Reviewer: "esmith@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
 					},
 				},
-			)).Times(1)
+			},
+		)).Times(1)
 
-			err = TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.BeNil)
+		err = TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.BeNil)
 
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       true,
-				RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
-		})
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       true,
+			RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
+	})
 
-		t.Run("revert is not bot-committed for non-timeout error when creating a revert", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			genaiSuspect := &model.Suspect{
-				Id:             16,
-				Type:           model.SuspectType_GenAI,
-				Score:          10,
-				ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					Subject:         "Title.",
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(nil, status.Errorf(codes.Internal, "revert creation failed internally")).
-				Times(1)
-
-			err := TakeCulpritAction(ctx, genaiSuspect)
-			assert.Loosely(t, err, should.NotBeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err := datastoreutil.GetSuspect(ctx,
-				genaiSuspect.Id, genaiSuspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "",
-				IsRevertCreated:         false,
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-		})
-
-		t.Run("revert for nthsection suspect is created although verification error", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			suspect := &model.Suspect{
-				Id:                 16,
-				ParentAnalysis:     datastore.KeyForObj(ctx, nsa),
-				VerificationStatus: model.SuspectVerificationStatus_VerificationError,
-				Type:               model.SuspectType_NthSection,
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:    "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				AnalysisType: pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			gerritConfig.NthsectionSettings.ActionWhenVerificationError = true
-			projectCfg := config.CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
-			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-			assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
-							},
-						},
-					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
+	t.Run("revert is not bot-committed for non-timeout error when creating a revert", func(t *testing.T) {
+		env := setup(t)
+		ctx, genaiAnalysis, mockClient := env.ctx, env.genaiAnalysis, env.mockClient
+		// Setup suspect in datastore
+		genaiSuspect := &model.Suspect{
+			Id:             16,
+			Type:           model.SuspectType_GenAI,
+			Score:          10,
+			ParentAnalysis: datastore.KeyForObj(ctx, genaiAnalysis),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
 				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{
-						{
-							Number:  876549,
-							Project: "chromium/src",
-							Status:  gerritpb.ChangeStatus_MERGED,
-						},
-					},
-				}, nil).Times(1)
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, genaiSuspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
 
-			err := TakeCulpritAction(ctx, suspect)
-			assert.Loosely(t, err, should.BeNil)
-
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err = datastoreutil.GetSuspect(ctx,
-				suspect.Id, suspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       false,
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-		})
-
-		t.Run("revert for culprit is created and bot-committed for nthsection", func(t *ftt.Test) {
-			// Setup suspect in datastore
-			suspect := &model.Suspect{
-				Id:             14,
-				Type:           model.SuspectType_NthSection,
-				ParentAnalysis: datastore.KeyForObj(ctx, nsa),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "test.googlesource.com",
-					Project: "chromium/src",
-					Id:      "12ab34cd56ef",
-				},
-				ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
-			}
-			assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			// Set the project-level config for this test
-			gerritConfig.NthsectionSettings.ActionWhenVerificationError = true
-			projectCfg := config.CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
-			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-			assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
-
-			// Set up mock responses
-			culpritRes := &gerritpb.ListChangesResponse{
-				Changes: []*gerritpb.ChangeInfo{{
-					Number:          876543,
-					Project:         "chromium/src",
-					Status:          gerritpb.ChangeStatus_MERGED,
-					Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
-					CurrentRevision: "deadbeef",
-					Revisions: map[string]*gerritpb.RevisionInfo{
-						"deadbeef": {
-							Commit: &gerritpb.CommitInfo{
-								Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
-								Author: &gerritpb.GitPersonInfo{
-									Name:  "John Doe",
-									Email: "jdoe@example.com",
-								},
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				Subject:         "Title.",
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
 							},
 						},
 					},
-				}},
-			}
-			revertRes := &gerritpb.ChangeInfo{
-				Number:  876549,
+				},
+			}},
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(nil, status.Errorf(codes.Internal, "revert creation failed internally")).
+			Times(1)
+
+		err := TakeCulpritAction(ctx, genaiSuspect)
+		assert.Loosely(t, err, should.NotBeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err := datastoreutil.GetSuspect(ctx,
+			genaiSuspect.Id, genaiSuspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "",
+			IsRevertCreated:         false,
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+	})
+
+	t.Run("revert for nthsection suspect is created although verification error", func(t *testing.T) {
+		env := setup(t)
+		ctx, nsa, mockClient, gerritConfig := env.ctx, env.nsa, env.mockClient, env.gerritConfig
+		// Setup suspect in datastore
+		suspect := &model.Suspect{
+			Id:                 16,
+			ParentAnalysis:     datastore.KeyForObj(ctx, nsa),
+			VerificationStatus: model.SuspectVerificationStatus_VerificationError,
+			Type:               model.SuspectType_NthSection,
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
 				Project: "chromium/src",
-				Status:  gerritpb.ChangeStatus_NEW,
-			}
-			pureRevertRes := &gerritpb.PureRevertInfo{
-				IsPureRevert: true,
-			}
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(culpritRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
-			mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
-				Return(&gerritpb.ListChangesResponse{
-					Changes: []*gerritpb.ChangeInfo{revertRes},
-				}, nil).Times(1)
-			mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
-				Return(revertRes, nil).Times(1)
-			mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
-				Return(pureRevertRes, nil).Times(1)
-			mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
-				&gerritpb.SetReviewRequest{
-					Project:    revertRes.Project,
-					Number:     revertRes.Number,
-					RevisionId: "current",
-					Message:    "LUCI Bisection is automatically submitting this revert.",
-					Labels: map[string]int32{
-						"Owners-Override": 1,
-						"Bot-Commit":      1,
-						"Commit-Queue":    2,
-					},
-					Reviewers: []*gerritpb.ReviewerInput{
-						{
-							Reviewer: "jdoe@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
-						},
-						{
-							Reviewer: "esmith@example.com",
-							State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:    "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			AnalysisType: pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		gerritConfig.NthsectionSettings.ActionWhenVerificationError = true
+		projectCfg := config.CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
+		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
+		assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
 						},
 					},
 				},
-			)).Times(1)
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{
+					{
+						Number:  876549,
+						Project: "chromium/src",
+						Status:  gerritpb.ChangeStatus_MERGED,
+					},
+				},
+			}, nil).Times(1)
 
-			err := TakeCulpritAction(ctx, suspect)
-			assert.Loosely(t, err, should.BeNil)
+		err := TakeCulpritAction(ctx, suspect)
+		assert.Loosely(t, err, should.BeNil)
 
-			datastore.GetTestable(ctx).CatchupIndexes()
-			suspect, err = datastoreutil.GetSuspect(ctx,
-				suspect.Id, suspect.ParentAnalysis)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, suspect, should.NotBeNil)
-			assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
-				RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
-				IsRevertCreated:         true,
-				RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
-				IsRevertCommitted:       true,
-				RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
-				HasSupportRevertComment: false,
-				HasCulpritComment:       false,
-			}))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
-			assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
-		})
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err = datastoreutil.GetSuspect(ctx,
+			suspect.Id, suspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       false,
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+	})
+
+	t.Run("revert for culprit is created and bot-committed for nthsection", func(t *testing.T) {
+		env := setup(t)
+		ctx, nsa, mockClient, gerritConfig := env.ctx, env.nsa, env.mockClient, env.gerritConfig
+		// Setup suspect in datastore
+		suspect := &model.Suspect{
+			Id:             14,
+			Type:           model.SuspectType_NthSection,
+			ParentAnalysis: datastore.KeyForObj(ctx, nsa),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "test.googlesource.com",
+				Project: "chromium/src",
+				Id:      "12ab34cd56ef",
+			},
+			ReviewUrl:          "https://test-review.googlesource.com/c/chromium/test/+/876543",
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			AnalysisType:       pb.AnalysisType_COMPILE_FAILURE_ANALYSIS,
+		}
+		assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		// Set the project-level config for this test
+		gerritConfig.NthsectionSettings.ActionWhenVerificationError = true
+		projectCfg := config.CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.GerritConfig = gerritConfig
+		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
+		assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil)
+
+		// Set up mock responses
+		culpritRes := &gerritpb.ListChangesResponse{
+			Changes: []*gerritpb.ChangeInfo{{
+				Number:          876543,
+				Project:         "chromium/src",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				Submitted:       timestamppb.New(clock.Now(ctx).Add(-time.Hour * 3)),
+				CurrentRevision: "deadbeef",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"deadbeef": {
+						Commit: &gerritpb.CommitInfo{
+							Message: "Title.\n\nBody is here.\n\nChange-Id: I100deadbeef",
+							Author: &gerritpb.GitPersonInfo{
+								Name:  "John Doe",
+								Email: "jdoe@example.com",
+							},
+						},
+					},
+				},
+			}},
+		}
+		revertRes := &gerritpb.ChangeInfo{
+			Number:  876549,
+			Project: "chromium/src",
+			Status:  gerritpb.ChangeStatus_NEW,
+		}
+		pureRevertRes := &gerritpb.PureRevertInfo{
+			IsPureRevert: true,
+		}
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(culpritRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().GetRelatedChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.GetRelatedChangesResponse{}, nil).Times(1)
+		mockClient.Client.EXPECT().RevertChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().ListChanges(gomock.Any(), gomock.Any()).
+			Return(&gerritpb.ListChangesResponse{
+				Changes: []*gerritpb.ChangeInfo{revertRes},
+			}, nil).Times(1)
+		mockClient.Client.EXPECT().GetChange(gomock.Any(), gomock.Any()).
+			Return(revertRes, nil).Times(1)
+		mockClient.Client.EXPECT().GetPureRevert(gomock.Any(), gomock.Any()).
+			Return(pureRevertRes, nil).Times(1)
+		mockClient.Client.EXPECT().SetReview(gomock.Any(), proto.MatcherEqual(
+			&gerritpb.SetReviewRequest{
+				Project:    revertRes.Project,
+				Number:     revertRes.Number,
+				RevisionId: "current",
+				Message:    "LUCI Bisection is automatically submitting this revert.",
+				Labels: map[string]int32{
+					"Owners-Override": 1,
+					"Bot-Commit":      1,
+					"Commit-Queue":    2,
+				},
+				Reviewers: []*gerritpb.ReviewerInput{
+					{
+						Reviewer: "jdoe@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
+					},
+					{
+						Reviewer: "esmith@example.com",
+						State:    gerritpb.ReviewerInput_REVIEWER_INPUT_STATE_CC,
+					},
+				},
+			},
+		)).Times(1)
+
+		err := TakeCulpritAction(ctx, suspect)
+		assert.Loosely(t, err, should.BeNil)
+
+		datastore.GetTestable(ctx).CatchupIndexes()
+		suspect, err = datastoreutil.GetSuspect(ctx,
+			suspect.Id, suspect.ParentAnalysis)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, suspect, should.NotBeNil)
+		assert.Loosely(t, suspect.ActionDetails, should.Match(model.ActionDetails{
+			RevertURL:               "https://test-review.googlesource.com/c/chromium/src/+/876549",
+			IsRevertCreated:         true,
+			RevertCreateTime:        testclock.TestTimeUTC.Round(time.Second),
+			IsRevertCommitted:       true,
+			RevertCommitTime:        testclock.TestTimeUTC.Round(time.Second),
+			HasSupportRevertComment: false,
+			HasCulpritComment:       false,
+		}))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "create_revert"), should.Equal(1))
+		assert.Loosely(t, culpritActionCounter.Get(ctx, "chromium", "compile", "submit_revert"), should.Equal(1))
 	})
 }
