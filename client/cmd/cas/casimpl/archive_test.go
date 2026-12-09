@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,44 +27,40 @@ import (
 func TestGetRoot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Basic`, t, func(t *ftt.Test) {
-		dirs := make(scatterGather)
-		assert.Loosely(t, dirs.Add("wd1", "rel"), should.BeNil)
-		assert.Loosely(t, dirs.Add("wd1", "rel2"), should.BeNil)
+	dirs := make(scatterGather)
+	assert.Loosely(t, dirs.Add("wd1", "rel"), should.BeNil)
+	assert.Loosely(t, dirs.Add("wd1", "rel2"), should.BeNil)
 
-		wd, err := getRoot(dirs)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, wd, should.Equal("wd1"))
+	wd, err := getRoot(dirs)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, wd, should.Equal("wd1"))
 
-		assert.Loosely(t, dirs.Add("wd2", "rel3"), should.BeNil)
+	assert.Loosely(t, dirs.Add("wd2", "rel3"), should.BeNil)
 
-		_, err = getRoot(dirs)
-		assert.Loosely(t, err, should.NotBeNil)
-	})
+	_, err = getRoot(dirs)
+	assert.Loosely(t, err, should.NotBeNil)
 }
 
 func TestLoadPathsJSON(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Basic`, t, func(t *ftt.Test) {
-		dir := t.TempDir()
-		input := [][2]string{
-			{dir, "foo.txt"},
-			{dir, "bar.txt"},
-		}
-		b, err := json.Marshal(input)
-		assert.Loosely(t, err, should.BeNil)
+	dir := t.TempDir()
+	input := [][2]string{
+		{dir, "foo.txt"},
+		{dir, "bar.txt"},
+	}
+	b, err := json.Marshal(input)
+	assert.Loosely(t, err, should.BeNil)
 
-		pathsJSON := filepath.Join(dir, "paths.json")
-		err = os.WriteFile(pathsJSON, b, 0o600)
-		assert.Loosely(t, err, should.BeNil)
+	pathsJSON := filepath.Join(dir, "paths.json")
+	err = os.WriteFile(pathsJSON, b, 0o600)
+	assert.Loosely(t, err, should.BeNil)
 
-		res, err := loadPathsJSON(pathsJSON)
-		assert.Loosely(t, err, should.BeNil)
+	res, err := loadPathsJSON(pathsJSON)
+	assert.Loosely(t, err, should.BeNil)
 
-		assert.Loosely(t, res, should.Match(scatterGather{
-			"foo.txt": dir,
-			"bar.txt": dir,
-		}))
-	})
+	assert.Loosely(t, res, should.Match(scatterGather{
+		"foo.txt": dir,
+		"bar.txt": dir,
+	}))
 }

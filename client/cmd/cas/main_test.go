@@ -26,7 +26,6 @@ import (
 
 	"github.com/maruel/subcommands"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/testfs"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -55,45 +54,43 @@ func TestArchiveAndDownloadCommand(t *testing.T) {
 	}
 	t.Parallel()
 
-	ftt.Run("archive", t, func(t *ftt.Test) {
-		uploadDir := t.TempDir()
-		os.WriteFile(filepath.Join(uploadDir, "foo"), []byte("hi"), 0600)
+	uploadDir := t.TempDir()
+	os.WriteFile(filepath.Join(uploadDir, "foo"), []byte("hi"), 0600)
 
-		outDir := t.TempDir()
-		digestPath := filepath.Join(outDir, "out.digest")
-		uploadJSONPath := filepath.Join(outDir, "upload-stats.json")
+	outDir := t.TempDir()
+	digestPath := filepath.Join(outDir, "out.digest")
+	uploadJSONPath := filepath.Join(outDir, "upload-stats.json")
 
-		archiveFlags := []string{
-			"-dump-digest",
-			digestPath,
+	archiveFlags := []string{
+		"-dump-digest",
+		digestPath,
+		"-dump-json",
+		uploadJSONPath,
+		"-paths",
+		fmt.Sprintf("%s:%s", uploadDir, "foo"),
+	}
+	assert.Loosely(t, runCmd("archive", archiveFlags...), should.BeZero)
+
+	digestBytes, err := os.ReadFile(digestPath)
+	assert.Loosely(t, err, should.BeNil)
+	digest := string(digestBytes)
+	assert.Loosely(t, digest, should.Equal("1ec750cf7c4ebc220a753a705229574873b3c650b939cf4a69df1af84b40b981/77"))
+
+	t.Run("and download", func(t *testing.T) {
+		downloadJSONPath := filepath.Join(outDir, "download-stats.json")
+		downloadDir := filepath.Join(outDir, "out")
+
+		downloadFlags := []string{
+			"-digest",
+			digest,
 			"-dump-json",
-			uploadJSONPath,
-			"-paths",
-			fmt.Sprintf("%s:%s", uploadDir, "foo"),
+			downloadJSONPath,
+			"-dir",
+			downloadDir,
 		}
-		assert.Loosely(t, runCmd("archive", archiveFlags...), should.BeZero)
-
-		digestBytes, err := os.ReadFile(digestPath)
+		assert.Loosely(t, runCmd("download", downloadFlags...), should.BeZero)
+		layout, err := testfs.Collect(downloadDir)
 		assert.Loosely(t, err, should.BeNil)
-		digest := string(digestBytes)
-		assert.Loosely(t, digest, should.Equal("1ec750cf7c4ebc220a753a705229574873b3c650b939cf4a69df1af84b40b981/77"))
-
-		t.Run("and download", func(t *ftt.Test) {
-			downloadJSONPath := filepath.Join(outDir, "download-stats.json")
-			downloadDir := filepath.Join(outDir, "out")
-
-			downloadFlags := []string{
-				"-digest",
-				digest,
-				"-dump-json",
-				downloadJSONPath,
-				"-dir",
-				downloadDir,
-			}
-			assert.Loosely(t, runCmd("download", downloadFlags...), should.BeZero)
-			layout, err := testfs.Collect(downloadDir)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, layout, should.Match(map[string]string{"foo": "hi"}))
-		})
+		assert.Loosely(t, layout, should.Match(map[string]string{"foo": "hi"}))
 	})
 }

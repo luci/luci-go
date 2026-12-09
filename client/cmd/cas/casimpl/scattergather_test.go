@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -33,7 +32,7 @@ func TestScatterGatherAdd(t *testing.T) {
 	rp3 := filepath.Join("hah", "nah")
 	rp3unclean := rp3 + "/"
 
-	ftt.Run(`Test that Add works in a good case.`, t, func(t *ftt.Test) {
+	t.Run(`Test that Add works in a good case.`, func(t *testing.T) {
 		sc := scatterGather{}
 		assert.Loosely(t, sc.Add(wd1, rp1), should.BeNil)
 		assert.Loosely(t, sc.Add(wd1, rp2), should.BeNil)
@@ -46,7 +45,7 @@ func TestScatterGatherAdd(t *testing.T) {
 		}))
 	})
 
-	ftt.Run(`Test that Add fails in a bad case.`, t, func(t *ftt.Test) {
+	t.Run(`Test that Add fails in a bad case.`, func(t *testing.T) {
 		sc := scatterGather{}
 		assert.Loosely(t, sc.Add(wd1, rp1), should.BeNil)
 		assert.Loosely(t, sc.Add(wd1, rp1), should.NotBeNil)
@@ -59,9 +58,7 @@ func TestScatterGatherAdd(t *testing.T) {
 func TestScatterGatherSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test that Set works in a good case.", t, func(t *ftt.Test) {
-		sc := scatterGather{}
-		assert.Loosely(t, sc.Set("C:\\windir:dir"), should.BeNil)
-		assert.Loosely(t, sc.String(), should.Equal("map[C:\\windir:[dir]]"))
-	})
+	sc := scatterGather{}
+	assert.Loosely(t, sc.Set("C:\\windir:dir"), should.BeNil)
+	assert.Loosely(t, sc.String(), should.Equal("map[C:\\windir:[dir]]"))
 }
