@@ -27,7 +27,6 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -43,14 +42,26 @@ import (
 func TestRerun(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("getRerunPropertiesAndDimensions", t, func(t *ftt.Test) {
+	type rerunFixture struct {
+		c                   context.Context
+		mc                  *buildbucket.MockedClient
+		bootstrapProperties *structpb.Struct
+		builderConfig       *structpb.Struct
+		targetBuilder       *structpb.Struct
+		res                 *bbpb.Build
+		targetBuilderID     *bbpb.BuilderID
+		builderItemRes      *bbpb.BuilderItem
+	}
+
+	setup := func(t *testing.T) rerunFixture {
+		t.Helper()
 		c := memory.Use(context.Background())
 		cl := testclock.New(testclock.TestTimeUTC)
 		c = clock.Set(c, cl)
 
 		// Setup mock for buildbucket
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
 		c = mc.Ctx
 		bootstrapProperties := &structpb.Struct{
@@ -124,279 +135,308 @@ func TestRerun(t *testing.T) {
 				}`,
 			},
 		}
+		return rerunFixture{
+			c:                   c,
+			mc:                  mc,
+			bootstrapProperties: bootstrapProperties,
+			builderConfig:       builderConfig,
+			targetBuilder:       targetBuilder,
+			res:                 res,
+			targetBuilderID:     targetBuilderID,
+			builderItemRes:      builderItemRes,
+		}
+	}
 
-		t.Run("has extra prop and dim", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Eq(&bbpb.GetBuilderRequest{
-				Id:   res.Builder,
-				Mask: &bbpb.BuilderMask{Type: bbpb.BuilderMask_CONFIG_ONLY},
-			}), gomock.Any()).Return(builderItemRes, nil).Times(1)
-			extraProps := map[string]any{
-				"analysis_id":     4646418413256704,
-				"compile_targets": []string{"target"},
-				"bisection_host":  "luci-bisection.appspot.com",
-			}
-			extraDimens := map[string]string{
-				"id": "bot-12345",
-			}
+	t.Run("has extra prop and dim", func(t *testing.T) {
+		f := setup(t)
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).AnyTimes()
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Eq(&bbpb.GetBuilderRequest{
+			Id:   f.res.Builder,
+			Mask: &bbpb.BuilderMask{Type: bbpb.BuilderMask_CONFIG_ONLY},
+		}), gomock.Any()).Return(f.builderItemRes, nil).Times(1)
+		extraProps := map[string]any{
+			"analysis_id":     4646418413256704,
+			"compile_targets": []string{"target"},
+			"bisection_host":  "luci-bisection.appspot.com",
+		}
+		extraDimens := map[string]string{
+			"id": "bot-12345",
+		}
 
-			props, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, extraProps, extraDimens)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, props, should.Match(&structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"builder_group":  structpb.NewStringValue("buildergroup1"),
-					"target_builder": structpb.NewStructValue(targetBuilder),
-					"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"bs_key_1": structpb.NewStringValue("bs_val_1"),
-						},
-					}),
-					"$build/chromium_tests_builder_config": structpb.NewStructValue(builderConfig),
-					"analysis_id":                          structpb.NewNumberValue(4646418413256704),
-					"compile_targets":                      structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{structpb.NewStringValue("target")}}),
-					"bisection_host":                       structpb.NewStringValue("luci-bisection.appspot.com"),
-				},
-			}))
-			assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
-				{
-					Key:   "os",
-					Value: "ubuntu",
-				},
-				{
-					Key:   "gpu",
-					Value: "Intel",
-				},
-				{
-					Key:   "id",
-					Value: "bot-12345",
-				},
-			}))
-		})
+		props, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, extraProps, extraDimens)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, props, should.Match(&structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"builder_group":  structpb.NewStringValue("buildergroup1"),
+				"target_builder": structpb.NewStructValue(f.targetBuilder),
+				"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"bs_key_1": structpb.NewStringValue("bs_val_1"),
+					},
+				}),
+				"$build/chromium_tests_builder_config": structpb.NewStructValue(f.builderConfig),
+				"analysis_id":                          structpb.NewNumberValue(4646418413256704),
+				"compile_targets":                      structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{structpb.NewStringValue("target")}}),
+				"bisection_host":                       structpb.NewStringValue("luci-bisection.appspot.com"),
+			},
+		}))
+		assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
+			{
+				Key:   "os",
+				Value: "ubuntu",
+			},
+			{
+				Key:   "gpu",
+				Value: "Intel",
+			},
+			{
+				Key:   "id",
+				Value: "bot-12345",
+			},
+		}))
+	})
 
-		t.Run("ignores spoofed sample build input properties and uses GetBuilder config", func(t *ftt.Test) {
-			spoofedBuild := &bbpb.Build{
-				Builder: res.Builder,
-				Input: &bbpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"builder_group": structpb.NewStringValue("spoofed-group"),
-							"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
-								Fields: map[string]*structpb.Value{
-									"properties_file": structpb.NewStringValue("evil/props.json"),
-								},
-							}),
-							"$build/chromium_tests_builder_config": structpb.NewStructValue(&structpb.Struct{
-								Fields: map[string]*structpb.Value{
-									"evil": structpb.NewStringValue("true"),
-								},
-							}),
-						},
+	t.Run("ignores spoofed sample build input properties and uses GetBuilder config", func(t *testing.T) {
+		f := setup(t)
+		spoofedBuild := &bbpb.Build{
+			Builder: f.res.Builder,
+			Input: &bbpb.Build_Input{
+				Properties: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"builder_group": structpb.NewStringValue("spoofed-group"),
+						"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"properties_file": structpb.NewStringValue("evil/props.json"),
+							},
+						}),
+						"$build/chromium_tests_builder_config": structpb.NewStructValue(&structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"evil": structpb.NewStringValue("true"),
+							},
+						}),
 					},
 				},
-			}
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(spoofedBuild, nil).Times(1)
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil).Times(1)
+			},
+		}
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(spoofedBuild, nil).Times(1)
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil).Times(1)
 
-			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, props, should.Match(&structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"builder_group":  structpb.NewStringValue("buildergroup1"),
-					"target_builder": structpb.NewStructValue(targetBuilder),
-					"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"bs_key_1": structpb.NewStringValue("bs_val_1"),
-						},
-					}),
-					"$build/chromium_tests_builder_config": structpb.NewStructValue(builderConfig),
-				},
-			}))
-		})
+		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, props, should.Match(&structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"builder_group":  structpb.NewStringValue("buildergroup1"),
+				"target_builder": structpb.NewStructValue(f.targetBuilder),
+				"$bootstrap/properties": structpb.NewStructValue(&structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"bs_key_1": structpb.NewStringValue("bs_val_1"),
+					},
+				}),
+				"$build/chromium_tests_builder_config": structpb.NewStructValue(f.builderConfig),
+			},
+		}))
+	})
 
-		t.Run("fails closed when GetBuilder fails", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).Times(1)
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("builder not found")).Times(1)
+	t.Run("fails closed when GetBuilder fails", func(t *testing.T) {
+		f := setup(t)
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).Times(1)
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("builder not found")).Times(1)
 
-			_, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.ErrLike("failed to get builder config"))
-		})
+		_, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.ErrLike("failed to get builder config"))
+	})
 
-		t.Run("parses legacy recipe properties from BuilderConfig", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).Times(1)
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
-				Id: res.Builder,
-				Config: &bbpb.BuilderConfig{
-					Recipe: &bbpb.BuilderConfig_Recipe{
-						Name:       "chromium",
-						Properties: []string{"builder_group:legacy-group"},
-						PropertiesJ: []string{
-							`$bootstrap/properties:{"bs_key_1":"legacy_val"}`,
-						},
+	t.Run("parses legacy recipe properties from BuilderConfig", func(t *testing.T) {
+		f := setup(t)
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).Times(1)
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Id: f.res.Builder,
+			Config: &bbpb.BuilderConfig{
+				Recipe: &bbpb.BuilderConfig_Recipe{
+					Name:       "chromium",
+					Properties: []string{"builder_group:legacy-group"},
+					PropertiesJ: []string{
+						`$bootstrap/properties:{"bs_key_1":"legacy_val"}`,
 					},
 				},
-			}, nil).Times(1)
+			},
+		}, nil).Times(1)
 
-			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, props.GetFields()["builder_group"].GetStringValue(), should.Equal("legacy-group"))
-			assert.Loosely(t, props.GetFields()["$bootstrap/properties"].GetStructValue().GetFields()["bs_key_1"].GetStringValue(), should.Equal("legacy_val"))
-		})
+		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, props.GetFields()["builder_group"].GetStringValue(), should.Equal("legacy-group"))
+		assert.Loosely(t, props.GetFields()["$bootstrap/properties"].GetStructValue().GetFields()["bs_key_1"].GetStringValue(), should.Equal("legacy_val"))
+	})
 
-		t.Run("no extra dim", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil).Times(1)
+	t.Run("no extra dim", func(t *testing.T) {
+		f := setup(t)
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).AnyTimes()
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil).Times(1)
 
-			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
-				{
-					Key:   "os",
-					Value: "ubuntu",
-				},
-				{
-					Key:   "gpu",
-					Value: "Intel",
-				},
-			}))
-		})
+		_, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
+			{
+				Key:   "os",
+				Value: "ubuntu",
+			},
+			{
+				Key:   "gpu",
+				Value: "Intel",
+			},
+		}))
+	})
 
-		t.Run("builder is a tester", func(t *ftt.Test) {
-			res.Input.Properties.Fields["parent_build_id"] = structpb.NewStringValue("123")
-			parentBuild := &bbpb.Build{
-				Infra: &bbpb.BuildInfra{Swarming: &bbpb.BuildInfra_Swarming{
-					TaskDimensions: []*bbpb.RequestedDimension{{Key: "os", Value: "parent os"}}},
-				}}
-			gomock.InOrder(
-				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil),
-				mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(builderItemRes, nil),
-				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(parentBuild, nil),
-			)
+	t.Run("builder is a tester", func(t *testing.T) {
+		f := setup(t)
+		f.res.Input.Properties.Fields["parent_build_id"] = structpb.NewStringValue("123")
+		parentBuild := &bbpb.Build{
+			Infra: &bbpb.BuildInfra{Swarming: &bbpb.BuildInfra_Swarming{
+				TaskDimensions: []*bbpb.RequestedDimension{{Key: "os", Value: "parent os"}}},
+			}}
+		gomock.InOrder(
+			f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil),
+			f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil),
+			f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(parentBuild, nil),
+		)
 
-			_, dimens, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
-				{
-					Key:   "os",
-					Value: "parent os",
-				},
-			}))
-		})
+		_, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
+			{
+				Key:   "os",
+				Value: "parent os",
+			},
+		}))
+	})
 
-		t.Run("cross-project rerun strips $bootstrap/properties", func(t *ftt.Test) {
-			dawnBuild := &bbpb.Build{
-				Builder: &bbpb.BuilderID{
-					Project: "dawn",
-					Bucket:  "ci",
-					Builder: "dawn-linux-x64-builder-rel",
-				},
-			}
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(dawnBuild, nil).Times(1)
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
-				Id: dawnBuild.Builder,
-				Config: &bbpb.BuilderConfig{
-					Properties: `{
-						"builder_group": "ci",
-						"$bootstrap/properties": {"bs_key_1": "bs_val_1"},
-						"$build/chromium_tests_builder_config": {"some_config": "some_value"}
-					}`,
-				},
-			}, nil).Times(1)
+	t.Run("cross-project rerun strips $bootstrap/properties", func(t *testing.T) {
+		f := setup(t)
+		dawnBuild := &bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "dawn",
+				Bucket:  "ci",
+				Builder: "dawn-linux-x64-builder-rel",
+			},
+		}
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(dawnBuild, nil).Times(1)
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Id: dawnBuild.Builder,
+			Config: &bbpb.BuilderConfig{
+				Properties: `{
+					"builder_group": "ci",
+					"$bootstrap/properties": {"bs_key_1": "bs_val_1"},
+					"$build/chromium_tests_builder_config": {"some_config": "some_value"}
+				}`,
+			},
+		}, nil).Times(1)
 
-			props, _, err := getRerunPropertiesAndDimensions(c, 1234, targetBuilderID, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, props.GetFields(), should.NotContainKey("$bootstrap/properties"))
-			assert.Loosely(t, props.GetFields()["$build/chromium_tests_builder_config"], should.Match(structpb.NewStructValue(builderConfig)))
-		})
+		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, props.GetFields(), should.NotContainKey("$bootstrap/properties"))
+		assert.Loosely(t, props.GetFields()["$build/chromium_tests_builder_config"], should.Match(structpb.NewStructValue(f.builderConfig)))
+	})
 
-		t.Run("disallowed cross-project rerun is rejected before scheduling", func(t *ftt.Test) {
-			attackerBuild := &bbpb.Build{
-				Builder: &bbpb.BuilderID{
-					Project: "attacker-project",
-					Bucket:  "ci",
-					Builder: "repro",
-				},
-				Input: &bbpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"$bootstrap/properties": structpb.NewStructValue(bootstrapProperties),
-						},
+	t.Run("disallowed cross-project rerun is rejected before scheduling", func(t *testing.T) {
+		f := setup(t)
+		attackerBuild := &bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "attacker-project",
+				Bucket:  "ci",
+				Builder: "repro",
+			},
+			Input: &bbpb.Build_Input{
+				Properties: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"$bootstrap/properties": structpb.NewStructValue(f.bootstrapProperties),
 					},
 				},
-			}
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(attackerBuild, nil).Times(1)
-			// Neither GetBuilder nor ScheduleBuild may be called.
-			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			},
+		}
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(attackerBuild, nil).Times(1)
+		// Neither GetBuilder nor ScheduleBuild may be called.
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		f.mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-			_, err := TriggerRerun(c, &TriggerOptions{
-				Builder: targetBuilderID,
-				GitilesCommit: &bbpb.GitilesCommit{
-					Host:    "chromium.googlesource.com",
-					Project: "chromium/src",
-					Id:      "rev1",
-					Ref:     "refs/heads/main",
-				},
-				SampleBuildID: 1234,
-			})
-			assert.Loosely(t, err, should.ErrLike(`sample build 1234 in project "attacker-project" is not allowed to trigger rerun on builder in project "chromium"`))
+		_, err := TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Id:      "rev1",
+				Ref:     "refs/heads/main",
+			},
+			SampleBuildID: 1234,
 		})
+		assert.Loosely(t, err, should.ErrLike(`sample build 1234 in project "attacker-project" is not allowed to trigger rerun on builder in project "chromium"`))
 	})
 }
 
 func TestCreateRerunBuildModel(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
-	cl := testclock.New(testclock.TestTimeUTC)
-	c = clock.Set(c, cl)
 
-	// Setup mock for buildbucket
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	mc := buildbucket.NewMockedClient(c, ctl)
-	c = mc.Ctx
-	res := &bbpb.Build{
-		Infra: &bbpb.BuildInfra{
-			Swarming: &bbpb.BuildInfra_Swarming{
-				TaskDimensions: []*bbpb.RequestedDimension{
-					{
-						Key:   "dimen_key_1",
-						Value: "dimen_val_1",
-					},
-					{
-						Key:   "os",
-						Value: "ubuntu",
-					},
-					{
-						Key:   "gpu",
-						Value: "Intel",
+	type createRerunFixture struct {
+		c        context.Context
+		res      *bbpb.Build
+		build    *bbpb.Build
+		analysis *model.CompileFailureAnalysis
+		nsa      *model.CompileNthSectionAnalysis
+		suspect  *model.Suspect
+	}
+
+	setup := func(t *testing.T) createRerunFixture {
+		t.Helper()
+		c := memory.Use(context.Background())
+		cl := testclock.New(testclock.TestTimeUTC)
+		c = clock.Set(c, cl)
+
+		// Setup mock for buildbucket
+		ctl := gomock.NewController(t)
+		t.Cleanup(ctl.Finish)
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
+		res := &bbpb.Build{
+			Infra: &bbpb.BuildInfra{
+				Swarming: &bbpb.BuildInfra_Swarming{
+					TaskDimensions: []*bbpb.RequestedDimension{
+						{
+							Key:   "dimen_key_1",
+							Value: "dimen_val_1",
+						},
+						{
+							Key:   "os",
+							Value: "ubuntu",
+						},
+						{
+							Key:   "gpu",
+							Value: "Intel",
+						},
 					},
 				},
 			},
-		},
-	}
-	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		}
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 
-	build := &bbpb.Build{
-		Builder: &bbpb.BuilderID{
-			Project: "chromium",
-			Bucket:  "findit",
-			Builder: "luci-bisection-single-revision",
-		},
-		Input: &bbpb.Build_Input{
-			GitilesCommit: &bbpb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "chromium/src",
-				Ref:     "ref",
-				Id:      "3425",
+		build := &bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "luci-bisection-single-revision",
 			},
-		},
-		Id:         123,
-		Status:     bbpb.Status_STARTED,
-		CreateTime: &timestamppb.Timestamp{Seconds: 100},
-		StartTime:  &timestamppb.Timestamp{Seconds: 101},
-	}
+			Input: &bbpb.Build_Input{
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Ref:     "ref",
+					Id:      "3425",
+				},
+			},
+			Id:         123,
+			Status:     bbpb.Status_STARTED,
+			CreateTime: &timestamppb.Timestamp{Seconds: 100},
+			StartTime:  &timestamppb.Timestamp{Seconds: 101},
+		}
 
-	ftt.Run("Create rerun build", t, func(t *ftt.Test) {
 		compileFailure := &model.CompileFailure{
 			Id:            111,
 			OutputTargets: []string{"target1"},
@@ -436,94 +476,107 @@ func TestCreateRerunBuildModel(t *testing.T) {
 		assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
 
-		t.Run("Invalid data", func(t *ftt.Test) {
-			_, err := CreateRerunBuildModel(c, build, model.RerunBuildType_CulpritVerification, nil, nsa, 0)
-			assert.Loosely(t, err, should.NotBeNil)
-			_, err = CreateRerunBuildModel(c, build, model.RerunBuildType_NthSection, suspect, nil, 0)
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+		return createRerunFixture{
+			c:        c,
+			res:      res,
+			build:    build,
+			analysis: analysis,
+			nsa:      nsa,
+			suspect:  suspect,
+		}
+	}
 
-		t.Run("Culprit verification", func(t *ftt.Test) {
-			rerunBuildModel, err := CreateRerunBuildModel(c, build, model.RerunBuildType_CulpritVerification, suspect, nil, 100)
-			datastore.GetTestable(c).CatchupIndexes()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerunBuildModel, should.Match(&model.CompileRerunBuild{
-				Id: 123,
-				LuciBuild: model.LuciBuild{
-					BuildId: 123,
-					Project: "chromium",
-					Bucket:  "findit",
-					Builder: "luci-bisection-single-revision",
-					Status:  bbpb.Status_STARTED,
-					GitilesCommit: bbpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "chromium/src",
-						Ref:     "ref",
-						Id:      "3425",
-					},
-					CreateTime: build.CreateTime.AsTime(),
-					StartTime:  build.StartTime.AsTime(),
+	t.Run("Invalid data", func(t *testing.T) {
+		f := setup(t)
+		_, err := CreateRerunBuildModel(f.c, f.build, model.RerunBuildType_CulpritVerification, nil, f.nsa, 0)
+		assert.Loosely(t, err, should.NotBeNil)
+		_, err = CreateRerunBuildModel(f.c, f.build, model.RerunBuildType_NthSection, f.suspect, nil, 0)
+		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run("Culprit verification", func(t *testing.T) {
+		f := setup(t)
+		rerunBuildModel, err := CreateRerunBuildModel(f.c, f.build, model.RerunBuildType_CulpritVerification, f.suspect, nil, 100)
+		datastore.GetTestable(f.c).CatchupIndexes()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerunBuildModel, should.Match(&model.CompileRerunBuild{
+			Id: 123,
+			LuciBuild: model.LuciBuild{
+				BuildId: 123,
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "luci-bisection-single-revision",
+				Status:  bbpb.Status_STARTED,
+				GitilesCommit: bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Ref:     "ref",
+					Id:      "3425",
 				},
-			}))
+				CreateTime: f.build.CreateTime.AsTime(),
+				StartTime:  f.build.StartTime.AsTime(),
+			},
+		}))
 
-			// Check SingleRerun
-			q := datastore.NewQuery("SingleRerun").Eq("rerun_build", datastore.KeyForObj(c, rerunBuildModel))
-			singleReruns, err := datastore.RunQuery[*model.SingleRerun](c, q).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(singleReruns), should.Equal(1))
-			assert.Loosely(t, singleReruns[0].Suspect, should.Match(datastore.KeyForObj(c, suspect)))
-			assert.Loosely(t, singleReruns[0].Analysis, should.Match(datastore.KeyForObj(c, analysis)))
-			assert.Loosely(t, singleReruns[0].Type, should.Equal(model.RerunBuildType_CulpritVerification))
-			assert.Loosely(t, singleReruns[0].Dimensions, should.Match(util.ToDimensionsPB(res.Infra.Swarming.TaskDimensions)))
-		})
+		// Check SingleRerun
+		q := datastore.NewQuery("SingleRerun").Eq("rerun_build", datastore.KeyForObj(f.c, rerunBuildModel))
+		singleReruns, err := datastore.RunQuery[*model.SingleRerun](f.c, q).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(singleReruns), should.Equal(1))
+		assert.Loosely(t, singleReruns[0].Suspect, should.Match(datastore.KeyForObj(f.c, f.suspect)))
+		assert.Loosely(t, singleReruns[0].Analysis, should.Match(datastore.KeyForObj(f.c, f.analysis)))
+		assert.Loosely(t, singleReruns[0].Type, should.Equal(model.RerunBuildType_CulpritVerification))
+		assert.Loosely(t, singleReruns[0].Dimensions, should.Match(util.ToDimensionsPB(f.res.Infra.Swarming.TaskDimensions)))
+	})
 
-		t.Run("Nth Section", func(t *ftt.Test) {
-			build.Id = 124
-			rerunBuildModel1, err := CreateRerunBuildModel(c, build, model.RerunBuildType_NthSection, nil, nsa, 100)
-			datastore.GetTestable(c).CatchupIndexes()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerunBuildModel1, should.Match(&model.CompileRerunBuild{
-				Id: 124,
-				LuciBuild: model.LuciBuild{
-					BuildId: 124,
-					Project: "chromium",
-					Bucket:  "findit",
-					Builder: "luci-bisection-single-revision",
-					Status:  bbpb.Status_STARTED,
-					GitilesCommit: bbpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "chromium/src",
-						Ref:     "ref",
-						Id:      "3425",
-					},
-					CreateTime: build.CreateTime.AsTime(),
-					StartTime:  build.StartTime.AsTime(),
+	t.Run("Nth Section", func(t *testing.T) {
+		f := setup(t)
+		f.build.Id = 124
+		rerunBuildModel1, err := CreateRerunBuildModel(f.c, f.build, model.RerunBuildType_NthSection, nil, f.nsa, 100)
+		datastore.GetTestable(f.c).CatchupIndexes()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerunBuildModel1, should.Match(&model.CompileRerunBuild{
+			Id: 124,
+			LuciBuild: model.LuciBuild{
+				BuildId: 124,
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "luci-bisection-single-revision",
+				Status:  bbpb.Status_STARTED,
+				GitilesCommit: bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Ref:     "ref",
+					Id:      "3425",
 				},
-			}))
+				CreateTime: f.build.CreateTime.AsTime(),
+				StartTime:  f.build.StartTime.AsTime(),
+			},
+		}))
 
-			// Check SingleRerun
-			q := datastore.NewQuery("SingleRerun").Eq("rerun_build", datastore.KeyForObj(c, rerunBuildModel1))
-			singleReruns, err := datastore.RunQuery[*model.SingleRerun](c, q).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(singleReruns), should.Equal(1))
-			assert.Loosely(t, singleReruns[0].NthSectionAnalysis, should.Match(datastore.KeyForObj(c, nsa)))
-			assert.Loosely(t, singleReruns[0].Analysis, should.Match(datastore.KeyForObj(c, analysis)))
-			assert.Loosely(t, singleReruns[0].Type, should.Equal(model.RerunBuildType_NthSection))
-			assert.Loosely(t, singleReruns[0].Dimensions, should.Match(util.ToDimensionsPB(res.Infra.Swarming.TaskDimensions)))
-		})
+		// Check SingleRerun
+		q := datastore.NewQuery("SingleRerun").Eq("rerun_build", datastore.KeyForObj(f.c, rerunBuildModel1))
+		singleReruns, err := datastore.RunQuery[*model.SingleRerun](f.c, q).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(singleReruns), should.Equal(1))
+		assert.Loosely(t, singleReruns[0].NthSectionAnalysis, should.Match(datastore.KeyForObj(f.c, f.nsa)))
+		assert.Loosely(t, singleReruns[0].Analysis, should.Match(datastore.KeyForObj(f.c, f.analysis)))
+		assert.Loosely(t, singleReruns[0].Type, should.Equal(model.RerunBuildType_NthSection))
+		assert.Loosely(t, singleReruns[0].Dimensions, should.Match(util.ToDimensionsPB(f.res.Infra.Swarming.TaskDimensions)))
 	})
 }
 
 func TestUpdateRerunStatus(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("TestUpdateRerunStatus", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient, *bbpb.Build) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		testutil.UpdateIndices(c)
 
 		// Setup mock for buildbucket
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
 		c = mc.Ctx
 		res := &bbpb.Build{
@@ -537,84 +590,46 @@ func TestUpdateRerunStatus(t *testing.T) {
 			StartTime: &timestamppb.Timestamp{Seconds: 100},
 			EndTime:   &timestamppb.Timestamp{Seconds: 200},
 		}
+		return c, mc, res
+	}
 
-		t.Run("build starts", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
-			rerunBuild := &model.CompileRerunBuild{
-				Id: 1234,
-			}
-			assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
-			singleRerun := &model.SingleRerun{
-				RerunBuild: datastore.KeyForObj(c, rerunBuild),
-				Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			}
-			assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
-			assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
+	t.Run("build starts", func(t *testing.T) {
+		c, mc, res := setup(t)
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		rerunBuild := &model.CompileRerunBuild{
+			Id: 1234,
+		}
+		assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+		singleRerun := &model.SingleRerun{
+			RerunBuild: datastore.KeyForObj(c, rerunBuild),
+			Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+		}
+		assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+		assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
 
-			// Checking the start time
-			assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
-			assert.Loosely(t, rerunBuild.StartTime.Unix(), should.Equal(100))
-			assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_STARTED))
-			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-			assert.Loosely(t, singleRerun.StartTime.Unix(), should.Equal(100))
-			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_IN_PROGRESS))
-		})
+		// Checking the start time
+		assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
+		assert.Loosely(t, rerunBuild.StartTime.Unix(), should.Equal(100))
+		assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_STARTED))
+		assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+		assert.Loosely(t, singleRerun.StartTime.Unix(), should.Equal(100))
+		assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_IN_PROGRESS))
+	})
 
-		t.Run("build ends", func(t *ftt.Test) {
+	t.Run("build ends", func(t *testing.T) {
+		setupEnds := func(t *testing.T) context.Context {
+			t.Helper()
+			c, mc, res := setup(t)
 			res.Status = bbpb.Status_SUCCESS
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
-			t.Run("rerun didn't end", func(t *ftt.Test) {
-				rerunBuild := &model.CompileRerunBuild{
-					Id: 1234,
-				}
-				assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
-				singleRerun := &model.SingleRerun{
-					RerunBuild: datastore.KeyForObj(c, rerunBuild),
-					Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				}
-				assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
+			return c
+		}
 
-				assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-				// Checking the end time and status.
-				assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
-				assert.Loosely(t, rerunBuild.EndTime.Unix(), should.Equal(200))
-				assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_SUCCESS))
-				assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-				assert.Loosely(t, singleRerun.EndTime.Unix(), should.Equal(200))
-				assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_INFRA_FAILED))
-			})
-			t.Run("rerun ends", func(t *ftt.Test) {
-				rerunBuild := &model.CompileRerunBuild{
-					Id: 1234,
-				}
-				assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
-				singleRerun := &model.SingleRerun{
-					RerunBuild: datastore.KeyForObj(c, rerunBuild),
-					Status:     pb.RerunStatus_RERUN_STATUS_PASSED,
-					EndTime:    time.Unix(101, 0).UTC(),
-				}
-				assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-
-				assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-				// Checking the end time and status.
-				assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
-				assert.Loosely(t, rerunBuild.EndTime.Unix(), should.Equal(200))
-				assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_SUCCESS))
-				assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-				assert.Loosely(t, singleRerun.EndTime.Unix(), should.Equal(101))
-				assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_PASSED))
-			})
-		})
-		t.Run("build canceled", func(t *ftt.Test) {
-			res.Status = bbpb.Status_CANCELED
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		t.Run("rerun didn't end", func(t *testing.T) {
+			c := setupEnds(t)
 			rerunBuild := &model.CompileRerunBuild{
 				Id: 1234,
 			}
@@ -631,18 +646,76 @@ func TestUpdateRerunStatus(t *testing.T) {
 			// Checking the end time and status.
 			assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
 			assert.Loosely(t, rerunBuild.EndTime.Unix(), should.Equal(200))
-			assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_CANCELED))
+			assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_SUCCESS))
 			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
 			assert.Loosely(t, singleRerun.EndTime.Unix(), should.Equal(200))
-			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
+			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_INFRA_FAILED))
 		})
+		t.Run("rerun ends", func(t *testing.T) {
+			c := setupEnds(t)
+			rerunBuild := &model.CompileRerunBuild{
+				Id: 1234,
+			}
+			assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
+			singleRerun := &model.SingleRerun{
+				RerunBuild: datastore.KeyForObj(c, rerunBuild),
+				Status:     pb.RerunStatus_RERUN_STATUS_PASSED,
+				EndTime:    time.Unix(101, 0).UTC(),
+			}
+			assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+			datastore.GetTestable(c).CatchupIndexes()
+
+			assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
+			datastore.GetTestable(c).CatchupIndexes()
+			// Checking the end time and status.
+			assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
+			assert.Loosely(t, rerunBuild.EndTime.Unix(), should.Equal(200))
+			assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_SUCCESS))
+			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+			assert.Loosely(t, singleRerun.EndTime.Unix(), should.Equal(101))
+			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_PASSED))
+		})
+	})
+	t.Run("build canceled", func(t *testing.T) {
+		c, mc, res := setup(t)
+		res.Status = bbpb.Status_CANCELED
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		rerunBuild := &model.CompileRerunBuild{
+			Id: 1234,
+		}
+		assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
+		singleRerun := &model.SingleRerun{
+			RerunBuild: datastore.KeyForObj(c, rerunBuild),
+			Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+		}
+		assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+
+		assert.Loosely(t, UpdateCompileRerunStatus(c, 1234), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+		// Checking the end time and status.
+		assert.Loosely(t, datastore.Get(c, rerunBuild), should.BeNil)
+		assert.Loosely(t, rerunBuild.EndTime.Unix(), should.Equal(200))
+		assert.Loosely(t, rerunBuild.Status, should.Equal(bbpb.Status_CANCELED))
+		assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+		assert.Loosely(t, singleRerun.EndTime.Unix(), should.Equal(200))
+		assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
 	})
 }
 
 func TestCreateTestRerunModel(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CreateTestRerunModel", t, func(t *ftt.Test) {
+	type createTestRerunFixture struct {
+		c     context.Context
+		build *bbpb.Build
+		tfa   *model.TestFailureAnalysis
+		tf1   *model.TestFailure
+		tf2   *model.TestFailure
+	}
+
+	setup := func(t *testing.T) createTestRerunFixture {
+		t.Helper()
 		c := memory.Use(context.Background())
 		testutil.UpdateIndices(c)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -650,7 +723,7 @@ func TestCreateTestRerunModel(t *testing.T) {
 
 		// Setup mock for buildbucket
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
 		c = mc.Ctx
 
@@ -712,146 +785,157 @@ func TestCreateTestRerunModel(t *testing.T) {
 			IsPrimary: false,
 		})
 
-		t.Run("NthSection rerun", func(t *ftt.Test) {
-			nsa := testutil.CreateTestNthSectionAnalysis(c, t, &testutil.TestNthSectionAnalysisCreationOption{
-				ID:                1000,
-				ParentAnalysisKey: datastore.KeyForObj(c, tfa),
-			})
+		return createTestRerunFixture{
+			c:     c,
+			build: build,
+			tfa:   tfa,
+			tf1:   tf1,
+			tf2:   tf2,
+		}
+	}
 
-			options := CreateTestRerunModelOptions{
-				TestFailureAnalysis:   tfa,
-				NthSectionAnalysisKey: datastore.KeyForObj(c, nsa),
-				TestFailures:          []*model.TestFailure{tf1, tf2},
-				Build:                 build,
-				RerunType:             model.RerunBuildType_NthSection,
-			}
-
-			rerun, err := CreateTestRerunModel(c, options)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerun, should.NotBeNil)
-
-			// Compare the entire struct using should.Match for better maintainability
-			expected := &model.TestSingleRerun{
-				ID: 123456,
-				LUCIBuild: model.LUCIBuild{
-					BuildID:     123456,
-					Project:     "chromium",
-					Bucket:      "findit",
-					Builder:     "test-single-revision",
-					BuildNumber: 100,
-					GitilesCommit: &bbpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "chromium/src",
-						Id:      "abc123def456",
-						Ref:     "refs/heads/main",
-					},
-					Status:     bbpb.Status_SCHEDULED,
-					CreateTime: time.Unix(1000, 0),
-					StartTime:  time.Unix(1100, 0),
-				},
-				Type:                  model.RerunBuildType_NthSection,
-				AnalysisKey:           datastore.KeyForObj(c, tfa),
-				NthSectionAnalysisKey: datastore.KeyForObj(c, nsa),
-				CulpritKey:            nil,
-				Status:                pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				Priority:              int32(50),
-				TestResults: model.RerunTestResults{
-					Results: []model.RerunSingleTestResult{
-						{TestFailureKey: datastore.KeyForObj(c, tf1)},
-						{TestFailureKey: datastore.KeyForObj(c, tf2)},
-					},
-				},
-				Dimensions: &pb.Dimensions{
-					Dimensions: []*pb.Dimension{
-						{Key: "os", Value: "Ubuntu-22.04"},
-						{Key: "pool", Value: "luci.chromium.findit"},
-					},
-				},
-			}
-			assert.Loosely(t, rerun, should.Match(expected))
+	t.Run("NthSection rerun", func(t *testing.T) {
+		f := setup(t)
+		nsa := testutil.CreateTestNthSectionAnalysis(f.c, t, &testutil.TestNthSectionAnalysisCreationOption{
+			ID:                1000,
+			ParentAnalysisKey: datastore.KeyForObj(f.c, f.tfa),
 		})
 
-		t.Run("Culprit verification rerun", func(t *ftt.Test) {
-			nsa := testutil.CreateTestNthSectionAnalysis(c, t, &testutil.TestNthSectionAnalysisCreationOption{
-				ID:                1001,
-				ParentAnalysisKey: datastore.KeyForObj(c, tfa),
-			})
+		options := CreateTestRerunModelOptions{
+			TestFailureAnalysis:   f.tfa,
+			NthSectionAnalysisKey: datastore.KeyForObj(f.c, nsa),
+			TestFailures:          []*model.TestFailure{f.tf1, f.tf2},
+			Build:                 f.build,
+			RerunType:             model.RerunBuildType_NthSection,
+		}
 
-			suspect := &model.Suspect{
-				Type: model.SuspectType_NthSection,
-				GitilesCommit: bbpb.GitilesCommit{
+		rerun, err := CreateTestRerunModel(f.c, options)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerun, should.NotBeNil)
+
+		// Compare the entire struct using should.Match for better maintainability
+		expected := &model.TestSingleRerun{
+			ID: 123456,
+			LUCIBuild: model.LUCIBuild{
+				BuildID:     123456,
+				Project:     "chromium",
+				Bucket:      "findit",
+				Builder:     "test-single-revision",
+				BuildNumber: 100,
+				GitilesCommit: &bbpb.GitilesCommit{
 					Host:    "chromium.googlesource.com",
 					Project: "chromium/src",
+					Id:      "abc123def456",
 					Ref:     "refs/heads/main",
-					Id:      "def456abc789",
 				},
-				ParentAnalysis:     datastore.KeyForObj(c, nsa),
-				VerificationStatus: model.SuspectVerificationStatus_Unverified,
-			}
-			assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
-
-			build.Id = 123457
-
-			options := CreateTestRerunModelOptions{
-				TestFailureAnalysis: tfa,
-				SuspectKey:          datastore.KeyForObj(c, suspect),
-				TestFailures:        []*model.TestFailure{tf1, tf2},
-				Build:               build,
-				RerunType:           model.RerunBuildType_CulpritVerification,
-			}
-
-			rerun, err := CreateTestRerunModel(c, options)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerun, should.NotBeNil)
-
-			// Compare the entire struct using should.Match for better maintainability
-			expected := &model.TestSingleRerun{
-				ID: 123457,
-				LUCIBuild: model.LUCIBuild{
-					BuildID:     123457,
-					Project:     "chromium",
-					Bucket:      "findit",
-					Builder:     "test-single-revision",
-					BuildNumber: 100,
-					GitilesCommit: &bbpb.GitilesCommit{
-						Host:    "chromium.googlesource.com",
-						Project: "chromium/src",
-						Id:      "abc123def456",
-						Ref:     "refs/heads/main",
-					},
-					Status:     bbpb.Status_SCHEDULED,
-					CreateTime: time.Unix(1000, 0),
-					StartTime:  time.Unix(1100, 0),
+				Status:     bbpb.Status_SCHEDULED,
+				CreateTime: time.Unix(1000, 0),
+				StartTime:  time.Unix(1100, 0),
+			},
+			Type:                  model.RerunBuildType_NthSection,
+			AnalysisKey:           datastore.KeyForObj(f.c, f.tfa),
+			NthSectionAnalysisKey: datastore.KeyForObj(f.c, nsa),
+			CulpritKey:            nil,
+			Status:                pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+			Priority:              int32(50),
+			TestResults: model.RerunTestResults{
+				Results: []model.RerunSingleTestResult{
+					{TestFailureKey: datastore.KeyForObj(f.c, f.tf1)},
+					{TestFailureKey: datastore.KeyForObj(f.c, f.tf2)},
 				},
-				Type:                  model.RerunBuildType_CulpritVerification,
-				AnalysisKey:           datastore.KeyForObj(c, tfa),
-				NthSectionAnalysisKey: nil,
-				CulpritKey:            datastore.KeyForObj(c, suspect),
-				Status:                pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				Priority:              int32(50),
-				TestResults: model.RerunTestResults{
-					Results: []model.RerunSingleTestResult{
-						{TestFailureKey: datastore.KeyForObj(c, tf1)},
-						{TestFailureKey: datastore.KeyForObj(c, tf2)},
-					},
+			},
+			Dimensions: &pb.Dimensions{
+				Dimensions: []*pb.Dimension{
+					{Key: "os", Value: "Ubuntu-22.04"},
+					{Key: "pool", Value: "luci.chromium.findit"},
 				},
-				Dimensions: &pb.Dimensions{
-					Dimensions: []*pb.Dimension{
-						{Key: "os", Value: "Ubuntu-22.04"},
-						{Key: "pool", Value: "luci.chromium.findit"},
-					},
-				},
-			}
-			assert.Loosely(t, rerun, should.Match(expected))
+			},
+		}
+		assert.Loosely(t, rerun, should.Match(expected))
+	})
+
+	t.Run("Culprit verification rerun", func(t *testing.T) {
+		f := setup(t)
+		nsa := testutil.CreateTestNthSectionAnalysis(f.c, t, &testutil.TestNthSectionAnalysisCreationOption{
+			ID:                1001,
+			ParentAnalysisKey: datastore.KeyForObj(f.c, f.tfa),
 		})
+
+		suspect := &model.Suspect{
+			Type: model.SuspectType_NthSection,
+			GitilesCommit: bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Ref:     "refs/heads/main",
+				Id:      "def456abc789",
+			},
+			ParentAnalysis:     datastore.KeyForObj(f.c, nsa),
+			VerificationStatus: model.SuspectVerificationStatus_Unverified,
+		}
+		assert.Loosely(t, datastore.Put(f.c, suspect), should.BeNil)
+		datastore.GetTestable(f.c).CatchupIndexes()
+
+		f.build.Id = 123457
+
+		options := CreateTestRerunModelOptions{
+			TestFailureAnalysis: f.tfa,
+			SuspectKey:          datastore.KeyForObj(f.c, suspect),
+			TestFailures:        []*model.TestFailure{f.tf1, f.tf2},
+			Build:               f.build,
+			RerunType:           model.RerunBuildType_CulpritVerification,
+		}
+
+		rerun, err := CreateTestRerunModel(f.c, options)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerun, should.NotBeNil)
+
+		// Compare the entire struct using should.Match for better maintainability
+		expected := &model.TestSingleRerun{
+			ID: 123457,
+			LUCIBuild: model.LUCIBuild{
+				BuildID:     123457,
+				Project:     "chromium",
+				Bucket:      "findit",
+				Builder:     "test-single-revision",
+				BuildNumber: 100,
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Id:      "abc123def456",
+					Ref:     "refs/heads/main",
+				},
+				Status:     bbpb.Status_SCHEDULED,
+				CreateTime: time.Unix(1000, 0),
+				StartTime:  time.Unix(1100, 0),
+			},
+			Type:                  model.RerunBuildType_CulpritVerification,
+			AnalysisKey:           datastore.KeyForObj(f.c, f.tfa),
+			NthSectionAnalysisKey: nil,
+			CulpritKey:            datastore.KeyForObj(f.c, suspect),
+			Status:                pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+			Priority:              int32(50),
+			TestResults: model.RerunTestResults{
+				Results: []model.RerunSingleTestResult{
+					{TestFailureKey: datastore.KeyForObj(f.c, f.tf1)},
+					{TestFailureKey: datastore.KeyForObj(f.c, f.tf2)},
+				},
+			},
+			Dimensions: &pb.Dimensions{
+				Dimensions: []*pb.Dimension{
+					{Key: "os", Value: "Ubuntu-22.04"},
+					{Key: "pool", Value: "luci.chromium.findit"},
+				},
+			},
+		}
+		assert.Loosely(t, rerun, should.Match(expected))
 	})
 }
 
 func TestUpdateTestRerunStatus(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("TestUpdateRerunStatus", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *bbpb.Build) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		testutil.UpdateIndices(c)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -869,79 +953,30 @@ func TestUpdateTestRerunStatus(t *testing.T) {
 			StartTime: &timestamppb.Timestamp{Seconds: 100},
 			EndTime:   &timestamppb.Timestamp{Seconds: 200},
 		}
+		return c, build
+	}
 
-		t.Run("build starts", func(t *ftt.Test) {
-			singleRerun := &model.TestSingleRerun{
-				ID:     1234,
-				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			}
-			assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
-			assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
-			datastore.GetTestable(c).CatchupIndexes()
+	t.Run("build starts", func(t *testing.T) {
+		c, build := setup(t)
+		singleRerun := &model.TestSingleRerun{
+			ID:     1234,
+			Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+		}
+		assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+		assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
 
-			// Checking the start time
-			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-			assert.Loosely(t, singleRerun.LUCIBuild.StartTime.Unix(), should.Equal(100))
-			assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_STARTED))
-		})
+		// Checking the start time
+		assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+		assert.Loosely(t, singleRerun.LUCIBuild.StartTime.Unix(), should.Equal(100))
+		assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_STARTED))
+	})
 
-		t.Run("build ends", func(t *ftt.Test) {
+	t.Run("build ends", func(t *testing.T) {
+		t.Run("rerun didn't end", func(t *testing.T) {
+			c, build := setup(t)
 			build.Status = bbpb.Status_SUCCESS
-			t.Run("rerun didn't end", func(t *ftt.Test) {
-				tfa := testutil.CreateTestFailureAnalysis(c, t, &testutil.TestFailureAnalysisCreationOption{
-					ID: 100,
-				})
-				nsa := testutil.CreateTestNthSectionAnalysis(c, t, &testutil.TestNthSectionAnalysisCreationOption{
-					ID:                1000,
-					ParentAnalysisKey: datastore.KeyForObj(c, tfa),
-				})
-				singleRerun := testutil.CreateTestSingleRerun(c, t, &testutil.TestSingleRerunCreationOption{
-					AnalysisKey: datastore.KeyForObj(c, tfa),
-					ID:          1234,
-				})
-				assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-
-				assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-
-				// Checking the end time and status.
-				assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-				assert.Loosely(t, singleRerun.LUCIBuild.EndTime.Unix(), should.Equal(200))
-				assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_SUCCESS))
-				assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_INFRA_FAILED))
-
-				assert.Loosely(t, datastore.Get(c, nsa), should.BeNil)
-				assert.Loosely(t, nsa.Status, should.Equal(pb.AnalysisStatus_ERROR))
-				assert.Loosely(t, nsa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-				assert.Loosely(t, nsa.EndTime.Unix(), should.Equal(10000))
-
-				assert.Loosely(t, datastore.Get(c, tfa), should.BeNil)
-				assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_ERROR))
-				assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-				assert.Loosely(t, tfa.EndTime.Unix(), should.Equal(10000))
-			})
-
-			t.Run("rerun ends", func(t *ftt.Test) {
-				singleRerun := &model.TestSingleRerun{
-					ID:     1234,
-					Status: pb.RerunStatus_RERUN_STATUS_PASSED,
-				}
-				assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-
-				assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
-				datastore.GetTestable(c).CatchupIndexes()
-				// Checking the end time and status.
-				assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
-				assert.Loosely(t, singleRerun.LUCIBuild.EndTime.Unix(), should.Equal(200))
-				assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_SUCCESS))
-				assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_PASSED))
-			})
-		})
-		t.Run("build canceled", func(t *ftt.Test) {
-			build.Status = bbpb.Status_CANCELED
 			tfa := testutil.CreateTestFailureAnalysis(c, t, &testutil.TestFailureAnalysisCreationOption{
 				ID: 100,
 			})
@@ -962,16 +997,71 @@ func TestUpdateTestRerunStatus(t *testing.T) {
 			// Checking the end time and status.
 			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
 			assert.Loosely(t, singleRerun.LUCIBuild.EndTime.Unix(), should.Equal(200))
-			assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_CANCELED))
-			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
+			assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_SUCCESS))
+			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_INFRA_FAILED))
 
 			assert.Loosely(t, datastore.Get(c, nsa), should.BeNil)
 			assert.Loosely(t, nsa.Status, should.Equal(pb.AnalysisStatus_ERROR))
 			assert.Loosely(t, nsa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, nsa.EndTime.Unix(), should.Equal(10000))
 
 			assert.Loosely(t, datastore.Get(c, tfa), should.BeNil)
 			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_ERROR))
 			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, tfa.EndTime.Unix(), should.Equal(10000))
 		})
+
+		t.Run("rerun ends", func(t *testing.T) {
+			c, build := setup(t)
+			build.Status = bbpb.Status_SUCCESS
+			singleRerun := &model.TestSingleRerun{
+				ID:     1234,
+				Status: pb.RerunStatus_RERUN_STATUS_PASSED,
+			}
+			assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+			datastore.GetTestable(c).CatchupIndexes()
+
+			assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
+			datastore.GetTestable(c).CatchupIndexes()
+			// Checking the end time and status.
+			assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+			assert.Loosely(t, singleRerun.LUCIBuild.EndTime.Unix(), should.Equal(200))
+			assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_SUCCESS))
+			assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_PASSED))
+		})
+	})
+	t.Run("build canceled", func(t *testing.T) {
+		c, build := setup(t)
+		build.Status = bbpb.Status_CANCELED
+		tfa := testutil.CreateTestFailureAnalysis(c, t, &testutil.TestFailureAnalysisCreationOption{
+			ID: 100,
+		})
+		nsa := testutil.CreateTestNthSectionAnalysis(c, t, &testutil.TestNthSectionAnalysisCreationOption{
+			ID:                1000,
+			ParentAnalysisKey: datastore.KeyForObj(c, tfa),
+		})
+		singleRerun := testutil.CreateTestSingleRerun(c, t, &testutil.TestSingleRerunCreationOption{
+			AnalysisKey: datastore.KeyForObj(c, tfa),
+			ID:          1234,
+		})
+		assert.Loosely(t, datastore.Put(c, singleRerun), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+
+		assert.Loosely(t, UpdateTestRerunStatus(c, build), should.BeNil)
+		datastore.GetTestable(c).CatchupIndexes()
+
+		// Checking the end time and status.
+		assert.Loosely(t, datastore.Get(c, singleRerun), should.BeNil)
+		assert.Loosely(t, singleRerun.LUCIBuild.EndTime.Unix(), should.Equal(200))
+		assert.Loosely(t, singleRerun.LUCIBuild.Status, should.Equal(bbpb.Status_CANCELED))
+		assert.Loosely(t, singleRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
+
+		assert.Loosely(t, datastore.Get(c, nsa), should.BeNil)
+		assert.Loosely(t, nsa.Status, should.Equal(pb.AnalysisStatus_ERROR))
+		assert.Loosely(t, nsa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+
+		assert.Loosely(t, datastore.Get(c, tfa), should.BeNil)
+		assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_ERROR))
+		assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 	})
 }
