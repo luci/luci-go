@@ -72,30 +72,31 @@ func TestCacheHasPerm(t *testing.T) {
 	disabledGG := &prefixcfg.GlobalGroups{}
 
 	// Empty realm checks configured global group and skips HasPermission.
-	has, err := cache.HasPerm(ctx, defaultGG, "", DiagnoseACL)
+	grant, err := cache.HasPerm(ctx, defaultGG, "", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
 	// Disabled global group ("") hits neither IsMember nor HasPermission.
-	has, err = cache.HasPerm(ctx, disabledGG, "", WriteInstance)
+	grant, err = cache.HasPerm(ctx, disabledGG, "", WriteInstance)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
 	// Granted permission is cached across repeated lookups; global group lookup
 	// is also served from checkedGroups.
-	has, err = cache.HasPerm(ctx, defaultGG, "proj:granted", DiagnoseACL)
+	wantRealmGrant := Grant{Kind: GrantRealm, Value: "proj:granted"}
+	grant, err = cache.HasPerm(ctx, defaultGG, "proj:granted", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(1))
 
-	has, err = cache.HasPerm(ctx, defaultGG, "proj:granted", DiagnoseACL)
+	grant, err = cache.HasPerm(ctx, defaultGG, "proj:granted", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(1))
 
@@ -108,15 +109,15 @@ func TestCacheHasPerm(t *testing.T) {
 
 	// Denied permission is cached once the error clears.
 	db.err = nil
-	has, err = cache.HasPerm(ctx, defaultGG, "proj:denied", DiagnoseACL)
+	grant, err = cache.HasPerm(ctx, defaultGG, "proj:denied", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(3))
 
-	has, err = cache.HasPerm(ctx, defaultGG, "proj:denied", DiagnoseACL)
+	grant, err = cache.HasPerm(ctx, defaultGG, "proj:denied", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(3))
 }
@@ -145,33 +146,34 @@ func TestCacheHasPermAttrs(t *testing.T) {
 	})
 	condCache := NewCache(condCtx, nil)
 
-	has, err := condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("latest"))
+	wantRealmGrant := Grant{Kind: GrantRealm, Value: realm}
+	grant, err := condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("latest"))
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.permCalls, should.Equal(1))
 
 	// Repeat call hits cache.
-	has, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("latest"))
+	grant, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("latest"))
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.permCalls, should.Equal(1))
 
 	// Different bound value uses a distinct cache key.
-	has, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("prod"))
+	grant, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("prod"))
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.permCalls, should.Equal(2))
 
 	// Unconditional uses a distinct cache key and passes nil attrs, so a
 	// conditionally restricted grant does not satisfy it.
-	has, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
+	grant, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.permCalls, should.Equal(3))
 
-	has, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
+	grant, err = condCache.HasPerm(condCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.permCalls, should.Equal(3))
 
 	// Unconditionally granted user satisfies both Unconditional and Bind.
@@ -181,14 +183,14 @@ func TestCacheHasPermAttrs(t *testing.T) {
 	})
 	uncondCache := NewCache(uncondCtx, nil)
 
-	has, err = uncondCache.HasPerm(uncondCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
+	grant, err = uncondCache.HasPerm(uncondCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Unconditional())
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.permCalls, should.Equal(4))
 
-	has, err = uncondCache.HasPerm(uncondCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("prod"))
+	grant, err = uncondCache.HasPerm(uncondCtx, &prefixcfg.GlobalGroups{}, realm, WriteRef.Bind("prod"))
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantRealmGrant))
 	assert.That(t, db.permCalls, should.Equal(5))
 }
 
@@ -280,42 +282,44 @@ func TestCacheHasPermGroups(t *testing.T) {
 	})
 	viewerCache := NewCache(viewerCtx, nil)
 
-	has, err := viewerCache.HasPerm(viewerCtx, customGG, "", DiagnoseACL)
+	wantDiagGrant := Grant{Kind: GrantGlobalGroup, Value: customGG.AclViewerGroup}
+	grant, err := viewerCache.HasPerm(viewerCtx, customGG, "", DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantDiagGrant))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
-	has, err = viewerCache.HasPerm(viewerCtx, customGG, realm, DiagnoseACL)
+	grant, err = viewerCache.HasPerm(viewerCtx, customGG, realm, DiagnoseACL)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantDiagGrant))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
-	has, err = viewerCache.HasPerm(viewerCtx, customGG, realm, ReadLegacyRoles)
+	grant, err = viewerCache.HasPerm(viewerCtx, customGG, realm, ReadLegacyRoles)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantDiagGrant))
 	assert.That(t, db.groupCalls, should.Equal(1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
 	// Reader, cleaner, and writer groups grant their own categories only.
 	for _, tc := range []struct {
 		id     identity.Identity
+		group  string
 		allow  Permission
 		denied Permission
 	}{
-		{reader, ResolveVersion, DiagnoseACL},
-		{cleaner, DetachRef.Bind("latest"), WriteRef.Bind("latest")},
-		{writer, WriteRef.Bind("latest"), DetachRef.Bind("latest")},
+		{reader, customGG.ReaderGroup, ResolveVersion, DiagnoseACL},
+		{cleaner, customGG.CleanerGroup, DetachRef.Bind("latest"), WriteRef.Bind("latest")},
+		{writer, customGG.WriterGroup, WriteRef.Bind("latest"), DetachRef.Bind("latest")},
 	} {
 		ctx := auth.WithState(t.Context(), &authtest.FakeState{Identity: tc.id, FakeDB: db})
 		c := NewCache(ctx, nil)
-		has, err = c.HasPerm(ctx, customGG, "", tc.allow)
+		grant, err = c.HasPerm(ctx, customGG, "", tc.allow)
 		assert.NoErr(t, err)
-		assert.That(t, has, should.BeTrue)
-		has, err = c.HasPerm(ctx, customGG, "", tc.denied)
+		assert.That(t, grant, should.Match(Grant{Kind: GrantGlobalGroup, Value: tc.group}))
+		grant, err = c.HasPerm(ctx, customGG, "", tc.denied)
 		assert.NoErr(t, err)
-		assert.That(t, has, should.BeFalse)
+		assert.That(t, grant, should.Match(Grant{}))
 	}
 
 	// groupOnly permission grants via group (with or without realm) and never
@@ -326,24 +330,25 @@ func TestCacheHasPermGroups(t *testing.T) {
 	})
 	adminCache := NewCache(adminCtx, nil)
 	callsBeforeAdmin := db.groupCalls
+	wantDestroyGrant := Grant{Kind: GrantGlobalGroup, Value: customGG.PackageDeleterGroup}
 
-	has, err = adminCache.HasPerm(adminCtx, customGG, "", DeletePackage)
+	grant, err = adminCache.HasPerm(adminCtx, customGG, "", DeletePackage)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantDestroyGrant))
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
-	has, err = adminCache.HasPerm(adminCtx, customGG, realm, DeletePackage)
+	grant, err = adminCache.HasPerm(adminCtx, customGG, realm, DeletePackage)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeTrue)
+	assert.That(t, grant, should.Match(wantDestroyGrant))
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
 	// Disabled package deleter group ("") skips authdb and still denies even if
 	// DeletePackage is granted in the realm.
-	has, err = adminCache.HasPerm(adminCtx, &prefixcfg.GlobalGroups{}, realm, DeletePackage)
+	grant, err = adminCache.HasPerm(adminCtx, &prefixcfg.GlobalGroups{}, realm, DeletePackage)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
@@ -353,9 +358,9 @@ func TestCacheHasPermGroups(t *testing.T) {
 	})
 	fakeCache := NewCache(fakeCtx, nil)
 
-	has, err = fakeCache.HasPerm(fakeCtx, &prefixcfg.GlobalGroups{}, realm, DeletePackage)
+	grant, err = fakeCache.HasPerm(fakeCtx, &prefixcfg.GlobalGroups{}, realm, DeletePackage)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+1))
 	assert.That(t, db.permCalls, should.Equal(0))
 
@@ -366,9 +371,9 @@ func TestCacheHasPermGroups(t *testing.T) {
 	assert.That(t, db.permCalls, should.Equal(0))
 
 	db.groupErr = nil
-	has, err = fakeCache.HasPerm(fakeCtx, customGG, realm, DeletePackage)
+	grant, err = fakeCache.HasPerm(fakeCtx, customGG, realm, DeletePackage)
 	assert.NoErr(t, err)
-	assert.That(t, has, should.BeFalse)
+	assert.That(t, grant, should.Match(Grant{}))
 	assert.That(t, db.groupCalls, should.Equal(callsBeforeAdmin+3))
 	assert.That(t, db.permCalls, should.Equal(0))
 }

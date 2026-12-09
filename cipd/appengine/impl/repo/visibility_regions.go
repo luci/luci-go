@@ -236,13 +236,13 @@ func (impl *repoImpl) visibleRegions(ctx context.Context, rootPrefix string) ([]
 		// until the top is an ancestor of "a/d".
 		stack.popUntilAncestor(&out, cfgPath)
 
-		visible, _, err := pcache.ForPrefix(cfgPath, cfg).
+		grant, _, err := pcache.ForPrefix(cfgPath, cfg).
 			SetHasRoleFunc(hasRoleFunc).
 			CheckOne(ctx, perm.ListInstances)
 		if err != nil {
 			return nil, errors.Fmt("failed to check permission at %q: %w", cfgPath, err)
 		}
-		stack.push(cfgPath, visible)
+		stack.push(cfgPath, grant.Valid())
 	}
 
 	// Pop the rest of the stack.

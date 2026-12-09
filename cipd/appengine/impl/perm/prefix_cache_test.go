@@ -134,7 +134,7 @@ func TestCheckRealms(t *testing.T) {
 			pchk := NewCache(ctx, nil).ForPrefix(prefix, cfg)
 			has, err := pchk.Check(ctx, tc.perm, nil)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				if tc.wantCode != codes.OK {
 					assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				}
@@ -145,7 +145,10 @@ func TestCheckRealms(t *testing.T) {
 			assert.NoErr(t, err)
 			assert.That(t, pchk.Prefix(), should.Equal(prefix))
 			assert.That(t, pchk.Config(), should.Equal(cfg))
-			assert.That(t, has, should.Match(SetOf(tc.perm)))
+			assert.That(t, has.Set(), should.Match(SetOf(tc.perm)))
+			for _, g := range has {
+				assert.That(t, g.Valid(), should.BeTrue)
+			}
 		})
 	}
 
@@ -279,7 +282,7 @@ func TestCheckSetsAndOptional(t *testing.T) {
 
 			has, err := NewCache(ctx, nil).ForPrefix(prefix, cfg).Check(ctx, tc.perms, tc.optional)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				assert.ErrIsLike(t, err, tc.wantErrLike)
 				return
@@ -295,7 +298,7 @@ func TestCheckSetsAndOptional(t *testing.T) {
 					wantHas.Add(p)
 				}
 			}
-			assert.That(t, has, should.Match(wantHas))
+			assert.That(t, has.Set(), should.Match(wantHas))
 		})
 	}
 
@@ -346,13 +349,14 @@ func TestCheckAttrsUnconditional(t *testing.T) {
 	})
 	pchkCond := NewCache(condCtx, nil).ForPrefix(prefix, cfg)
 	has, err := pchkCond.Check(condCtx, WriteRef.Unconditional(), nil)
-	assert.That(t, has, should.Match(Set(nil)))
+	assert.That(t, has, should.Match(Grants(nil)))
 	assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	assert.ErrIsLike(t, err, `"user:cond@admins.example.com" is missing the cipd.packages.writeRef permission in prefix "a/b" (realm "proj:realm")`)
 
+	wantRealmGrant := Grant{Kind: GrantRealm, Value: testRealm}
 	has, err = pchkCond.Check(condCtx, nil, AllPermissionsSet())
 	assert.NoErr(t, err)
-	assert.That(t, has, should.Match(SetOf(DiagnoseACL)))
+	assert.That(t, has, should.Match(Grants{DiagnoseACL: wantRealmGrant}))
 
 	// Unconditional grant allows both Unconditional() and Bind(...) and appears in AllPermissionsSet().
 	uncondCtx := auth.WithState(t.Context(), &authtest.FakeState{
@@ -362,11 +366,14 @@ func TestCheckAttrsUnconditional(t *testing.T) {
 	pchkUncond := NewCache(uncondCtx, nil).ForPrefix(prefix, cfg)
 	has, err = pchkUncond.Check(uncondCtx, WriteRef.Unconditional(), WriteRef.Bind("any"))
 	assert.NoErr(t, err)
-	assert.That(t, has, should.Match(SetOf(WriteRef.Unconditional(), WriteRef.Bind("any"))))
+	assert.That(t, has, should.Match(Grants{
+		WriteRef.Unconditional(): wantRealmGrant,
+		WriteRef.Bind("any"):     wantRealmGrant,
+	}))
 
 	has, err = pchkUncond.Check(uncondCtx, nil, AllPermissionsSet())
 	assert.NoErr(t, err)
-	assert.That(t, has, should.Match(SetOf(WriteRef.Unconditional())))
+	assert.That(t, has, should.Match(Grants{WriteRef.Unconditional(): wantRealmGrant}))
 }
 
 func TestCheckAttrs(t *testing.T) {
@@ -459,7 +466,7 @@ func TestCheckAttrs(t *testing.T) {
 
 			has, err := NewCache(ctx, nil).ForPrefix(prefix, cfg).Check(ctx, tc.perms, tc.optional)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				assert.ErrIsLike(t, err, tc.wantErrLike)
 				return
@@ -472,7 +479,7 @@ func TestCheckAttrs(t *testing.T) {
 					wantHas.Add(p)
 				}
 			}
-			assert.That(t, has, should.Match(wantHas))
+			assert.That(t, has.Set(), should.Match(wantHas))
 		})
 	}
 }
@@ -680,7 +687,7 @@ func TestCheckGroups(t *testing.T) {
 
 			has, err := NewCache(ctx, nil).ForPrefix(prefix, cfg).Check(ctx, tc.perms, nil)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				if tc.wantCode != codes.OK {
 					assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				}
@@ -689,7 +696,7 @@ func TestCheckGroups(t *testing.T) {
 			}
 
 			assert.NoErr(t, err)
-			assert.That(t, has, should.Match(tc.perms.Perms()))
+			assert.That(t, has.Set(), should.Match(tc.perms.Perms()))
 		})
 	}
 }
@@ -832,7 +839,7 @@ func TestCheckWritePolicy(t *testing.T) {
 
 			has, err := NewCache(ctx, nil).ForPrefix(prefix, cfg).Check(ctx, tc.perms, tc.optional)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				if tc.wantCode != codes.OK {
 					assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				}
@@ -850,7 +857,7 @@ func TestCheckWritePolicy(t *testing.T) {
 					wantHas.Add(p)
 				}
 			}
-			assert.That(t, has, should.Match(wantHas))
+			assert.That(t, has.Set(), should.Match(wantHas))
 		})
 	}
 }
@@ -1098,7 +1105,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 
 			has, err := NewCache(ctx, &meta).ForPrefix(prefix, cfg).Check(ctx, tc.perms, tc.optional)
 			if tc.wantCode != codes.OK || tc.wantErrLike != "" {
-				assert.That(t, has, should.Match(Set(nil)))
+				assert.That(t, has, should.Match(Grants(nil)))
 				if tc.wantCode != codes.OK {
 					assert.That(t, err, grpccode.ShouldBe(tc.wantCode))
 				}
@@ -1116,7 +1123,7 @@ func TestCheckLegacyFallback(t *testing.T) {
 					wantHas.Add(p)
 				}
 			}
-			assert.That(t, has, should.Match(wantHas))
+			assert.That(t, has.Set(), should.Match(wantHas))
 		})
 	}
 
@@ -1157,7 +1164,10 @@ func TestCheckLegacyFallback(t *testing.T) {
 		pchk2 := NewCache(legacyCtx, &meta).ForPrefix(prefix, cfg)
 		got, err := pchk2.Check(legacyCtx, WriteInstance, ListInstances)
 		assert.NoErr(t, err)
-		assert.That(t, got, should.Match(SetOf(WriteInstance, ListInstances)))
+		assert.That(t, got, should.Match(Grants{
+			WriteInstance: {Kind: GrantLegacyRole},
+			ListInstances: {Kind: GrantLegacyRole},
+		}))
 		assert.That(t, pchk2.gotMeta, should.BeTrue)
 		assert.That(t, pchk2.checkedRoles, should.Match(boolCache[repopb.Role]{repopb.Role_WRITER: true}))
 
@@ -1236,4 +1246,71 @@ func TestCheckLegacyFallback(t *testing.T) {
 		assert.That(t, pchkDefaultWritePolicy.writeAllowedComputed, should.BeTrue)
 		assert.That(t, pchkDefaultWritePolicy.gotMeta, should.BeFalse)
 	})
+}
+func TestCheckGrantOrigins(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix    = "a/b"
+		testRealm = "proj:realm"
+		user      = identity.Identity("user:multi@example.com")
+	)
+
+	fakeDB := authtest.NewFakeDB(
+		authtest.MockMembership(user, "cipd-prefixes-viewers"),
+		authtest.MockPermission(user, testRealm, WriteInstance.Perm()),
+		authtest.MockPermission(user, testRealm, DiagnoseACL.Perm()),
+	)
+
+	meta := testutil.MetadataStore{}
+	meta.Populate("", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{Role: repopb.Role_READER, Principals: []string{string(user)}},
+		},
+	})
+	meta.Populate(prefix, &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{Role: repopb.Role_OWNER, Principals: []string{string(user)}},
+		},
+	})
+
+	cfg := &prefixcfg.Entry{
+		Global:  prefixcfg.DefaultGlobalGroups(),
+		Service: &prefixcfg.ServiceEntry{OwningLuciProject: "proj", EnableLegacyAclFallback: true},
+		Realm:   testRealm,
+	}
+
+	ctx := auth.WithState(t.Context(), &authtest.FakeState{
+		Identity: user,
+		FakeDB:   fakeDB,
+	})
+
+	// DiagnoseACL matches global group (short-circuits realm + legacy).
+	// WriteInstance matches realm (short-circuits legacy OWNER).
+	// ListInstances and HidePackage match legacy ACL fallback.
+	// DeletePackage is not granted (user not in administrators).
+	got, err := NewCache(ctx, &meta).ForPrefix(prefix, cfg).Check(
+		ctx,
+		SetOf(DiagnoseACL, WriteInstance),
+		SetOf(ListInstances, HidePackage, DeletePackage),
+	)
+	assert.NoErr(t, err)
+	assert.That(t, got, should.Match(Grants{
+		DiagnoseACL:   {Kind: GrantGlobalGroup, Value: "cipd-prefixes-viewers"},
+		WriteInstance: {Kind: GrantRealm, Value: testRealm},
+		ListInstances: {Kind: GrantLegacyRole},
+		HidePackage:   {Kind: GrantLegacyRole},
+	}))
+
+	// SetHasRoleFunc also produces GrantLegacyRole.
+	overrideGot, err := NewCache(ctx, nil).ForPrefix("other", &prefixcfg.Entry{
+		Global:  &prefixcfg.GlobalGroups{},
+		Service: &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true},
+	}).SetHasRoleFunc(func(repopb.Role) (bool, error) {
+		return true, nil
+	}).Check(ctx, ListInstances, nil)
+	assert.NoErr(t, err)
+	assert.That(t, overrideGot, should.Match(Grants{
+		ListInstances: {Kind: GrantLegacyRole},
+	}))
 }

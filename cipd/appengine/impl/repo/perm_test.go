@@ -70,7 +70,7 @@ func TestRepoHasPermissionHelpers(t *testing.T) {
 		})
 		cfg, has, err := impl.hasPermission(ctx, prefix, perm.ListInstances, nil)
 		assert.Loosely(t, cfg, should.BeNil)
-		assert.That(t, has, should.Match(perm.Set(nil)))
+		assert.That(t, has, should.Match(perm.Grants(nil)))
 		assert.ErrIsLike(t, err, "config lookup boom")
 	})
 
@@ -93,7 +93,10 @@ func TestRepoHasPermissionHelpers(t *testing.T) {
 		cfg, has, err := impl.hasPermission(ctx, prefix, perm.ListInstances, perm.DiagnoseACL)
 		assert.NoErr(t, err)
 		assert.That(t, cfg.Realm, should.Equal(testRealm))
-		assert.That(t, has, should.Match(perm.SetOf(perm.ListInstances, perm.DiagnoseACL)))
+		assert.That(t, has, should.Match(perm.Grants{
+			perm.ListInstances: {Kind: perm.GrantRealm, Value: testRealm},
+			perm.DiagnoseACL:   {Kind: perm.GrantRealm, Value: testRealm},
+		}))
 
 		_, _, err = impl.hasPermission(ctx, prefix, perm.WriteInstance, nil)
 		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
@@ -113,7 +116,9 @@ func TestRepoHasPermissionHelpers(t *testing.T) {
 		assert.NoErr(t, err)
 		has, err := pchk.Check(ctx, perm.ListInstances, nil)
 		assert.NoErr(t, err)
-		assert.That(t, has, should.Match(perm.SetOf(perm.ListInstances)))
+		assert.That(t, has, should.Match(perm.Grants{
+			perm.ListInstances: {Kind: perm.GrantLegacyRole},
+		}))
 
 		metas, err := pchk.GetMetadata(ctx)
 		assert.NoErr(t, err)

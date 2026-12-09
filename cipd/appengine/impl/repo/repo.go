@@ -1434,7 +1434,7 @@ func (impl *repoImpl) DetachMetadata(ctx context.Context, r *repopb.DetachMetada
 	if err != nil {
 		return nil, err
 	}
-	missing, err := pchk.CheckSet(ctx, permsToCheck)
+	_, missing, err := pchk.CheckSet(ctx, permsToCheck)
 	if err != nil {
 		return nil, err
 	}
@@ -1460,7 +1460,7 @@ func (impl *repoImpl) DetachMetadata(ctx context.Context, r *repopb.DetachMetada
 			}
 			toCheck.Add(perm.DetachInstanceMetadata.Bind(key))
 		}
-		missing, err := pchk.CheckSet(ctx, toCheck)
+		_, missing, err := pchk.CheckSet(ctx, toCheck)
 		if err != nil {
 			return err
 		}

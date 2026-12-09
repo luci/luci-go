@@ -48,9 +48,9 @@ func (impl *repoImpl) prefixPermChecker(ctx context.Context, prefix string) (*pe
 // In addition, you may provide `optional` permissions which will be checked
 // as well.
 //
-// Returns the resolved [prefixcfg.Entry] for `prefix`, the set of permissions
-// (`has`, containing all of `required` plus any `optional` the user has), or
-// an error if the caller does not have all `required`.
+// Returns the resolved [prefixcfg.Entry] for `prefix`, the granted permissions
+// (`granted`, containing all of `required` plus any `optional` the user has),
+// or an error if the caller does not have all `required`.
 //
 // Callers that also need the inherited PrefixMetadata after checking
 // permissions should construct a [perm.PrefixCache] directly via
@@ -61,14 +61,14 @@ func (impl *repoImpl) prefixPermChecker(ctx context.Context, prefix string) (*pe
 // formatted error with the code [codes.PermissionDenied]. Otherwise this will
 // be a regular Go error (wrapped as [codes.Internal] by
 // [grpcutil.GRPCifyAndLogErr]).
-func (impl *repoImpl) hasPermission(ctx context.Context, prefix string, required, optional perm.Checkable) (cfg *prefixcfg.Entry, has perm.Set, err error) {
+func (impl *repoImpl) hasPermission(ctx context.Context, prefix string, required, optional perm.Checkable) (cfg *prefixcfg.Entry, granted perm.Grants, err error) {
 	pchk, err := impl.prefixPermChecker(ctx, prefix)
 	if err != nil {
 		return nil, nil, err
 	}
-	has, err = pchk.Check(ctx, required, optional)
+	granted, err = pchk.Check(ctx, required, optional)
 	if err != nil {
 		return nil, nil, err
 	}
-	return pchk.Config(), has, nil
+	return pchk.Config(), granted, nil
 }

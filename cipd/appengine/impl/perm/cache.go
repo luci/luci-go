@@ -96,29 +96,46 @@ func (r *Cache) RawGroupCheck(ctx context.Context, group string) (bool, error) {
 
 // HasPerm checks whether the current identity has `perm` via its configured
 // global group in `groups` or via LUCI Realms in `realm` (when `realm`
-// is non-empty and `perm` is not groupOnly).
+// is non-empty and `perm` is not groupOnly), returning the matching [Grant]
+// (or an invalid [Grant] if denied).
 //
 // Does not check global write policy (`AllowWritersFromRegexp`) or legacy ACL
 // fallback (`EnableLegacyAclFallback`); use [PrefixCache.CheckOne] for full
 // prefix permission evaluation.
-func (r *Cache) HasPerm(ctx context.Context, groups *prefixcfg.GlobalGroups, realm string, perm Permission) (has bool, err error) {
+func (r *Cache) HasPerm(ctx context.Context, groups *prefixcfg.GlobalGroups, realm string, perm Permission) (Grant, error) {
 	// Check if the current identity has access to the global group which implies
 	// `perm` (if enabled).
 	if grp := perm.group(groups); grp != "" {
-		if has, err = r.RawGroupCheck(ctx, grp); has || err != nil {
-			return
+		has, err := r.RawGroupCheck(ctx, grp)
+		if err != nil {
+			return Grant{}, err
+		}
+		if has {
+			return Grant{
+				Kind:  GrantGlobalGroup,
+				Value: grp,
+			}, nil
 		}
 	}
 
 	// Next, check if there is a realm, and this permission actually can be
 	// granted via realms, if the current identity has this permission.
 	if realm != "" && !perm.core.groupOnly {
-		return r.checkedPerms.getOrCompute(realmPerm{realm, perm}, func() (bool, error) {
+		has, err := r.checkedPerms.getOrCompute(realmPerm{realm, perm}, func() (bool, error) {
 			return r.authdb.HasPermission(ctx, r.ident, perm.Perm(), realm, perm.attrs())
 		})
+		if err != nil {
+			return Grant{}, err
+		}
+		if has {
+			return Grant{
+				Kind:  GrantRealm,
+				Value: realm,
+			}, nil
+		}
 	}
 
-	return false, nil
+	return Grant{}, nil
 }
 
 // ForPrefix returns a [PrefixCache] bound to `prefix` and its corresponding

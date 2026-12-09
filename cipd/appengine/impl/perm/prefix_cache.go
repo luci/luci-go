@@ -16,7 +16,6 @@ package perm
 
 import (
 	"context"
-	"maps"
 
 	"go.chromium.org/luci/common/logging"
 
@@ -124,92 +123,99 @@ func (p *PrefixCache) HasRole(ctx context.Context, role repopb.Role) (bool, erro
 //
 // This is based on [DiagnoseACL].
 func (p *PrefixCache) CanDiagnose(ctx context.Context) (bool, error) {
-	has, _, err := p.CheckOne(ctx, DiagnoseACL)
-	return has, err
+	grant, _, err := p.CheckOne(ctx, DiagnoseACL)
+	return grant.Valid(), err
 }
 
-// CheckOne checks to see if the current identity has `perm`.
+// CheckOne checks to see if the current identity has `perm`, returning the
+// [Grant] explaining how it was granted (or an invalid [Grant] if denied).
 //
 // The realm (if any) is implied by the `prefix` that this PrefixCache is
 // bound to.
-func (p *PrefixCache) CheckOne(ctx context.Context, perm Permission) (has, policyReject bool, err error) {
+func (p *PrefixCache) CheckOne(ctx context.Context, perm Permission) (grant Grant, policyReject bool, err error) {
 	if perm.core.isWrite && !p.writeAllowed() {
-		return false, true, nil
+		return Grant{}, true, nil
 	}
 
-	if has, err = p.pcache.HasPerm(ctx, p.cfg.Global, p.cfg.Realm, perm); has || err != nil {
-		return
+	if grant, err = p.pcache.HasPerm(ctx, p.cfg.Global, p.cfg.Realm, perm); grant.Valid() || err != nil {
+		return grant, false, err
 	}
 
 	if p.cfg.Service.EnableLegacyAclFallback {
-		has, err = p.HasRole(ctx, perm.core.role)
-		if has && p.cfg.Realm != "" {
-			// Only log this if there actually was a Realm we checked against
-			// above, otherwise as we start rolling this out this will generate
-			// incredible amounts of spam.
-			logging.Debugf(ctx, "PrefixCache.CheckOne(prefix=%q, perm=%s): realm=%q: granted via legacy fallback", p.prefix, perm, p.cfg.Realm)
+		has, err := p.HasRole(ctx, perm.core.role)
+		if err != nil {
+			return Grant{}, false, err
+		}
+		if has {
+			if p.cfg.Realm != "" {
+				// Only log this if there actually was a Realm we checked against
+				// above, otherwise as we start rolling this out this will generate
+				// incredible amounts of spam.
+				logging.Debugf(ctx, "PrefixCache.CheckOne(prefix=%q, perm=%s): realm=%q: granted via legacy fallback", p.prefix, perm, p.cfg.Realm)
+			}
+			return Grant{Kind: GrantLegacyRole}, false, nil
 		}
 	}
 
-	return
+	return Grant{}, false, nil
 }
 
 // CheckSet checks all permissions in `perms` against global write policy,
 // group membership, realm permissions, and (if enabled) legacy role fallback.
 //
-// If any permissions are missing, they are returned in `missing`.
-func (p *PrefixCache) CheckSet(ctx context.Context, perms Set) (*MissingPerms, error) {
-	ret := &MissingPerms{pchk: p}
+// Granted permissions are returned in `granted`.
+// Any missing permissions are returned in `missing`.
+func (p *PrefixCache) CheckSet(ctx context.Context, perms Set) (granted Grants, missing *MissingPerms, err error) {
+	missing = &MissingPerms{pchk: p}
 	for perm := range perms {
-		has, policyReject, err := p.CheckOne(ctx, perm)
+		grant, policyReject, err := p.CheckOne(ctx, perm)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if !has {
-			if policyReject {
-				ret.deniedByPolicy.Add(perm)
-			} else {
-				ret.deniedByACL.Add(perm)
-			}
+		if grant.Valid() {
+			granted.Add(perm, grant)
+		} else if policyReject {
+			missing.deniedByPolicy.Add(perm)
+		} else {
+			missing.deniedByACL.Add(perm)
 		}
 	}
-	return ret, nil
+	return granted, missing, nil
 }
 
 // Check verifies that the current user has all `required` permissions on
 // `p.prefix`, and evaluates any `optional` permissions if `required` succeeds.
 //
+// Granted permissions are returned in `granted`.
+//
 // Panics if `required` is non-nil but resolves to an empty [Set] (pass untyped
 // `nil` when no required permissions are needed).
-func (p *PrefixCache) Check(ctx context.Context, required, optional Checkable) (has Set, err error) {
+func (p *PrefixCache) Check(ctx context.Context, required, optional Checkable) (granted Grants, err error) {
 	if required != nil {
 		allRequired := required.Perms()
 		if len(allRequired) == 0 {
 			panic("required Checkable must not resolve to an empty Set (pass untyped nil if no permissions are required)")
 		}
+		var grantedReq Grants
 		var missingRequired *MissingPerms
-		if missingRequired, err = p.CheckSet(ctx, allRequired); err != nil {
+		if grantedReq, missingRequired, err = p.CheckSet(ctx, allRequired); err != nil {
 			return nil, err
 		}
 		if err = missingRequired.AsError(ctx); err != nil {
 			return nil, err
 		}
-		has = maps.Clone(allRequired)
+		granted = grantedReq
 	}
 
 	if optional != nil {
 		if allOptional := optional.Perms(); len(allOptional) > 0 {
-			var missingOptional *MissingPerms
-			if missingOptional, err = p.CheckSet(ctx, allOptional); err != nil {
+			var grantedOpt Grants
+			if grantedOpt, _, err = p.CheckSet(ctx, allOptional); err != nil {
 				return nil, err
 			}
-			for perm := range allOptional {
-				if !missingOptional.Has(perm) {
-					has.Add(perm)
-				}
-			}
+			granted.Update(grantedOpt)
 		}
 	}
 
-	return has, nil
+	return granted, nil
 }
