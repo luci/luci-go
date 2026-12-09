@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -34,7 +33,7 @@ func (s *testMemberShard) GetBlob() []byte {
 func TestMembersSharding(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("returns nil when sharding isn't necessary", t, func(t *ftt.Test) {
+	t.Run("returns nil when sharding isn't necessary", func(t *testing.T) {
 		ctx := context.Background()
 
 		members := []string{"user:a@example.com", "user:b@example.com"}
@@ -42,7 +41,7 @@ func TestMembersSharding(t *testing.T) {
 		assert.Loosely(t, blobs, should.BeNil)
 	})
 
-	ftt.Run("unsharding sharded members works", t, func(t *ftt.Test) {
+	t.Run("unsharding sharded members works", func(t *testing.T) {
 		ctx := context.Background()
 
 		members := []string{"user:a@example.com", "user:b@example.com"}
@@ -60,7 +59,7 @@ func TestMembersSharding(t *testing.T) {
 		assert.Loosely(t, actual, should.Match(members))
 	})
 
-	ftt.Run("returns nil when not given shards", t, func(t *ftt.Test) {
+	t.Run("returns nil when not given shards", func(t *testing.T) {
 		ctx := context.Background()
 
 		actual, err := unshardMembers(ctx, []*testMemberShard{})
@@ -68,7 +67,7 @@ func TestMembersSharding(t *testing.T) {
 		assert.Loosely(t, actual, should.BeNil)
 	})
 
-	ftt.Run("returns error when shard blobs aren't from sharding", t, func(t *ftt.Test) {
+	t.Run("returns error when shard blobs aren't from sharding", func(t *testing.T) {
 		ctx := context.Background()
 
 		shards := []*testMemberShard{
