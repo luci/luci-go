@@ -94,6 +94,8 @@ func TestPermission(t *testing.T) {
 	disabledGG := &prefixcfg.GlobalGroups{}
 
 	assert.That(t, DiagnoseACL.Perm().Name(), should.Equal("cipd.packages.diagnoseACL"))
+	assert.That(t, DiagnoseACL.Description(), should.NotEqual(""))
+	assert.That(t, DiagnoseACL.Group(), should.Equal(GroupACLViewer))
 	assert.That(t, DiagnoseACL.String(), should.Equal("cipd.packages.diagnoseACL"))
 	assert.That(t, DiagnoseACL.Role(), should.Equal(repopb.Role_READER))
 	assert.That(t, DiagnoseACL.group(defaultGG), should.Equal("cipd-prefixes-viewers"))
@@ -102,6 +104,8 @@ func TestPermission(t *testing.T) {
 	assert.That(t, DiagnoseACL.IsGroupOnly(), should.BeFalse)
 	assert.That(t, DiagnoseACL.IsWrite(), should.BeFalse)
 	assert.That(t, (Permission{}).Perm().Name(), should.Equal(""))
+	assert.That(t, (Permission{}).Description(), should.Equal(""))
+	assert.That(t, (Permission{}).Group(), should.Equal(GroupUnspecified))
 	assert.That(t, (Permission{}).String(), should.Equal("<invalid>"))
 	assert.That(t, (Permission{}).group(defaultGG), should.Equal(""))
 	assert.That(t, (Bindable{}).Perm().Name(), should.Equal(""))
@@ -111,6 +115,9 @@ func TestPermission(t *testing.T) {
 		t.Parallel()
 
 		assert.That(t, WriteRef.Perm().Name(), should.Equal("cipd.packages.writeRef"))
+		assert.That(t, WriteRef.Unconditional().Description(), should.ContainSubstring("(may be granted conditionally on ref name)"))
+		assert.That(t, WriteInstanceMetadata.Unconditional().Description(), should.ContainSubstring("(may be granted conditionally on metadata key)"))
+		assert.That(t, WriteInstanceTag.Unconditional().Description(), should.ContainSubstring("(may be granted conditionally on tag key)"))
 
 		p1 := WriteRef.Bind("v1")
 		p2 := WriteRef.Bind("v2")

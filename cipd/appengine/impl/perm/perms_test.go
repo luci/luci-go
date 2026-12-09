@@ -48,7 +48,8 @@ func TestRegisteredPermissionsInvariants(t *testing.T) {
 			t.Fatalf("unexpected Grantable type %T", g)
 		}
 		assert.Loosely(t, core, should.NotBeNil)
-		assert.That(t, core.group, should.NotEqual(noGroup))
+		assert.That(t, core.group, should.NotEqual(GroupUnspecified))
+		assert.That(t, core.description, should.NotEqual(""))
 
 		grp := core.group.lookup(sentinelGG)
 		assert.That(t, grp, should.NotEqual(""))
@@ -111,4 +112,42 @@ func TestAllPermissionsCheckable(t *testing.T) {
 	}
 	assert.That(t, allCheckable.Has(WriteRef.Unconditional()), should.BeTrue)
 	assert.That(t, allCheckable.Has(WriteRef.Bind("v1")), should.BeFalse)
+}
+
+func TestGroupsPartitionAllPermissions(t *testing.T) {
+	t.Parallel()
+
+	groups := AllGroups()
+	assert.That(t, groups, should.Match([]Group{
+		GroupACLViewer,
+		GroupReader,
+		GroupCleaner,
+		GroupPackageDeleter,
+		GroupWriter,
+	}))
+
+	var labels []string
+	var total int
+	for _, g := range groups {
+		labels = append(labels, g.Label())
+		perms := g.Permissions()
+		assert.That(t, len(perms), should.BeGreaterThan(0))
+		var names []string
+		for _, p := range perms {
+			assert.That(t, p.Group(), should.Equal(g))
+			assert.That(t, p.Perm().Name(), should.NotEqual(""))
+			assert.That(t, p.Description(), should.NotEqual(""))
+			names = append(names, p.Perm().Name())
+		}
+		assert.That(t, slices.IsSorted(names), should.BeTrue)
+		total += len(perms)
+	}
+	assert.That(t, labels, should.Match([]string{
+		"ACL Viewer",
+		"Reader",
+		"Cleaner",
+		"Package Deleter",
+		"Writer",
+	}))
+	assert.That(t, total, should.Equal(len(AllPermissions)))
 }

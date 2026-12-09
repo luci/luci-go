@@ -40,6 +40,10 @@ type corePermission struct {
 	// perm is the realms permission for this Permission.
 	perm realms.Permission
 
+	// description is a short human-readable explanation of what this permission
+	// allows (e.g. for UI tooltips).
+	description string
+
 	// groupOnly indicates that this permission is NOT actually grantable via
 	// LUCI Realms, but is *only* grantable via `group`.
 	//
@@ -59,7 +63,7 @@ type corePermission struct {
 	// group is the category of global group in the service-wide prefixes.cfg
 	// config which implies this permission. If the caller is in this group,
 	// then they have this permission.
-	group group
+	group Group
 
 	// role is the smallest legacy role which implies this permission. If the
 	// caller has this role, and legacy ACLs are enabled for the prefix in which
@@ -119,6 +123,22 @@ type Permission struct {
 // Perm returns the underlying [realms.Permission].
 func (c Permission) Perm() realms.Permission {
 	return c.core.Perm()
+}
+
+// Description returns a short human-readable description of this permission.
+func (c Permission) Description() string {
+	if c.core == nil {
+		return ""
+	}
+	return c.core.description
+}
+
+// Group returns the global ACL [Group] category that this permission belongs to.
+func (c Permission) Group() Group {
+	if c.core == nil {
+		return GroupUnspecified
+	}
+	return c.core.group
 }
 
 // IsGroupOnly reports whether this permission is only grantable via

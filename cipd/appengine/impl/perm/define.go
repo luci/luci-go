@@ -16,6 +16,7 @@ package perm
 
 import (
 	"fmt"
+	"strings"
 
 	"go.chromium.org/luci/server/auth/realms"
 
@@ -23,33 +24,66 @@ import (
 	"go.chromium.org/luci/cipd/appengine/impl/prefixcfg"
 )
 
-// group indicates which of the 'global groups' from prefixes.cfg implies a
+// Group indicates which of the 'global groups' from prefixes.cfg implies a
 // given permission.
 //
-// Each defined permission has exactly one group which implies it.
-type group byte
+// Groups are ordered from least to most sensitive matching GlobalACLs in
+// prefixes.cfg. Each defined permission belongs to exactly one Group.
+type Group byte
 
 const (
-	noGroup group = iota
+	GroupUnspecified Group = iota
 
-	aclViewerGroup
-	readerGroup
-	cleanerGroup
-	packageDeleterGroup
-	writerGroup
+	GroupACLViewer
+	GroupReader
+	GroupCleaner
+	GroupPackageDeleter
+	GroupWriter
 )
 
-func (g group) lookup(gg *prefixcfg.GlobalGroups) string {
+// AllGroups returns all permission groups in GlobalACLs order (least to most
+// sensitive).
+func AllGroups() []Group {
+	return []Group{
+		GroupACLViewer,
+		GroupReader,
+		GroupCleaner,
+		GroupPackageDeleter,
+		GroupWriter,
+	}
+}
+
+// Label returns the human-readable display name for this Group.
+func (g Group) Label() string {
 	switch g {
-	case aclViewerGroup:
+	case GroupACLViewer:
+		return "ACL Viewer"
+	case GroupReader:
+		return "Reader"
+	case GroupCleaner:
+		return "Cleaner"
+	case GroupPackageDeleter:
+		return "Package Deleter"
+	case GroupWriter:
+		return "Writer"
+	default:
+		return fmt.Sprintf("<unknown group %d>", g)
+	}
+}
+
+func (g Group) String() string { return g.Label() }
+
+func (g Group) lookup(gg *prefixcfg.GlobalGroups) string {
+	switch g {
+	case GroupACLViewer:
 		return gg.AclViewerGroup
-	case readerGroup:
+	case GroupReader:
 		return gg.ReaderGroup
-	case cleanerGroup:
+	case GroupCleaner:
 		return gg.CleanerGroup
-	case packageDeleterGroup:
+	case GroupPackageDeleter:
 		return gg.PackageDeleterGroup
-	case writerGroup:
+	case GroupWriter:
 		return gg.WriterGroup
 	default:
 		panic(fmt.Sprintf("unknown group %d", g))
@@ -58,28 +92,32 @@ func (g group) lookup(gg *prefixcfg.GlobalGroups) string {
 
 type permOpts struct {
 	role      repopb.Role
-	group     group
+	group     Group
 	groupOnly bool
 	isWrite   bool
 }
 
-func (opts permOpts) register(permission string, attrKey attrKey) *corePermission {
+func (opts permOpts) register(permission, description string, attrKey attrKey) *corePermission {
 	if permission == "" {
 		panic("permission is required")
 	}
-	if opts.group == noGroup {
+	if description == "" {
+		panic("description is required")
+	}
+	if opts.group == GroupUnspecified {
 		panic("group is required")
 	}
 	if opts.groupOnly && opts.role != 0 {
 		panic("groupOnly requires no role")
 	}
 	core := &corePermission{
-		perm:      realms.RegisterPermission(permission),
-		groupOnly: opts.groupOnly,
-		isWrite:   opts.isWrite,
-		role:      opts.role,
-		group:     opts.group,
-		attrKey:   attrKey,
+		perm:        realms.RegisterPermission(permission),
+		description: description,
+		groupOnly:   opts.groupOnly,
+		isWrite:     opts.isWrite,
+		role:        opts.role,
+		group:       opts.group,
+		attrKey:     attrKey,
 	}
 	AllPermissions[core] = struct{}{}
 	return core
@@ -93,23 +131,27 @@ const (
 	attrRefNameKey  attrKey = `cipd.package.refName`
 )
 
-var allAttrKeys = map[attrKey]struct{}{
-	attrMetadataKey: {},
-	attrTagKey:      {},
-	attrRefNameKey:  {},
+var attrKeyLabels = map[attrKey]string{
+	attrMetadataKey: "metadata key",
+	attrTagKey:      "tag key",
+	attrRefNameKey:  "ref name",
 }
 
 // definePerm registers `permission` as a realms permission, and returns a new
 // [Permission].
-func definePerm(permission string, opts permOpts) Permission {
-	return Permission{core: opts.register(permission, "")}
+func definePerm(permission, description string, opts permOpts) Permission {
+	return Permission{core: opts.register(permission, description, "")}
 }
 
 // defineBindable registers `permission` as a realms permission, and returns a
 // new [Bindable] with attrKey.
-func defineBindable(permission string, attrKey attrKey, opts permOpts) Bindable {
-	if _, ok := allAttrKeys[attrKey]; !ok {
+func defineBindable(permission string, attrKey attrKey, description string, opts permOpts) Bindable {
+	label, ok := attrKeyLabels[attrKey]
+	if !ok {
 		panic("bad attrKey")
 	}
-	return Bindable{core: opts.register(permission, attrKey)}
+	if description != "" {
+		description = fmt.Sprintf("%s (may be granted conditionally on %s).", strings.TrimSuffix(description, "."), label)
+	}
+	return Bindable{core: opts.register(permission, description, attrKey)}
 }
