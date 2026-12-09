@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -279,29 +278,27 @@ func testResolver(pkg, vers string) (common.Pin, error) {
 func TestGoodEnsureFiles(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("good ensure files", t, func(t *ftt.Test) {
-		for _, tc := range goodEnsureFiles {
-			t.Run(tc.name, func(t *ftt.Test) {
-				buf := bytes.NewBufferString(tc.file)
-				f, err := ParseFile(buf)
-				assert.Loosely(t, err, should.BeNil)
+	for _, tc := range goodEnsureFiles {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := bytes.NewBufferString(tc.file)
+			f, err := ParseFile(buf)
+			assert.Loosely(t, err, should.BeNil)
 
-				switch expect := tc.expect.(type) {
-				case *File:
-					assert.Loosely(t, f, should.Match(expect))
-				case *ResolvedFile:
-					rf, err := f.Resolve(testResolver,
-						tc.opts, template.Expander{
-							"os":       "test_os",
-							"arch":     "test_arch",
-							"platform": "test_os-test_arch",
-						})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, rf, should.Match(expect))
-				default:
-					panic("unexpected type")
-				}
-			})
-		}
-	})
+			switch expect := tc.expect.(type) {
+			case *File:
+				assert.Loosely(t, f, should.Match(expect))
+			case *ResolvedFile:
+				rf, err := f.Resolve(testResolver,
+					tc.opts, template.Expander{
+						"os":       "test_os",
+						"arch":     "test_arch",
+						"platform": "test_os-test_arch",
+					})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, rf, should.Match(expect))
+			default:
+				panic("unexpected type")
+			}
+		})
+	}
 }

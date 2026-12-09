@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -116,15 +115,13 @@ var fileSerializationTests = []struct {
 func TestFileSerialization(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("File.Serialize", t, func(t *ftt.Test) {
-		for _, tc := range fileSerializationTests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				buf := &bytes.Buffer{}
-				assert.Loosely(t, tc.f.Serialize(buf), should.BeNil)
-				assert.Loosely(t, buf.String(), should.Equal(tc.expect))
-			})
-		}
-	})
+	for _, tc := range fileSerializationTests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			assert.Loosely(t, tc.f.Serialize(buf), should.BeNil)
+			assert.Loosely(t, buf.String(), should.Equal(tc.expect))
+		})
+	}
 }
 
 // TestFileClone is a test to prevent potential field change in the future
@@ -133,15 +130,13 @@ func TestFileSerialization(t *testing.T) {
 func TestFileClone(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("File.Clone", t, func(t *ftt.Test) {
-		f := &File{
-			"ServiceURL",
-			"ParanoidMode",
-			"ResolvedVersions",
-			"OverrideInstallMode",
-			map[string]PackageSlice{"key": {{"PackageTemplate", "UnresolvedVersion", 0}}},
-			[]template.Platform{{"os", "arch"}},
-		}
-		assert.Loosely(t, f.Clone(), should.Match(f))
-	})
+	f := &File{
+		"ServiceURL",
+		"ParanoidMode",
+		"ResolvedVersions",
+		"OverrideInstallMode",
+		map[string]PackageSlice{"key": {{"PackageTemplate", "UnresolvedVersion", 0}}},
+		[]template.Platform{{"os", "arch"}},
+	}
+	assert.Loosely(t, f.Clone(), should.Match(f))
 }

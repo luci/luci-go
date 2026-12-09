@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,10 +35,9 @@ func TestVersionCacheWorks(t *testing.T) {
 	//
 	// We test upgrade paths separately.
 	for _, legacy := range []LegacyVersionCache{UseLegacyVCName, UseModernVCName} {
-		ftt.Run(fmt.Sprintf("useLegacyName=%t", legacy), t, func(t *ftt.Test) {
-			fs := fs.NewFileSystem(t.TempDir(), "")
-
-			t.Run("single tag", func(t *ftt.Test) {
+		t.Run(fmt.Sprintf("useLegacyName=%t", legacy), func(t *testing.T) {
+			t.Run("single tag", func(t *testing.T) {
+				fs := fs.NewFileSystem(t.TempDir(), "")
 				ctx := t.Context()
 
 				tc := &VersionCache{FS: fs, SaveName: legacy}
@@ -69,7 +67,8 @@ func TestVersionCacheWorks(t *testing.T) {
 				assert.That(t, another, shouldHaveFile(ctx, "service.example.com", "pkg", IID1("a"), "filename", IID2("2")))
 			})
 
-			t.Run("many tags", func(t *ftt.Test) {
+			t.Run("many tags", func(t *testing.T) {
+				fs := fs.NewFileSystem(t.TempDir(), "")
 				ctx := t.Context()
 				tc := &VersionCache{FS: fs, SaveName: legacy}
 
@@ -111,7 +110,8 @@ func TestVersionCacheWorks(t *testing.T) {
 				assert.That(t, tc, shouldHaveFile(ctx, "service.example.com", "pkg", IID2(defaultMaxExtractedObjectRefs), "filename", IID2(defaultMaxExtractedObjectRefs)))
 			})
 
-			t.Run("parallel update", func(t *ftt.Test) {
+			t.Run("parallel update", func(t *testing.T) {
+				fs := fs.NewFileSystem(t.TempDir(), "")
 				ctx := t.Context()
 				tc1 := &VersionCache{FS: fs, SaveName: legacy}
 				tc2 := &VersionCache{FS: fs, SaveName: legacy}
@@ -133,7 +133,8 @@ func TestVersionCacheWorks(t *testing.T) {
 				assert.That(t, tc3, shouldHaveFile(ctx, "service.example.com", "pkg", IID2(1), "filename", IID2(1)))
 			})
 
-			t.Run("multiple services", func(t *ftt.Test) {
+			t.Run("multiple services", func(t *testing.T) {
+				fs := fs.NewFileSystem(t.TempDir(), "")
 				ctx := t.Context()
 				tc1 := &VersionCache{FS: fs, SaveName: legacy}
 				tc2 := &VersionCache{FS: fs, SaveName: legacy}

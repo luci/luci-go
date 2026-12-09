@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -43,7 +42,7 @@ func TestClientDigestsFile(t *testing.T) {
 		}
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		df := ClientDigestsFile{}
 
 		df.AddClientRef("linux-amd64", sha1("a"))
@@ -60,7 +59,7 @@ func TestClientDigestsFile(t *testing.T) {
 		assert.Loosely(t, df.Contains("unknown", sha1("a")), should.BeFalse)
 	})
 
-	ftt.Run("Errors in AddClientRef", t, func(t *ftt.Test) {
+	t.Run("Errors in AddClientRef", func(t *testing.T) {
 		df := ClientDigestsFile{}
 
 		assert.Loosely(t, df.AddClientRef("linux-amd64", &caspb.ObjectRef{
@@ -72,7 +71,7 @@ func TestClientDigestsFile(t *testing.T) {
 		assert.Loosely(t, df.AddClientRef("linux-amd64", sha1("a")), should.ErrLike("has already been added"))
 	})
 
-	ftt.Run("Equal", t, func(t *ftt.Test) {
+	t.Run("Equal", func(t *testing.T) {
 		df1 := ClientDigestsFile{
 			entries: []clientDigestEntry{
 				{"a", sha1("a")}, {"b", sha1("b")},
@@ -100,7 +99,7 @@ func TestClientDigestsFile(t *testing.T) {
 		assert.Loosely(t, df3.Equal(&df4), should.BeFalse)
 	})
 
-	ftt.Run("Sort", t, func(t *ftt.Test) {
+	t.Run("Sort", func(t *testing.T) {
 		df := ClientDigestsFile{
 			entries: []clientDigestEntry{
 				{"windows-amd64", sha1("a")},
@@ -118,7 +117,7 @@ func TestClientDigestsFile(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Serialization", t, func(t *ftt.Test) {
+	t.Run("Serialization", func(t *testing.T) {
 		df := ClientDigestsFile{
 			entries: []clientDigestEntry{
 				{"windows-amd64", sha1("a")},
@@ -144,7 +143,7 @@ func TestClientDigestsFile(t *testing.T) {
 		}, "\n")))
 	})
 
-	ftt.Run("Parsing success", t, func(t *ftt.Test) {
+	t.Run("Parsing success", func(t *testing.T) {
 		df, err := ParseClientDigestsFile(strings.NewReader(strings.Join([]string{
 			"# Comment",
 			"linux-amd64	sha256	cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -164,7 +163,7 @@ func TestClientDigestsFile(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Parsing errors", t, func(t *ftt.Test) {
+	t.Run("Parsing errors", func(t *testing.T) {
 		call := func(lines ...string) error {
 			df, err := ParseClientDigestsFile(strings.NewReader(strings.Join(lines, "\n")))
 			assert.Loosely(t, err, should.NotBeNil)

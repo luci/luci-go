@@ -25,7 +25,6 @@ import (
 	"sync"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -33,60 +32,54 @@ import (
 func TestCaseSensitive(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CaseSensitive doesn't crash", t, func(c *ftt.Test) {
-		fs := tempFileSystem(t)
+	fs := tempFileSystem(t)
 
-		_, err := fs.CaseSensitive()
-		assert.Loosely(c, err, should.BeNil)
+	_, err := fs.CaseSensitive()
+	assert.Loosely(t, err, should.BeNil)
 
-		// No garbage left around.
-		entries, err := os.ReadDir(fs.join(""))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, entries, should.HaveLength(0))
-	})
+	// No garbage left around.
+	entries, err := os.ReadDir(fs.join(""))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, entries, should.HaveLength(0))
 }
 
 func TestCwdRelToAbs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CwdRelToAbs works", t, func(c *ftt.Test) {
-		fs := tempFileSystem(t)
-		p, err := fs.CwdRelToAbs(fs.Root())
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, p, should.Equal(fs.Root()))
+	fs := tempFileSystem(t)
+	p, err := fs.CwdRelToAbs(fs.Root())
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, p, should.Equal(fs.Root()))
 
-		p, err = fs.CwdRelToAbs(fs.join("already_abs/def"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, p, should.Equal(fs.join("already_abs/def")))
+	p, err = fs.CwdRelToAbs(fs.join("already_abs/def"))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, p, should.Equal(fs.join("already_abs/def")))
 
-		_, err = fs.CwdRelToAbs(fs.join(".."))
-		assert.Loosely(c, err, should.NotBeNil)
+	_, err = fs.CwdRelToAbs(fs.join(".."))
+	assert.Loosely(t, err, should.NotBeNil)
 
-		_, err = fs.CwdRelToAbs(fs.join("../.."))
-		assert.Loosely(c, err, should.NotBeNil)
+	_, err = fs.CwdRelToAbs(fs.join("../.."))
+	assert.Loosely(t, err, should.NotBeNil)
 
-		_, err = fs.CwdRelToAbs(fs.join("../abc"))
-		assert.Loosely(c, err, should.NotBeNil)
-	})
+	_, err = fs.CwdRelToAbs(fs.join("../abc"))
+	assert.Loosely(t, err, should.NotBeNil)
 }
 
 func TestRootRelToAbs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RootRelToAbs works", t, func(c *ftt.Test) {
-		fs := tempFileSystem(t)
+	fs := tempFileSystem(t)
 
-		p, err := fs.RootRelToAbs(".")
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, p, should.Equal(fs.Root()))
+	p, err := fs.RootRelToAbs(".")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, p, should.Equal(fs.Root()))
 
-		p, err = fs.RootRelToAbs(fs.join("already_abs/def"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, p, should.Equal(fs.join("already_abs/def")))
+	p, err = fs.RootRelToAbs(fs.join("already_abs/def"))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, p, should.Equal(fs.join("already_abs/def")))
 
-		_, err = fs.RootRelToAbs(filepath.FromSlash("abc/../../def"))
-		assert.Loosely(c, err, should.NotBeNil)
-	})
+	_, err = fs.RootRelToAbs(filepath.FromSlash("abc/../../def"))
+	assert.Loosely(t, err, should.NotBeNil)
 }
 
 func TestEnsureDirectory(t *testing.T) {
@@ -94,47 +87,47 @@ func TestEnsureDirectory(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("EnsureDirectory checks root", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectory checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		_, err := fs.EnsureDirectory(ctx, fs.join(".."))
-		assert.Loosely(c, err, should.NotBeNil)
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("EnsureDirectory works", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectory works", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		p, err := fs.EnsureDirectory(ctx, fs.join("x/../y/z"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, p, should.Equal(fs.join("y/z")))
-		assert.Loosely(c, fs.isDir("y/z"), should.BeTrue)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, p, should.Equal(fs.join("y/z")))
+		assert.Loosely(t, fs.isDir("y/z"), should.BeTrue)
 		// Same one.
 		_, err = fs.EnsureDirectory(ctx, fs.join("x/../y/z"))
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("EnsureDirectory replaces files with directories", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectory replaces files with directories", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a", "xxx")
 		_, err := fs.EnsureDirectory(ctx, fs.join("a/b/c"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, fs.isDir("a/b/c"), should.BeTrue)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, fs.isDir("a/b/c"), should.BeTrue)
 	})
 
 	if runtime.GOOS != "windows" {
-		ftt.Run("EnsureDirectory replaces file symlinks with directories", t, func(c *ftt.Test) {
+		t.Run("EnsureDirectory replaces file symlinks with directories", func(t *testing.T) {
 			fs := tempFileSystem(t)
 			fs.write("target", "xxx")
 			fs.symlink("target", "a")
 			_, err := fs.EnsureDirectory(ctx, fs.join("a"))
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, fs.isDir("a"), should.BeTrue)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fs.isDir("a"), should.BeTrue)
 		})
 
-		ftt.Run("EnsureDirectory replaces broken symlinks with directories", t, func(c *ftt.Test) {
+		t.Run("EnsureDirectory replaces broken symlinks with directories", func(t *testing.T) {
 			fs := tempFileSystem(t)
 			fs.symlink("broken", "a")
 			_, err := fs.EnsureDirectory(ctx, fs.join("a"))
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, fs.isDir("a"), should.BeTrue)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fs.isDir("a"), should.BeTrue)
 		})
 	}
 }
@@ -148,44 +141,44 @@ func TestEnsureSymlink(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("EnsureSymlink checks root", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join(".."), fs.Root()), should.NotBeNil)
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join(".."), fs.Root()), should.NotBeNil)
 	})
 
-	ftt.Run("EnsureSymlink creates new symlink", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink creates new symlink", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
-		assert.Loosely(c, fs.readLink("symlink"), should.Equal("target"))
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
+		assert.Loosely(t, fs.readLink("symlink"), should.Equal("target"))
 	})
 
-	ftt.Run("EnsureSymlink builds full path", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink builds full path", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("a/b/c"), "target"), should.BeNil)
-		assert.Loosely(c, fs.readLink("a/b/c"), should.Equal("target"))
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("a/b/c"), "target"), should.BeNil)
+		assert.Loosely(t, fs.readLink("a/b/c"), should.Equal("target"))
 	})
 
-	ftt.Run("EnsureSymlink replaces existing symlink", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink replaces existing symlink", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		// Replace with same one, then with another one.
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("symlink"), "another"), should.BeNil)
-		assert.Loosely(c, fs.readLink("symlink"), should.Equal("another"))
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("symlink"), "target"), should.BeNil)
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("symlink"), "another"), should.BeNil)
+		assert.Loosely(t, fs.readLink("symlink"), should.Equal("another"))
 	})
 
-	ftt.Run("EnsureSymlink replaces existing file", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink replaces existing file", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("path", "blah")
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("path"), "target"), should.BeNil)
-		assert.Loosely(c, fs.readLink("path"), should.Equal("target"))
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("path"), "target"), should.BeNil)
+		assert.Loosely(t, fs.readLink("path"), should.Equal("target"))
 	})
 
-	ftt.Run("EnsureSymlink replaces existing directory", t, func(c *ftt.Test) {
+	t.Run("EnsureSymlink replaces existing directory", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/b/c", "something")
-		assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("a"), "target"), should.BeNil)
-		assert.Loosely(c, fs.readLink("a"), should.Equal("target"))
+		assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("a"), "target"), should.BeNil)
+		assert.Loosely(t, fs.readLink("a"), should.Equal("target"))
 	})
 }
 
@@ -194,64 +187,64 @@ func TestEnsureFile(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("EnsureFile checks root", t, func(c *ftt.Test) {
+	t.Run("EnsureFile checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join(".."), strings.NewReader("blah")), should.NotBeNil)
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join(".."), strings.NewReader("blah")), should.NotBeNil)
 	})
 
-	ftt.Run("EnsureFile creates new file", t, func(c *ftt.Test) {
+	t.Run("EnsureFile creates new file", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("name"), strings.NewReader("blah")), should.BeNil)
-		assert.Loosely(c, fs.read("name"), should.Equal("blah"))
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("name"), strings.NewReader("blah")), should.BeNil)
+		assert.Loosely(t, fs.read("name"), should.Equal("blah"))
 	})
 
-	ftt.Run("EnsureFile builds full path", t, func(c *ftt.Test) {
+	t.Run("EnsureFile builds full path", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("a/b/c"), strings.NewReader("blah")), should.BeNil)
-		assert.Loosely(c, fs.read("a/b/c"), should.Equal("blah"))
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("a/b/c"), strings.NewReader("blah")), should.BeNil)
+		assert.Loosely(t, fs.read("a/b/c"), should.Equal("blah"))
 	})
 
 	if runtime.GOOS != "windows" {
-		ftt.Run("EnsureFile replaces existing symlink", t, func(c *ftt.Test) {
+		t.Run("EnsureFile replaces existing symlink", func(t *testing.T) {
 			fs := tempFileSystem(t)
-			assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("path"), "target"), should.BeNil)
-			assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
-			assert.Loosely(c, fs.read("path"), should.Equal("blah"))
+			assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("path"), "target"), should.BeNil)
+			assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
+			assert.Loosely(t, fs.read("path"), should.Equal("blah"))
 		})
 	}
 
-	ftt.Run("EnsureFile replaces existing file", t, func(c *ftt.Test) {
+	t.Run("EnsureFile replaces existing file", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("huh")), should.BeNil)
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
-		assert.Loosely(c, fs.read("path"), should.Equal("blah"))
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("huh")), should.BeNil)
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
+		assert.Loosely(t, fs.read("path"), should.Equal("blah"))
 	})
 
-	ftt.Run("EnsureFile replaces existing file while it is being read", t, func(c *ftt.Test) {
+	t.Run("EnsureFile replaces existing file while it is being read", func(t *testing.T) {
 		fs := tempFileSystem(t)
 
 		// Create an initial file, then open it for reading.
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("huh")), should.BeNil)
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("huh")), should.BeNil)
 		fd, err := fs.OpenFile(fs.join("path"))
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 		defer fd.Close()
 
 		// Ensure a second file on top of it.
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("blah")), should.BeNil)
 
 		// Read and verify the content of the first file.
 		content, err := io.ReadAll(fd)
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, content, should.Match([]byte("huh")))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, content, should.Match([]byte("huh")))
 
 		// Verify the content of the second ensured file.
-		assert.Loosely(c, fs.read("path"), should.Equal("blah"))
+		assert.Loosely(t, fs.read("path"), should.Equal("blah"))
 
 		// The first file should successfully close.
-		assert.Loosely(c, fd.Close(), should.BeNil)
+		assert.Loosely(t, fd.Close(), should.BeNil)
 	})
 
-	ftt.Run("EnsureFile replaces existing file while it is being written", t, func(c *ftt.Test) {
+	t.Run("EnsureFile replaces existing file while it is being written", func(t *testing.T) {
 		fs := tempFileSystem(t)
 
 		// Start one EnsureFile, pausing in the middle so another can start
@@ -271,19 +264,19 @@ func TestEnsureFile(t *testing.T) {
 		// Wait for the first to signal that it's begin, then perform a second
 		// overlapping EnsureFile.
 		<-firstEnsureStartedC
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("overwrite me")), should.BeNil)
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("path"), strings.NewReader("overwrite me")), should.BeNil)
 		close(finishFirstWriteC)
-		assert.Loosely(c, <-errC, should.BeNil)
+		assert.Loosely(t, <-errC, should.BeNil)
 
 		// The first EnsureFile content should be the one that is present.
-		assert.Loosely(c, fs.read("path"), should.Equal("foo"))
+		assert.Loosely(t, fs.read("path"), should.Equal("foo"))
 	})
 
-	ftt.Run("EnsureFile replaces existing directory", t, func(c *ftt.Test) {
+	t.Run("EnsureFile replaces existing directory", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/b/c", "something")
-		assert.Loosely(c, EnsureFile(ctx, fs, fs.join("a"), strings.NewReader("blah")), should.BeNil)
-		assert.Loosely(c, fs.read("a"), should.Equal("blah"))
+		assert.Loosely(t, EnsureFile(ctx, fs, fs.join("a"), strings.NewReader("blah")), should.BeNil)
+		assert.Loosely(t, fs.read("a"), should.Equal("blah"))
 	})
 }
 
@@ -292,58 +285,58 @@ func TestEnsureFileGone(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("EnsureFileGone checks root", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("../abc")), should.NotBeNil)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("../abc")), should.NotBeNil)
 	})
 
-	ftt.Run("EnsureFileGone works", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone works", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("abc", "")
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("abc"), should.BeTrue)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("abc"), should.BeTrue)
 	})
 
-	ftt.Run("EnsureFileGone works with missing file", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone works with missing file", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
 	})
 
-	ftt.Run("EnsureFileGone works with empty directory", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone works with empty directory", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.mkdir("abc")
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("abc"), should.BeTrue)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("abc"), should.BeTrue)
 	})
 
-	ftt.Run("EnsureFileGone fails with non-empty directory", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone fails with non-empty directory", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("abc/file", "zzz")
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc")), should.NotBeNil)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc")), should.NotBeNil)
 	})
 
-	ftt.Run("EnsureFileGone skips paths that use files as if they are dirs", t, func(c *ftt.Test) {
+	t.Run("EnsureFileGone skips paths that use files as if they are dirs", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("abc/file", "zzz")
-		assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc/file/huh")), should.BeNil)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc/file/huh")), should.BeNil)
 	})
 
 	if runtime.GOOS != "windows" {
-		ftt.Run("EnsureFileGone works with symlink", t, func(c *ftt.Test) {
+		t.Run("EnsureFileGone works with symlink", func(t *testing.T) {
 			fs := tempFileSystem(t)
-			assert.Loosely(c, fs.EnsureSymlink(ctx, fs.join("abc"), "target"), should.BeNil)
-			assert.Loosely(c, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
-			assert.Loosely(c, fs.isMissing("abc"), should.BeTrue)
+			assert.Loosely(t, fs.EnsureSymlink(ctx, fs.join("abc"), "target"), should.BeNil)
+			assert.Loosely(t, fs.EnsureFileGone(ctx, fs.join("abc")), should.BeNil)
+			assert.Loosely(t, fs.isMissing("abc"), should.BeTrue)
 		})
 	}
 
-	ftt.Run("crbug.com/936911: EnsureFileGone can delete files opened with OpenFile", t, func(c *ftt.Test) {
+	t.Run("crbug.com/936911: EnsureFileGone can delete files opened with OpenFile", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("abc/file", "zzz")
 		f, err := fs.OpenFile(fs.join("abc/file"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, f.Close(), should.BeNil)
-		assert.Loosely(c, fs.EnsureFileGone(ctx, f.Name()), should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.Close(), should.BeNil)
+		assert.Loosely(t, fs.EnsureFileGone(ctx, f.Name()), should.BeNil)
 	})
 }
 
@@ -352,23 +345,23 @@ func TestEnsureDirectoryGone(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("EnsureDirectoryGone checks root", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectoryGone checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureDirectoryGone(ctx, fs.join("../abc")), should.NotBeNil)
+		assert.Loosely(t, fs.EnsureDirectoryGone(ctx, fs.join("../abc")), should.NotBeNil)
 	})
 
-	ftt.Run("EnsureDirectoryGone works", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectoryGone works", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("dir/a/1", "")
 		fs.write("dir/a/2", "")
 		fs.write("dir/b/1", "")
-		assert.Loosely(c, fs.EnsureDirectoryGone(ctx, fs.join("dir")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("dir"), should.BeTrue)
+		assert.Loosely(t, fs.EnsureDirectoryGone(ctx, fs.join("dir")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("dir"), should.BeTrue)
 	})
 
-	ftt.Run("EnsureDirectoryGone works with missing dir", t, func(c *ftt.Test) {
+	t.Run("EnsureDirectoryGone works with missing dir", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.EnsureDirectoryGone(ctx, fs.join("missing")), should.BeNil)
+		assert.Loosely(t, fs.EnsureDirectoryGone(ctx, fs.join("missing")), should.BeNil)
 	})
 }
 
@@ -377,108 +370,108 @@ func TestReplace(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Replace checks root", t, func(c *ftt.Test) {
+	t.Run("Replace checks root", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.Replace(ctx, fs.join("../abc"), fs.join("def")), should.NotBeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("../abc"), fs.join("def")), should.NotBeNil)
 		fs.write("def", "")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("def"), fs.join("../abc")), should.NotBeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("def"), fs.join("../abc")), should.NotBeNil)
 	})
 
-	ftt.Run("Replace does nothing if oldpath == newpath", t, func(c *ftt.Test) {
+	t.Run("Replace does nothing if oldpath == newpath", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.Replace(ctx, fs.join("abc"), fs.join("abc/d/..")), should.BeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("abc"), fs.join("abc/d/..")), should.BeNil)
 	})
 
-	ftt.Run("Replace recognizes missing oldpath", t, func(c *ftt.Test) {
+	t.Run("Replace recognizes missing oldpath", func(t *testing.T) {
 		fs := tempFileSystem(t)
-		assert.Loosely(c, fs.Replace(ctx, fs.join("missing"), fs.join("abc")), should.NotBeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("missing"), fs.join("abc")), should.NotBeNil)
 	})
 
-	ftt.Run("Replace creates file and dir if missing", t, func(c *ftt.Test) {
+	t.Run("Replace creates file and dir if missing", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123", "")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.isFile("b/c/d/"), should.BeTrue)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.isFile("b/c/d/"), should.BeTrue)
 	})
 
-	ftt.Run("Replace replaces regular file with a file", t, func(c *ftt.Test) {
+	t.Run("Replace replaces regular file with a file", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123", "xxx")
 		fs.write("b/c/d", "yyy")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d"), should.Equal("xxx"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces regular file with a dir", t, func(c *ftt.Test) {
+	t.Run("Replace replaces regular file with a dir", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123/456", "xxx")
 		fs.write("b/c/d", "yyy")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d/456"), should.Equal("xxx"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d/456"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces empty dir with a file", t, func(c *ftt.Test) {
+	t.Run("Replace replaces empty dir with a file", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123", "xxx")
 		_, err := fs.EnsureDirectory(ctx, fs.join("b/c/d"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d"), should.Equal("xxx"))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces empty dir with a dir", t, func(c *ftt.Test) {
+	t.Run("Replace replaces empty dir with a dir", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123/456", "xxx")
 		_, err := fs.EnsureDirectory(ctx, fs.join("b/c/d"))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d/456"), should.Equal("xxx"))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d/456"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces dir with a file", t, func(c *ftt.Test) {
+	t.Run("Replace replaces dir with a file", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123", "xxx")
 		fs.write("b/c/d/456", "yyy")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d"), should.Equal("xxx"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces dir with a dir", t, func(c *ftt.Test) {
+	t.Run("Replace replaces dir with a dir", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123/456", "xxx")
 		fs.write("b/c/d/456", "yyy")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
-		assert.Loosely(c, fs.isMissing("a/123"), should.BeTrue)
-		assert.Loosely(c, fs.read("b/c/d/456"), should.Equal("xxx"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join("a/123"), fs.join("b/c/d")), should.BeNil)
+		assert.Loosely(t, fs.isMissing("a/123"), should.BeTrue)
+		assert.Loosely(t, fs.read("b/c/d/456"), should.Equal("xxx"))
 	})
 
-	ftt.Run("Replace replaces file in dir path with a directory", t, func(c *ftt.Test) {
+	t.Run("Replace replaces file in dir path with a directory", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		fs.write("a/123", "xxx")
 		fs.write("f", "yyy")
-		assert.Loosely(c, fs.Replace(ctx, fs.join("f"), fs.join("a/123/456")), should.BeNil)
-		assert.Loosely(c, fs.read("a/123/456"), should.Equal("yyy"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join("f"), fs.join("a/123/456")), should.BeNil)
+		assert.Loosely(t, fs.read("a/123/456"), should.Equal("yyy"))
 	})
 
-	ftt.Run("Replace works for very long paths", t, func(c *ftt.Test) {
+	t.Run("Replace works for very long paths", func(t *testing.T) {
 		fs := tempFileSystem(t)
 		// Windows runs into trouble with paths > 260 chars
 		longPath1 := strings.Repeat("abc/", 260/4) + "file"
 		longPath2 := strings.Repeat("xyz/", 260/4) + "file"
-		assert.Loosely(c, len(longPath1), should.BeGreaterThan(260))
+		assert.Loosely(t, len(longPath1), should.BeGreaterThan(260))
 		fs.write(longPath1, "hi")
 		fs.write(longPath2, "there")
-		assert.Loosely(c, fs.Replace(ctx, fs.join(longPath1), fs.join(longPath2)), should.BeNil)
-		assert.Loosely(c, fs.read(longPath2), should.Equal("hi"))
+		assert.Loosely(t, fs.Replace(ctx, fs.join(longPath1), fs.join(longPath2)), should.BeNil)
+		assert.Loosely(t, fs.read(longPath2), should.Equal("hi"))
 	})
 
-	ftt.Run("Concurrency test", t, func(t *ftt.Test) {
+	t.Run("Concurrency test", func(t *testing.T) {
 		t.Skip("TODO(crbug/1442427): Test failed on windows.")
 
 		const threads = 50

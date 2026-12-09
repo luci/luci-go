@@ -19,7 +19,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -37,26 +36,26 @@ func TestChecksumCheckingWorks(t *testing.T) {
 		},
 	}
 
-	ftt.Run("Works", t, func(c *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		buf, err := MarshalWithSHA256(&msg)
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 		out := messages.VersionCache{}
-		assert.Loosely(c, UnmarshalWithSHA256(buf, &out), should.BeNil)
-		assert.Loosely(c, &out, should.Match(&msg))
+		assert.Loosely(t, UnmarshalWithSHA256(buf, &out), should.BeNil)
+		assert.Loosely(t, &out, should.Match(&msg))
 	})
 
-	ftt.Run("Rejects bad msg", t, func(c *ftt.Test) {
+	t.Run("Rejects bad msg", func(t *testing.T) {
 		buf, err := MarshalWithSHA256(&msg)
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 		buf[10] = 0
 		out := messages.VersionCache{}
-		assert.Loosely(c, UnmarshalWithSHA256(buf, &out), should.NotBeNil)
+		assert.Loosely(t, UnmarshalWithSHA256(buf, &out), should.NotBeNil)
 	})
 
-	ftt.Run("Skips empty sha256", t, func(c *ftt.Test) {
+	t.Run("Skips empty sha256", func(t *testing.T) {
 		buf, err := proto.Marshal(&messages.BlobWithSHA256{Blob: []byte{1, 2, 3}})
-		assert.Loosely(c, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
 		out := messages.VersionCache{}
-		assert.Loosely(c, UnmarshalWithSHA256(buf, &out), should.Equal(ErrUnknownSHA256))
+		assert.Loosely(t, UnmarshalWithSHA256(buf, &out), should.Equal(ErrUnknownSHA256))
 	})
 }

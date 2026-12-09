@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -261,26 +260,24 @@ var badEnsureFiles = []struct {
 func TestBadEnsureFiles(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("bad ensure files", t, func(t *ftt.Test) {
-		for _, tc := range badEnsureFiles {
-			t.Run(tc.name, func(t *ftt.Test) {
-				buf := bytes.NewBufferString(tc.file)
-				f, err := ParseFile(buf)
-				if err != nil {
-					assert.Loosely(t, f, should.BeNil)
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				} else {
-					assert.Loosely(t, f, should.NotBeNil)
-					rf, err := f.Resolve(testResolver,
-						tc.opts, template.Expander{
-							"os":       "test_os",
-							"arch":     "test_arch",
-							"platform": "test_os-test_arch",
-						})
-					assert.Loosely(t, rf, should.BeNil)
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				}
-			})
-		}
-	})
+	for _, tc := range badEnsureFiles {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := bytes.NewBufferString(tc.file)
+			f, err := ParseFile(buf)
+			if err != nil {
+				assert.Loosely(t, f, should.BeNil)
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			} else {
+				assert.Loosely(t, f, should.NotBeNil)
+				rf, err := f.Resolve(testResolver,
+					tc.opts, template.Expander{
+						"os":       "test_os",
+						"arch":     "test_arch",
+						"platform": "test_os-test_arch",
+					})
+				assert.Loosely(t, rf, should.BeNil)
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			}
+		})
+	}
 }
