@@ -134,7 +134,8 @@ export const buildStringListFilter = (
     .setOptions([
       { label: BLANK_VALUE, value: BLANK_VALUE },
       ...values.map((v) => ({ label: formatLabel(v), value: v })),
-    ]);
+    ])
+    .setAllowUnknownOptions(true);
 
 export const buildFilterBuilders = <
   T extends RepairQueueFilterBuilder = StringListFilterCategoryBuilder,

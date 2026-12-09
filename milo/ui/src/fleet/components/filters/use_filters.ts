@@ -23,6 +23,7 @@ import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params
 
 import { LoadingFilterCategory } from './loading_filter';
 import { normalizeFilterKey } from './normalize_filter_key';
+import { UnrecognizedFilterCategory } from './unrecognized_filter';
 
 export type FilterValuesFromBuilders<T> = {
   [Key in keyof T]: T[Key] extends FilterCategoryBuilder<infer FC> ? FC : never;
@@ -142,6 +143,7 @@ export const useFilterState = <
   onFilterChange?: (nextAip160: string) => void,
   options: {
     areFilterValuesLoading?: boolean;
+    preserveUnrecognizedFilters?: boolean;
   } = {},
 ): {
   filterValues: FilterValuesFromBuilders<T> | undefined;
@@ -150,7 +152,10 @@ export const useFilterState = <
   filterErrors: string[];
   setFiltersBatch: (updates: Record<string, string[]>) => void;
 } => {
-  const { areFilterValuesLoading = false } = options;
+  const {
+    areFilterValuesLoading = false,
+    preserveUnrecognizedFilters = false,
+  } = options;
   const [warnings, addWarning] = useWarnings();
 
   const onFilterChangeRef = useRef(onFilterChange);
@@ -185,10 +190,17 @@ export const useFilterState = <
       handleFilterUpdate,
       aip160String,
       areFilterValuesLoading || false,
+      { preserveUnrecognizedFilters },
     );
 
     return [filters, warnings, hasParseError];
-  }, [builders, aip160String, areFilterValuesLoading, handleFilterUpdate]);
+  }, [
+    builders,
+    aip160String,
+    areFilterValuesLoading,
+    preserveUnrecognizedFilters,
+    handleFilterUpdate,
+  ]);
 
   useEffect(() => {
     if (
@@ -211,10 +223,10 @@ export const useFilterState = <
   }, [warningsFromBuilder, addWarning]);
 
   const aip160 = useCallback(() => {
-    if (hasParseError) return '';
+    if (hasParseError && !preserveUnrecognizedFilters) return '';
     if (!filterValues) return aip160String || '';
     return serializeFilters(filterValues as Record<string, FilterCategory>);
-  }, [filterValues, aip160String, hasParseError]);
+  }, [filterValues, aip160String, hasParseError, preserveUnrecognizedFilters]);
 
   const setFiltersBatch = useCallback(
     (updates: Record<string, string[]>) => {
@@ -474,11 +486,15 @@ export function buildFilters<
   onFilterUpdate: (filterValues: Record<string, FilterCategory>) => void,
   filtersAIP160: string | null,
   areFilterValuesLoading: boolean,
+  options: {
+    preserveUnrecognizedFilters?: boolean;
+  } = {},
 ): {
   filters: FilterValuesFromBuilders<T> | undefined;
   warnings: string[];
   hasParseError: boolean;
 } {
+  const { preserveUnrecognizedFilters = false } = options;
   const parseResult =
     filtersAIP160 === null ? null : constructFiltersFromAIP160(filtersAIP160);
 
@@ -540,12 +556,34 @@ export function buildFilters<
     }
   }
 
-  for (const [key, filter] of Object.entries(filters)) {
-    filter.setReRender((newF) => onFilterUpdate({ ...filters, [key]: newF }));
+  let resultFilters = filters;
+  if (
+    preserveUnrecognizedFilters &&
+    !areFilterValuesLoading &&
+    filtersAIP160?.trim() &&
+    (hasParseError || warnings.length > 0)
+  ) {
+    const trimmed = filtersAIP160.trim();
+    const warningMessage = `${warnings.join('; ')}. Active rule: ${trimmed}. Remove this chip to replace it.`;
+    resultFilters = {
+      __unrecognized__: new UnrecognizedFilterCategory(trimmed, warningMessage),
+    };
+    for (const [key, bob] of Object.entries(builders)) {
+      const emptyResult = bob.build(key, () => {}, []);
+      if (!emptyResult.isError) {
+        resultFilters[key] = emptyResult.value;
+      }
+    }
+  }
+
+  for (const [key, filter] of Object.entries(resultFilters)) {
+    filter.setReRender((newF) =>
+      onFilterUpdate({ ...resultFilters, [key]: newF }),
+    );
   }
 
   return {
-    filters: filters as FilterValuesFromBuilders<T>,
+    filters: resultFilters as FilterValuesFromBuilders<T>,
     warnings,
     hasParseError,
   };

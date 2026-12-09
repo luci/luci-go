@@ -113,6 +113,7 @@ export const PriorityRuleRow = ({
     handleFilterChange,
     {
       areFilterValuesLoading: isBuildersLoading,
+      preserveUnrecognizedFilters: true,
     },
   );
 
@@ -155,7 +156,7 @@ export const PriorityRuleRow = ({
             '& .MuiChip-deleteIcon': {
               display: 'none',
             },
-            '& .MuiSvgIcon-root': {
+            '& .MuiSvgIcon-root:not(.MuiChip-icon)': {
               display: 'none',
             },
             '& input': {

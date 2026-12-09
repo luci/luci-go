@@ -130,6 +130,46 @@ describe('repair queue utils', () => {
       expect(getChipLabel(chips[0])).toBe('1 | Pool IN DUT_POOL_QUOTA');
     });
 
+    it('renders a warning chip with the full raw expression for unrecognized or unparseable rules', () => {
+      const mixedChips = extractRuleChips(
+        'model = "octopus" AND legacy_health_pct <= 0.8',
+        filterBuilders,
+      );
+      expect(mixedChips).toHaveLength(1);
+      expect(getChipLabel(mixedChips[0])).toBe(
+        'model = "octopus" AND legacy_health_pct <= 0.8',
+      );
+      expect(
+        (
+          mixedChips[0] as React.ReactElement<{
+            warning?: boolean;
+            title?: string;
+          }>
+        ).props.warning,
+      ).toBe(true);
+      expect(
+        (
+          mixedChips[0] as React.ReactElement<{
+            warning?: boolean;
+            title?: string;
+          }>
+        ).props.title,
+      ).toContain('legacy_health_pct');
+
+      const parseErrorChips = extractRuleChips(
+        'model = "octopus" OR pools = "DUT_POOL_QUOTA"',
+        filterBuilders,
+      );
+      expect(parseErrorChips).toHaveLength(1);
+      expect(getChipLabel(parseErrorChips[0])).toBe(
+        'model = "octopus" OR pools = "DUT_POOL_QUOTA"',
+      );
+      expect(
+        (parseErrorChips[0] as React.ReactElement<{ warning?: boolean }>).props
+          .warning,
+      ).toBe(true);
+    });
+
     it('falls back to raw clause string when no filterBuilders match', () => {
       const chips = extractRuleChips('Rule #rule-9');
       expect(chips).toHaveLength(1);

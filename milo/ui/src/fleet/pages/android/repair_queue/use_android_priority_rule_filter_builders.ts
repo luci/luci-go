@@ -191,6 +191,12 @@ export const useAndroidPriorityRuleFilterBuilders = (
       delete builders['host_group'];
     }
 
+    for (const builder of Object.values(builders)) {
+      if (builder instanceof StringListFilterCategoryBuilder) {
+        builder.setAllowUnknownOptions(true);
+      }
+    }
+
     return builders;
   }, [isDimensionsLoaded, dimensionsQuery.data, workspace]);
 

@@ -16,6 +16,7 @@ import { ReactNode } from 'react';
 
 import { FilterChip } from '@/fleet/components/filter_dropdown/filter_chip';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
+import { UnrecognizedFilterCategory } from '@/fleet/components/filters/unrecognized_filter';
 import {
   buildFilters,
   FilterCategory,
@@ -97,27 +98,28 @@ export const extractRuleChips = (
   }
 
   try {
-    const { filters, hasParseError } = buildFilters(
-      filterBuilders,
-      () => {},
-      rawExpr,
-      false,
-    );
-    const active =
-      !hasParseError && filters
-        ? Object.values(filters).filter((c) => c.isActive())
-        : [];
+    const { filters } = buildFilters(filterBuilders, () => {}, rawExpr, false, {
+      preserveUnrecognizedFilters: true,
+    });
+    const active = filters
+      ? Object.values(filters).filter((c) => c.isActive())
+      : [];
 
     if (active.length > 0) {
-      return active.map((cat, idx) => (
-        <FilterChip
-          key={`${cat.key}-${idx}`}
-          label={cat.getChipLabel()}
-          sx={{
-            cursor: 'default',
-          }}
-        />
-      ));
+      return active.map((cat, idx) => {
+        const isUnrecognized = cat instanceof UnrecognizedFilterCategory;
+        return (
+          <FilterChip
+            key={`${cat.key}-${idx}`}
+            label={cat.getChipLabel()}
+            warning={isUnrecognized}
+            title={isUnrecognized ? cat.warningMessage : undefined}
+            sx={{
+              cursor: 'default',
+            }}
+          />
+        );
+      });
     }
   } catch {
     // Fall through to fallback chip

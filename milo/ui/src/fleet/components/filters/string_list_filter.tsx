@@ -97,6 +97,7 @@ export class StringListFilterCategory implements FilterCategory {
     terms: (ast.Term & { simple: ast.Restriction })[] | null,
     comparator: ':' | '=' = '=',
     isLoading = false,
+    allowUnknownOptions = false,
   ): BuildResult<StringListFilterCategory> {
     const warnings: string[] = [];
     const optionsMap: Record<string, OptionWithSelection> = Object.fromEntries(
@@ -128,7 +129,7 @@ export class StringListFilterCategory implements FilterCategory {
       const targetValue = isBlank ? BLANK_VALUE : value;
 
       if (!optionsMap[targetValue]) {
-        if (isLoading && !isBlank) {
+        if ((isLoading || allowUnknownOptions) && !isBlank) {
           optionsMap[targetValue] = {
             optionValue: { label: targetValue, value: targetValue },
             isSelected: false,
@@ -710,6 +711,7 @@ export class StringListFilterCategoryBuilder
   public defaultOptions: string[] = [];
   public comparator: ':' | '=' = '=';
   public isLoading = false;
+  public allowUnknownOptions = false;
 
   constructor() {}
 
@@ -723,6 +725,10 @@ export class StringListFilterCategoryBuilder
   }
   public setIsLoading(isLoading: boolean) {
     this.isLoading = isLoading;
+    return this;
+  }
+  public setAllowUnknownOptions(allowUnknownOptions = true) {
+    this.allowUnknownOptions = allowUnknownOptions;
     return this;
   }
 
@@ -747,7 +753,14 @@ export class StringListFilterCategoryBuilder
     reRender: (newFilter: StringListFilterCategory) => void,
     terms: (ast.Term & { simple: ast.Restriction })[] | null,
   ): BuildResult<StringListFilterCategory> {
-    const { label, options, defaultOptions, comparator, isLoading } = this;
+    const {
+      label,
+      options,
+      defaultOptions,
+      comparator,
+      isLoading,
+      allowUnknownOptions,
+    } = this;
     if (label === undefined || options === undefined) {
       return {
         isError: true,
@@ -764,6 +777,7 @@ export class StringListFilterCategoryBuilder
       terms,
       comparator,
       isLoading,
+      allowUnknownOptions,
     );
   }
 }

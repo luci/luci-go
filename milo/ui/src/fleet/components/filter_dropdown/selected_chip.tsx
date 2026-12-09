@@ -13,11 +13,12 @@
 // limitations under the License.
 
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
-import { ChipProps, ClickAwayListener } from '@mui/material';
+import { ChipProps, ClickAwayListener, Tooltip } from '@mui/material';
 import { useState, forwardRef } from 'react';
 
 import { keyboardListNavigationHandler } from '@/fleet/utils';
 
+import { UnrecognizedFilterCategory } from '../filters/unrecognized_filter';
 import { FilterCategory } from '../filters/use_filters';
 import { OptionsDropdown } from '../options_dropdown/options_dropdown';
 
@@ -44,6 +45,40 @@ export const SelectedChip = forwardRef<
   ref,
 ) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+
+  if (filterCategory instanceof UnrecognizedFilterCategory) {
+    return (
+      <Tooltip title={filterCategory.warningMessage} arrow placement="top">
+        <FilterChip
+          ref={ref}
+          maxWidth={300}
+          warning
+          label={filterCategory.getChipLabel()}
+          onClick={(event) => {
+            event.stopPropagation();
+          }}
+          onMouseDown={(e) => {
+            if (e.button === 1 && onDelete) {
+              onDelete(e);
+              e.stopPropagation();
+            }
+          }}
+          sx={{
+            margin: '2px',
+            ':hover': {
+              cursor: 'default',
+            },
+          }}
+          onDelete={onDelete}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            onKeyDown?.(e);
+          }}
+          {...chipProps}
+        />
+      </Tooltip>
+    );
+  }
 
   return (
     <>

@@ -581,4 +581,102 @@ describe('<AndroidPriorityRulesPanel /> and filter builders', () => {
 
     expect(screen.getByText('Host Group Health <= 50%')).toBeInTheDocument();
   });
+
+  it('renders a warning chip for unrecognized legacy fields and allows clearing or cancelling it', async () => {
+    jest
+      .spyOn(UseDeviceDimensionsModule, 'useDeviceDimensions')
+      .mockReturnValue({
+        data: { baseDimensions: {}, labels: {} },
+        isLoading: false,
+      } as unknown as ReturnType<
+        typeof UseDeviceDimensionsModule.useDeviceDimensions
+      >);
+    jest
+      .spyOn(UseAndroidPriorityRulesModule, 'useAndroidPriorityRules')
+      .mockReturnValue({
+        rules: [
+          {
+            id: 'rule-legacy',
+            expressionAip160:
+              'host_group_health_pct >= 0.01 AND host_group_health_pct <= 0.92',
+            weight: '160',
+            workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
+            siteId: '',
+          },
+        ],
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: jest.fn(),
+        createRule: jest.fn(),
+        isCreating: false,
+        createError: null,
+        updateRule: jest.fn(),
+        isUpdating: false,
+        updateError: null,
+        deleteRule: jest.fn(),
+        isDeleting: false,
+        deleteError: null,
+      });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider>
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidPriorityRulesPanel workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    const chipLabel = screen.getByText(
+      'host_group_health_pct >= 0.01 AND host_group_health_pct <= 0.92',
+    );
+    expect(chipLabel).toBeInTheDocument();
+
+    const chip = chipLabel.closest('[data-testid="filter-chip"]');
+    expect(chip).not.toBeNull();
+    expect(
+      chip?.querySelector('[data-testid="WarningAmberRoundedIcon"]'),
+    ).toBeInTheDocument();
+
+    // Hovering explains why the chip is a warning.
+    fireEvent.mouseOver(chip!);
+    expect(
+      await screen.findByText(/host_group_health_pct is not a valid filter/i),
+    ).toBeInTheDocument();
+
+    // Opening the filter dropdown must NOT list the unrecognized legacy field.
+    const input = screen.getByPlaceholderText(
+      'Add rule filter (e.g. state = "DYING" AND run_target = "seahawk")...',
+    );
+    fireEvent.click(input);
+    expect(
+      screen.queryByRole('menuitem', { name: /host_group_health_pct/i }),
+    ).not.toBeInTheDocument();
+
+    // Deleting the warning chip empties the saved rule and shows inline Delete / Cancel.
+    const deleteIcon = chip?.querySelector('.MuiChip-deleteIcon');
+    expect(deleteIcon).not.toBeNull();
+    fireEvent.click(deleteIcon!);
+
+    expect(
+      screen.queryByText(
+        'host_group_health_pct >= 0.01 AND host_group_health_pct <= 0.92',
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('rule-confirm-delete-button-rule-legacy'),
+    ).toBeInTheDocument();
+
+    // Cancelling restores the warning chip.
+    fireEvent.click(screen.getByTestId('rule-cancel-button-rule-legacy'));
+    expect(
+      screen.getByText(
+        'host_group_health_pct >= 0.01 AND host_group_health_pct <= 0.92',
+      ),
+    ).toBeInTheDocument();
+  });
 });

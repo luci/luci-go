@@ -52,6 +52,7 @@ import {
 
 import { EllipsisTooltip } from '../ellipsis_tooltip';
 import { StringListFilterCategory } from '../filters/string_list_filter';
+import { UnrecognizedFilterCategory } from '../filters/unrecognized_filter';
 import { FilterCategory } from '../filters/use_filters';
 import { HighlightCharacter } from '../highlight_character';
 import {
@@ -223,6 +224,7 @@ export const FilterDropdown = forwardRef(function FilterDropdownNew(
   const filterResults = useMemo(
     () =>
       filterCategoryDatas
+        .filter((option) => !(option instanceof UnrecognizedFilterCategory))
         .map((option) => {
           const { isCategoryScoped, parentSearchQuery, childrenSearchQuery } =
             splitSearchQuery(deferredSearchQuery);

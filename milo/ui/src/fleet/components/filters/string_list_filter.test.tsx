@@ -564,4 +564,43 @@ describe('StringListFilterCategory', () => {
     expect(result.warnings).toEqual([]);
     expect(result.value.getSelectedOptions()).toEqual(['brya']);
   });
+
+  it('preserves unknown option values when allowUnknownOptions is enabled', () => {
+    const builder = new StringListFilterCategoryBuilder()
+      .setLabel('Cluster')
+      .setOptions([{ label: 'presubmit', value: 'presubmit' }])
+      .setAllowUnknownOptions(true);
+
+    const term = {
+      kind: 'Term' as const,
+      negated: false,
+      simple: {
+        kind: 'Restriction' as const,
+        comparator: '=' as const,
+        comparable: {
+          kind: 'Comparable' as const,
+          member: {
+            kind: 'Member' as const,
+            value: { value: 'cluster', quoted: false },
+            fields: [],
+          },
+        },
+        arg: {
+          kind: 'Comparable' as const,
+          member: {
+            kind: 'Member' as const,
+            value: { value: 'removed_pool', quoted: true },
+            fields: [],
+          },
+        },
+      },
+    } as unknown as ast.Term & { simple: ast.Restriction };
+
+    const result = builder.build('cluster', () => {}, [term]);
+    expect(result.isError).toBe(false);
+    if (result.isError) return;
+    expect(result.warnings).toEqual([]);
+    expect(result.value.getSelectedOptions()).toEqual(['removed_pool']);
+    expect(result.value.toAIP160()).toBe('(cluster = "removed_pool")');
+  });
 });
