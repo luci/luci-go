@@ -27,7 +27,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -290,23 +289,23 @@ func TestAnalyzeFailure_CustomStepName(t *testing.T) {
 
 func TestFindRegressionRange(t *testing.T) {
 	t.Parallel()
-	// Setup mock for buildbucket
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	c := context.Background()
 
-	ftt.Run("No Gitiles Commit", t, func(t *ftt.Test) {
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+	t.Run("No Gitiles Commit", func(t *testing.T) {
+		ctl := gomock.NewController(t)
+		defer ctl.Finish()
+		mc := buildbucket.NewMockedClient(context.Background(), ctl)
+		c := mc.Ctx
 		res := &bbpb.Build{}
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 		_, e := findRegressionRange(c, 12345, 8000)
 		assert.Loosely(t, e, should.NotBeNil)
 	})
 
-	ftt.Run("Have Gitiles Commit", t, func(t *ftt.Test) {
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+	t.Run("Have Gitiles Commit", func(t *testing.T) {
+		ctl := gomock.NewController(t)
+		defer ctl.Finish()
+		mc := buildbucket.NewMockedClient(context.Background(), ctl)
+		c := mc.Ctx
 		res1 := &bbpb.Build{
 			Input: &bbpb.Build_Input{
 				GitilesCommit: &bbpb.GitilesCommit{

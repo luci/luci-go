@@ -22,7 +22,6 @@ import (
 	"github.com/golang/mock/gomock"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,55 +33,61 @@ import (
 
 func TestGetCompileLogs(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
 
-	// Setup mock
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	mc := buildbucket.NewMockedClient(c, ctl)
-	c = mc.Ctx
-	c = logdog.MockClientContext(c, map[string]string{
-		"https://logs.chromium.org/logs/ninja_log":       "ninja_log",
-		"https://logs.chromium.org/logs/stdout_log":      "stdout_log",
-		"https://logs.chromium.org/logs/failure_summary": "failure_summary_log",
-	})
-	res := &bbpb.Build{
-		Steps: []*bbpb.Step{
-			{
-				// This step should be skipped because it's successful
-				Name:   "generate_build_files",
-				Status: bbpb.Status_SUCCESS,
-				Logs: []*bbpb.Log{
-					{
-						Name:    "stdout",
-						ViewUrl: "https://logs.chromium.org/logs/generate_stdout",
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
+		c := memory.Use(context.Background())
+
+		// Setup mock
+		ctl := gomock.NewController(t)
+		t.Cleanup(ctl.Finish)
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
+		c = logdog.MockClientContext(c, map[string]string{
+			"https://logs.chromium.org/logs/ninja_log":       "ninja_log",
+			"https://logs.chromium.org/logs/stdout_log":      "stdout_log",
+			"https://logs.chromium.org/logs/failure_summary": "failure_summary_log",
+		})
+		res := &bbpb.Build{
+			Steps: []*bbpb.Step{
+				{
+					// This step should be skipped because it's successful
+					Name:   "generate_build_files",
+					Status: bbpb.Status_SUCCESS,
+					Logs: []*bbpb.Log{
+						{
+							Name:    "stdout",
+							ViewUrl: "https://logs.chromium.org/logs/generate_stdout",
+						},
+					},
+				},
+				{
+					// This step should be processed because it failed
+					Name:   "compile",
+					Status: bbpb.Status_FAILURE,
+					Logs: []*bbpb.Log{
+						{
+							Name:    "json.output[failure_summary]",
+							ViewUrl: "https://logs.chromium.org/logs/failure_summary",
+						},
+						{
+							Name:    "json.output[ninja_info]",
+							ViewUrl: "https://logs.chromium.org/logs/ninja_log",
+						},
+						{
+							Name:    "stdout",
+							ViewUrl: "https://logs.chromium.org/logs/stdout_log",
+						},
 					},
 				},
 			},
-			{
-				// This step should be processed because it failed
-				Name:   "compile",
-				Status: bbpb.Status_FAILURE,
-				Logs: []*bbpb.Log{
-					{
-						Name:    "json.output[failure_summary]",
-						ViewUrl: "https://logs.chromium.org/logs/failure_summary",
-					},
-					{
-						Name:    "json.output[ninja_info]",
-						ViewUrl: "https://logs.chromium.org/logs/ninja_log",
-					},
-					{
-						Name:    "stdout",
-						ViewUrl: "https://logs.chromium.org/logs/stdout_log",
-					},
-				},
-			},
-		},
+		}
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		return c
 	}
-	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 
-	ftt.Run("GetCompileLog", t, func(t *ftt.Test) {
+	t.Run("GetCompileLog", func(t *testing.T) {
+		c := setup(t)
 		ninjaLogJson := map[string]any{
 			"failures": []any{
 				map[string]any{
@@ -118,7 +123,8 @@ func TestGetCompileLogs(t *testing.T) {
 			StdOutLog: "stdout_log",
 		}))
 	})
-	ftt.Run("GetCompileLog failed", t, func(t *ftt.Test) {
+	t.Run("GetCompileLog failed", func(t *testing.T) {
+		c := setup(t)
 		c = logdog.MockClientContext(c, map[string]string{})
 		_, err := GetCompileLogs(c, 12345)
 		assert.Loosely(t, err, should.NotBeNil)
@@ -128,12 +134,12 @@ func TestGetCompileLogs(t *testing.T) {
 func TestGetFailedTargets(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("No Ninja log", t, func(t *ftt.Test) {
+	t.Run("No Ninja log", func(t *testing.T) {
 		compileLogs := &model.CompileLogs{}
 		assert.Loosely(t, GetFailedTargets(compileLogs), should.Match([]string{}))
 	})
 
-	ftt.Run("Have Ninja log", t, func(t *ftt.Test) {
+	t.Run("Have Ninja log", func(t *testing.T) {
 		compileLogs := &model.CompileLogs{
 			NinjaLog: &model.NinjaLog{
 				Failures: []*model.NinjaLogFailure{

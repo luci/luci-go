@@ -26,7 +26,6 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -44,15 +43,15 @@ import (
 func TestFailureDetection(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Has Build Step Status", t, func(t *ftt.Test) {
+	t.Run("Has Build Step Status", func(t *testing.T) {
 		c := context.Background()
-		t.Run("No Build Step", func(t *ftt.Test) {
+		t.Run("No Build Step", func(t *testing.T) {
 			build := &buildbucketpb.Build{
 				Steps: []*buildbucketpb.Step{},
 			}
 			assert.Loosely(t, hasBuildStepStatus(c, build, buildbucketpb.Status_FAILURE), should.BeFalse)
 		})
-		t.Run("Has compile Step", func(t *ftt.Test) {
+		t.Run("Has compile Step", func(t *testing.T) {
 			build := &buildbucketpb.Build{
 				Steps: []*buildbucketpb.Step{
 					{
@@ -64,7 +63,7 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, hasBuildStepStatus(c, build, buildbucketpb.Status_FAILURE), should.BeTrue)
 			assert.Loosely(t, hasBuildStepStatus(c, build, buildbucketpb.Status_SUCCESS), should.BeFalse)
 		})
-		t.Run("Has generate_build_files Step", func(t *ftt.Test) {
+		t.Run("Has generate_build_files Step", func(t *testing.T) {
 			build := &buildbucketpb.Build{
 				Steps: []*buildbucketpb.Step{
 					{
@@ -78,7 +77,7 @@ func TestFailureDetection(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Should analyze build", t, func(t *ftt.Test) {
+	t.Run("Should analyze build", func(t *testing.T) {
 		build := &buildbucketpb.Build{}
 		c := context.Background()
 		assert.Loosely(t, shouldAnalyzeBuild(c, build), should.BeFalse)
@@ -93,14 +92,18 @@ func TestFailureDetection(t *testing.T) {
 		assert.Loosely(t, shouldAnalyzeBuild(c, build), should.BeTrue)
 	})
 
-	ftt.Run("GetLastPassedFirstFailedBuild", t, func(t *ftt.Test) {
-		c := context.Background()
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+	t.Run("GetLastPassedFirstFailedBuild", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+			t.Helper()
+			c := context.Background()
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mc := buildbucket.NewMockedClient(c, ctl)
+			return mc.Ctx, mc
+		}
 
-		t.Run("No builds", func(t *ftt.Test) {
+		t.Run("No builds", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{},
 			}
@@ -109,7 +112,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Got succeeded builds", func(t *ftt.Test) {
+		t.Run("Got succeeded builds", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -175,7 +179,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, firstFailedBuild.Id, should.Equal(122))
 		})
 
-		t.Run("Last passed build not in first search", func(t *ftt.Test) {
+		t.Run("Last passed build not in first search", func(t *testing.T) {
+			c, mc := setup(t)
 			firstRes := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -238,7 +243,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, firstFailedBuild.Id, should.Equal(122))
 		})
 
-		t.Run("Fewer older builds than the search limit and all failed", func(t *ftt.Test) {
+		t.Run("Fewer older builds than the search limit and all failed", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -274,7 +280,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("No recent passed build", func(t *ftt.Test) {
+		t.Run("No recent passed build", func(t *testing.T) {
+			c, mc := setup(t)
 			failedBuilds := make([]*buildbucketpb.Build, 100)
 			for i := range 100 {
 				failedBuilds[i] = &buildbucketpb.Build{
@@ -305,7 +312,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Versioned tag builds out-of-order resolution", func(t *ftt.Test) {
+		t.Run("Versioned tag builds out-of-order resolution", func(t *testing.T) {
+			c, mc := setup(t)
 			// Builds in chronological order (newest to oldest):
 			// #102: 150.0.7000.1 (SUCCESS)
 			// #101: 151.0.7001.0 (SUCCESS)
@@ -381,7 +389,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, firstFailed.Id, should.Equal(103))
 		})
 
-		t.Run("Versioned tag failure on older branch", func(t *ftt.Test) {
+		t.Run("Versioned tag failure on older branch", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -438,7 +447,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, firstFailed.Id, should.Equal(102))
 		})
 
-		t.Run("Versioned tag retry on same version", func(t *ftt.Test) {
+		t.Run("Versioned tag retry on same version", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -495,7 +505,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, firstFailed.Id, should.Equal(103))
 		})
 
-		t.Run("Versioned tag no smaller version found", func(t *ftt.Test) {
+		t.Run("Versioned tag no smaller version found", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -532,7 +543,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, err, should.NotBeNil)
 		})
 
-		t.Run("Versioned tag ignores build without successful compile step", func(t *ftt.Test) {
+		t.Run("Versioned tag ignores build without successful compile step", func(t *testing.T) {
+			c, mc := setup(t)
 			res := &buildbucketpb.SearchBuildsResponse{
 				Builds: []*buildbucketpb.Build{
 					{
@@ -586,48 +598,53 @@ func TestFailureDetection(t *testing.T) {
 		})
 	})
 
-	ftt.Run("analysisExists", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
+	t.Run("analysisExists", func(t *testing.T) {
+		setup := func() (context.Context, *buildbucketpb.Build, *buildbucketpb.Build) {
+			c := memory.Use(context.Background())
 
-		build := &buildbucketpb.Build{
-			Id: 8002,
-			Builder: &buildbucketpb.BuilderID{
-				Project: "chromium",
-				Bucket:  "ci",
-				Builder: "ios",
-			},
-			Number:     123,
-			Status:     buildbucketpb.Status_FAILURE,
-			StartTime:  &timestamppb.Timestamp{Seconds: 100},
-			EndTime:    &timestamppb.Timestamp{Seconds: 101},
-			CreateTime: &timestamppb.Timestamp{Seconds: 100},
-			Input: &buildbucketpb.Build_Input{
-				GitilesCommit: &buildbucketpb.GitilesCommit{},
-			},
+			build := &buildbucketpb.Build{
+				Id: 8002,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "ios",
+				},
+				Number:     123,
+				Status:     buildbucketpb.Status_FAILURE,
+				StartTime:  &timestamppb.Timestamp{Seconds: 100},
+				EndTime:    &timestamppb.Timestamp{Seconds: 101},
+				CreateTime: &timestamppb.Timestamp{Seconds: 100},
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{},
+				},
+			}
+
+			firstFailedBuild := &buildbucketpb.Build{
+				Id: 8001,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "ios",
+				},
+				Number:     122,
+				Status:     buildbucketpb.Status_FAILURE,
+				StartTime:  &timestamppb.Timestamp{Seconds: 100},
+				EndTime:    &timestamppb.Timestamp{Seconds: 101},
+				CreateTime: &timestamppb.Timestamp{Seconds: 100},
+			}
+			return c, build, firstFailedBuild
 		}
 
-		firstFailedBuild := &buildbucketpb.Build{
-			Id: 8001,
-			Builder: &buildbucketpb.BuilderID{
-				Project: "chromium",
-				Bucket:  "ci",
-				Builder: "ios",
-			},
-			Number:     122,
-			Status:     buildbucketpb.Status_FAILURE,
-			StartTime:  &timestamppb.Timestamp{Seconds: 100},
-			EndTime:    &timestamppb.Timestamp{Seconds: 101},
-			CreateTime: &timestamppb.Timestamp{Seconds: 100},
-		}
-
-		t.Run("There is no existing analysis", func(t *ftt.Test) {
+		t.Run("There is no existing analysis", func(t *testing.T) {
+			c, build, firstFailedBuild := setup()
 			check, cf, e := analysisExists(c, build, firstFailedBuild)
 			assert.Loosely(t, check, should.BeTrue)
 			assert.Loosely(t, cf, should.NotBeNil)
 			assert.Loosely(t, e, should.BeNil)
 		})
 
-		t.Run("There is existing analysis", func(t *ftt.Test) {
+		t.Run("There is existing analysis", func(t *testing.T) {
+			c, build, firstFailedBuild := setup()
 			failed_build := &model.LuciFailedBuild{
 				Id: 8001,
 				LuciBuild: model.LuciBuild{
@@ -661,7 +678,7 @@ func TestFailureDetection(t *testing.T) {
 		})
 	})
 
-	ftt.Run("createCompileFailureModel", t, func(t *ftt.Test) {
+	t.Run("createCompileFailureModel", func(t *testing.T) {
 		c := memory.Use(context.Background())
 
 		build := &buildbucketpb.Build{
@@ -721,7 +738,7 @@ func TestFailureDetection(t *testing.T) {
 		assert.Loosely(t, compileFailure, should.NotBeNil)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Can create LuciFailedBuild with same info", func(t *ftt.Test) {
+		t.Run("Can create LuciFailedBuild with same info", func(t *testing.T) {
 			// Get the record from datastore
 			failedBuild := &model.LuciFailedBuild{Id: 8003}
 			err := datastore.Get(c, failedBuild)
@@ -758,33 +775,39 @@ func TestFailureDetection(t *testing.T) {
 func TestUpdateSucceededBuild(t *testing.T) {
 	t.Parallel()
 
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
-	cl := testclock.New(testclock.TestTimeUTC)
-	c = clock.Set(c, cl)
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		cl := testclock.New(testclock.TestTimeUTC)
+		c = clock.Set(c, cl)
 
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	mc := buildbucket.NewMockedClient(c, ctl)
-	c = mc.Ctx
+		ctl := gomock.NewController(t)
+		t.Cleanup(ctl.Finish)
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
 
-	res := &buildbucketpb.Build{
-		Id: 123,
-		Builder: &buildbucketpb.BuilderID{
-			Project: "project",
-			Bucket:  "bucket",
-			Builder: "builder",
-		},
-		Number: 13,
+		res := &buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Number: 13,
+		}
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
+		return c
 	}
-	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(res, nil).AnyTimes()
 
-	ftt.Run("UpdateSucceededBuild no build", t, func(t *ftt.Test) {
+	t.Run("UpdateSucceededBuild no build", func(t *testing.T) {
+		c := setup(t)
 		err := UpdateSucceededBuild(c, 123)
 		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("UpdateSucceededBuild", t, func(t *ftt.Test) {
+	t.Run("UpdateSucceededBuild", func(t *testing.T) {
+		c := setup(t)
 		c, scheduler := tq.TestingContext(c, nil)
 		cancelanalysis.RegisterTaskClass()
 
@@ -836,108 +859,106 @@ func TestShouldCancelAnalysis(t *testing.T) {
 	t.Parallel()
 	c := memory.Use(context.Background())
 
-	ftt.Run("Should cancel analysis", t, func(t *ftt.Test) {
-		fb := &model.LuciFailedBuild{
-			LuciBuild: model.LuciBuild{
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Position: 10,
-				},
-				BuildNumber: 100,
+	fb := &model.LuciFailedBuild{
+		LuciBuild: model.LuciBuild{
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Position: 10,
 			},
-		}
+			BuildNumber: 100,
+		},
+	}
 
-		assert.Loosely(t, datastore.Put(c, fb), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
-		cf := testutil.CreateCompileFailure(c, t, fb)
-		cfa := testutil.CreateCompileFailureAnalysis(c, t, 789, cf, "chromium")
+	assert.Loosely(t, datastore.Put(c, fb), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	cf := testutil.CreateCompileFailure(c, t, fb)
+	cfa := testutil.CreateCompileFailureAnalysis(c, t, 789, cf, "chromium")
 
-		build := &buildbucketpb.Build{
-			Output: &buildbucketpb.Build_Output{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Position: 11,
-				},
+	build := &buildbucketpb.Build{
+		Output: &buildbucketpb.Build_Output{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Position: 11,
 			},
-		}
+		},
+	}
 
-		shouldCancel, err := shouldCancelAnalysis(c, cfa, build)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeTrue)
+	shouldCancel, err := shouldCancelAnalysis(c, cfa, build)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeTrue)
 
-		build = &buildbucketpb.Build{
-			Number: 101,
-		}
-		shouldCancel, err = shouldCancelAnalysis(c, cfa, build)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeTrue)
+	build = &buildbucketpb.Build{
+		Number: 101,
+	}
+	shouldCancel, err = shouldCancelAnalysis(c, cfa, build)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeTrue)
 
-		build = &buildbucketpb.Build{
-			Output: &buildbucketpb.Build_Output{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Position: 9,
-				},
+	build = &buildbucketpb.Build{
+		Output: &buildbucketpb.Build_Output{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Position: 9,
 			},
-			Number: 101,
-		}
-		shouldCancel, err = shouldCancelAnalysis(c, cfa, build)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeFalse)
+		},
+		Number: 101,
+	}
+	shouldCancel, err = shouldCancelAnalysis(c, cfa, build)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeFalse)
 
-		// Versioned tag build cancellation tests
-		releaseFb := &model.LuciFailedBuild{
-			Id: 888,
-			LuciBuild: model.LuciBuild{
-				BuildId:     888,
-				Project:     "chromium",
-				Bucket:      "ci",
-				Builder:     "linux64",
-				BuildNumber: 103,
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Ref: "refs/tags/151.0.7002.0",
-				},
+	// Versioned tag build cancellation tests
+	releaseFb := &model.LuciFailedBuild{
+		Id: 888,
+		LuciBuild: model.LuciBuild{
+			BuildId:     888,
+			Project:     "chromium",
+			Bucket:      "ci",
+			Builder:     "linux64",
+			BuildNumber: 103,
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Ref: "refs/tags/151.0.7002.0",
 			},
-		}
-		assert.Loosely(t, datastore.Put(c, releaseFb), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
-		releaseCf := testutil.CreateCompileFailure(c, t, releaseFb)
-		releaseCfa := testutil.CreateCompileFailureAnalysis(
-			c, t, 8888, releaseCf, "chromium",
-		)
+		},
+	}
+	assert.Loosely(t, datastore.Put(c, releaseFb), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	releaseCf := testutil.CreateCompileFailure(c, t, releaseFb)
+	releaseCfa := testutil.CreateCompileFailureAnalysis(
+		c, t, 8888, releaseCf, "chromium",
+	)
 
-		// Versioned tag build should NOT be cancelled by any build
-		olderVerBuild := &buildbucketpb.Build{
-			Number: 104,
-			Input: &buildbucketpb.Build_Input{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Ref: "refs/tags/150.0.7000.2",
-				},
+	// Versioned tag build should NOT be cancelled by any build
+	olderVerBuild := &buildbucketpb.Build{
+		Number: 104,
+		Input: &buildbucketpb.Build_Input{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Ref: "refs/tags/150.0.7000.2",
 			},
-		}
-		shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, olderVerBuild)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeFalse)
+		},
+	}
+	shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, olderVerBuild)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeFalse)
 
-		sameVerBuild := &buildbucketpb.Build{
-			Number: 105,
-			Input: &buildbucketpb.Build_Input{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Ref: "refs/tags/151.0.7002.0",
-				},
+	sameVerBuild := &buildbucketpb.Build{
+		Number: 105,
+		Input: &buildbucketpb.Build_Input{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Ref: "refs/tags/151.0.7002.0",
 			},
-		}
-		shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, sameVerBuild)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeFalse)
+		},
+	}
+	shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, sameVerBuild)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeFalse)
 
-		newerVerBuild := &buildbucketpb.Build{
-			Number: 106,
-			Input: &buildbucketpb.Build_Input{
-				GitilesCommit: &buildbucketpb.GitilesCommit{
-					Ref: "refs/tags/151.0.7003.0",
-				},
+	newerVerBuild := &buildbucketpb.Build{
+		Number: 106,
+		Input: &buildbucketpb.Build_Input{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Ref: "refs/tags/151.0.7003.0",
 			},
-		}
-		shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, newerVerBuild)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, shouldCancel, should.BeFalse)
-	})
+		},
+	}
+	shouldCancel, err = shouldCancelAnalysis(c, releaseCfa, newerVerBuild)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, shouldCancel, should.BeFalse)
 }

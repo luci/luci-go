@@ -24,7 +24,6 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -48,75 +47,73 @@ func TestCancelAnalysis(t *testing.T) {
 	mc := buildbucket.NewMockedClient(c, ctl)
 	c = mc.Ctx
 
-	ftt.Run("Cancel Analysis", t, func(t *ftt.Test) {
-		cfa := &model.CompileFailureAnalysis{
-			Id:        123,
-			Status:    pb.AnalysisStatus_RUNNING,
-			RunStatus: pb.AnalysisRunStatus_STARTED,
-		}
-		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	cfa := &model.CompileFailureAnalysis{
+		Id:        123,
+		Status:    pb.AnalysisStatus_RUNNING,
+		RunStatus: pb.AnalysisRunStatus_STARTED,
+	}
+	assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		nsa := &model.CompileNthSectionAnalysis{
-			Status:         pb.AnalysisStatus_RUNNING,
-			RunStatus:      pb.AnalysisRunStatus_STARTED,
-			ParentAnalysis: datastore.KeyForObj(c, cfa),
-		}
-		assert.Loosely(t, datastore.Put(c, nsa), should.BeNil)
+	nsa := &model.CompileNthSectionAnalysis{
+		Status:         pb.AnalysisStatus_RUNNING,
+		RunStatus:      pb.AnalysisRunStatus_STARTED,
+		ParentAnalysis: datastore.KeyForObj(c, cfa),
+	}
+	assert.Loosely(t, datastore.Put(c, nsa), should.BeNil)
 
-		rb1 := &model.CompileRerunBuild{
-			Id: 997,
-		}
-		rb2 := &model.CompileRerunBuild{
-			Id: 998,
-		}
-		rb3 := &model.CompileRerunBuild{
-			Id: 999,
-		}
-		assert.Loosely(t, datastore.Put(c, rb1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, rb2), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, rb3), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	rb1 := &model.CompileRerunBuild{
+		Id: 997,
+	}
+	rb2 := &model.CompileRerunBuild{
+		Id: 998,
+	}
+	rb3 := &model.CompileRerunBuild{
+		Id: 999,
+	}
+	assert.Loosely(t, datastore.Put(c, rb1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, rb2), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, rb3), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		rr1 := &model.SingleRerun{
-			RerunBuild: datastore.KeyForObj(c, rb1),
-			Analysis:   datastore.KeyForObj(c, cfa),
-			Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-		}
-		rr2 := &model.SingleRerun{
-			RerunBuild: datastore.KeyForObj(c, rb2),
-			Analysis:   datastore.KeyForObj(c, cfa),
-			Status:     pb.RerunStatus_RERUN_STATUS_FAILED,
-		}
-		rr3 := &model.SingleRerun{
-			RerunBuild: datastore.KeyForObj(c, rb3),
-			Analysis:   datastore.KeyForObj(c, cfa),
-			Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-		}
-		assert.Loosely(t, datastore.Put(c, rr1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, rr2), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, rr3), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	rr1 := &model.SingleRerun{
+		RerunBuild: datastore.KeyForObj(c, rb1),
+		Analysis:   datastore.KeyForObj(c, cfa),
+		Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+	}
+	rr2 := &model.SingleRerun{
+		RerunBuild: datastore.KeyForObj(c, rb2),
+		Analysis:   datastore.KeyForObj(c, cfa),
+		Status:     pb.RerunStatus_RERUN_STATUS_FAILED,
+	}
+	rr3 := &model.SingleRerun{
+		RerunBuild: datastore.KeyForObj(c, rb3),
+		Analysis:   datastore.KeyForObj(c, cfa),
+		Status:     pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+	}
+	assert.Loosely(t, datastore.Put(c, rr1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, rr2), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, rr3), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		mc.Client.EXPECT().CancelBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).Times(2)
-		e := CancelAnalysis(c, 123)
-		assert.Loosely(t, e, should.BeNil)
+	mc.Client.EXPECT().CancelBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{}, nil).Times(2)
+	e := CancelAnalysis(c, 123)
+	assert.Loosely(t, e, should.BeNil)
 
-		datastore.GetTestable(c).CatchupIndexes()
-		assert.Loosely(t, datastore.Get(c, cfa), should.BeNil)
-		assert.Loosely(t, datastore.Get(c, nsa), should.BeNil)
-		assert.Loosely(t, datastore.Get(c, rr1), should.BeNil)
-		assert.Loosely(t, datastore.Get(c, rr3), should.BeNil)
-		assert.Loosely(t, datastore.Get(c, rb1), should.BeNil)
-		assert.Loosely(t, datastore.Get(c, rb3), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	assert.Loosely(t, datastore.Get(c, cfa), should.BeNil)
+	assert.Loosely(t, datastore.Get(c, nsa), should.BeNil)
+	assert.Loosely(t, datastore.Get(c, rr1), should.BeNil)
+	assert.Loosely(t, datastore.Get(c, rr3), should.BeNil)
+	assert.Loosely(t, datastore.Get(c, rb1), should.BeNil)
+	assert.Loosely(t, datastore.Get(c, rb3), should.BeNil)
 
-		assert.Loosely(t, cfa.Status, should.Equal(pb.AnalysisStatus_NOTFOUND))
-		assert.Loosely(t, cfa.RunStatus, should.Equal(pb.AnalysisRunStatus_CANCELED))
-		assert.Loosely(t, nsa.Status, should.Equal(pb.AnalysisStatus_NOTFOUND))
-		assert.Loosely(t, nsa.RunStatus, should.Equal(pb.AnalysisRunStatus_CANCELED))
-		assert.Loosely(t, rr1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
-		assert.Loosely(t, rr3.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
-		assert.Loosely(t, rb1.Status, should.Equal(bbpb.Status_CANCELED))
-		assert.Loosely(t, rb3.Status, should.Equal(bbpb.Status_CANCELED))
-	})
+	assert.Loosely(t, cfa.Status, should.Equal(pb.AnalysisStatus_NOTFOUND))
+	assert.Loosely(t, cfa.RunStatus, should.Equal(pb.AnalysisRunStatus_CANCELED))
+	assert.Loosely(t, nsa.Status, should.Equal(pb.AnalysisStatus_NOTFOUND))
+	assert.Loosely(t, nsa.RunStatus, should.Equal(pb.AnalysisRunStatus_CANCELED))
+	assert.Loosely(t, rr1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
+	assert.Loosely(t, rr3.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_CANCELED))
+	assert.Loosely(t, rb1.Status, should.Equal(bbpb.Status_CANCELED))
+	assert.Loosely(t, rb3.Status, should.Equal(bbpb.Status_CANCELED))
 }
