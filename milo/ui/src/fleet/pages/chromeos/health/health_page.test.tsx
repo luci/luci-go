@@ -38,10 +38,10 @@ describe('<HealthPage /> (Full Page Integration with Fake pRPC Backend)', () => 
     await then.sliceBaselineChipIs('all-fleet', 'Enrolled Baseline');
   });
 
-  it('applies model filter when Show button on Support Risk incident is clicked', async () => {
+  it('applies model filter when Filter by model button on Support Risk incident is clicked', async () => {
     when.pageIsRendered();
 
-    await when.userClicksButton(/^show$/i);
+    await when.userClicksButton(/^filter by model$/i);
 
     await then.filterChipIsVisible('1 | Model IN volteer');
     then.searchParamIs('filters', '(model = "volteer")');

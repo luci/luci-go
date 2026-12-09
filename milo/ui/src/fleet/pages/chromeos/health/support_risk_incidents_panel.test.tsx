@@ -69,21 +69,75 @@ describe('SupportRiskIncidentsPanel', () => {
       screen.getByText('Active Support Risk Incidents'),
     ).toBeInTheDocument();
 
-    expect(
-      screen.getByText('b/1001 - Brya trackpad failure batch'),
-    ).toBeInTheDocument();
+    const firstLink = screen.getByRole('link', {
+      name: 'b/1001 - Brya trackpad failure batch',
+    });
+    expect(firstLink).toHaveAttribute(
+      'href',
+      'https://b.corp.google.com/issues/1001',
+    );
+    expect(firstLink).toHaveAttribute('target', '_blank');
+    expect(firstLink).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByText('brya')).toBeInTheDocument();
 
-    expect(
-      screen.getByText('b/1002 - Brask USB controller glitch'),
-    ).toBeInTheDocument();
+    const secondLink = screen.getByRole('link', {
+      name: 'b/1002 - Brask USB controller glitch',
+    });
+    expect(secondLink).toHaveAttribute(
+      'href',
+      'https://b.corp.google.com/issues/1002',
+    );
     expect(screen.getByText('brask')).toBeInTheDocument();
 
-    const showButtons = screen.getAllByRole('button', { name: /^show$/i });
-    expect(showButtons).toHaveLength(2);
+    const filterButtons = screen.getAllByRole('button', {
+      name: /^filter by model$/i,
+    });
+    expect(filterButtons).toHaveLength(2);
 
-    fireEvent.click(showButtons[0]);
+    fireEvent.click(filterButtons[0]);
     expect(onShowModel).toHaveBeenCalledWith('brya');
+  });
+
+  it('shows em-dash and disables Filter by model when model is empty', async () => {
+    jest
+      .spyOn(UseSupportRiskIncidentsModule, 'useSupportRiskIncidents')
+      .mockReturnValue({
+        data: {
+          incidents: [
+            {
+              id: '4',
+              model: '   ',
+              buganizerId: '1004',
+              title: 'Incident without model',
+              heuristicModel: '',
+            },
+          ],
+        } as ListSupportRiskIncidentsResponse,
+        isLoading: false,
+        isError: false,
+        error: null,
+      } as unknown as UseQueryResult<ListSupportRiskIncidentsResponse, Error>);
+
+    const onShowModel = jest.fn();
+
+    render(
+      <FakeContextProvider>
+        <SupportRiskIncidentsPanel onShowModel={onShowModel} />
+      </FakeContextProvider>,
+    );
+
+    expect(screen.getByText('—')).toBeInTheDocument();
+    const filterButton = screen.getByRole('button', {
+      name: /^filter by model$/i,
+    });
+    expect(filterButton).toBeDisabled();
+    fireEvent.click(filterButton);
+    expect(onShowModel).not.toHaveBeenCalled();
+
+    fireEvent.mouseOver(filterButton.parentElement!);
+    expect(
+      await screen.findByText('No model set on this bug'),
+    ).toBeInTheDocument();
   });
 
   it('renders clean empty state when there are no active incidents', () => {
@@ -210,16 +264,18 @@ describe('SupportRiskIncidentsPanel', () => {
       getBugUrl('500000001'),
     );
 
-    const showButtons = screen.getAllByRole('button', { name: /^show$/i });
-    expect(showButtons).toHaveLength(3);
-    expect(showButtons[0]).toBeEnabled();
-    expect(showButtons[1]).toBeEnabled();
-    expect(showButtons[2]).toBeDisabled();
+    const filterButtons = screen.getAllByRole('button', {
+      name: /^filter by model$/i,
+    });
+    expect(filterButtons).toHaveLength(3);
+    expect(filterButtons[0]).toBeEnabled();
+    expect(filterButtons[1]).toBeEnabled();
+    expect(filterButtons[2]).toBeDisabled();
 
-    fireEvent.click(showButtons[0]);
+    fireEvent.click(filterButtons[0]);
     expect(onShowModel).toHaveBeenCalledWith('demo-model-one');
 
-    fireEvent.click(showButtons[1]);
+    fireEvent.click(filterButtons[1]);
     expect(onShowModel).toHaveBeenCalledWith('sim-model-nine');
   });
 });

@@ -24,6 +24,7 @@ import {
   List,
   ListItem,
   Skeleton,
+  Tooltip,
   Typography,
 } from '@mui/material';
 
@@ -117,7 +118,7 @@ export const SupportRiskIncidentsPanel = ({
                 <Box sx={{ flexShrink: 0 }}>
                   <Skeleton
                     variant="rounded"
-                    width={52}
+                    width={96}
                     height={24}
                     sx={{ borderRadius: 1 }}
                   />
@@ -274,20 +275,27 @@ export const SupportRiskIncidentsPanel = ({
                       flexShrink: 0,
                     }}
                   >
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={!effectiveModel}
-                      onClick={() => onShowModel?.(effectiveModel)}
-                      sx={{
-                        textTransform: 'none',
-                        fontSize: 12,
-                        py: 0.2,
-                        px: 1.2,
-                      }}
+                    <Tooltip
+                      title={effectiveModel ? '' : 'No model set on this bug'}
                     >
-                      Show
-                    </Button>
+                      <span tabIndex={effectiveModel ? undefined : 0}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          disabled={!effectiveModel}
+                          onClick={() => onShowModel?.(effectiveModel)}
+                          sx={{
+                            textTransform: 'none',
+                            fontSize: 12,
+                            py: 0.2,
+                            px: 1.2,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Filter by model
+                        </Button>
+                      </span>
+                    </Tooltip>
                   </Box>
                 </ListItem>
               );
