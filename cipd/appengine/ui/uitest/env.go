@@ -34,12 +34,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
@@ -113,6 +115,12 @@ type Env struct {
 
 	ctx       context.Context
 	instances map[string]map[string]string // pkg => subfolder => instanceID
+
+	cfgMu    sync.Mutex
+	dataDir  string
+	appID    string
+	cfgFiles map[config.Set]cfgmem.Files
+	reg      *cfgcache.Registry
 }
 
 // DefaultDataDir returns the default testdata directory path next to this package.
@@ -159,7 +167,7 @@ func New(ctx context.Context, opts *Options) (*Env, error) {
 
 	seedBase := opts.Now.UTC()
 	if seedBase.IsZero() {
-		seedBase = time.Now().UTC()
+		seedBase = clock.Now(ctx).UTC()
 	}
 
 	// 1. Load global prefixes.cfg, groups.json, and per-project cipd.cfg + realms.cfg.
@@ -303,9 +311,15 @@ func New(ctx context.Context, opts *Options) (*Env, error) {
 		KnownUsers: knownUsers,
 		ctx:        ctx,
 		instances:  instances,
+		dataDir:    dataDir,
+		appID:      appID,
+		cfgFiles:   serviceCfgFiles,
+		reg:        reg,
 	}
 	env.Handler = http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost && req.URL.Path == cfgcache.StatusIngestPath {
+			env.cfgMu.Lock()
+			defer env.cfgMu.Unlock()
 			if err := reloadConfigFiles(dataDir, appID, serviceCfgFiles); err != nil {
 				http.Error(rw, err.Error(), http.StatusInternalServerError)
 				return
@@ -327,6 +341,30 @@ func New(ctx context.Context, opts *Options) (*Env, error) {
 		r.ServeHTTP(rw, req.WithContext(reqCtx))
 	})
 	return env, nil
+}
+
+// RefreshConfigs reloads fixture config files from disk, ingests them into
+// storage, and refreshes the in-memory cfgcache pipelines.
+func (e *Env) RefreshConfigs(ctx context.Context) error {
+	e.cfgMu.Lock()
+	defer e.cfgMu.Unlock()
+
+	refreshCtx := e.ctx
+	if ctx.Done() != nil {
+		var cancel context.CancelFunc
+		refreshCtx, cancel = context.WithCancel(e.ctx)
+		defer cancel()
+		stop := context.AfterFunc(ctx, cancel)
+		defer stop()
+	}
+
+	reloadErr := reloadConfigFiles(e.dataDir, e.appID, e.cfgFiles)
+	var ingestErr error
+	if reloadErr == nil {
+		ingestErr = e.reg.IngestToStorage(refreshCtx)
+	}
+	refreshErr := e.reg.RefreshInMemory(refreshCtx)
+	return errors.Join(reloadErr, ingestErr, refreshErr)
 }
 
 // InstanceID returns the built CIPD Instance ID for `.instances/<instSub>` in `pkg`.

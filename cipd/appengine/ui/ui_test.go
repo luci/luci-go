@@ -20,7 +20,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/cfgcache"
@@ -161,4 +163,24 @@ func TestSharedTemplatesAndRouting(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring("services/cipd-uidemo"))
 		assert.That(t, body, should.ContainSubstring("projects/chromium"))
 	})
+}
+
+func TestRefreshConfigsPreventsStaleness(t *testing.T) {
+	t.Parallel()
+
+	ctx, tc := testclock.UseTime(t.Context(), uitest.DefaultTestTime)
+	env, err := uitest.New(ctx, &uitest.Options{})
+	assert.NoErr(t, err)
+
+	rec := env.Get(t, "/p/public/sdk")
+	assert.That(t, rec.Code, should.Equal(http.StatusOK))
+
+	// Past cfgcache's default 10-minute MaxMemoryStaleness, requests fail until refreshed.
+	tc.Add(11 * time.Minute)
+	rec = env.Get(t, "/p/public/sdk")
+	assert.That(t, rec.Code, should.Equal(http.StatusInternalServerError))
+
+	assert.NoErr(t, env.RefreshConfigs(ctx))
+	rec = env.Get(t, "/p/public/sdk")
+	assert.That(t, rec.Code, should.Equal(http.StatusOK))
 }
