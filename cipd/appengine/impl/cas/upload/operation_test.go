@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,102 +33,106 @@ import (
 func TestOperation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		testTime := testclock.TestRecentTimeUTC.Round(time.Millisecond)
+	testTime := testclock.TestRecentTimeUTC.Round(time.Millisecond)
 
-		ctx := memory.Use(context.Background())
-		ctx, _ = testclock.UseTime(ctx, testTime)
+	t.Run("ToProto", func(t *testing.T) {
+		op := Operation{
+			ID:        123,
+			Status:    caspb.UploadStatus_UPLOADING,
+			UploadURL: "http://upload-url.example.com",
+			HashAlgo:  caspb.HashAlgo_SHA256,
+			HexDigest: strings.Repeat("a", 64),
+			Error:     "zzz",
+		}
 
-		t.Run("ToProto", func(t *ftt.Test) {
-			op := Operation{
-				ID:        123,
-				Status:    caspb.UploadStatus_UPLOADING,
-				UploadURL: "http://upload-url.example.com",
-				HashAlgo:  caspb.HashAlgo_SHA256,
-				HexDigest: strings.Repeat("a", 64),
-				Error:     "zzz",
-			}
+		// No Object when in UPLOADING.
+		assert.Loosely(t, op.ToProto("wrappedID"), should.Resemble(&caspb.UploadOperation{
+			OperationId:  "wrappedID",
+			UploadUrl:    "http://upload-url.example.com",
+			Status:       caspb.UploadStatus_UPLOADING,
+			ErrorMessage: "zzz",
+		}))
 
-			// No Object when in UPLOADING.
-			assert.Loosely(t, op.ToProto("wrappedID"), should.Resemble(&caspb.UploadOperation{
-				OperationId:  "wrappedID",
-				UploadUrl:    "http://upload-url.example.com",
-				Status:       caspb.UploadStatus_UPLOADING,
-				ErrorMessage: "zzz",
-			}))
+		// With Object when in PUBLISHED.
+		op.Status = caspb.UploadStatus_PUBLISHED
+		assert.Loosely(t, op.ToProto("wrappedID"), should.Resemble(&caspb.UploadOperation{
+			OperationId: "wrappedID",
+			UploadUrl:   "http://upload-url.example.com",
+			Status:      caspb.UploadStatus_PUBLISHED,
+			Object: &caspb.ObjectRef{
+				HashAlgo:  op.HashAlgo,
+				HexDigest: op.HexDigest,
+			},
+			ErrorMessage: "zzz",
+		}))
+	})
 
-			// With Object when in PUBLISHED.
-			op.Status = caspb.UploadStatus_PUBLISHED
-			assert.Loosely(t, op.ToProto("wrappedID"), should.Resemble(&caspb.UploadOperation{
-				OperationId: "wrappedID",
-				UploadUrl:   "http://upload-url.example.com",
-				Status:      caspb.UploadStatus_PUBLISHED,
-				Object: &caspb.ObjectRef{
-					HashAlgo:  op.HashAlgo,
-					HexDigest: op.HexDigest,
-				},
-				ErrorMessage: "zzz",
-			}))
-		})
-
-		t.Run("Advance works", func(t *ftt.Test) {
+	t.Run("Advance works", func(t *testing.T) {
+		setup := func() (context.Context, *Operation) {
+			ctx := memory.Use(context.Background())
+			ctx, _ = testclock.UseTime(ctx, testTime)
 			op := &Operation{
 				ID:     123,
 				Status: caspb.UploadStatus_UPLOADING,
 			}
+			return ctx, op
+		}
 
-			t.Run("Success", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, op), should.BeNil)
-				newOp, err := op.Advance(ctx, func(_ context.Context, o *Operation) error {
-					o.Status = caspb.UploadStatus_ERRORED
-					o.Error = "zzz"
-					return nil
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newOp, should.Resemble(&Operation{
-					ID:        123,
-					Status:    caspb.UploadStatus_ERRORED,
-					Error:     "zzz",
-					UpdatedTS: testTime,
-				}))
-
-				// Original one untouched.
-				assert.Loosely(t, op.Error, should.BeEmpty)
-
-				// State in the datastore is really updated.
-				assert.Loosely(t, datastore.Get(ctx, op), should.BeNil)
-				assert.Loosely(t, op, should.Resemble(newOp))
+		t.Run("Success", func(t *testing.T) {
+			ctx, op := setup()
+			assert.Loosely(t, datastore.Put(ctx, op), should.BeNil)
+			newOp, err := op.Advance(ctx, func(_ context.Context, o *Operation) error {
+				o.Status = caspb.UploadStatus_ERRORED
+				o.Error = "zzz"
+				return nil
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newOp, should.Resemble(&Operation{
+				ID:        123,
+				Status:    caspb.UploadStatus_ERRORED,
+				Error:     "zzz",
+				UpdatedTS: testTime,
+			}))
 
-			t.Run("Skips because of unexpected status", func(t *ftt.Test) {
-				cpy := *op
-				cpy.Status = caspb.UploadStatus_ERRORED
-				assert.Loosely(t, datastore.Put(ctx, &cpy), should.BeNil)
+			// Original one untouched.
+			assert.Loosely(t, op.Error, should.BeEmpty)
 
-				newOp, err := op.Advance(ctx, func(context.Context, *Operation) error {
-					panic("must not be called")
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newOp, should.Resemble(&cpy))
+			// State in the datastore is really updated.
+			assert.Loosely(t, datastore.Get(ctx, op), should.BeNil)
+			assert.Loosely(t, op, should.Resemble(newOp))
+		})
+
+		t.Run("Skips because of unexpected status", func(t *testing.T) {
+			ctx, op := setup()
+			cpy := *op
+			cpy.Status = caspb.UploadStatus_ERRORED
+			assert.Loosely(t, datastore.Put(ctx, &cpy), should.BeNil)
+
+			newOp, err := op.Advance(ctx, func(context.Context, *Operation) error {
+				panic("must not be called")
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newOp, should.Resemble(&cpy))
+		})
 
-			t.Run("Callback error", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, op), should.BeNil)
-				_, err := op.Advance(ctx, func(_ context.Context, o *Operation) error {
-					o.Error = "zzz" // must be ignored
-					return errors.New("omg")
-				})
-				assert.Loosely(t, err, should.ErrLike("omg"))
-				assert.Loosely(t, datastore.Get(ctx, op), should.BeNil)
-				assert.Loosely(t, op.Error, should.BeEmpty)
+		t.Run("Callback error", func(t *testing.T) {
+			ctx, op := setup()
+			assert.Loosely(t, datastore.Put(ctx, op), should.BeNil)
+			_, err := op.Advance(ctx, func(_ context.Context, o *Operation) error {
+				o.Error = "zzz" // must be ignored
+				return errors.New("omg")
 			})
+			assert.Loosely(t, err, should.ErrLike("omg"))
+			assert.Loosely(t, datastore.Get(ctx, op), should.BeNil)
+			assert.Loosely(t, op.Error, should.BeEmpty)
+		})
 
-			t.Run("Missing entity", func(t *ftt.Test) {
-				_, err := op.Advance(ctx, func(context.Context, *Operation) error {
-					panic("must not be called")
-				})
-				assert.Loosely(t, err, should.ErrLike("no such entity"))
+		t.Run("Missing entity", func(t *testing.T) {
+			ctx, op := setup()
+			_, err := op.Advance(ctx, func(context.Context, *Operation) error {
+				panic("must not be called")
 			})
+			assert.Loosely(t, err, should.ErrLike("no such entity"))
 		})
 	})
 }

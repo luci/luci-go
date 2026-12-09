@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -93,7 +92,7 @@ func TestACLDecorator(t *testing.T) {
 	}
 
 	for idx, cs := range cases {
-		ftt.Run(fmt.Sprintf("%d - %s by %s", idx, cs.method, cs.caller), t, func(t *ftt.Test) {
+		t.Run(fmt.Sprintf("%d - %s by %s", idx, cs.method, cs.caller), func(t *testing.T) {
 			state.Identity = cs.caller
 			_, err := cs.request()
 			if cs.allowed {

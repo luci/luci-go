@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil"
@@ -36,140 +35,152 @@ import (
 func TestGetSignedURL(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("with context", t, func(t *ftt.Test) {
-		ctx := caching.WithEmptyProcessCache(context.Background())
-		ctx, cl := testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
-
-		var signed []byte
-		var signature string
-		var signErr error
-		signer := func(context.Context) (*signer, error) {
+	type fixture struct {
+		ctx       context.Context
+		cl        testclock.TestClock
+		signed    []byte
+		signature string
+		signErr   error
+		signer    signerFactory
+	}
+	setup := func() *fixture {
+		f := &fixture{}
+		f.ctx = caching.WithEmptyProcessCache(context.Background())
+		f.ctx, f.cl = testclock.UseTime(f.ctx, testclock.TestRecentTimeUTC)
+		f.signer = func(context.Context) (*signer, error) {
 			return &signer{
 				Email: "test@example.com",
 				SignBytes: func(_ context.Context, data []byte) (key string, sig []byte, err error) {
-					signed = data
-					return "", []byte(signature), signErr
+					f.signed = data
+					return "", []byte(f.signature), f.signErr
 				},
 			}, nil
 		}
+		return f
+	}
 
-		t.Run("Works", func(t *ftt.Test) {
-			signature = "sig1"
-			url1, size, err := getSignedURL(ctx, signer, &mockedSignerGS{exists: true}, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url1, should.HavePrefix("https://storage.googleapis.com/bucket/path?"))
-			assert.That(t, size, should.Equal[uint64](123))
-			assert.Loosely(t, string(signed), should.HavePrefix("GOOG4-RSA-SHA256"))
-
-			// 1h later returns the same cached URL.
-			cl.Add(time.Hour)
-
-			signature = "sig2" // must not be picked up
-			url2, _, err := getSignedURL(ctx, signer, &mockedSignerGS{exists: true}, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url2, should.Equal(url1))
-
-			// 31min later the cache expires and new link is generated.
-			cl.Add(31 * time.Minute)
-
-			signature = "sig3"
-			url3, _, err := getSignedURL(ctx, signer, &mockedSignerGS{exists: true}, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, url3, should.NotEqual(url1))
+	t.Run("Works", func(t *testing.T) {
+		f := setup()
+		f.signature = "sig1"
+		url1, size, err := getSignedURL(f.ctx, f.signer, &mockedSignerGS{exists: true}, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url1, should.HavePrefix("https://storage.googleapis.com/bucket/path?"))
+		assert.That(t, size, should.Equal[uint64](123))
+		assert.Loosely(t, string(f.signed), should.HavePrefix("GOOG4-RSA-SHA256"))
 
-		t.Run("Absence is cached", func(t *ftt.Test) {
-			gs := &mockedSignerGS{exists: false}
-			_, _, err := getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("doesn't exist"))
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, gs.calls, should.Equal(1))
+		// 1h later returns the same cached URL.
+		f.cl.Add(time.Hour)
 
-			// 30 sec later same check is reused.
-			cl.Add(30 * time.Second)
-			_, _, err = getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("doesn't exist"))
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, gs.calls, should.Equal(1))
-
-			// 31 sec later the cache expires and new check is made.
-			cl.Add(31 * time.Second)
-			_, _, err = getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("doesn't exist"))
-			assert.Loosely(t, gs.calls, should.Equal(2))
+		f.signature = "sig2" // must not be picked up
+		url2, _, err := getSignedURL(f.ctx, f.signer, &mockedSignerGS{exists: true}, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url2, should.Equal(url1))
 
-		t.Run("Permission errors are cached", func(t *ftt.Test) {
-			gs := &mockedSignerGS{err: grpcutil.PermissionDeniedTag.Apply(fmt.Errorf("boom"))}
-			_, _, err := getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("boom"))
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, gs.calls, should.Equal(1))
+		// 31min later the cache expires and new link is generated.
+		f.cl.Add(31 * time.Minute)
 
-			// 30 sec later same check is reused.
-			cl.Add(30 * time.Second)
-			_, _, err = getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("boom"))
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, gs.calls, should.Equal(1))
-
-			// 31 sec later the cache expires and new check is made.
-			cl.Add(31 * time.Second)
-			_, _, err = getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("boom"))
-			assert.Loosely(t, gs.calls, should.Equal(2))
+		f.signature = "sig3"
+		url3, _, err := getSignedURL(f.ctx, f.signer, &mockedSignerGS{exists: true}, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url3, should.NotEqual(url1))
+	})
 
-		t.Run("Internal errors are not cached", func(t *ftt.Test) {
-			gs := &mockedSignerGS{err: context.DeadlineExceeded}
-			_, _, err := getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, errors.Is(err, context.DeadlineExceeded), should.BeTrue)
-			assert.Loosely(t, gs.calls, should.Equal(1))
-
-			_, _, err = getSignedURL(ctx, signer, gs, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, errors.Is(err, context.DeadlineExceeded), should.BeTrue)
-			assert.Loosely(t, gs.calls, should.Equal(2)) // made a call
+	t.Run("Absence is cached", func(t *testing.T) {
+		f := setup()
+		gs := &mockedSignerGS{exists: false}
+		_, _, err := getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.ErrLike("doesn't exist"))
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, gs.calls, should.Equal(1))
 
-		t.Run("Signing error", func(t *ftt.Test) {
-			signErr = fmt.Errorf("boo, error")
-			_, _, err := getSignedURL(ctx, signer, &mockedSignerGS{exists: true}, &signedURLParams{
-				GsPath: "/bucket/path",
-			})
-			assert.Loosely(t, err, should.ErrLike("boo, error"))
-			assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.Internal))
+		// 30 sec later same check is reused.
+		f.cl.Add(30 * time.Second)
+		_, _, err = getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.ErrLike("doesn't exist"))
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, gs.calls, should.Equal(1))
 
-		t.Run("Content-Disposition", func(t *ftt.Test) {
-			signature = "sig1"
-			url, _, _ := getSignedURL(ctx, signer, &mockedSignerGS{exists: true}, &signedURLParams{
-				GsPath:   "/bucket/path",
-				Filename: "name.txt",
-			})
-			assert.Loosely(t, url, should.ContainSubstring("response-content-disposition=attachment%3B+filename%3D%22name.txt%22"))
+		// 31 sec later the cache expires and new check is made.
+		f.cl.Add(31 * time.Second)
+		_, _, err = getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
 		})
+		assert.Loosely(t, err, should.ErrLike("doesn't exist"))
+		assert.Loosely(t, gs.calls, should.Equal(2))
+	})
+
+	t.Run("Permission errors are cached", func(t *testing.T) {
+		f := setup()
+		gs := &mockedSignerGS{err: grpcutil.PermissionDeniedTag.Apply(fmt.Errorf("boom"))}
+		_, _, err := getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, err, should.ErrLike("boom"))
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, gs.calls, should.Equal(1))
+
+		// 30 sec later same check is reused.
+		f.cl.Add(30 * time.Second)
+		_, _, err = getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, err, should.ErrLike("boom"))
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, gs.calls, should.Equal(1))
+
+		// 31 sec later the cache expires and new check is made.
+		f.cl.Add(31 * time.Second)
+		_, _, err = getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, err, should.ErrLike("boom"))
+		assert.Loosely(t, gs.calls, should.Equal(2))
+	})
+
+	t.Run("Internal errors are not cached", func(t *testing.T) {
+		f := setup()
+		gs := &mockedSignerGS{err: context.DeadlineExceeded}
+		_, _, err := getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, errors.Is(err, context.DeadlineExceeded), should.BeTrue)
+		assert.Loosely(t, gs.calls, should.Equal(1))
+
+		_, _, err = getSignedURL(f.ctx, f.signer, gs, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, errors.Is(err, context.DeadlineExceeded), should.BeTrue)
+		assert.Loosely(t, gs.calls, should.Equal(2)) // made a call
+	})
+
+	t.Run("Signing error", func(t *testing.T) {
+		f := setup()
+		f.signErr = fmt.Errorf("boo, error")
+		_, _, err := getSignedURL(f.ctx, f.signer, &mockedSignerGS{exists: true}, &signedURLParams{
+			GsPath: "/bucket/path",
+		})
+		assert.Loosely(t, err, should.ErrLike("boo, error"))
+		assert.Loosely(t, grpcutil.Code(err), should.Equal(codes.Internal))
+	})
+
+	t.Run("Content-Disposition", func(t *testing.T) {
+		f := setup()
+		f.signature = "sig1"
+		url, _, _ := getSignedURL(f.ctx, f.signer, &mockedSignerGS{exists: true}, &signedURLParams{
+			GsPath:   "/bucket/path",
+			Filename: "name.txt",
+		})
+		assert.Loosely(t, url, should.ContainSubstring("response-content-disposition=attachment%3B+filename%3D%22name.txt%22"))
 	})
 }
 
