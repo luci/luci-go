@@ -19,7 +19,6 @@ import (
 	"io"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,64 +26,70 @@ import (
 func TestReadSeekerSource(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With buffer", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*ReadSeekerSource, []byte) {
+		t.Helper()
 		src, err := NewReadSeekerSource(bytes.NewReader([]byte("12345")))
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, src.Size(), should.Equal(5))
+		return src, make([]byte, 2)
+	}
 
-		buf := make([]byte, 2)
+	t.Run("Sequential reads", func(t *testing.T) {
+		src, buf := setup(t)
 
-		t.Run("Sequential reads", func(t *ftt.Test) {
-			n, err := src.ReadAt(buf, 0)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(2))
-			assert.Loosely(t, buf, should.Match([]byte("12")))
+		n, err := src.ReadAt(buf, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+		assert.Loosely(t, buf, should.Match([]byte("12")))
 
-			n, err = src.ReadAt(buf, 2)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(2))
-			assert.Loosely(t, buf, should.Match([]byte("34")))
+		n, err = src.ReadAt(buf, 2)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+		assert.Loosely(t, buf, should.Match([]byte("34")))
 
-			n, err = src.ReadAt(buf, 4)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(1))
-			assert.Loosely(t, buf[:1], should.Match([]byte("5")))
+		n, err = src.ReadAt(buf, 4)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(1))
+		assert.Loosely(t, buf[:1], should.Match([]byte("5")))
 
-			n, err = src.ReadAt(buf, 5)
-			assert.Loosely(t, err, should.Equal(io.EOF))
-			assert.Loosely(t, n, should.BeZero)
-		})
+		n, err = src.ReadAt(buf, 5)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, n, should.BeZero)
+	})
 
-		t.Run("Random reads", func(t *ftt.Test) {
-			n, err := src.ReadAt(buf, 4)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(1))
-			assert.Loosely(t, buf[:1], should.Match([]byte("5")))
+	t.Run("Random reads", func(t *testing.T) {
+		src, buf := setup(t)
 
-			n, err = src.ReadAt(buf, 0)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(2))
-			assert.Loosely(t, buf, should.Match([]byte("12")))
+		n, err := src.ReadAt(buf, 4)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(1))
+		assert.Loosely(t, buf[:1], should.Match([]byte("5")))
 
-			// Again.
-			n, err = src.ReadAt(buf, 0)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, n, should.Equal(2))
-			assert.Loosely(t, buf, should.Match([]byte("12")))
+		n, err = src.ReadAt(buf, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+		assert.Loosely(t, buf, should.Match([]byte("12")))
 
-			n, err = src.ReadAt(buf, 5)
-			assert.Loosely(t, err, should.Equal(io.EOF))
-			assert.Loosely(t, n, should.BeZero)
+		// Again.
+		n, err = src.ReadAt(buf, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+		assert.Loosely(t, buf, should.Match([]byte("12")))
 
-			n, err = src.ReadAt(buf, 6)
-			assert.Loosely(t, err, should.Equal(io.EOF))
-			assert.Loosely(t, n, should.BeZero)
-		})
+		n, err = src.ReadAt(buf, 5)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, n, should.BeZero)
 
-		t.Run("Negative offset", func(t *ftt.Test) {
-			n, err := src.ReadAt(buf, -1)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, n, should.BeZero)
-		})
+		n, err = src.ReadAt(buf, 6)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, n, should.BeZero)
+	})
+
+	t.Run("Negative offset", func(t *testing.T) {
+		src, buf := setup(t)
+
+		n, err := src.ReadAt(buf, -1)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, n, should.BeZero)
 	})
 }

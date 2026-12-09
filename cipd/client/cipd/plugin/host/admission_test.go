@@ -31,7 +31,6 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -155,221 +154,240 @@ func TestAdmissionPlugins(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	ftt.Run("With a host", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*Host, *fakeRepository, func(string) *AdmissionPlugin) {
+		t.Helper()
 		fakeRepo := &fakeRepository{}
 		host := &Host{}
 		host.Initialize(plugin.Config{
 			ServiceURL: exampleHost,
 			Repository: fakeRepo,
 		})
-		defer host.Close(ctx)
+		t.Cleanup(func() { host.Close(ctx) })
 
 		newPlugin := func(testCase string) *AdmissionPlugin {
 			return NewAdmissionPlugin(ctx, host, []string{os.Args[0], "PLUGIN_ADMISSION", testCase})
 		}
+		return host, fakeRepo, newPlugin
+	}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			plug := newPlugin("NORMAL_REPLY")
-			defer plug.Close(ctx)
+	t.Run("Happy path", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("NORMAL_REPLY")
+		defer plug.Close(ctx)
 
-			good := plug.CheckAdmission(testPin("good/a/b"))
-			bad := plug.CheckAdmission(testPin("bad/a/b"))
+		good := plug.CheckAdmission(testPin("good/a/b"))
+		bad := plug.CheckAdmission(testPin("bad/a/b"))
 
-			// Reuses pending requests.
-			dup := plug.CheckAdmission(testPin("good/a/b"))
-			assert.Loosely(t, dup, should.Equal(good))
+		// Reuses pending requests.
+		dup := plug.CheckAdmission(testPin("good/a/b"))
+		assert.Loosely(t, dup, should.Equal(good))
 
-			// Wait until completion.
-			assert.Loosely(t, good.Wait(ctx), should.BeNil)
+		// Wait until completion.
+		assert.Loosely(t, good.Wait(ctx), should.BeNil)
 
-			err := bad.Wait(ctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
-			assert.Loosely(t, err, should.ErrLike("the plugin says boo"))
+		err := bad.Wait(ctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
+		assert.Loosely(t, err, should.ErrLike("the plugin says boo"))
 
-			// Caches the result.
-			assert.Loosely(t, bad.Wait(ctx), should.Equal(err))
+		// Caches the result.
+		assert.Loosely(t, bad.Wait(ctx), should.Equal(err))
 
-			// Reuses finished requests.
-			dup = plug.CheckAdmission(testPin("good/a/b"))
-			assert.Loosely(t, dup, should.Equal(good))
+		// Reuses finished requests.
+		dup = plug.CheckAdmission(testPin("good/a/b"))
+		assert.Loosely(t, dup, should.Equal(good))
 
-			// "Forget" resolved promises.
-			plug.ClearCache()
+		// "Forget" resolved promises.
+		plug.ClearCache()
 
-			// Makes a new one now.
-			anotherGood := plug.CheckAdmission(testPin("good/a/b"))
-			// Note: ShouldNotEqual triggers false race condition warning because
-			// GoConvey tries to read more than it should. We just want to compare
-			// pointers.
-			assert.Loosely(t, anotherGood != good, should.BeTrue)
-			assert.Loosely(t, anotherGood.Wait(ctx), should.BeNil)
+		// Makes a new one now.
+		anotherGood := plug.CheckAdmission(testPin("good/a/b"))
+		// Note: ShouldNotEqual triggers false race condition warning because
+		// GoConvey tries to read more than it should. We just want to compare
+		// pointers.
+		assert.Loosely(t, anotherGood != good, should.BeTrue)
+		assert.Loosely(t, anotherGood.Wait(ctx), should.BeNil)
 
-			// A bit of a stress testing.
-			promises := make([]plugin.Promise, 1000)
-			for i := range promises {
-				promises[i] = plug.CheckAdmission(testPin(fmt.Sprintf("good/pkg/%d", i)))
+		// A bit of a stress testing.
+		promises := make([]plugin.Promise, 1000)
+		for i := range promises {
+			promises[i] = plug.CheckAdmission(testPin(fmt.Sprintf("good/pkg/%d", i)))
+		}
+		for _, p := range promises {
+			if err := p.Wait(ctx); err != nil {
+				assert.Loosely(t, err, should.BeNil) // spam convey only on failures
 			}
-			for _, p := range promises {
-				if err := p.Wait(ctx); err != nil {
-					assert.Loosely(t, err, should.BeNil) // spam convey only on failures
-				}
-			}
+		}
 
-			plug.Close(ctx)
+		plug.Close(ctx)
 
-			// Rejects all requests right away if closed.
-			p := plug.CheckAdmission(testPin("good/a/b/c/d/e"))
-			assert.Loosely(t, p.Wait(ctx), should.Equal(ErrAborted))
-		})
+		// Rejects all requests right away if closed.
+		p := plug.CheckAdmission(testPin("good/a/b/c/d/e"))
+		assert.Loosely(t, p.Wait(ctx), should.Equal(ErrAborted))
+	})
 
-		t.Run("VisitMetadata visit all", func(t *ftt.Test) {
-			plug := newPlugin("VISIT_METADATA_ALL")
-			defer plug.Close(ctx)
-			assert.Loosely(t, plug.CheckAdmission(testPin("good/a/b")).Wait(ctx), should.BeNil)
-			assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
-				{
-					Package:  "good/a/b",
-					Instance: testObjectRef,
-					Keys:     []string{"some-key"},
-					PageSize: listingPageSize,
-				},
-				{
-					Package:   "good/a/b",
-					Instance:  testObjectRef,
-					Keys:      []string{"some-key"},
-					PageSize:  listingPageSize,
-					PageToken: "start-from-7",
-				},
-				{
-					Package:   "good/a/b",
-					Instance:  testObjectRef,
-					Keys:      []string{"some-key"},
-					PageSize:  listingPageSize,
-					PageToken: "start-from-14",
-				},
-			}))
-		})
+	t.Run("VisitMetadata visit all", func(t *testing.T) {
+		_, fakeRepo, newPlugin := setup(t)
+		plug := newPlugin("VISIT_METADATA_ALL")
+		defer plug.Close(ctx)
+		assert.Loosely(t, plug.CheckAdmission(testPin("good/a/b")).Wait(ctx), should.BeNil)
+		assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
+			{
+				Package:  "good/a/b",
+				Instance: testObjectRef,
+				Keys:     []string{"some-key"},
+				PageSize: listingPageSize,
+			},
+			{
+				Package:   "good/a/b",
+				Instance:  testObjectRef,
+				Keys:      []string{"some-key"},
+				PageSize:  listingPageSize,
+				PageToken: "start-from-7",
+			},
+			{
+				Package:   "good/a/b",
+				Instance:  testObjectRef,
+				Keys:      []string{"some-key"},
+				PageSize:  listingPageSize,
+				PageToken: "start-from-14",
+			},
+		}))
+	})
 
-		t.Run("VisitMetadata visit one", func(t *ftt.Test) {
-			plug := newPlugin("VISIT_METADATA_ONE")
-			defer plug.Close(ctx)
-			assert.Loosely(t, plug.CheckAdmission(testPin("good/a/b")).Wait(ctx), should.BeNil)
-			assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
-				{
-					Package:  "good/a/b",
-					Instance: testObjectRef,
-					Keys:     []string{"some-key"},
-					PageSize: 20, // default
-				},
-			}))
-		})
+	t.Run("VisitMetadata visit one", func(t *testing.T) {
+		_, fakeRepo, newPlugin := setup(t)
+		plug := newPlugin("VISIT_METADATA_ONE")
+		defer plug.Close(ctx)
+		assert.Loosely(t, plug.CheckAdmission(testPin("good/a/b")).Wait(ctx), should.BeNil)
+		assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
+			{
+				Package:  "good/a/b",
+				Instance: testObjectRef,
+				Keys:     []string{"some-key"},
+				PageSize: 20, // default
+			},
+		}))
+	})
 
-		t.Run("VisitMetadata visit error", func(t *ftt.Test) {
-			fakeRepo.SetErr(status.Errorf(codes.PermissionDenied, "the listing says boo"))
+	t.Run("VisitMetadata visit error", func(t *testing.T) {
+		_, fakeRepo, newPlugin := setup(t)
+		fakeRepo.SetErr(status.Errorf(codes.PermissionDenied, "the listing says boo"))
 
-			plug := newPlugin("VISIT_METADATA_ALL")
-			defer plug.Close(ctx)
+		plug := newPlugin("VISIT_METADATA_ALL")
+		defer plug.Close(ctx)
 
-			err := plug.CheckAdmission(testPin("good/a/b")).Wait(ctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("the listing says boo"))
+		err := plug.CheckAdmission(testPin("good/a/b")).Wait(ctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("the listing says boo"))
 
-			assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
-				{
-					Package:  "good/a/b",
-					Instance: testObjectRef,
-					Keys:     []string{"some-key"},
-					PageSize: listingPageSize,
-				},
-			}))
-		})
+		assert.Loosely(t, fakeRepo.Calls(), should.Match([]*repopb.ListMetadataRequest{
+			{
+				Package:  "good/a/b",
+				Instance: testObjectRef,
+				Keys:     []string{"some-key"},
+				PageSize: listingPageSize,
+			},
+		}))
+	})
 
-		t.Run("Closing right after starting", func(t *ftt.Test) {
-			plug := newPlugin("BLOCK_REQUEST")
-			p := plug.CheckAdmission(testPin("good/a/b"))
-			plug.Close(ctx)
+	t.Run("Closing right after starting", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("BLOCK_REQUEST")
+		p := plug.CheckAdmission(testPin("good/a/b"))
+		plug.Close(ctx)
 
-			// The exact error depends on how far we progressed before the plugin
-			// was closed. Either way it should NOT be a context deadline.
-			err := p.Wait(ctx)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, ctx.Err(), should.BeNil)
-		})
+		// The exact error depends on how far we progressed before the plugin
+		// was closed. Either way it should NOT be a context deadline.
+		err := p.Wait(ctx)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, ctx.Err(), should.BeNil)
+	})
 
-		t.Run("Plugin is not connecting", func(t *ftt.Test) {
+	t.Run("Plugin is not connecting", func(t *testing.T) {
+		setupNotConnecting := func(t *testing.T) *AdmissionPlugin {
+			t.Helper()
+			_, _, newPlugin := setup(t)
 			plug := newPlugin("NOT_CONNECTING")
 			plug.timeout = time.Second
-			defer plug.Close(ctx)
+			t.Cleanup(func() { plug.Close(ctx) })
+			return plug
+		}
 
-			t.Run("Timeout", func(t *ftt.Test) {
-				p := plug.CheckAdmission(testPin("good/a/b"))
-				assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
-				assert.Loosely(t, ctx.Err(), should.BeNil)
-			})
-
-			t.Run("Closing while waiting", func(t *ftt.Test) {
-				p := plug.CheckAdmission(testPin("good/a/b"))
-				plug.Close(ctx)
-				assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
-				assert.Loosely(t, ctx.Err(), should.BeNil)
-			})
-		})
-
-		t.Run("Plugin is not found", func(t *ftt.Test) {
-			plug := NewAdmissionPlugin(ctx, host, []string{"doesnt_exist"})
-			defer plug.Close(ctx)
-
+		t.Run("Timeout", func(t *testing.T) {
+			plug := setupNotConnecting(t)
 			p := plug.CheckAdmission(testPin("good/a/b"))
 			assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
 			assert.Loosely(t, ctx.Err(), should.BeNil)
 		})
 
-		t.Run("Plugin is using unexpected protocol version", func(t *ftt.Test) {
-			plug := newPlugin("NORMAL_REPLY")
-			plug.protocolVersion = 666
-			defer plug.Close(ctx)
-
+		t.Run("Closing while waiting", func(t *testing.T) {
+			plug := setupNotConnecting(t)
 			p := plug.CheckAdmission(testPin("good/a/b"))
-			assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
-			assert.Loosely(t, ctx.Err(), should.BeNil)
-		})
-
-		t.Run("Plugin is crashing when connecting", func(t *ftt.Test) {
-			plug := newPlugin("CRASHING_WHEN_CONNECTING")
-			defer plug.Close(ctx)
-
-			p := plug.CheckAdmission(testPin("good/a/b"))
-			assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
-			assert.Loosely(t, ctx.Err(), should.BeNil)
-		})
-
-		t.Run("Plugin is crashing midway", func(t *ftt.Test) {
-			plug := newPlugin("CRASH_ON_SECOND_REQUEST")
-			defer plug.Close(ctx)
-
-			p1 := plug.CheckAdmission(testPin("good/a/b/1"))
-			assert.Loosely(t, p1.Wait(ctx), should.BeNil)
-
-			p2 := plug.CheckAdmission(testPin("good/a/b/2"))
-			assert.Loosely(t, p2.Wait(ctx), should.NotBeNil)
-		})
-
-		t.Run("Terminating with pending queue", func(t *ftt.Test) {
-			plug := newPlugin("BLOCK_ALL_BUT_FIRST")
-			defer plug.Close(ctx)
-
-			p1 := plug.CheckAdmission(testPin("good/a/b/1"))
-			assert.Loosely(t, p1.Wait(ctx), should.BeNil)
-
-			p2 := plug.CheckAdmission(testPin("good/a/b/2"))
-			p3 := plug.CheckAdmission(testPin("good/a/b/3"))
-
 			plug.Close(ctx)
-
-			assert.Loosely(t, p2.Wait(ctx), should.NotBeNil)
-			assert.Loosely(t, p3.Wait(ctx), should.NotBeNil)
+			assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
 			assert.Loosely(t, ctx.Err(), should.BeNil)
 		})
+	})
+
+	t.Run("Plugin is not found", func(t *testing.T) {
+		host, _, _ := setup(t)
+		plug := NewAdmissionPlugin(ctx, host, []string{"doesnt_exist"})
+		defer plug.Close(ctx)
+
+		p := plug.CheckAdmission(testPin("good/a/b"))
+		assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
+		assert.Loosely(t, ctx.Err(), should.BeNil)
+	})
+
+	t.Run("Plugin is using unexpected protocol version", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("NORMAL_REPLY")
+		plug.protocolVersion = 666
+		defer plug.Close(ctx)
+
+		p := plug.CheckAdmission(testPin("good/a/b"))
+		assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
+		assert.Loosely(t, ctx.Err(), should.BeNil)
+	})
+
+	t.Run("Plugin is crashing when connecting", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("CRASHING_WHEN_CONNECTING")
+		defer plug.Close(ctx)
+
+		p := plug.CheckAdmission(testPin("good/a/b"))
+		assert.Loosely(t, p.Wait(ctx), should.NotBeNil)
+		assert.Loosely(t, ctx.Err(), should.BeNil)
+	})
+
+	t.Run("Plugin is crashing midway", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("CRASH_ON_SECOND_REQUEST")
+		defer plug.Close(ctx)
+
+		p1 := plug.CheckAdmission(testPin("good/a/b/1"))
+		assert.Loosely(t, p1.Wait(ctx), should.BeNil)
+
+		p2 := plug.CheckAdmission(testPin("good/a/b/2"))
+		assert.Loosely(t, p2.Wait(ctx), should.NotBeNil)
+	})
+
+	t.Run("Terminating with pending queue", func(t *testing.T) {
+		_, _, newPlugin := setup(t)
+		plug := newPlugin("BLOCK_ALL_BUT_FIRST")
+		defer plug.Close(ctx)
+
+		p1 := plug.CheckAdmission(testPin("good/a/b/1"))
+		assert.Loosely(t, p1.Wait(ctx), should.BeNil)
+
+		p2 := plug.CheckAdmission(testPin("good/a/b/2"))
+		p3 := plug.CheckAdmission(testPin("good/a/b/3"))
+
+		plug.Close(ctx)
+
+		assert.Loosely(t, p2.Wait(ctx), should.NotBeNil)
+		assert.Loosely(t, p3.Wait(ctx), should.NotBeNil)
+		assert.Loosely(t, ctx.Err(), should.BeNil)
 	})
 }
 

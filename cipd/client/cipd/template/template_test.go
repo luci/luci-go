@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -57,22 +56,20 @@ func TestTemplateExpander(t *testing.T) {
 		"platform": "SOME_OS-SOME_ARCH",
 	}
 
-	ftt.Run(`TemplateExpander`, t, func(t *ftt.Test) {
-		for _, tc := range tests {
-			expect := ""
-			if tc.err == "" {
-				expect = fmt.Sprintf("%q", tc.expected)
-			} else {
-				expect = fmt.Sprintf("err(%q)", tc.err)
-			}
-			t.Run(fmt.Sprintf(`%q -> %s`, tc.template, expect), func(t *ftt.Test) {
-				val, err := expander.Expand(tc.template)
-				if tc.err != "" {
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				} else {
-					assert.Loosely(t, val, should.Equal(tc.expected))
-				}
-			})
+	for _, tc := range tests {
+		expect := ""
+		if tc.err == "" {
+			expect = fmt.Sprintf("%q", tc.expected)
+		} else {
+			expect = fmt.Sprintf("err(%q)", tc.err)
 		}
-	})
+		t.Run(fmt.Sprintf(`%q -> %s`, tc.template, expect), func(t *testing.T) {
+			val, err := expander.Expand(tc.template)
+			if tc.err != "" {
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			} else {
+				assert.Loosely(t, val, should.Equal(tc.expected))
+			}
+		})
+	}
 }

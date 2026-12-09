@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -32,7 +31,7 @@ func TestReadManifest(t *testing.T) {
   "package_name": "package/name"
 }`
 
-	ftt.Run("ReadManifest can read valid manifest", t, func(t *ftt.Test) {
+	t.Run("ReadManifest can read valid manifest", func(t *testing.T) {
 		manifest, err := ReadManifest(strings.NewReader(goodManifest))
 		assert.Loosely(t, manifest, should.Match(Manifest{
 			FormatVersion: "1",
@@ -41,13 +40,13 @@ func TestReadManifest(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("ReadManifest rejects invalid manifest", t, func(t *ftt.Test) {
+	t.Run("ReadManifest rejects invalid manifest", func(t *testing.T) {
 		manifest, err := ReadManifest(strings.NewReader("I'm not a manifest"))
 		assert.Loosely(t, manifest, should.Match(Manifest{}))
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("WriteManifest works", t, func(t *ftt.Test) {
+	t.Run("WriteManifest works", func(t *testing.T) {
 		buf := &bytes.Buffer{}
 		m := Manifest{
 			FormatVersion: "1",

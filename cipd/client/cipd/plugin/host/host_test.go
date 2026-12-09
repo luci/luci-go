@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -113,113 +112,124 @@ func TestPlugins(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	ftt.Run("With a host", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) *Host {
+		t.Helper()
 		host := &Host{}
 		host.Initialize(plugin.Config{ServiceURL: "https://example.com"})
-		defer host.Close(ctx)
+		t.Cleanup(func() { host.Close(ctx) })
+		return host
+	}
 
-		t.Run("Plugin wrong command line", func(t *ftt.Test) {
-			_, err := host.LaunchPlugin(ctx, []string{"doesnt_exist"}, &Controller{})
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+	t.Run("Plugin wrong command line", func(t *testing.T) {
+		host := setup(t)
+		_, err := host.LaunchPlugin(ctx, []string{"doesnt_exist"}, &Controller{})
+		assert.Loosely(t, err, should.NotBeNil)
+	})
 
-		t.Run("Plugin exits when host closes", func(t *ftt.Test) {
-			proc, err := launchPlugin(ctx, host, "WAIT")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, proc.Err(), should.BeNil)
-			host.Close(ctx)
-			assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
-		})
+	t.Run("Plugin exits when host closes", func(t *testing.T) {
+		host := setup(t)
+		proc, err := launchPlugin(ctx, host, "WAIT")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, proc.Err(), should.BeNil)
+		host.Close(ctx)
+		assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
+	})
 
-		t.Run("Terminate works", func(t *ftt.Test) {
-			proc, err := launchPlugin(ctx, host, "WAIT")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, proc.Err(), should.BeNil)
-			assert.Loosely(t, proc.Terminate(ctx), should.Equal(ErrTerminated))
-			assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
-		})
+	t.Run("Terminate works", func(t *testing.T) {
+		host := setup(t)
+		proc, err := launchPlugin(ctx, host, "WAIT")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, proc.Err(), should.BeNil)
+		assert.Loosely(t, proc.Terminate(ctx), should.Equal(ErrTerminated))
+		assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
+	})
 
-		t.Run("Respects Terminate timeout", func(t *ftt.Test) {
-			proc, err := launchPlugin(ctx, host, "STUCK_IN_TERMINATION")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Respects Terminate timeout", func(t *testing.T) {
+		host := setup(t)
+		proc, err := launchPlugin(ctx, host, "STUCK_IN_TERMINATION")
+		assert.Loosely(t, err, should.BeNil)
 
-			ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-			defer cancel()
+		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		assert.Loosely(t, proc.Terminate(ctx), should.HaveType[*exec.ExitError])
+	})
+
+	t.Run("Plugin crashing on start", func(t *testing.T) {
+		host := setup(t)
+		_, err := launchPlugin(ctx, host, "CRASHING_ON_START")
+		// This is either an ExitError or a pipe error writing to stdin, depending
+		// on how far LaunchPlugin progressed before the plugin process crashed.
+		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run("Plugin crashing after RPC", func(t *testing.T) {
+		host := setup(t)
+		proc, err := launchPlugin(ctx, host, "CRASHING_AFTER_RPC")
+		assert.Loosely(t, err, should.BeNil)
+		select {
+		case <-time.After(30 * time.Second):
+			panic("the test is stuck")
+		case <-proc.Done():
 			assert.Loosely(t, proc.Terminate(ctx), should.HaveType[*exec.ExitError])
-		})
+		}
+	})
 
-		t.Run("Plugin crashing on start", func(t *ftt.Test) {
-			_, err := launchPlugin(ctx, host, "CRASHING_ON_START")
-			// This is either an ExitError or a pipe error writing to stdin, depending
-			// on how far LaunchPlugin progressed before the plugin process crashed.
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+	t.Run("Logging from plugin works", func(t *testing.T) {
+		host := setup(t)
+		ctx := memlogger.Use(ctx)
+		proc, err := launchPlugin(ctx, host, "LOG_STUFF_AND_EXIT")
+		assert.Loosely(t, err, should.BeNil)
+		select {
+		case <-time.After(30 * time.Second):
+			panic("the test is stuck")
+		case <-proc.Done():
+			assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
+		}
 
-		t.Run("Plugin crashing after RPC", func(t *ftt.Test) {
-			proc, err := launchPlugin(ctx, host, "CRASHING_AFTER_RPC")
-			assert.Loosely(t, err, should.BeNil)
-			select {
-			case <-time.After(30 * time.Second):
-				panic("the test is stuck")
-			case <-proc.Done():
-				assert.Loosely(t, proc.Terminate(ctx), should.HaveType[*exec.ExitError])
-			}
-		})
+		msg := logging.Get(ctx).(*memlogger.MemLogger).Messages()
+		assert.Loosely(t, msg, should.HaveLength(3))
+		assert.Loosely(t, msg[0].Level, should.Equal(logging.Info))
+		assert.Loosely(t, msg[0].Msg, should.HaveSuffix("Info"))
+		assert.Loosely(t, msg[1].Level, should.Equal(logging.Warning))
+		assert.Loosely(t, msg[1].Msg, should.HaveSuffix("Warning"))
+		assert.Loosely(t, msg[2].Level, should.Equal(logging.Error))
+		assert.Loosely(t, msg[2].Msg, should.HaveSuffix("Error"))
+	})
 
-		t.Run("Logging from plugin works", func(t *ftt.Test) {
-			ctx := memlogger.Use(ctx)
-			proc, err := launchPlugin(ctx, host, "LOG_STUFF_AND_EXIT")
-			assert.Loosely(t, err, should.BeNil)
-			select {
-			case <-time.After(30 * time.Second):
-				panic("the test is stuck")
-			case <-proc.Done():
-				assert.Loosely(t, proc.Err(), should.Equal(ErrTerminated))
-			}
+	t.Run("Multiple plugins", func(t *testing.T) {
+		host := setup(t)
+		proc := make([]*PluginProcess, 5)
+		wg := sync.WaitGroup{}
+		for i := range proc {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				proc[i], _ = launchPlugin(ctx, host, fmt.Sprintf("NUM_%d", i))
+			}(i)
+		}
+		wg.Wait()
 
-			msg := logging.Get(ctx).(*memlogger.MemLogger).Messages()
-			assert.Loosely(t, msg, should.HaveLength(3))
-			assert.Loosely(t, msg[0].Level, should.Equal(logging.Info))
-			assert.Loosely(t, msg[0].Msg, should.HaveSuffix("Info"))
-			assert.Loosely(t, msg[1].Level, should.Equal(logging.Warning))
-			assert.Loosely(t, msg[1].Msg, should.HaveSuffix("Warning"))
-			assert.Loosely(t, msg[2].Level, should.Equal(logging.Error))
-			assert.Loosely(t, msg[2].Msg, should.HaveSuffix("Error"))
-		})
+		// All are running.
+		for _, p := range proc {
+			assert.Loosely(t, p, should.NotBeNil)
+			assert.Loosely(t, p.Err(), should.BeNil)
+		}
 
-		t.Run("Multiple plugins", func(t *ftt.Test) {
-			proc := make([]*PluginProcess, 5)
-			wg := sync.WaitGroup{}
-			for i := range proc {
-				wg.Add(1)
-				go func(i int) {
-					defer wg.Done()
-					proc[i], _ = launchPlugin(ctx, host, fmt.Sprintf("NUM_%d", i))
-				}(i)
-			}
-			wg.Wait()
+		host.Close(ctx)
 
-			// All are running.
-			for _, p := range proc {
-				assert.Loosely(t, p, should.NotBeNil)
-				assert.Loosely(t, p.Err(), should.BeNil)
-			}
+		// All are stopped.
+		for _, p := range proc {
+			assert.Loosely(t, p.Err(), should.Equal(ErrTerminated))
+		}
+	})
 
-			host.Close(ctx)
-
-			// All are stopped.
-			for _, p := range proc {
-				assert.Loosely(t, p.Err(), should.Equal(ErrTerminated))
-			}
-		})
-
-		t.Run("Serving error", func(t *ftt.Test) {
-			host.testServeErr = fmt.Errorf("simulated grpc startup error")
-			_, err := launchPlugin(ctx, host, "WAIT")
-			assert.Loosely(t, err, should.NotBeNil)
-			_, err = launchPlugin(ctx, host, "WAIT")
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+	t.Run("Serving error", func(t *testing.T) {
+		host := setup(t)
+		host.testServeErr = fmt.Errorf("simulated grpc startup error")
+		_, err := launchPlugin(ctx, host, "WAIT")
+		assert.Loosely(t, err, should.NotBeNil)
+		_, err = launchPlugin(ctx, host, "WAIT")
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
