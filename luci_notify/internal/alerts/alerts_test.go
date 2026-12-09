@@ -16,6 +16,7 @@ package alerts
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,16 @@ func TestValidation(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		err := Validate(NewAlertBuilder().Build())
 		assert.Loosely(t, err, should.BeNil)
+	})
+	t.Run("AlertKey", func(t *testing.T) {
+		t.Run("must not be longer than 256 characters", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithAlertKey(strings.Repeat("a", MaxAlertKeyLength+1)).Build())
+			assert.Loosely(t, err, should.ErrLike("name: key must not be longer than 256 characters (got 257)"))
+		})
+		t.Run("256 multi-byte characters is valid", func(t *testing.T) {
+			err := Validate(NewAlertBuilder().WithAlertKey(strings.Repeat("é", MaxAlertKeyLength)).Build())
+			assert.Loosely(t, err, should.BeNil)
+		})
 	})
 	t.Run("Bug", func(t *testing.T) {
 		t.Run("must not be negative", func(t *testing.T) {

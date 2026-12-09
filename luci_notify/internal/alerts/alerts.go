@@ -22,6 +22,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/spanner"
 
@@ -36,6 +37,12 @@ const (
 	// Example SOM key: chromium$!chrome$!ci$!linux-chromeos-chrome$!browser_tests on Ubuntu-22.04$!8754809345790718177
 	// TODO: Once we switch away from sheriff-o-matic we should tighten this up.
 	AlertKeyExpression = `[^/]+`
+	// MaxAlertKeyLength is the maximum length (in Unicode characters) of an
+	// alert key, matching the Alerts.AlertKey STRING(256) Spanner column.
+	// Note that AlertGroups.AlertKeys uses ARRAY<STRING(MAX)> and does not
+	// enforce this limit, so this is checked in Validate rather than
+	// ParseAlertName.
+	MaxAlertKeyLength = 256
 )
 
 // Alert mirrors the structure of alert values in the database.
@@ -62,6 +69,9 @@ type Alert struct {
 // It ignores the ModifyTime fields.
 // Reported field names are as they appear in the RPC documentation rather than the Go struct.
 func Validate(alert *Alert) error {
+	if err := validateAlertKey(alert.AlertKey); err != nil {
+		return errors.Fmt("name: %w", err)
+	}
 	if err := validateBug(alert.Bug); err != nil {
 		return errors.Fmt("bug: %w", err)
 	}
@@ -70,6 +80,13 @@ func Validate(alert *Alert) error {
 	}
 	if err := validateSilenceUntil(alert.SilenceUntil); err != nil {
 		return errors.Fmt("silence_until: %w", err)
+	}
+	return nil
+}
+
+func validateAlertKey(alertKey string) error {
+	if n := utf8.RuneCountInString(alertKey); n > MaxAlertKeyLength {
+		return errors.Fmt("key must not be longer than %d characters (got %d)", MaxAlertKeyLength, n)
 	}
 	return nil
 }

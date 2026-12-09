@@ -16,6 +16,7 @@ package rpc
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,6 +261,24 @@ func TestAlerts(t *testing.T) {
 
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 			assert.Loosely(t, err, should.ErrLike("name: expected format:"))
+		})
+		t.Run("Alert key too long", func(t *testing.T) {
+			ctx, server := setup(t)
+			ctx = fakeAuth().withReadAccess().withWriteAccess().setInContext(ctx)
+
+			request := &pb.BatchUpdateAlertsRequest{
+				Requests: []*pb.UpdateAlertRequest{
+					{
+						Alert: &pb.Alert{
+							Name: "alerts/" + strings.Repeat("a", alerts.MaxAlertKeyLength+1),
+							Bug:  1,
+						},
+					}},
+			}
+			_, err := server.BatchUpdateAlerts(ctx, request)
+
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("name: key must not be longer than 256 characters (got 257)"))
 		})
 		t.Run("invalid bug", func(t *testing.T) {
 			ctx, server := setup(t)
