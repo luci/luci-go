@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -48,7 +47,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		return status.Code(err)
 	}
 
-	ftt.Run("Anonymous", t, func(t *ftt.Test) {
+	t.Run("Anonymous", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{})
 
 		assert.Loosely(t, check(ctx, "auth.service.Accounts", "GetSelf"), should.Equal(codes.OK))
@@ -59,7 +58,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		assert.Loosely(t, check(ctx, "unknown.API", "Something"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authenticated, but not authorized", t, func(t *ftt.Test) {
+	t.Run("Authenticated, but not authorized", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{"some-random-group"},
@@ -73,7 +72,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		assert.Loosely(t, check(ctx, "unknown.API", "Something"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authorized", t, func(t *ftt.Test) {
+	t.Run("Authorized", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{authdb.AuthServiceAccessGroup},
@@ -87,7 +86,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		assert.Loosely(t, check(ctx, "unknown.API", "Something"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authorized as admin", t, func(t *ftt.Test) {
+	t.Run("Authorized as admin", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{authdb.AuthServiceAccessGroup, model.AdminGroup},
@@ -101,7 +100,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		assert.Loosely(t, check(ctx, "unknown.API", "Something"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authorized as group creator", t, func(t *ftt.Test) {
+	t.Run("Authorized as group creator", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{authdb.AuthServiceAccessGroup, model.GroupCreatorsGroup},
@@ -115,7 +114,7 @@ func TestAuthorizeRPCAccess(t *testing.T) {
 		assert.Loosely(t, check(ctx, "unknown.API", "Something"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authorized as trusted service", t, func(t *ftt.Test) {
+	t.Run("Authorized as trusted service", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{authdb.AuthServiceAccessGroup, model.TrustedServicesGroup},

@@ -23,7 +23,6 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/convey"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -36,34 +35,30 @@ import (
 func TestBQExportSettings(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Run respects settings.cfg", t, func(t *ftt.Test) {
-		t.Run("disabled if not set in settings.cfg", func(t *ftt.Test) {
-			ctx := memory.Use(context.Background())
-			ctx = memlogger.Use(logging.SetLevel(ctx, logging.Info))
-			logger := logging.Get(ctx)
+	t.Run("disabled if not set in settings.cfg", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		ctx = memlogger.Use(logging.SetLevel(ctx, logging.Info))
+		logger := logging.Get(ctx)
 
-			// Set up empty settings config.
-			cfg := &configspb.SettingsCfg{}
-			assert.Loosely(t, settingscfg.SetInTest(ctx, cfg, nil), should.BeNil)
-			assert.Loosely(t, Run(ctx), should.BeNil)
-			ml := logger.(*memlogger.MemLogger)
-			assert.Loosely(t, ml,
-				convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "BQ export is disabled"))
-		})
+		// Set up empty settings config.
+		cfg := &configspb.SettingsCfg{}
+		assert.Loosely(t, settingscfg.SetInTest(ctx, cfg, nil), should.BeNil)
+		assert.Loosely(t, Run(ctx), should.BeNil)
+		ml := logger.(*memlogger.MemLogger)
+		assert.Loosely(t, ml,
+			convey.Adapt(memlogger.ShouldHaveLog)(logging.Info, "BQ export is disabled"))
 	})
 }
 
 func TestExportSupplementalData(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("exportSupplementalData gets latest configs", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		testTime := timestamppb.New(
-			time.Date(2020, time.August, 16, 15, 20, 0, 0, time.UTC))
+	testTime := timestamppb.New(
+		time.Date(2020, time.August, 16, 15, 20, 0, 0, time.UTC))
 
-		t.Run("fails without permissions config", func(t *ftt.Test) {
-			err := exportSupplementalData(ctx, nil, testTime)
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+	t.Run("fails without permissions config", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		err := exportSupplementalData(ctx, nil, testTime)
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
