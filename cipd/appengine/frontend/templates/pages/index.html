@@ -146,11 +146,10 @@
       {{end}}
       {{end}}
 
-      {{if and .Metadata.CanDiagnose (not .Metadata.LegacyACLsDisabled)}}
-        {{if .Metadata.CanViewLegacyACLs}}
-        <h6 class="mb-2"><b>Legacy ACLs</b></h6>
+      {{if .Metadata.CanViewLegacyACLs}}
+        <h6 class="mb-2"><b>Legacy ACLs</b>{{if .Metadata.LegacyACLsDisabled}} <span class="text-muted fw-normal">(disabled)</span>{{end}}</h6>
         {{if .Metadata.ACLs}}
-        <table class="table table-striped table-sm">
+        <table class="table table-striped table-sm{{if .Metadata.LegacyACLsDisabled}} opacity-75{{end}}">
         {{range $acl := .Metadata.ACLs}}
           <tr>
             <td class="info-table-key">{{.Role}}</td>
@@ -168,8 +167,7 @@
         {{end}}
         </table>
         {{else}}
-        <p>None</p>
-        {{end}}
+        <p{{if .Metadata.LegacyACLsDisabled}} class="text-muted"{{end}}>None</p>
         {{end}}
       {{end}}
 

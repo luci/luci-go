@@ -69,7 +69,10 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring(`via realm <a href="/_config/config_set/projects/chromium?path=realms.cfg#:~:text=name%3A%20%22-,refs%2Donly,-%22" target="_blank"><code class="text-reset">chromium:refs-only</code></a>`))
 		assert.That(t, body, should.ContainSubstring(`data-bs-toggle="tooltip" title="List package instances`))
 		assert.That(t, body, should.NotContainSubstring("Your legacy roles"))
-		assert.That(t, body, should.NotContainSubstring("<h6 class=\"mb-2\"><b>Legacy ACLs</b></h6>"))
+		assert.That(t, body, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
+		assert.That(t, body, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b> <span class="text-muted fw-normal">(disabled)</span></h6>`))
+		assert.That(t, body, should.ContainSubstring(`<table class="table table-striped table-sm opacity-75">`))
+		assert.That(t, body, should.ContainSubstring("administrators"))
 	})
 
 	t.Run("Partial group permissions render blue chips", func(t *testing.T) {
@@ -84,6 +87,7 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, strings.Count(body, `perm-chip btn-success`), should.Equal(0))
 		assert.That(t, body, should.ContainSubstring(`ACL Viewer <span class="perm-chip-count ms-1">1/2</span>`))
 		assert.That(t, body, should.ContainSubstring(`Reader <span class="perm-chip-count ms-1">2/8</span>`))
+		assert.That(t, body, should.NotContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b>`))
 	})
 
 	t.Run("Dev auth service links realms to realms-dev.cfg", func(t *testing.T) {
@@ -160,7 +164,10 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring(`>cipd.packages.diagnoseACL</code>`))
 		assert.That(t, body, should.ContainSubstring(`>cipd.packages.readLegacyRoles</code>`))
 		assert.That(t, body, should.NotContainSubstring("Your legacy roles"))
-		assert.That(t, body, should.NotContainSubstring("<h6 class=\"mb-2\"><b>Legacy ACLs</b></h6>"))
+		assert.That(t, body, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
+		assert.That(t, body, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b> <span class="text-muted fw-normal">(disabled)</span></h6>`))
+		assert.That(t, body, should.ContainSubstring(`<table class="table table-striped table-sm opacity-75">`))
+		assert.That(t, body, should.ContainSubstring("administrators"))
 	})
 
 	t.Run("Unowned legacy-enabled root prefix with diagnoseACL shows Owning project none", func(t *testing.T) {
@@ -177,7 +184,7 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring("administrators"))
 	})
 
-	t.Run("Global admin on realms-only prefix shows global permissions without legacy ACLs", func(t *testing.T) {
+	t.Run("Global admin on realms-only prefix shows disabled legacy ACLs without legacy role chip", func(t *testing.T) {
 		t.Parallel()
 
 		rec := env.GetAs(t, "admin@example.com", "/p/chromium/refs_only_pkg")
@@ -196,7 +203,9 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring(`via group <a href="https://auth.example.com/auth/groups/administrators" target="_blank"><code class="text-reset">administrators</code></a>`))
 		assert.That(t, body, should.ContainSubstring(`via group <a href="https://auth.example.com/auth/groups/cipd-prefixes-viewers" target="_blank"><code class="text-reset">cipd-prefixes-viewers</code></a>`))
 		assert.That(t, body, should.NotContainSubstring(`(auth.example.com)`))
-		assert.That(t, body, should.NotContainSubstring("<h6 class=\"mb-2\"><b>Legacy ACLs</b></h6>"))
+		assert.That(t, body, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b> <span class="text-muted fw-normal">(disabled)</span></h6>`))
+		assert.That(t, body, should.ContainSubstring(`<table class="table table-striped table-sm opacity-75">`))
+		assert.That(t, body, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
 		assert.That(t, body, should.NotContainSubstring("Your legacy roles"))
 	})
 
@@ -288,7 +297,7 @@ func TestPrefixMetadataPanel(t *testing.T) {
 		assert.That(t, body, should.ContainSubstring(">login</a> to view more."))
 	})
 
-	t.Run("ReadLegacyRoles without diagnoseACL on realms-only prefix does not render disabled legacy ACLs", func(t *testing.T) {
+	t.Run("ReadLegacyRoles without diagnoseACL renders legacy ACLs without leaking disabled status", func(t *testing.T) {
 		t.Parallel()
 
 		tmpDir := t.TempDir()
@@ -327,12 +336,78 @@ realms {
 		assert.That(t, body, should.ContainSubstring(`>cipd.packages.readLegacyRoles</code>`))
 		assert.That(t, body, should.NotContainSubstring(`>cipd.packages.diagnoseACL</code>`))
 		assert.That(t, body, should.NotContainSubstring(`data-bs-target="#perm-group-reader"`))
+		assert.That(t, body, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
 		assert.That(t, body, should.NotContainSubstring("via realm "))
 		assert.That(t, body, should.NotContainSubstring("via group "))
 		assert.That(t, body, should.NotContainSubstring("via legacy "))
 		assert.That(t, body, should.NotContainSubstring("Owning project"))
-		assert.That(t, body, should.NotContainSubstring("<b>Legacy ACLs</b>"))
-		assert.That(t, body, should.NotContainSubstring("stale-reader@example.com"))
+		assert.That(t, body, should.NotContainSubstring("Disabled"))
+		assert.That(t, body, should.NotContainSubstring("(disabled)"))
+		assert.That(t, body, should.NotContainSubstring("opacity-75"))
+		assert.That(t, body, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b></h6>`))
+		assert.That(t, body, should.ContainSubstring("stale-reader@example.com"))
+		assert.That(t, body, should.ContainSubstring("administrators"))
+	})
+
+	t.Run("Disabled parent prefix with legacy-enabled subprefix shows legacy ACLs on parent", func(t *testing.T) {
+		t.Parallel()
+
+		tmpDir := t.TempDir()
+		writeFixtureFile(t, tmpDir, "prefixes.cfg", `
+prefix {
+  path: "parent"
+  owning_luci_project: "proj"
+  enable_legacy_acl_fallback: false
+}
+prefix {
+  path: "parent/sub"
+  owning_luci_project: "proj"
+  enable_legacy_acl_fallback: true
+}
+`)
+		writeFixtureFile(t, tmpDir, "projects/proj/realms.cfg", `
+custom_roles {
+  name: "customRole/cipd.viewer"
+  extends: "role/cipd.reader"
+  permissions: "cipd.packages.readLegacyRoles"
+}
+realms {
+  name: "@root"
+  bindings {
+    role: "customRole/cipd.viewer"
+    principals: "user:viewer@example.com"
+  }
+}
+`)
+		writeFixtureFile(t, tmpDir, "packages/parent/.metadata.json", `{"READER": ["user:legacy-reader@example.com"]}`)
+
+		customEnv, err := uitest.New(t.Context(), &uitest.Options{
+			DataDir: tmpDir,
+			Now:     uitest.DefaultTestTime,
+		})
+		assert.NoErr(t, err)
+
+		// Child prefix has legacy ACLs enabled and shows the grant inherited via parent.
+		subRec := customEnv.GetAs(t, "viewer@example.com", "/p/parent/sub")
+		assert.That(t, subRec.Code, should.Equal(http.StatusOK))
+		subBody := subRec.Body.String()
+		assert.That(t, subBody, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b></h6>`))
+		assert.That(t, subBody, should.NotContainSubstring("(disabled)"))
+		assert.That(t, subBody, should.NotContainSubstring("opacity-75"))
+		assert.That(t, subBody, should.ContainSubstring("legacy-reader@example.com"))
+		assert.That(t, subBody, should.ContainSubstring(`via <a href="/p/parent">parent</a>`))
+
+		// Navigating to the disabled parent prefix still displays its configured legacy ACLs,
+		// clearly marked disabled, without showing an active legacy role chip.
+		parentRec := customEnv.GetAs(t, "viewer@example.com", "/p/parent")
+		assert.That(t, parentRec.Code, should.Equal(http.StatusOK))
+		parentBody := parentRec.Body.String()
+		assert.That(t, parentBody, should.ContainSubstring("Disabled"))
+		assert.That(t, parentBody, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy ACLs</b> <span class="text-muted fw-normal">(disabled)</span></h6>`))
+		assert.That(t, parentBody, should.ContainSubstring(`<table class="table table-striped table-sm opacity-75">`))
+		assert.That(t, parentBody, should.ContainSubstring("legacy-reader@example.com"))
+		assert.That(t, parentBody, should.ContainSubstring(`via <a href="/p/parent">parent</a>`))
+		assert.That(t, parentBody, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
 	})
 }
 

@@ -58,11 +58,14 @@ type prefixMetadataBlock struct {
 	CanReadInstanceInfo bool
 
 	// CanViewLegacyACLs is true if the caller is able to see all legacy prefix
-	// metadata. Populated only when CanDiagnose && !LegacyACLsDisabled.
+	// metadata. Populated whenever the caller has `cipd.packages.readLegacyRoles`
+	// (including when LegacyACLsDisabled is true, since legacy ACLs configured on
+	// this prefix can still be inherited by subprefixes with legacy fallback
+	// enabled).
 	CanViewLegacyACLs bool
 
 	// ACLs is per-principal legacy ACLs sorted by role, prefix length, and
-	// principal. Populated only when CanDiagnose && CanViewLegacyACLs && !LegacyACLsDisabled.
+	// principal. Populated when CanViewLegacyACLs is true.
 	ACLs []*metadataACL
 
 	// CallerLegacyRole describes the caller's active legacy Datastore role(s)
@@ -192,8 +195,9 @@ func populatePermissionOrigin(ctx context.Context, item *permissionItem, grant *
 // the given prefix.
 //
 // It first calls GetPermissions to determine the caller's effective
-// permissions and (if permitted) prefix configuration, then queries legacy
-// metadata or roles only when legacy ACLs are enabled and relevant.
+// permissions and (if permitted) prefix configuration, then queries active
+// legacy roles when legacy ACLs are enabled and fetches legacy prefix metadata
+// whenever the caller has `cipd.packages.readLegacyRoles`.
 func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock, error) {
 	svc := state(ctx).services.PublicRepo
 
@@ -286,11 +290,7 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 	// Without diagnoseACL we cannot tell whether legacy ACLs are enabled (and
 	// legacy READER implies diagnoseACL, so callers lacking diagnoseACL have no
 	// active legacy roles either).
-	if !hasDiagnoseACL || out.LegacyACLsDisabled {
-		return out, nil
-	}
-
-	if auth.CurrentIdentity(ctx) != identity.AnonymousIdentity {
+	if hasDiagnoseACL && !out.LegacyACLsDisabled && auth.CurrentIdentity(ctx) != identity.AnonymousIdentity {
 		roles, err := svc.GetRolesInPrefix(ctx, &repopb.PrefixRequest{
 			Prefix: pfx,
 		})
