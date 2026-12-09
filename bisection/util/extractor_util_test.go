@@ -17,13 +17,12 @@ package util
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestExtractorUtil(t *testing.T) {
-	ftt.Run("NormalizeFilePath", t, func(t *ftt.Test) {
+	t.Run("NormalizeFilePath", func(t *testing.T) {
 		data := map[string]string{
 			"../a/b/c.cc":    "a/b/c.cc",
 			"a/b/./c.cc":     "a/b/c.cc",
@@ -37,7 +36,7 @@ func TestExtractorUtil(t *testing.T) {
 		}
 	})
 
-	ftt.Run("GetCanonicalFileName", t, func(t *ftt.Test) {
+	t.Run("GetCanonicalFileName", func(t *testing.T) {
 		data := map[string]string{
 			"../a/b/c.cc":   "c",
 			"a/b/./d.dd":    "d",
@@ -49,7 +48,7 @@ func TestExtractorUtil(t *testing.T) {
 		}
 	})
 
-	ftt.Run("StripExtensionAndCommonSuffixFromFileName", t, func(t *ftt.Test) {
+	t.Run("StripExtensionAndCommonSuffixFromFileName", func(t *testing.T) {
 		data := map[string]string{
 			"a_file_impl_mac_test.cc": "a_file",
 			"src/b_file_x11_ozone.h":  "src/b_file",

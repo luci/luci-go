@@ -18,21 +18,18 @@ import (
 	"regexp"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestRegexUtil(t *testing.T) {
-	ftt.Run("MatchedNamedGroup", t, func(t *ftt.Test) {
-		pattern := regexp.MustCompile(`(?P<g1>test1)(test2)(?P<g2>test3)`)
-		matches, err := MatchedNamedGroup(pattern, `test1test2test3`)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, matches, should.Match(map[string]string{
-			"g1": "test1",
-			"g2": "test3",
-		}))
-		_, err = MatchedNamedGroup(pattern, `test`)
-		assert.Loosely(t, err, should.NotBeNil)
-	})
+	pattern := regexp.MustCompile(`(?P<g1>test1)(test2)(?P<g2>test3)`)
+	matches, err := MatchedNamedGroup(pattern, `test1test2test3`)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, matches, should.Match(map[string]string{
+		"g1": "test1",
+		"g2": "test3",
+	}))
+	_, err = MatchedNamedGroup(pattern, `test`)
+	assert.Loosely(t, err, should.NotBeNil)
 }

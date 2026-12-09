@@ -18,19 +18,18 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestSetLUCIProject(t *testing.T) {
-	ftt.Run("WithLUCIProject", t, func(t *ftt.Test) {
+	t.Run("WithLUCIProject", func(t *testing.T) {
 		c := context.Background()
 		c = WithLUCIProject(c, "testproject")
 		assert.Loosely(t, LUCIProject(c), should.Equal("testproject"))
 	})
 
-	ftt.Run("WithoutLUCIProject", t, func(t *ftt.Test) {
+	t.Run("WithoutLUCIProject", func(t *testing.T) {
 		c := context.Background()
 		assert.Loosely(t, LUCIProject(c), should.Equal("chromium"))
 	})

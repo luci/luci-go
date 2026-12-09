@@ -17,25 +17,24 @@ package util
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestValidation(t *testing.T) {
-	ftt.Run("Validate Project", t, func(t *ftt.Test) {
+	t.Run("Validate Project", func(t *testing.T) {
 		assert.Loosely(t, ValidateProject(""), should.NotBeNil)
 		// Too long.
 		assert.Loosely(t, ValidateProject("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), should.NotBeNil)
 		assert.Loosely(t, ValidateProject("chromium"), should.BeNil)
 	})
 
-	ftt.Run("Validate Variant Hash", t, func(t *ftt.Test) {
+	t.Run("Validate Variant Hash", func(t *testing.T) {
 		assert.Loosely(t, ValidateVariantHash("11gg"), should.NotBeNil)
 		assert.Loosely(t, ValidateVariantHash("0123456789abcdef"), should.BeNil)
 	})
 
-	ftt.Run("Validate Ref Hash", t, func(t *ftt.Test) {
+	t.Run("Validate Ref Hash", func(t *testing.T) {
 		assert.Loosely(t, ValidateRefHash("11gg"), should.NotBeNil)
 		assert.Loosely(t, ValidateRefHash("0123456789abcdef"), should.BeNil)
 	})

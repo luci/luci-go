@@ -20,13 +20,12 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestGetGitilesCommitForBuild(t *testing.T) {
-	ftt.Run("Get position from output", t, func(t *ftt.Test) {
+	t.Run("Get position from output", func(t *testing.T) {
 		build := &bbpb.Build{
 			Input: &bbpb.Build_Input{
 				GitilesCommit: &bbpb.GitilesCommit{
@@ -56,7 +55,7 @@ func TestGetGitilesCommitForBuild(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Output does not match input", t, func(t *ftt.Test) {
+	t.Run("Output does not match input", func(t *testing.T) {
 		build := &bbpb.Build{
 			Input: &bbpb.Build_Input{
 				GitilesCommit: &bbpb.GitilesCommit{
@@ -85,7 +84,7 @@ func TestGetGitilesCommitForBuild(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("No output", t, func(t *ftt.Test) {
+	t.Run("No output", func(t *testing.T) {
 		build := &bbpb.Build{
 			Input: &bbpb.Build_Input{
 				GitilesCommit: &bbpb.GitilesCommit{
@@ -107,13 +106,13 @@ func TestGetGitilesCommitForBuild(t *testing.T) {
 }
 
 func TestGetSheriffRotationsForBuild(t *testing.T) {
-	ftt.Run("No sheriff rotation", t, func(t *ftt.Test) {
+	t.Run("No sheriff rotation", func(t *testing.T) {
 		build := &bbpb.Build{}
 		rotations := GetSheriffRotationsForBuild(build)
 		assert.Loosely(t, rotations, should.Match([]string{}))
 	})
 
-	ftt.Run("Has sheriff rotation", t, func(t *ftt.Test) {
+	t.Run("Has sheriff rotation", func(t *testing.T) {
 		build := &bbpb.Build{
 			Input: &bbpb.Build_Input{
 				Properties: &structpb.Struct{
@@ -134,30 +133,28 @@ func TestGetSheriffRotationsForBuild(t *testing.T) {
 
 func TestIsBuildStep(t *testing.T) {
 	t.Parallel()
-	ftt.Run("IsBuildStep", t, func(t *ftt.Test) {
-		stepWithTag := &bbpb.Step{
-			Name: "some step",
-			Tags: []*bbpb.StringPair{
-				{
-					Key:   "luci-bisection.is_bisectable",
-					Value: "true",
-				},
+	stepWithTag := &bbpb.Step{
+		Name: "some step",
+		Tags: []*bbpb.StringPair{
+			{
+				Key:   "luci-bisection.is_bisectable",
+				Value: "true",
 			},
-		}
-		stepWithLegacyNameCompile := &bbpb.Step{
-			Name: "compile",
-		}
-		stepWithLegacyNameGenerate := &bbpb.Step{
-			Name: "generate_build_files",
-		}
-		nonBuildStep := &bbpb.Step{
-			Name: "some other step",
-		}
-		assert.Loosely(t, IsBuildStep(stepWithTag), should.BeTrue)
-		assert.Loosely(t, IsBuildStep(stepWithLegacyNameCompile), should.BeTrue)
-		assert.Loosely(t, IsBuildStep(stepWithLegacyNameGenerate), should.BeTrue)
-		assert.Loosely(t, IsBuildStep(nonBuildStep), should.BeFalse)
-	})
+		},
+	}
+	stepWithLegacyNameCompile := &bbpb.Step{
+		Name: "compile",
+	}
+	stepWithLegacyNameGenerate := &bbpb.Step{
+		Name: "generate_build_files",
+	}
+	nonBuildStep := &bbpb.Step{
+		Name: "some other step",
+	}
+	assert.Loosely(t, IsBuildStep(stepWithTag), should.BeTrue)
+	assert.Loosely(t, IsBuildStep(stepWithLegacyNameCompile), should.BeTrue)
+	assert.Loosely(t, IsBuildStep(stepWithLegacyNameGenerate), should.BeTrue)
+	assert.Loosely(t, IsBuildStep(nonBuildStep), should.BeFalse)
 }
 
 func TestGetTaskDimensions(t *testing.T) {
@@ -167,7 +164,7 @@ func TestGetTaskDimensions(t *testing.T) {
 			Value: "dimen_val_1",
 		},
 	}
-	ftt.Run("from build on swarming", t, func(t *ftt.Test) {
+	t.Run("from build on swarming", func(t *testing.T) {
 		build := &bbpb.Build{
 			Infra: &bbpb.BuildInfra{
 				Swarming: &bbpb.BuildInfra_Swarming{
@@ -179,7 +176,7 @@ func TestGetTaskDimensions(t *testing.T) {
 		assert.Loosely(t, got, should.Match(dims))
 	})
 
-	ftt.Run("from build on backend", t, func(t *ftt.Test) {
+	t.Run("from build on backend", func(t *testing.T) {
 		build := &bbpb.Build{
 			Infra: &bbpb.BuildInfra{
 				Backend: &bbpb.BuildInfra_Backend{

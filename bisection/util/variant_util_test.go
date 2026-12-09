@@ -17,7 +17,6 @@ package util
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -25,18 +24,16 @@ import (
 )
 
 func TestVariantUtil(t *testing.T) {
-	ftt.Run("VariantPB", t, func(t *ftt.Test) {
-		t.Run("no error", func(t *ftt.Test) {
-			variant, err := VariantPB(`{"builder": "testbuilder"}`)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, variant, should.Match(&pb.Variant{
-				Def: map[string]string{"builder": "testbuilder"},
-			}))
-		})
-		t.Run("error", func(t *ftt.Test) {
-			variant, err := VariantPB("invalid json")
-			assert.Loosely(t, err, should.ErrLike("invalid"))
-			assert.Loosely(t, variant, should.BeNil)
-		})
+	t.Run("no error", func(t *testing.T) {
+		variant, err := VariantPB(`{"builder": "testbuilder"}`)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, variant, should.Match(&pb.Variant{
+			Def: map[string]string{"builder": "testbuilder"},
+		}))
+	})
+	t.Run("error", func(t *testing.T) {
+		variant, err := VariantPB("invalid json")
+		assert.Loosely(t, err, should.ErrLike("invalid"))
+		assert.Loosely(t, variant, should.BeNil)
 	})
 }
