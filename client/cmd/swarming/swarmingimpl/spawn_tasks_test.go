@@ -25,7 +25,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/lhttp"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming"
@@ -61,9 +60,7 @@ func TestSpawnTasksParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Wants -json-input`, t, func(t *ftt.Test) {
-		expectErr(nil, "input JSON file is required")
-	})
+	expectErr(nil, "input JSON file is required")
 }
 
 func TestProcessTasksStream(t *testing.T) {
@@ -72,13 +69,13 @@ func TestProcessTasksStream(t *testing.T) {
 	ctx := context.Background()
 	serverURL := MustParseHostURL(t, "https://example.com")
 
-	ftt.Run(`Test disallow unknown fields`, t, func(t *ftt.Test) {
+	t.Run(`Test disallow unknown fields`, func(t *testing.T) {
 		r := bytes.NewReader([]byte(`{"requests": [{"thing": "does not exist"}]}`))
 		_, err := processTasksStream(ctx, r, testSpawnEnv, serverURL)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run(`Test success`, t, func(t *ftt.Test) {
+	t.Run(`Test success`, func(t *testing.T) {
 		r := bytes.NewReader([]byte(`{
 			"requests": [
 				{
@@ -106,7 +103,7 @@ func TestProcessTasksStream(t *testing.T) {
 		}))
 	})
 
-	ftt.Run(`Test with different server url`, t, func(t *ftt.Test) {
+	t.Run(`Test with different server url`, func(t *testing.T) {
 		r := bytes.NewReader([]byte(`{
 			"requests": [
 				{
@@ -119,13 +116,13 @@ func TestProcessTasksStream(t *testing.T) {
 			]
 		}`))
 
-		result, err := processTasksStream(ctx, r, testSpawnEnv, MustParseHostURL(t.T, "https://other-server.com"))
+		result, err := processTasksStream(ctx, r, testSpawnEnv, MustParseHostURL(t, "https://other-server.com"))
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, result, should.HaveLength(1))
 		assert.Loosely(t, result[0].ParentTaskId, should.BeEmpty)
 	})
 
-	ftt.Run(`Test with server env var unset`, t, func(t *ftt.Test) {
+	t.Run(`Test with server env var unset`, func(t *testing.T) {
 		r := bytes.NewReader([]byte(`{
 			"requests": [
 				{
@@ -157,7 +154,7 @@ func TestCreateNewTasks(t *testing.T) {
 	expectReq := &swarmingpb.TaskRequestResponse{Name: "hello!"}
 	ctx := context.Background()
 
-	ftt.Run(`Test fatal response`, t, func(t *ftt.Test) {
+	t.Run(`Test fatal response`, func(t *testing.T) {
 		service := &swarmingtest.Client{
 			NewTaskMock: func(ctx context.Context, req *swarmingpb.NewTaskRequest) (*swarmingpb.TaskRequestMetadataResponse, error) {
 				return nil, status.Errorf(codes.NotFound, "not found")
@@ -177,14 +174,14 @@ func TestCreateNewTasks(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Test single success`, t, func(t *ftt.Test) {
+	t.Run(`Test single success`, func(t *testing.T) {
 		results, err := createNewTasks(ctx, goodService, []*swarmingpb.NewTaskRequest{req})
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, results, should.HaveLength(1))
 		assert.Loosely(t, results[0].Request, should.Match(expectReq))
 	})
 
-	ftt.Run(`Test many success`, t, func(t *ftt.Test) {
+	t.Run(`Test many success`, func(t *testing.T) {
 		reqs := make([]*swarmingpb.NewTaskRequest, 0, 12)
 		for range 12 {
 			reqs = append(reqs, req)

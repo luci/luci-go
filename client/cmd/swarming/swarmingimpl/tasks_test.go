@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming/swarmingtest"
@@ -28,7 +27,8 @@ import (
 func TestTasksParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdTasks,
@@ -39,48 +39,50 @@ func TestTasksParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse fails with zero -limit.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-limit", "0"}, "must be positive")
-		expectErr([]string{"-limit", "-1"}, "must be positive")
+	t.Run(`Make sure that Parse fails with zero -limit.`, func(t *testing.T) {
+		expectErr(t, []string{"-limit", "0"}, "must be positive")
+		expectErr(t, []string{"-limit", "-1"}, "must be positive")
 	})
 
-	ftt.Run(`Make sure that Parse requires positive -start with -count.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-count"}, "provide -start")
-		expectErr([]string{"-count", "-start", "0"}, "provide -start")
-		expectErr([]string{"-count", "-start", "-1"}, "provide -start")
+	t.Run(`Make sure that Parse requires positive -start with -count.`, func(t *testing.T) {
+		expectErr(t, []string{"-count"}, "provide -start")
+		expectErr(t, []string{"-count", "-start", "0"}, "provide -start")
+		expectErr(t, []string{"-count", "-start", "-1"}, "provide -start")
 	})
 
-	ftt.Run(`Make sure that Parse forbids -field or -limit to be used with -count.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-count", "-start", "1337", "-field", "items/task_id"}, "-field cannot")
-		expectErr([]string{"-count", "-start", "1337", "-limit", "100"}, "-limit cannot")
+	t.Run(`Make sure that Parse forbids -field or -limit to be used with -count.`, func(t *testing.T) {
+		expectErr(t, []string{"-count", "-start", "1337", "-field", "items/task_id"}, "-field cannot")
+		expectErr(t, []string{"-count", "-start", "1337", "-limit", "100"}, "-limit cannot")
 	})
 }
 
 func TestTasksOutput(t *testing.T) {
 	t.Parallel()
 
-	service := &swarmingtest.Client{
-		ListTasksMock: func(ctx context.Context, i int32, f float64, sq swarmingpb.StateQuery, s []string) ([]*swarmingpb.TaskResultResponse, error) {
-			assert.Loosely(t, s, should.Match([]string{"t:1", "t:2"}))
-			assert.Loosely(t, swarmingpb.StateQuery_QUERY_PENDING, should.Equal(sq))
-			return []*swarmingpb.TaskResultResponse{
-				{TaskId: "task1"},
-				{TaskId: "task2"},
-			}, nil
-		},
-		CountTasksMock: func(ctx context.Context, f float64, sq swarmingpb.StateQuery, s []string) (*swarmingpb.TasksCount, error) {
-			return &swarmingpb.TasksCount{
-				Count: 123,
-			}, nil
-		},
+	newService := func(t *testing.T) *swarmingtest.Client {
+		return &swarmingtest.Client{
+			ListTasksMock: func(ctx context.Context, i int32, f float64, sq swarmingpb.StateQuery, s []string) ([]*swarmingpb.TaskResultResponse, error) {
+				assert.Loosely(t, s, should.Match([]string{"t:1", "t:2"}))
+				assert.Loosely(t, swarmingpb.StateQuery_QUERY_PENDING, should.Equal(sq))
+				return []*swarmingpb.TaskResultResponse{
+					{TaskId: "task1"},
+					{TaskId: "task2"},
+				}, nil
+			},
+			CountTasksMock: func(ctx context.Context, f float64, sq swarmingpb.StateQuery, s []string) (*swarmingpb.TasksCount, error) {
+				return &swarmingpb.TasksCount{
+					Count: 123,
+				}, nil
+			},
+		}
 	}
 
-	ftt.Run(`Listing tasks`, t, func(t *ftt.Test) {
+	t.Run(`Listing tasks`, func(t *testing.T) {
 		_, code, stdout, _ := SubcommandTest(
 			context.Background(),
 			CmdTasks,
 			[]string{"-server", "example.com", "-state", "pending", "-tag", "t:1", "-tag", "t:2"},
-			nil, service,
+			nil, newService(t),
 		)
 		assert.Loosely(t, code, should.BeZero)
 		assert.Loosely(t, stdout, should.Equal(`[
@@ -94,12 +96,12 @@ func TestTasksOutput(t *testing.T) {
 `))
 	})
 
-	ftt.Run(`Counting tasks`, t, func(t *ftt.Test) {
+	t.Run(`Counting tasks`, func(t *testing.T) {
 		_, code, stdout, _ := SubcommandTest(
 			context.Background(),
 			CmdTasks,
 			[]string{"-server", "example.com", "-count", "-start", "12345"},
-			nil, service,
+			nil, newService(t),
 		)
 		assert.Loosely(t, code, should.BeZero)
 		assert.Loosely(t, stdout, should.Equal(`{
