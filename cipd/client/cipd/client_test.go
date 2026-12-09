@@ -52,6 +52,7 @@ import (
 	"go.chromium.org/luci/cipd/client/cipd/reader"
 	"go.chromium.org/luci/cipd/client/cipd/template"
 	"go.chromium.org/luci/cipd/common"
+	"go.chromium.org/luci/cipd/common/cipderr"
 )
 
 func init() {
@@ -112,6 +113,101 @@ func TestFetchACL(t *testing.T) {
 			_, err := client.FetchACL(ctx, "a/b/c")
 			assert.Loosely(c, err, should.ErrLike("blah error"))
 		})
+	})
+}
+
+func TestFetchPermissions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Full diagnose response", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		client, _, repo, _ := mockedCipdClient(t)
+
+		repo.expect(rpcCall{
+			method: "GetPermissions",
+			in:     &repopb.PrefixRequest{Prefix: "a/b/c"},
+			out: &repopb.Permissions{
+				OwningLuciProject:  "chromium",
+				Realm:              "chromium:ci",
+				LegacyAclsDisabled: true,
+				Grants: map[string]*repopb.Permissions_Grant{
+					"cipd.packages.diagnoseACL": {
+						Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: "cipd-acl-diagnosers"},
+					},
+					"cipd.packages.listInstances": {
+						Source: &repopb.Permissions_Grant_Realm{Realm: "chromium:ci"},
+					},
+					"cipd.packages.writeInstance": {
+						Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
+					},
+				},
+			},
+		})
+
+		got, err := client.FetchPermissions(ctx, "a/b/c")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Match(&PrefixPermissions{
+			OwningLUCIProject:  "chromium",
+			Realm:              "chromium:ci",
+			LegacyACLsDisabled: true,
+			Grants: map[string]PermissionGrant{
+				"cipd.packages.diagnoseACL":   {GlobalGroup: "cipd-acl-diagnosers"},
+				"cipd.packages.listInstances": {Realm: "chromium:ci"},
+				"cipd.packages.writeInstance": {LegacyRole: true},
+			},
+		}))
+		assert.That(t, got.Has("cipd.packages.diagnoseACL"), should.BeTrue)
+		assert.That(t, got.Has("cipd.packages.delete"), should.BeFalse)
+	})
+
+	t.Run("Non-diagnose response and root prefix", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		client, _, repo, _ := mockedCipdClient(t)
+
+		repo.expect(rpcCall{
+			method: "GetPermissions",
+			in:     &repopb.PrefixRequest{Prefix: ""},
+			out: &repopb.Permissions{
+				Grants: map[string]*repopb.Permissions_Grant{
+					"cipd.packages.listInstances": {},
+				},
+			},
+		})
+
+		got, err := client.FetchPermissions(ctx, "")
+		assert.NoErr(t, err)
+		assert.That(t, got, should.Match(&PrefixPermissions{
+			Grants: map[string]PermissionGrant{
+				"cipd.packages.listInstances": {},
+			},
+		}))
+		assert.That(t, got.Has("cipd.packages.listInstances"), should.BeTrue)
+		assert.That(t, got.Has("cipd.packages.diagnoseACL"), should.BeFalse)
+	})
+
+	t.Run("Bad prefix", func(t *testing.T) {
+		t.Parallel()
+		client, _, _, _ := mockedCipdClient(t)
+
+		_, err := client.FetchPermissions(t.Context(), "a/b////")
+		assert.ErrIsLike(t, err, "invalid package prefix")
+	})
+
+	t.Run("Error response", func(t *testing.T) {
+		t.Parallel()
+		client, _, repo, _ := mockedCipdClient(t)
+
+		repo.expect(rpcCall{
+			method: "GetPermissions",
+			in:     &repopb.PrefixRequest{Prefix: "a/b/c"},
+			err:    status.Errorf(codes.Internal, "boom"),
+		})
+
+		_, err := client.FetchPermissions(t.Context(), "a/b/c")
+		assert.ErrIsLike(t, err, "boom")
+		assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.BackendUnavailable))
 	})
 }
 

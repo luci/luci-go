@@ -15,6 +15,7 @@
 package cipd
 
 import (
+	"slices"
 	"time"
 
 	"go.chromium.org/luci/common/errors"
@@ -61,6 +62,85 @@ type PackageACLChange struct {
 	Role string
 	// Principal is a user or a group to grant or revoke a role for.
 	Principal string
+}
+
+// PrefixPermissions describes the caller's permissions and access control
+// metadata for a package prefix, as returned by Client.FetchPermissions.
+type PrefixPermissions struct {
+	// OwningLUCIProject is the LUCI project owning this prefix, if any.
+	// Only populated if the caller has `cipd.packages.diagnoseACL`.
+	OwningLUCIProject string `json:"owning_luci_project,omitempty"`
+
+	// Realm is the globally scoped LUCI realm (e.g. "<project>:<realm>")
+	// governing this prefix, if any.
+	// Only populated if the caller has `cipd.packages.diagnoseACL`.
+	Realm string `json:"realm,omitempty"`
+
+	// LegacyACLsDisabled is true if legacy ACL fallback is disabled for this
+	// prefix. Only populated if the caller has `cipd.packages.diagnoseACL`.
+	LegacyACLsDisabled bool `json:"legacy_acls_disabled,omitempty"`
+
+	// Grants maps each CIPD permission granted to the caller in this prefix to
+	// how it was granted (first matching source: GlobalGroup -> Realm ->
+	// LegacyRole). Absent keys indicate ungranted permissions. Grant details are
+	// only populated if the caller has `cipd.packages.diagnoseACL`; otherwise
+	// entries have an empty PermissionGrant.
+	Grants map[string]PermissionGrant `json:"grants,omitempty"`
+}
+
+// Has reports whether the caller has `perm` in this prefix.
+func (p *PrefixPermissions) Has(perm string) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.Grants[perm]
+	return ok
+}
+
+// PermissionGrant describes how a specific permission was granted to the
+// caller. At most one source field (GlobalGroup, Realm, or LegacyRole) is set;
+// all fields are empty when grant origins are redacted.
+type PermissionGrant struct {
+	// GlobalGroup is the global ACL group from prefixes.cfg that granted the
+	// permission.
+	GlobalGroup string `json:"global_group,omitempty"`
+
+	// Realm is the LUCI Realm binding (e.g. "<project>:<realm>") that granted
+	// the permission.
+	Realm string `json:"realm,omitempty"`
+
+	// LegacyRole is true if the permission was granted via legacy Datastore ACL
+	// fallback.
+	LegacyRole bool `json:"legacy_role,omitempty"`
+}
+
+func permissionsFromProto(p *repopb.Permissions) *PrefixPermissions {
+	if p == nil {
+		return &PrefixPermissions{}
+	}
+	out := &PrefixPermissions{
+		OwningLUCIProject:  p.OwningLuciProject,
+		Realm:              p.Realm,
+		LegacyACLsDisabled: p.LegacyAclsDisabled,
+	}
+	if len(p.Grants) > 0 {
+		out.Grants = make(map[string]PermissionGrant, len(p.Grants))
+		for permName, g := range p.Grants {
+			var pg PermissionGrant
+			if g != nil {
+				switch src := g.Source.(type) {
+				case *repopb.Permissions_Grant_GlobalGroup:
+					pg.GlobalGroup = src.GlobalGroup
+				case *repopb.Permissions_Grant_Realm:
+					pg.Realm = src.Realm
+				case *repopb.Permissions_Grant_LegacyRole:
+					pg.LegacyRole = src.LegacyRole
+				}
+			}
+			out.Grants[permName] = pg
+		}
+	}
+	return out
 }
 
 // prefixMetadataToACLs extracts ACLs for a prefix and all its parent prefixes
@@ -126,10 +206,8 @@ func grantRole(m *repopb.PrefixMetadata, role repopb.Role, principal string) boo
 		if acl.Role != role {
 			continue
 		}
-		for _, p := range acl.Principals {
-			if p == principal {
-				return false // already have it
-			}
+		if slices.Contains(acl.Principals, principal) {
+			return false // already have it
 		}
 		roleACL = acl
 	}

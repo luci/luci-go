@@ -231,6 +231,10 @@ type Client interface {
 	//   identity, for determining the returned Roles.
 	FetchRolesOnBehalfOf(ctx context.Context, prefix string, id identity.Identity) ([]string, error)
 
+	// FetchPermissions returns the caller's permissions and (when permitted)
+	// access control metadata and grant origins for the given package prefix.
+	FetchPermissions(ctx context.Context, prefix string) (*PrefixPermissions, error)
+
 	// ResolveVersion converts an instance ID, a tag or a ref into a concrete Pin.
 	ResolveVersion(ctx context.Context, packageName, version string) (common.Pin, error)
 
@@ -1263,6 +1267,27 @@ func (c *clientImpl) FetchRolesOnBehalfOf(ctx context.Context, prefix string, id
 		out[i] = r.Role.String()
 	}
 	return out, nil
+}
+
+func (c *clientImpl) FetchPermissions(ctx context.Context, prefix string) (perms *PrefixPermissions, err error) {
+	defer func() {
+		cipderr.AttachDetails(&err, cipderr.Details{
+			Package: prefix,
+		})
+	}()
+
+	if _, err := common.ValidatePackagePrefix(prefix); err != nil {
+		return nil, err
+	}
+
+	resp, err := c.repo.GetPermissions(ctx, &repopb.PrefixRequest{
+		Prefix: prefix,
+	}, expectedCodes)
+	if err != nil {
+		return nil, c.rpcErr(err, nil)
+	}
+
+	return permissionsFromProto(resp), nil
 }
 
 func (c *clientImpl) ListPackages(ctx context.Context, prefix string, recursive, includeHidden bool) (list []string, err error) {
