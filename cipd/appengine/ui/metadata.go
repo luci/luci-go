@@ -45,9 +45,13 @@ type prefixMetadataBlock struct {
 	RealmHref             string
 	LegacyACLsDisabled    bool
 
-	// CallerPermissions is a sorted list of unconditional permissions granted to
-	// the caller.
-	CallerPermissions []string
+	// HasAnyPermissions is true if the caller has at least one unconditional
+	// permission on this prefix.
+	HasAnyPermissions bool
+
+	// PermissionGroups organizes all CIPD permissions into the 5 GlobalACLs
+	// groups (in least-to-most-sensitive order) for expandable chip rendering.
+	PermissionGroups []*permissionGroupBlock
 
 	// CanReadInstanceInfo is true if the caller has `cipd.packages.readInstanceInfo`.
 	CanReadInstanceInfo bool
@@ -63,6 +67,22 @@ type prefixMetadataBlock struct {
 	// CallerRoles is legacy roles of the current caller.
 	// Populated only when CanDiagnose && !CanViewLegacyACLs && !LegacyACLsDisabled.
 	CallerRoles []string
+}
+
+type permissionGroupBlock struct {
+	ID          string            // DOM-safe collapse target id, e.g. "perm-group-acl-viewer"
+	Label       string            // display label, e.g. "ACL Viewer", "Reader"
+	ChipClass   string            // Bootstrap class: btn-success (all), btn-primary (some), btn-secondary (none)
+	Granted     int               // count of granted permissions in this group
+	Total       int               // total number of permissions in this group
+	Permissions []*permissionItem // sorted by name
+}
+
+type permissionItem struct {
+	Name        string // full permission name, e.g. "cipd.packages.listInstances"
+	Description string // tooltip description
+	Granted     bool
+	// TODO(b/567257598): populate grant origin fields from GetPermissions.
 }
 
 type metadataACL struct {
@@ -105,22 +125,53 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		return nil, err
 	}
 
-	var perms []string
-	for p := range permsResp.Grants {
-		perms = append(perms, p)
-	}
-	slices.Sort(perms)
-
 	_, hasDiagnoseACL := permsResp.Grants[perm.DiagnoseACL.Perm().Name()]
 	_, canViewLegacyACLs := permsResp.Grants[perm.ReadLegacyRoles.Perm().Name()]
 	_, canReadInstanceInfo := permsResp.Grants[perm.ReadInstanceInfo.Perm().Name()]
+
+	allGroups := perm.AllGroups()
+	permGroups := make([]*permissionGroupBlock, 0, len(allGroups))
+	hasAnyPerm := false
+	for _, g := range allGroups {
+		gPerms := g.Permissions()
+		items := make([]*permissionItem, len(gPerms))
+		grantedCount := 0
+		for i, p := range gPerms {
+			_, granted := permsResp.Grants[p.Perm().Name()]
+			if granted {
+				grantedCount++
+				hasAnyPerm = true
+			}
+			items[i] = &permissionItem{
+				Name:        p.Perm().Name(),
+				Description: p.Description(),
+				Granted:     granted,
+			}
+		}
+		chipClass := "btn-secondary"
+		switch {
+		case grantedCount == len(gPerms) && len(gPerms) > 0:
+			chipClass = "btn-success"
+		case grantedCount > 0:
+			chipClass = "btn-primary"
+		}
+		permGroups = append(permGroups, &permissionGroupBlock{
+			ID:          "perm-group-" + strings.ReplaceAll(strings.ToLower(g.Label()), " ", "-"),
+			Label:       g.Label(),
+			ChipClass:   chipClass,
+			Granted:     grantedCount,
+			Total:       len(gPerms),
+			Permissions: items,
+		})
+	}
 
 	out := &prefixMetadataBlock{
 		CanDiagnose:         hasDiagnoseACL,
 		OwningLuciProject:   permsResp.OwningLuciProject,
 		Realm:               permsResp.Realm,
 		LegacyACLsDisabled:  permsResp.LegacyAclsDisabled,
-		CallerPermissions:   perms,
+		HasAnyPermissions:   hasAnyPerm,
+		PermissionGroups:    permGroups,
 		CanReadInstanceInfo: canReadInstanceInfo,
 	}
 	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != nil && cfgURL.Scheme != "file" {

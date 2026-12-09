@@ -81,17 +81,37 @@
       </table>
       {{end}}
 
-      {{if or .Metadata.CallerPermissions (not .IsAnonymous)}}
+      {{if or .Metadata.HasAnyPermissions (not .IsAnonymous)}}
       <h6 class="mb-2"><b>Your permissions</b></h6>
-      {{if .Metadata.CallerPermissions}}
-      <div class="d-flex flex-wrap gap-1 mb-3">
-        {{range $perm := .Metadata.CallerPermissions}}
-        <span class="badge bg-light text-dark border fw-normal"><code class="text-reset">{{$perm}}</code></span>
+      <div class="d-flex flex-wrap gap-1 mb-2">
+        {{range $grp := .Metadata.PermissionGroups}}
+        <button type="button"
+                class="btn btn-sm rounded-pill perm-chip {{$grp.ChipClass}}"
+                data-bs-toggle="collapse"
+                data-bs-target="#{{$grp.ID}}"
+                aria-expanded="false"
+                aria-controls="{{$grp.ID}}">
+          {{$grp.Label}} <span class="perm-chip-count ms-1">{{$grp.Granted}}/{{$grp.Total}}</span>
+        </button>
         {{end}}
       </div>
-      {{else}}
-      <p>None</p>
-      {{end}}
+      <div class="mb-3">
+        {{range $grp := .Metadata.PermissionGroups}}
+        <div class="collapse mb-2" id="{{$grp.ID}}">
+          <div class="card card-body p-2">
+            <div class="small fw-bold mb-1">{{$grp.Label}} ({{$grp.Granted}}/{{$grp.Total}})</div>
+            <table class="table table-sm mb-0">
+              {{range $perm := $grp.Permissions}}
+              <tr{{if not $perm.Granted}} class="text-muted"{{end}}>
+                <td style="width: 1.4em;">{{if $perm.Granted}}<span class="text-success fw-bold" title="Granted">&#10003;</span>{{else}}<span title="Not granted">&mdash;</span>{{end}}</td>
+                <td><code class="text-reset perm-name" data-bs-toggle="tooltip" title="{{$perm.Description}}">{{$perm.Name}}</code></td>
+              </tr>
+              {{end}}
+            </table>
+          </div>
+        </div>
+        {{end}}
+      </div>
       {{end}}
 
       {{if and .Metadata.CanDiagnose (not .Metadata.LegacyACLsDisabled)}}
