@@ -415,7 +415,7 @@ func (cmd *collectImpl) fetchTaskResults(ctx context.Context, svc swarming.Clien
 					Hash:      res.result.CasOutputRoot.Digest.Hash,
 					SizeBytes: res.result.CasOutputRoot.Digest.SizeBytes,
 				},
-			})
+			}, nil)
 			if err != nil {
 				return errors.Fmt("fetching isolated output of %s: %w", res.taskID, err)
 			}

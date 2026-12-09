@@ -90,10 +90,10 @@ github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5 h1:0CwZNZbxp69SHPd
 github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5/go.mod h1:wHh0iHkYZB8zMSxRWpUBQtwG5a7fFgvEO+odwuTv2gs=
 github.com/bazelbuild/buildtools v0.0.0-20221004120235-7186f635531b h1:jhiMzJ+8unnLRtV8rpbWBFE9pFNzIqgUTyZU5aA++w8=
 github.com/bazelbuild/buildtools v0.0.0-20221004120235-7186f635531b/go.mod h1:689QdV3hBP7Vo9dJMmzhoYIyo/9iMhEmHkJcnaPRCbo=
-github.com/bazelbuild/remote-apis v0.0.0-20260216160025-715b73f3f9e4 h1:xex9wjjRwOt2OAR30ScGve5AOwDIvTYAJKoXmU/uPXs=
-github.com/bazelbuild/remote-apis v0.0.0-20260216160025-715b73f3f9e4/go.mod h1:7Tyi5f5+hG+6LwC0X/G/EjCQS4ZYJUcpY0geSsU2NAw=
-github.com/bazelbuild/remote-apis-sdks v0.0.0-20261016172048-0e08b587cfaf h1:ZQzqDyRVAwG/ts4+nVrZSfc502lb+x/Mok5BkaSddTM=
-github.com/bazelbuild/remote-apis-sdks v0.0.0-20261016172048-0e08b587cfaf/go.mod h1:TJlbnIaiJQr3pgZ+EBscj/bpu9wBawCHcqd+YAgumOs=
+github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530 h1:4FUwC8qRjepnmh+atYI+8ohckGmxXqg72R54urfVtQw=
+github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530/go.mod h1:7Tyi5f5+hG+6LwC0X/G/EjCQS4ZYJUcpY0geSsU2NAw=
+github.com/bazelbuild/remote-apis-sdks v0.0.0-20261110140140-7804cbc610af h1:ieKJD1CcJB3LP6wKQqd3886wGy4JRTNt7+pXqLkrj58=
+github.com/bazelbuild/remote-apis-sdks v0.0.0-20261110140140-7804cbc610af/go.mod h1:Jea6fcrcpTkdVA0n4e5cclJpRzWlUGjI7vK3jVG2dPY=
 github.com/bmatcuk/doublestar v1.3.4 h1:gPypJ5xD31uhX6Tf54sDPUOBXTqKH4c9aPY66CyQrS0=
 github.com/bmatcuk/doublestar v1.3.4/go.mod h1:wiQtGV+rzVYxB7WIlirSN++5HPtPlXEo9MEoZQC/PmE=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=

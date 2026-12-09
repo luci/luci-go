@@ -40,8 +40,8 @@ require (
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/armon/go-radix v1.0.0
 	github.com/bazelbuild/buildtools v0.0.0-20221004120235-7186f635531b
-	github.com/bazelbuild/remote-apis v0.0.0-20260216160025-715b73f3f9e4
-	github.com/bazelbuild/remote-apis-sdks v0.0.0-20261016172048-0e08b587cfaf
+	github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530
+	github.com/bazelbuild/remote-apis-sdks v0.0.0-20261110140140-7804cbc610af
 	github.com/bmatcuk/doublestar v1.3.4
 	github.com/danjacques/gofslock v0.0.0-20240212154529-d899e02bfe22
 	github.com/dgraph-io/badger/v4 v4.9.6

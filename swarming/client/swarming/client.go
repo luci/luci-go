@@ -25,7 +25,6 @@ import (
 
 	rbeclient "github.com/bazelbuild/remote-apis-sdks/go/pkg/client"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
-	"github.com/bazelbuild/remote-apis-sdks/go/pkg/filemetadata"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -64,7 +63,7 @@ const (
 // UserAgent identifies the version of the client.
 //
 // It is sent in all RPCs.
-var UserAgent = "swarming 0.5.3"
+var UserAgent = "swarming 0.5.4"
 
 func init() {
 	ver, err := version.GetStartupVersion()
@@ -99,7 +98,7 @@ type Client interface {
 	TerminateBot(ctx context.Context, botID string, reason string) (*swarmingpb.TerminateResponse, error)
 	ListBotTasks(ctx context.Context, botID string, limit int32, start float64, state swarmingpb.StateQuery) ([]*swarmingpb.TaskResultResponse, error)
 
-	FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference) ([]string, error)
+	FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference, opts *casclient.DownloadOptions) ([]string, error)
 }
 
 // TaskResultFields defines what optional parts of TaskResultResponse to get.
@@ -482,7 +481,7 @@ func (s *swarmingServiceImpl) TaskOutput(ctx context.Context, taskID string, out
 }
 
 // FilesFromCAS downloads outputs from CAS.
-func (s *swarmingServiceImpl) FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference) ([]string, error) {
+func (s *swarmingServiceImpl) FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference, opts *casclient.DownloadOptions) ([]string, error) {
 	cascli, err := s.rbeClient(casRef.CasInstance)
 	if err != nil {
 		return nil, err
@@ -491,7 +490,7 @@ func (s *swarmingServiceImpl) FilesFromCAS(ctx context.Context, outdir string, c
 		Hash: casRef.Digest.Hash,
 		Size: casRef.Digest.SizeBytes,
 	}
-	outputs, _, err := cascli.DownloadDirectory(ctx, d, outdir, filemetadata.NewNoopCache())
+	outputs, err := casclient.Download(ctx, cascli, d, outdir, opts)
 	if err != nil {
 		return nil, errors.Fmt("failed to download directory: %w", err)
 	}

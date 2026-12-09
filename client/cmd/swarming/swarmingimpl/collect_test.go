@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/client/cmd/swarming/swarmingimpl/output"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
@@ -131,7 +132,7 @@ func TestCollect(t *testing.T) {
 				return swarmingpb.TaskState_COMPLETED, err
 			},
 
-			FilesFromCASMock: func(ctx context.Context, outdir string, casRef *swarmingpb.CASReference) ([]string, error) {
+			FilesFromCASMock: func(ctx context.Context, outdir string, casRef *swarmingpb.CASReference, opts *casclient.DownloadOptions) ([]string, error) {
 				if casRef.CasInstance != "cas-instance" {
 					panic("unexpected CAS instance")
 				}

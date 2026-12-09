@@ -34,6 +34,7 @@ import (
 	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/client/cipd/ensure"
 	"go.chromium.org/luci/cipd/client/cipd/template"
+	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/client/cmd/swarming/swarmingimpl/base"
 	"go.chromium.org/luci/client/cmd/swarming/swarmingimpl/output"
 	"go.chromium.org/luci/common/errors"
@@ -114,7 +115,7 @@ func (cmd *reproduceImpl) Execute(ctx context.Context, svc swarming.Client, sink
 	// cache that is not available locally.
 	properties := tr.TaskSlices[len(tr.TaskSlices)-1].Properties
 
-	execCmd, err := cmd.prepareTaskRequestEnvironment(ctx, properties, svc, extra.AuthFlags)
+	execCmd, err := cmd.prepareTaskRequestEnvironment(ctx, properties, svc)
 	if err != nil {
 		return errors.Fmt("failed to create command from task request: %w", err)
 	}
@@ -150,13 +151,8 @@ func (cmd *reproduceImpl) executeTaskRequestCommand(ctx context.Context, tr *swa
 	return nil
 }
 
-func (cmd *reproduceImpl) prepareTaskRequestEnvironment(ctx context.Context, properties *swarmingpb.TaskProperties, svc swarming.Client, auth base.AuthFlags) (*exec.Cmd, error) {
-	execDir := cmd.work
-	if properties.RelativeCwd != "" {
-		// TODO(vadimsh): Forbid "..".
-		execDir = filepath.Join(execDir, properties.RelativeCwd)
-	}
-	if err := prepareDir(execDir); err != nil {
+func (cmd *reproduceImpl) prepareTaskRequestEnvironment(ctx context.Context, properties *swarmingpb.TaskProperties, svc swarming.Client) (*exec.Cmd, error) {
+	if err := prepareDir(cmd.work); err != nil {
 		return nil, err
 	}
 	if err := prepareDir(cmd.out); err != nil {
@@ -186,9 +182,12 @@ func (cmd *reproduceImpl) prepareTaskRequestEnvironment(ctx context.Context, pro
 		cmdEnvMap.Set(prefix.Key, strings.Join(paths, string(os.PathListSeparator)))
 	}
 
-	// Support RBE-CAS input in task request.
+	// Support RBE-CAS input in task request. They often use symlinks, allow that.
+	// At this point the caller is about to run an executable downloaded from the
+	// RBE-CAS. The RBE-CAS tree is assumed to be sufficiently trusted already.
 	if properties.CasInputRoot != nil {
-		if _, err := svc.FilesFromCAS(ctx, cmd.work, properties.CasInputRoot); err != nil {
+		opts := &casclient.DownloadOptions{UnrestrictedSymlinks: true}
+		if _, err := svc.FilesFromCAS(ctx, cmd.work, properties.CasInputRoot, opts); err != nil {
 			return nil, errors.Fmt("failed to fetch files from RBE-CAS: %w", err)
 		}
 	}
@@ -221,6 +220,20 @@ func (cmd *reproduceImpl) prepareTaskRequestEnvironment(ctx context.Context, pro
 		return nil, errors.Fmt("failed to process command in properties: %w", err)
 	}
 
+	// Make sure not to execute anything outside of the work directory as a basic
+	// precaution. The RBE-CAS tree can still totally contains a symlink pointing
+	// outside, so this is not really a security check.
+	execDir := cmd.work
+	if properties.RelativeCwd != "" {
+		execDir, err = applyRelativeCwd(cmd.work, properties.RelativeCwd)
+		if err != nil {
+			return nil, errors.Fmt("bad relative cwd %q: %w", properties.RelativeCwd, err)
+		}
+		if err := os.MkdirAll(execDir, os.ModePerm); err != nil {
+			return nil, errors.Fmt("creating cwd: %w", err)
+		}
+	}
+
 	execCmd := exec.CommandContext(ctx, processedCmds[0], processedCmds[1:]...)
 	execCmd.Env = cmdEnvMap.Sorted()
 	execCmd.Dir = execDir
@@ -228,6 +241,27 @@ func (cmd *reproduceImpl) prepareTaskRequestEnvironment(ctx context.Context, pro
 	execCmd.Stderr = os.Stderr
 
 	return execCmd, nil
+}
+
+func applyRelativeCwd(root, rel string) (string, error) {
+	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
+		return "", errors.Fmt("an absolute path")
+	}
+	for _, sep := range []string{"/", "\\"} {
+		rel = strings.ReplaceAll(rel, sep, string(os.PathSeparator))
+	}
+	if filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
+		return "", errors.Fmt("an absolute path")
+	}
+	abs := filepath.Join(root, rel)
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.Fmt("escapes the root: %q", rel)
+	}
+	return abs, nil
 }
 
 func downloadCIPDPackages(ctx context.Context, workdir string, slicesByPath map[string]ensure.PackageSlice) error {

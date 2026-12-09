@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/cipd/client/cipd/ensure"
+	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/common/system/environ"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -147,13 +148,13 @@ func TestPrepareTaskRequestEnvironment(t *testing.T) {
 		}
 
 		service := &swarmingtest.Client{
-			FilesFromCASMock: func(_ context.Context, _ string, _ *swarmingpb.CASReference) ([]string, error) {
+			FilesFromCASMock: func(_ context.Context, _ string, _ *swarmingpb.CASReference, _ *casclient.DownloadOptions) ([]string, error) {
 				fetchedCASFiles = true
 				return []string{}, nil
 			},
 		}
 
-		cmd, err := c.prepareTaskRequestEnvironment(ctx, properties, service, &testAuthFlags{})
+		cmd, err := c.prepareTaskRequestEnvironment(ctx, properties, service)
 		assert.Loosely(t, err, should.BeNil)
 
 		expected := exec.CommandContext(ctx, "rbd", "stream", "-test-id-prefix",

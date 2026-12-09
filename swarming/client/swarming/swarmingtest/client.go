@@ -20,6 +20,8 @@ import (
 	"io"
 	"time"
 
+	"go.chromium.org/luci/client/casclient"
+
 	"go.chromium.org/luci/swarming/client/swarming"
 	swarmingpb "go.chromium.org/luci/swarming/proto/api_v2"
 )
@@ -41,7 +43,7 @@ type Client struct {
 	DeleteBotMock      func(ctx context.Context, botID string) (*swarmingpb.DeleteResponse, error)
 	TerminateBotMock   func(ctx context.Context, botID string, reason string) (*swarmingpb.TerminateResponse, error)
 	ListBotTasksMock   func(ctx context.Context, botID string, limit int32, start float64, state swarmingpb.StateQuery) ([]*swarmingpb.TaskResultResponse, error)
-	FilesFromCASMock   func(ctx context.Context, outdir string, casRef *swarmingpb.CASReference) ([]string, error)
+	FilesFromCASMock   func(ctx context.Context, outdir string, casRef *swarmingpb.CASReference, opts *casclient.DownloadOptions) ([]string, error)
 }
 
 func (c *Client) Close(ctx context.Context) {}
@@ -106,6 +108,6 @@ func (c *Client) ListBotTasks(ctx context.Context, botID string, limit int32, st
 	return c.ListBotTasksMock(ctx, botID, limit, start, state)
 }
 
-func (c *Client) FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference) ([]string, error) {
-	return c.FilesFromCASMock(ctx, outdir, casRef)
+func (c *Client) FilesFromCAS(ctx context.Context, outdir string, casRef *swarmingpb.CASReference, opts *casclient.DownloadOptions) ([]string, error) {
+	return c.FilesFromCASMock(ctx, outdir, casRef, opts)
 }

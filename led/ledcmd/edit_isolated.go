@@ -165,7 +165,7 @@ func downloadFromCas(ctx context.Context, casRef *swarmingpb.CASReference, casCl
 		Size: casRef.Digest.SizeBytes,
 	}
 	logging.Infof(ctx, "downloading from RBE-CAS...")
-	_, _, err := casClient.DownloadDirectory(ctx, d, tdir, filemetadata.NewNoopCache())
+	_, err := casclient.Download(ctx, casClient, d, tdir, nil)
 	if err != nil {
 		return errors.Fmt("failed to download directory: %w", err)
 	}
