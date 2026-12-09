@@ -16,6 +16,8 @@ package perm
 
 import (
 	"maps"
+
+	"go.chromium.org/luci/cipd/api/cipd/v1/repopb"
 )
 
 // GrantKind identifies the authorization mechanism that granted a [Permission].
@@ -52,6 +54,31 @@ type Grant struct {
 // Valid reports whether this Grant represents an active permission grant.
 func (g Grant) Valid() bool {
 	return g.Kind != GrantNone
+}
+
+// ToProto converts this Grant into its protobuf representation.
+//
+// If `diagnose` is false, returns `nil`.
+func (g Grant) ToProto(diagnose bool) *repopb.Permissions_Grant {
+	if !diagnose {
+		return nil
+	}
+	switch g.Kind {
+	case GrantGlobalGroup:
+		return &repopb.Permissions_Grant{
+			Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: g.Value},
+		}
+	case GrantRealm:
+		return &repopb.Permissions_Grant{
+			Source: &repopb.Permissions_Grant_Realm{Realm: g.Value},
+		}
+	case GrantLegacyRole:
+		return &repopb.Permissions_Grant{
+			Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
+		}
+	default:
+		return nil
+	}
 }
 
 // Grants maps [Permission]s to the valid [Grant] explaining how it was

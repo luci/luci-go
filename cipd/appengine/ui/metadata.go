@@ -106,15 +106,14 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 	}
 
 	var perms []string
-	for p, granted := range permsResp.Permissions {
-		if granted {
-			perms = append(perms, p)
-		}
+	for p := range permsResp.Grants {
+		perms = append(perms, p)
 	}
 	slices.Sort(perms)
 
-	hasDiagnoseACL := permsResp.Permissions[perm.DiagnoseACL.Perm().Name()]
-	canViewLegacyACLs := permsResp.Permissions[perm.ReadLegacyRoles.Perm().Name()]
+	_, hasDiagnoseACL := permsResp.Grants[perm.DiagnoseACL.Perm().Name()]
+	_, canViewLegacyACLs := permsResp.Grants[perm.ReadLegacyRoles.Perm().Name()]
+	_, canReadInstanceInfo := permsResp.Grants[perm.ReadInstanceInfo.Perm().Name()]
 
 	out := &prefixMetadataBlock{
 		CanDiagnose:         hasDiagnoseACL,
@@ -122,7 +121,7 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		Realm:               permsResp.Realm,
 		LegacyACLsDisabled:  permsResp.LegacyAclsDisabled,
 		CallerPermissions:   perms,
-		CanReadInstanceInfo: permsResp.Permissions[perm.ReadInstanceInfo.Perm().Name()],
+		CanReadInstanceInfo: canReadInstanceInfo,
 	}
 	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != nil && cfgURL.Scheme != "file" {
 		if out.OwningLuciProject != "" {

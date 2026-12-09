@@ -256,13 +256,15 @@ func (impl *repoImpl) GetPermissions(ctx context.Context, r *repopb.PrefixReques
 		return nil, err
 	}
 
-	perms := make(map[string]bool, len(allPerms))
-	for p := range allPerms {
-		perms[p.Perm().Name()] = gotPerms.Has(p)
+	canDiagnose := gotPerms.Has(perm.DiagnoseACL)
+	resp = &repopb.Permissions{}
+	if len(gotPerms) > 0 {
+		resp.Grants = make(map[string]*repopb.Permissions_Grant, len(gotPerms))
+		for p, grant := range gotPerms {
+			resp.Grants[p.Perm().Name()] = grant.ToProto(canDiagnose)
+		}
 	}
-
-	resp = &repopb.Permissions{Permissions: perms}
-	if gotPerms.Has(perm.DiagnoseACL) {
+	if canDiagnose {
 		resp.OwningLuciProject = cfg.Service.OwningLuciProject
 		resp.Realm = cfg.Realm
 		resp.LegacyAclsDisabled = !cfg.Service.EnableLegacyAclFallback

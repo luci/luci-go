@@ -50,7 +50,6 @@ import (
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
-	"go.chromium.org/luci/server/auth/realms"
 	"go.chromium.org/luci/server/auth/service/protocol"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
@@ -735,28 +734,27 @@ func TestGetPermissions(t *testing.T) {
 			}), &repopb.PrefixRequest{Prefix: prefix})
 		}
 
-		permsForRole := func(maxRole repopb.Role, extra ...realms.Permission) map[string]bool {
-			ret := make(map[string]bool, len(perm.AllPermissions))
-			extraSet := make(map[realms.Permission]bool, len(extra))
-			for _, e := range extra {
-				extraSet[e] = true
-			}
+		grantsForLegacy := func(maxRole repopb.Role) map[string]*repopb.Permissions_Grant {
+			ret := make(map[string]*repopb.Permissions_Grant)
 			for p := range perm.AllPermissionsSet() {
-				has := (p.Role() != repopb.Role_ROLE_UNSPECIFIED && p.Role() <= maxRole) || extraSet[p.Perm()]
-				ret[p.Perm().Name()] = has
+				if p.Role() != repopb.Role_ROLE_UNSPECIFIED && p.Role() <= maxRole {
+					ret[p.Perm().Name()] = &repopb.Permissions_Grant{
+						Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
+					}
+				}
 			}
 			return ret
 		}
 
 		t.Run("Legacy ACL fallback enabled", func(t *ftt.Test) {
 			// Legacy WRITER implies READER (and therefore DiagnoseACL), so
-			// OwningLuciProject and Realm are populated.
+			// OwningLuciProject, Realm, and grant sources are populated.
 			resp, err := call("a/b/c/d/", "user:writer@google.com")
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
 				OwningLuciProject: "project",
 				Realm:             "project:realm",
-				Permissions:       permsForRole(repopb.Role_WRITER),
+				Grants:            grantsForLegacy(repopb.Role_WRITER),
 			}))
 
 			// Legacy OWNER at root prefix.
@@ -765,15 +763,13 @@ func TestGetPermissions(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
 				OwningLuciProject: "project",
 				Realm:             "project:realm",
-				Permissions:       permsForRole(repopb.Role_OWNER),
+				Grants:            grantsForLegacy(repopb.Role_OWNER),
 			}))
 
-			// Anonymous without permissions gets all false entries and no config details.
+			// Anonymous without permissions gets empty response and no config details.
 			resp, err = call("a/b/c/d", "anonymous:anonymous")
 			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED),
-			}))
+			assert.Loosely(t, resp, should.Match(&repopb.Permissions{}))
 		})
 
 		t.Run("Realm permissions with legacy fallback disabled", func(t *ftt.Test) {
@@ -789,7 +785,7 @@ func TestGetPermissions(t *testing.T) {
 			}
 
 			// Caller with DiagnoseACL, unconditional DetachRef, and conditional WriteRef:
-			// conditional WriteRef is false because permissions are checked unconditionally.
+			// conditional WriteRef is absent because permissions are checked unconditionally.
 			resp, err := call(
 				"a/b/c/d", "user:writer@google.com",
 				authtest.MockPermission("user:writer@google.com", "project:realm", perm.DiagnoseACL.Perm()),
@@ -804,11 +800,15 @@ func TestGetPermissions(t *testing.T) {
 				OwningLuciProject:  "project",
 				Realm:              "project:realm",
 				LegacyAclsDisabled: true,
-				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.DetachRef.Perm()),
+				Grants: map[string]*repopb.Permissions_Grant{
+					perm.DiagnoseACL.Perm().Name(): {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
+					perm.DetachRef.Perm().Name():   {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
+				},
 			}))
 
-			// Caller with read permissions but without DiagnoseACL gets Permissions,
-			// but none of OwningLuciProject, Realm, or LegacyAclsDisabled.
+			// Caller with read permissions but without DiagnoseACL gets empty Grant
+			// values (origin redacted) and none of OwningLuciProject, Realm, or
+			// LegacyAclsDisabled.
 			resp, err = call(
 				"a/b/c/d", "user:reader@example.com",
 				authtest.MockPermission("user:reader@example.com", "project:realm", perm.ListInstances.Perm()),
@@ -816,7 +816,10 @@ func TestGetPermissions(t *testing.T) {
 			)
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Permissions: permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.ListInstances.Perm(), perm.ReadInstanceData.Perm()),
+				Grants: map[string]*repopb.Permissions_Grant{
+					perm.ListInstances.Perm().Name():    {},
+					perm.ReadInstanceData.Perm().Name(): {},
+				},
 			}))
 
 			// Caller in PrefixesViewers special group gets DiagnoseACL + ReadLegacyRoles
@@ -826,11 +829,15 @@ func TestGetPermissions(t *testing.T) {
 				authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
 			)
 			assert.NoErr(t, err)
+			diagGroup := prefixcfg.DefaultGlobalGroups().AclViewerGroup
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
 				OwningLuciProject:  "project",
 				Realm:              "project:realm",
 				LegacyAclsDisabled: true,
-				Permissions:        permsForRole(repopb.Role_ROLE_UNSPECIFIED, perm.DiagnoseACL.Perm(), perm.ReadLegacyRoles.Perm()),
+				Grants: map[string]*repopb.Permissions_Grant{
+					perm.DiagnoseACL.Perm().Name():     {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
+					perm.ReadLegacyRoles.Perm().Name(): {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
+				},
 			}))
 
 			// Legacy metadata is never fetched when fallback is disabled.
@@ -851,8 +858,8 @@ func TestGetPermissions(t *testing.T) {
 			}
 
 			// Blocked identity loses write, cleaner, and admin-group delete
-			// permissions, but retains read permissions (including via default
-			// global ReaderGroup = administrators).
+			// permissions, but retains read permissions (with origins redacted since
+			// caller lacks DiagnoseACL).
 			resp, err := call(
 				"a/b/c/d", "user:writer@google.com",
 				authtest.MockPermission("user:writer@google.com", "project:realm", perm.ReadInstanceData.Perm()),
@@ -860,10 +867,14 @@ func TestGetPermissions(t *testing.T) {
 				authtest.MockMembership("user:writer@google.com", rpcacl.AdminGroup),
 			)
 			assert.NoErr(t, err)
-			wantBlocked := permsForRole(repopb.Role_READER)
-			wantBlocked[perm.DiagnoseACL.Perm().Name()] = false
+			wantBlocked := make(map[string]*repopb.Permissions_Grant)
+			for p := range perm.AllPermissionsSet() {
+				if p.Role() == repopb.Role_READER && p != perm.DiagnoseACL {
+					wantBlocked[p.Perm().Name()] = &repopb.Permissions_Grant{}
+				}
+			}
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Permissions: wantBlocked,
+				Grants: wantBlocked,
 			}))
 
 			// Allowed identity retains realm and global reader/cleaner/writer/delete
@@ -875,13 +886,26 @@ func TestGetPermissions(t *testing.T) {
 				authtest.MockMembership("user:allowed@example.com", rpcacl.AdminGroup),
 			)
 			assert.NoErr(t, err)
-			wantAllowed := permsForRole(repopb.Role_OWNER, perm.DeletePackage.Perm())
-			wantAllowed[perm.ReadLegacyRoles.Perm().Name()] = false
+			wantAllowed := make(map[string]*repopb.Permissions_Grant, len(perm.AllPermissions)-1)
+			for p := range perm.AllPermissionsSet() {
+				switch p {
+				case perm.ReadLegacyRoles:
+					continue
+				case perm.DiagnoseACL:
+					wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
+						Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"},
+					}
+				default:
+					wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
+						Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: rpcacl.AdminGroup},
+					}
+				}
+			}
 			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
 				OwningLuciProject:  "project",
 				Realm:              "project:realm",
 				LegacyAclsDisabled: true,
-				Permissions:        wantAllowed,
+				Grants:             wantAllowed,
 			}))
 		})
 

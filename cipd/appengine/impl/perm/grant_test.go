@@ -19,6 +19,8 @@ import (
 
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
+
+	"go.chromium.org/luci/cipd/api/cipd/v1/repopb"
 )
 
 func TestGrants(t *testing.T) {
@@ -51,4 +53,18 @@ func TestGrants(t *testing.T) {
 	dst.Add(DeletePackage, wantDel)
 	assert.That(t, g.Has(DeletePackage), should.BeFalse) // clone isolated from g
 	assert.That(t, dst.Set(), should.Match(SetOf(DiagnoseACL, DeletePackage)))
+
+	assert.Loosely(t, (Grant{}).ToProto(true), should.BeNil)
+	assert.That(t, wantDiag.ToProto(true), should.Match(&repopb.Permissions_Grant{
+		Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: "cipd-prefixes-viewers"},
+	}))
+	assert.Loosely(t, wantDiag.ToProto(false), should.BeNil)
+	assert.That(t, (Grant{Kind: GrantRealm, Value: "proj:ci"}).ToProto(true), should.Match(&repopb.Permissions_Grant{
+		Source: &repopb.Permissions_Grant_Realm{Realm: "proj:ci"},
+	}))
+	assert.Loosely(t, (Grant{Kind: GrantRealm, Value: "proj:ci"}).ToProto(false), should.BeNil)
+	assert.That(t, (Grant{Kind: GrantLegacyRole}).ToProto(true), should.Match(&repopb.Permissions_Grant{
+		Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
+	}))
+	assert.Loosely(t, (Grant{Kind: GrantLegacyRole}).ToProto(false), should.BeNil)
 }

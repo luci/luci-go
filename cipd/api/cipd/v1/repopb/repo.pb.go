@@ -514,18 +514,19 @@ type Permissions struct {
 	//
 	// Only populated if caller has `cipd.packages.diagnoseACL`.
 	LegacyAclsDisabled bool `protobuf:"varint,3,opt,name=legacy_acls_disabled,json=legacyAclsDisabled,proto3" json:"legacy_acls_disabled,omitempty"`
-	// Map of all possible CIPD permissions to whether the caller has them in the
-	// requested prefix.
+	// Map of CIPD permissions granted to the caller in the requested prefix to
+	// how each permission was granted. Absent keys indicate ungranted
+	// permissions.
 	//
 	// Note that if legacy ACLs are enabled, or if the caller is part of one
 	// of the special groups (like "cipd-prefixes-viewers"), you will also see
 	// permissions here granted via those paths.
 	//
-	// Realm permissions will only be true if the caller has them unconditionally
-	// (specifically, permissions which are checked with an attribute in other
-	// RPCs are checked here without attributes, so conditional bindings will not
-	// match).
-	Permissions   map[string]bool `protobuf:"bytes,4,rep,name=permissions,proto3" json:"permissions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Realm permissions will only be included if the caller has them
+	// unconditionally (specifically, permissions which are checked with an
+	// attribute in other RPCs are checked here without attributes, so
+	// conditional bindings will not match).
+	Grants        map[string]*Permissions_Grant `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -581,9 +582,9 @@ func (x *Permissions) GetLegacyAclsDisabled() bool {
 	return false
 }
 
-func (x *Permissions) GetPermissions() map[string]bool {
+func (x *Permissions) GetGrants() map[string]*Permissions_Grant {
 	if x != nil {
-		return x.Permissions
+		return x.Grants
 	}
 	return nil
 }
@@ -2802,6 +2803,113 @@ func (x *RolesInPrefixResponse_RoleInPrefix) GetRole() Role {
 	return Role_ROLE_UNSPECIFIED
 }
 
+// Describes how a specific permission was granted to the caller (first
+// matching source in evaluation order: global_group -> realm -> legacy_role).
+//
+// `source` is only populated if the caller has `cipd.packages.diagnoseACL`;
+// otherwise an empty Grant message indicates the permission is granted
+// without disclosing its origin.
+type Permissions_Grant struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Source:
+	//
+	//	*Permissions_Grant_GlobalGroup
+	//	*Permissions_Grant_Realm
+	//	*Permissions_Grant_LegacyRole
+	Source        isPermissions_Grant_Source `protobuf_oneof:"source"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Permissions_Grant) Reset() {
+	*x = Permissions_Grant{}
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Permissions_Grant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Permissions_Grant) ProtoMessage() {}
+
+func (x *Permissions_Grant) ProtoReflect() protoreflect.Message {
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Permissions_Grant.ProtoReflect.Descriptor instead.
+func (*Permissions_Grant) Descriptor() ([]byte, []int) {
+	return file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP(), []int{5, 0}
+}
+
+func (x *Permissions_Grant) GetSource() isPermissions_Grant_Source {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *Permissions_Grant) GetGlobalGroup() string {
+	if x != nil {
+		if x, ok := x.Source.(*Permissions_Grant_GlobalGroup); ok {
+			return x.GlobalGroup
+		}
+	}
+	return ""
+}
+
+func (x *Permissions_Grant) GetRealm() string {
+	if x != nil {
+		if x, ok := x.Source.(*Permissions_Grant_Realm); ok {
+			return x.Realm
+		}
+	}
+	return ""
+}
+
+func (x *Permissions_Grant) GetLegacyRole() bool {
+	if x != nil {
+		if x, ok := x.Source.(*Permissions_Grant_LegacyRole); ok {
+			return x.LegacyRole
+		}
+	}
+	return false
+}
+
+type isPermissions_Grant_Source interface {
+	isPermissions_Grant_Source()
+}
+
+type Permissions_Grant_GlobalGroup struct {
+	// Granted via membership in a global ACL group from prefixes.cfg.
+	GlobalGroup string `protobuf:"bytes,1,opt,name=global_group,json=globalGroup,proto3,oneof"`
+}
+
+type Permissions_Grant_Realm struct {
+	// Granted via a LUCI Realm binding (same value as `Permissions.realm`).
+	Realm string `protobuf:"bytes,2,opt,name=realm,proto3,oneof"`
+}
+
+type Permissions_Grant_LegacyRole struct {
+	// Granted via legacy Datastore ACL fallback.
+	LegacyRole bool `protobuf:"varint,3,opt,name=legacy_role,json=legacyRole,proto3,oneof"`
+}
+
+func (*Permissions_Grant_GlobalGroup) isPermissions_Grant_Source() {}
+
+func (*Permissions_Grant_Realm) isPermissions_Grant_Source() {}
+
+func (*Permissions_Grant_LegacyRole) isPermissions_Grant_Source() {}
+
 type DescribeInstanceResponse_Omitted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// `registered_by` and `registered_ts` were omitted from `instance`.
@@ -2820,7 +2928,7 @@ type DescribeInstanceResponse_Omitted struct {
 
 func (x *DescribeInstanceResponse_Omitted) Reset() {
 	*x = DescribeInstanceResponse_Omitted{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[39]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2832,7 +2940,7 @@ func (x *DescribeInstanceResponse_Omitted) String() string {
 func (*DescribeInstanceResponse_Omitted) ProtoMessage() {}
 
 func (x *DescribeInstanceResponse_Omitted) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[39]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2897,7 +3005,7 @@ type DescribeBootstrapBundleResponse_BootstrapFile struct {
 
 func (x *DescribeBootstrapBundleResponse_BootstrapFile) Reset() {
 	*x = DescribeBootstrapBundleResponse_BootstrapFile{}
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2909,7 +3017,7 @@ func (x *DescribeBootstrapBundleResponse_BootstrapFile) String() string {
 func (*DescribeBootstrapBundleResponse_BootstrapFile) ProtoMessage() {}
 
 func (x *DescribeBootstrapBundleResponse_BootstrapFile) ProtoReflect() protoreflect.Message {
-	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[40]
+	mi := &file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2997,15 +3105,21 @@ const file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc = "" +
 	"\x05roles\x18\x01 \x03(\v2(.cipd.RolesInPrefixResponse.RoleInPrefixR\x05roles\x1a.\n" +
 	"\fRoleInPrefix\x12\x1e\n" +
 	"\x04role\x18\x01 \x01(\x0e2\n" +
-	".cipd.RoleR\x04role\"\x8b\x02\n" +
+	".cipd.RoleR\x04role\"\x83\x03\n" +
 	"\vPermissions\x12.\n" +
 	"\x13owning_luci_project\x18\x01 \x01(\tR\x11owningLuciProject\x12\x14\n" +
 	"\x05realm\x18\x02 \x01(\tR\x05realm\x120\n" +
-	"\x14legacy_acls_disabled\x18\x03 \x01(\bR\x12legacyAclsDisabled\x12D\n" +
-	"\vpermissions\x18\x04 \x03(\v2\".cipd.Permissions.PermissionsEntryR\vpermissions\x1a>\n" +
-	"\x10PermissionsEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"p\n" +
+	"\x14legacy_acls_disabled\x18\x03 \x01(\bR\x12legacyAclsDisabled\x125\n" +
+	"\x06grants\x18\x04 \x03(\v2\x1d.cipd.Permissions.GrantsEntryR\x06grants\x1aq\n" +
+	"\x05Grant\x12#\n" +
+	"\fglobal_group\x18\x01 \x01(\tH\x00R\vglobalGroup\x12\x16\n" +
+	"\x05realm\x18\x02 \x01(\tH\x00R\x05realm\x12!\n" +
+	"\vlegacy_role\x18\x03 \x01(\bH\x00R\n" +
+	"legacyRoleB\b\n" +
+	"\x06source\x1aR\n" +
+	"\vGrantsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12-\n" +
+	"\x05value\x18\x02 \x01(\v2\x17.cipd.Permissions.GrantR\x05value:\x028\x01\"p\n" +
 	"\x11ListPrefixRequest\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12\x1c\n" +
 	"\trecursive\x18\x02 \x01(\bR\trecursive\x12%\n" +
@@ -3228,169 +3342,171 @@ func file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDescGZIP() []byte 
 }
 
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_goTypes = []any{
-	(Role)(0),                                  // 0: cipd.Role
-	(RegistrationStatus)(0),                    // 1: cipd.RegistrationStatus
-	(Processor_State)(0),                       // 2: cipd.Processor.State
-	(*PrefixRequest)(nil),                      // 3: cipd.PrefixRequest
-	(*PrefixRequestOnBehalfOf)(nil),            // 4: cipd.PrefixRequestOnBehalfOf
-	(*PrefixMetadata)(nil),                     // 5: cipd.PrefixMetadata
-	(*InheritedPrefixMetadata)(nil),            // 6: cipd.InheritedPrefixMetadata
-	(*RolesInPrefixResponse)(nil),              // 7: cipd.RolesInPrefixResponse
-	(*Permissions)(nil),                        // 8: cipd.Permissions
-	(*ListPrefixRequest)(nil),                  // 9: cipd.ListPrefixRequest
-	(*ListPrefixResponse)(nil),                 // 10: cipd.ListPrefixResponse
-	(*PackageRequest)(nil),                     // 11: cipd.PackageRequest
-	(*Instance)(nil),                           // 12: cipd.Instance
-	(*RegisterInstanceResponse)(nil),           // 13: cipd.RegisterInstanceResponse
-	(*ListInstancesRequest)(nil),               // 14: cipd.ListInstancesRequest
-	(*ListInstancesResponse)(nil),              // 15: cipd.ListInstancesResponse
-	(*SearchInstancesRequest)(nil),             // 16: cipd.SearchInstancesRequest
-	(*SearchInstancesResponse)(nil),            // 17: cipd.SearchInstancesResponse
-	(*Ref)(nil),                                // 18: cipd.Ref
-	(*DeleteRefRequest)(nil),                   // 19: cipd.DeleteRefRequest
-	(*ListRefsRequest)(nil),                    // 20: cipd.ListRefsRequest
-	(*ListRefsResponse)(nil),                   // 21: cipd.ListRefsResponse
-	(*Tag)(nil),                                // 22: cipd.Tag
-	(*AttachTagsRequest)(nil),                  // 23: cipd.AttachTagsRequest
-	(*DetachTagsRequest)(nil),                  // 24: cipd.DetachTagsRequest
-	(*InstanceMetadata)(nil),                   // 25: cipd.InstanceMetadata
-	(*AttachMetadataRequest)(nil),              // 26: cipd.AttachMetadataRequest
-	(*DetachMetadataRequest)(nil),              // 27: cipd.DetachMetadataRequest
-	(*ListMetadataRequest)(nil),                // 28: cipd.ListMetadataRequest
-	(*ListMetadataResponse)(nil),               // 29: cipd.ListMetadataResponse
-	(*ResolveVersionRequest)(nil),              // 30: cipd.ResolveVersionRequest
-	(*GetInstanceURLRequest)(nil),              // 31: cipd.GetInstanceURLRequest
-	(*Processor)(nil),                          // 32: cipd.Processor
-	(*DescribeInstanceRequest)(nil),            // 33: cipd.DescribeInstanceRequest
-	(*DescribeInstanceResponse)(nil),           // 34: cipd.DescribeInstanceResponse
-	(*DescribeClientRequest)(nil),              // 35: cipd.DescribeClientRequest
-	(*DescribeClientResponse)(nil),             // 36: cipd.DescribeClientResponse
-	(*DescribeBootstrapBundleRequest)(nil),     // 37: cipd.DescribeBootstrapBundleRequest
-	(*DescribeBootstrapBundleResponse)(nil),    // 38: cipd.DescribeBootstrapBundleResponse
-	(*PrefixMetadata_ACL)(nil),                 // 39: cipd.PrefixMetadata.ACL
-	(*RolesInPrefixResponse_RoleInPrefix)(nil), // 40: cipd.RolesInPrefixResponse.RoleInPrefix
-	nil,                                      // 41: cipd.Permissions.PermissionsEntry
-	(*DescribeInstanceResponse_Omitted)(nil), // 42: cipd.DescribeInstanceResponse.Omitted
-	(*DescribeBootstrapBundleResponse_BootstrapFile)(nil), // 43: cipd.DescribeBootstrapBundleResponse.BootstrapFile
-	(*timestamppb.Timestamp)(nil),                         // 44: google.protobuf.Timestamp
-	(*caspb.ObjectRef)(nil),                               // 45: cipd.ObjectRef
-	(*caspb.UploadOperation)(nil),                         // 46: cipd.UploadOperation
-	(*structpb.Struct)(nil),                               // 47: google.protobuf.Struct
-	(*caspb.ObjectURL)(nil),                               // 48: cipd.ObjectURL
-	(*status.Status)(nil),                                 // 49: google.rpc.Status
-	(*emptypb.Empty)(nil),                                 // 50: google.protobuf.Empty
+	(Role)(0),                                             // 0: cipd.Role
+	(RegistrationStatus)(0),                               // 1: cipd.RegistrationStatus
+	(Processor_State)(0),                                  // 2: cipd.Processor.State
+	(*PrefixRequest)(nil),                                 // 3: cipd.PrefixRequest
+	(*PrefixRequestOnBehalfOf)(nil),                       // 4: cipd.PrefixRequestOnBehalfOf
+	(*PrefixMetadata)(nil),                                // 5: cipd.PrefixMetadata
+	(*InheritedPrefixMetadata)(nil),                       // 6: cipd.InheritedPrefixMetadata
+	(*RolesInPrefixResponse)(nil),                         // 7: cipd.RolesInPrefixResponse
+	(*Permissions)(nil),                                   // 8: cipd.Permissions
+	(*ListPrefixRequest)(nil),                             // 9: cipd.ListPrefixRequest
+	(*ListPrefixResponse)(nil),                            // 10: cipd.ListPrefixResponse
+	(*PackageRequest)(nil),                                // 11: cipd.PackageRequest
+	(*Instance)(nil),                                      // 12: cipd.Instance
+	(*RegisterInstanceResponse)(nil),                      // 13: cipd.RegisterInstanceResponse
+	(*ListInstancesRequest)(nil),                          // 14: cipd.ListInstancesRequest
+	(*ListInstancesResponse)(nil),                         // 15: cipd.ListInstancesResponse
+	(*SearchInstancesRequest)(nil),                        // 16: cipd.SearchInstancesRequest
+	(*SearchInstancesResponse)(nil),                       // 17: cipd.SearchInstancesResponse
+	(*Ref)(nil),                                           // 18: cipd.Ref
+	(*DeleteRefRequest)(nil),                              // 19: cipd.DeleteRefRequest
+	(*ListRefsRequest)(nil),                               // 20: cipd.ListRefsRequest
+	(*ListRefsResponse)(nil),                              // 21: cipd.ListRefsResponse
+	(*Tag)(nil),                                           // 22: cipd.Tag
+	(*AttachTagsRequest)(nil),                             // 23: cipd.AttachTagsRequest
+	(*DetachTagsRequest)(nil),                             // 24: cipd.DetachTagsRequest
+	(*InstanceMetadata)(nil),                              // 25: cipd.InstanceMetadata
+	(*AttachMetadataRequest)(nil),                         // 26: cipd.AttachMetadataRequest
+	(*DetachMetadataRequest)(nil),                         // 27: cipd.DetachMetadataRequest
+	(*ListMetadataRequest)(nil),                           // 28: cipd.ListMetadataRequest
+	(*ListMetadataResponse)(nil),                          // 29: cipd.ListMetadataResponse
+	(*ResolveVersionRequest)(nil),                         // 30: cipd.ResolveVersionRequest
+	(*GetInstanceURLRequest)(nil),                         // 31: cipd.GetInstanceURLRequest
+	(*Processor)(nil),                                     // 32: cipd.Processor
+	(*DescribeInstanceRequest)(nil),                       // 33: cipd.DescribeInstanceRequest
+	(*DescribeInstanceResponse)(nil),                      // 34: cipd.DescribeInstanceResponse
+	(*DescribeClientRequest)(nil),                         // 35: cipd.DescribeClientRequest
+	(*DescribeClientResponse)(nil),                        // 36: cipd.DescribeClientResponse
+	(*DescribeBootstrapBundleRequest)(nil),                // 37: cipd.DescribeBootstrapBundleRequest
+	(*DescribeBootstrapBundleResponse)(nil),               // 38: cipd.DescribeBootstrapBundleResponse
+	(*PrefixMetadata_ACL)(nil),                            // 39: cipd.PrefixMetadata.ACL
+	(*RolesInPrefixResponse_RoleInPrefix)(nil),            // 40: cipd.RolesInPrefixResponse.RoleInPrefix
+	(*Permissions_Grant)(nil),                             // 41: cipd.Permissions.Grant
+	nil,                                                   // 42: cipd.Permissions.GrantsEntry
+	(*DescribeInstanceResponse_Omitted)(nil),              // 43: cipd.DescribeInstanceResponse.Omitted
+	(*DescribeBootstrapBundleResponse_BootstrapFile)(nil), // 44: cipd.DescribeBootstrapBundleResponse.BootstrapFile
+	(*timestamppb.Timestamp)(nil),                         // 45: google.protobuf.Timestamp
+	(*caspb.ObjectRef)(nil),                               // 46: cipd.ObjectRef
+	(*caspb.UploadOperation)(nil),                         // 47: cipd.UploadOperation
+	(*structpb.Struct)(nil),                               // 48: google.protobuf.Struct
+	(*caspb.ObjectURL)(nil),                               // 49: cipd.ObjectURL
+	(*status.Status)(nil),                                 // 50: google.rpc.Status
+	(*emptypb.Empty)(nil),                                 // 51: google.protobuf.Empty
 }
 var file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_depIdxs = []int32{
 	3,  // 0: cipd.PrefixRequestOnBehalfOf.prefix_request:type_name -> cipd.PrefixRequest
-	44, // 1: cipd.PrefixMetadata.update_time:type_name -> google.protobuf.Timestamp
+	45, // 1: cipd.PrefixMetadata.update_time:type_name -> google.protobuf.Timestamp
 	39, // 2: cipd.PrefixMetadata.acls:type_name -> cipd.PrefixMetadata.ACL
 	5,  // 3: cipd.InheritedPrefixMetadata.per_prefix_metadata:type_name -> cipd.PrefixMetadata
 	40, // 4: cipd.RolesInPrefixResponse.roles:type_name -> cipd.RolesInPrefixResponse.RoleInPrefix
-	41, // 5: cipd.Permissions.permissions:type_name -> cipd.Permissions.PermissionsEntry
-	45, // 6: cipd.Instance.instance:type_name -> cipd.ObjectRef
-	44, // 7: cipd.Instance.registered_ts:type_name -> google.protobuf.Timestamp
+	42, // 5: cipd.Permissions.grants:type_name -> cipd.Permissions.GrantsEntry
+	46, // 6: cipd.Instance.instance:type_name -> cipd.ObjectRef
+	45, // 7: cipd.Instance.registered_ts:type_name -> google.protobuf.Timestamp
 	1,  // 8: cipd.RegisterInstanceResponse.status:type_name -> cipd.RegistrationStatus
 	12, // 9: cipd.RegisterInstanceResponse.instance:type_name -> cipd.Instance
-	46, // 10: cipd.RegisterInstanceResponse.upload_op:type_name -> cipd.UploadOperation
+	47, // 10: cipd.RegisterInstanceResponse.upload_op:type_name -> cipd.UploadOperation
 	12, // 11: cipd.ListInstancesResponse.instances:type_name -> cipd.Instance
 	22, // 12: cipd.SearchInstancesRequest.tags:type_name -> cipd.Tag
 	12, // 13: cipd.SearchInstancesResponse.instances:type_name -> cipd.Instance
-	45, // 14: cipd.Ref.instance:type_name -> cipd.ObjectRef
-	44, // 15: cipd.Ref.modified_ts:type_name -> google.protobuf.Timestamp
+	46, // 14: cipd.Ref.instance:type_name -> cipd.ObjectRef
+	45, // 15: cipd.Ref.modified_ts:type_name -> google.protobuf.Timestamp
 	18, // 16: cipd.ListRefsResponse.refs:type_name -> cipd.Ref
-	44, // 17: cipd.Tag.attached_ts:type_name -> google.protobuf.Timestamp
-	45, // 18: cipd.AttachTagsRequest.instance:type_name -> cipd.ObjectRef
+	45, // 17: cipd.Tag.attached_ts:type_name -> google.protobuf.Timestamp
+	46, // 18: cipd.AttachTagsRequest.instance:type_name -> cipd.ObjectRef
 	22, // 19: cipd.AttachTagsRequest.tags:type_name -> cipd.Tag
-	45, // 20: cipd.DetachTagsRequest.instance:type_name -> cipd.ObjectRef
+	46, // 20: cipd.DetachTagsRequest.instance:type_name -> cipd.ObjectRef
 	22, // 21: cipd.DetachTagsRequest.tags:type_name -> cipd.Tag
-	44, // 22: cipd.InstanceMetadata.attached_ts:type_name -> google.protobuf.Timestamp
-	45, // 23: cipd.AttachMetadataRequest.instance:type_name -> cipd.ObjectRef
+	45, // 22: cipd.InstanceMetadata.attached_ts:type_name -> google.protobuf.Timestamp
+	46, // 23: cipd.AttachMetadataRequest.instance:type_name -> cipd.ObjectRef
 	25, // 24: cipd.AttachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
-	45, // 25: cipd.DetachMetadataRequest.instance:type_name -> cipd.ObjectRef
+	46, // 25: cipd.DetachMetadataRequest.instance:type_name -> cipd.ObjectRef
 	25, // 26: cipd.DetachMetadataRequest.metadata:type_name -> cipd.InstanceMetadata
-	45, // 27: cipd.ListMetadataRequest.instance:type_name -> cipd.ObjectRef
+	46, // 27: cipd.ListMetadataRequest.instance:type_name -> cipd.ObjectRef
 	25, // 28: cipd.ListMetadataResponse.metadata:type_name -> cipd.InstanceMetadata
-	45, // 29: cipd.GetInstanceURLRequest.instance:type_name -> cipd.ObjectRef
+	46, // 29: cipd.GetInstanceURLRequest.instance:type_name -> cipd.ObjectRef
 	2,  // 30: cipd.Processor.state:type_name -> cipd.Processor.State
-	44, // 31: cipd.Processor.finished_ts:type_name -> google.protobuf.Timestamp
-	47, // 32: cipd.Processor.result:type_name -> google.protobuf.Struct
-	45, // 33: cipd.DescribeInstanceRequest.instance:type_name -> cipd.ObjectRef
+	45, // 31: cipd.Processor.finished_ts:type_name -> google.protobuf.Timestamp
+	48, // 32: cipd.Processor.result:type_name -> google.protobuf.Struct
+	46, // 33: cipd.DescribeInstanceRequest.instance:type_name -> cipd.ObjectRef
 	12, // 34: cipd.DescribeInstanceResponse.instance:type_name -> cipd.Instance
 	18, // 35: cipd.DescribeInstanceResponse.refs:type_name -> cipd.Ref
 	22, // 36: cipd.DescribeInstanceResponse.tags:type_name -> cipd.Tag
 	32, // 37: cipd.DescribeInstanceResponse.processors:type_name -> cipd.Processor
 	25, // 38: cipd.DescribeInstanceResponse.metadata:type_name -> cipd.InstanceMetadata
-	42, // 39: cipd.DescribeInstanceResponse.omitted:type_name -> cipd.DescribeInstanceResponse.Omitted
-	45, // 40: cipd.DescribeClientRequest.instance:type_name -> cipd.ObjectRef
+	43, // 39: cipd.DescribeInstanceResponse.omitted:type_name -> cipd.DescribeInstanceResponse.Omitted
+	46, // 40: cipd.DescribeClientRequest.instance:type_name -> cipd.ObjectRef
 	12, // 41: cipd.DescribeClientResponse.instance:type_name -> cipd.Instance
-	45, // 42: cipd.DescribeClientResponse.client_ref:type_name -> cipd.ObjectRef
-	48, // 43: cipd.DescribeClientResponse.client_binary:type_name -> cipd.ObjectURL
-	45, // 44: cipd.DescribeClientResponse.client_ref_aliases:type_name -> cipd.ObjectRef
-	43, // 45: cipd.DescribeBootstrapBundleResponse.files:type_name -> cipd.DescribeBootstrapBundleResponse.BootstrapFile
+	46, // 42: cipd.DescribeClientResponse.client_ref:type_name -> cipd.ObjectRef
+	49, // 43: cipd.DescribeClientResponse.client_binary:type_name -> cipd.ObjectURL
+	46, // 44: cipd.DescribeClientResponse.client_ref_aliases:type_name -> cipd.ObjectRef
+	44, // 45: cipd.DescribeBootstrapBundleResponse.files:type_name -> cipd.DescribeBootstrapBundleResponse.BootstrapFile
 	0,  // 46: cipd.PrefixMetadata.ACL.role:type_name -> cipd.Role
 	0,  // 47: cipd.RolesInPrefixResponse.RoleInPrefix.role:type_name -> cipd.Role
-	49, // 48: cipd.DescribeBootstrapBundleResponse.BootstrapFile.status:type_name -> google.rpc.Status
-	45, // 49: cipd.DescribeBootstrapBundleResponse.BootstrapFile.instance:type_name -> cipd.ObjectRef
-	45, // 50: cipd.DescribeBootstrapBundleResponse.BootstrapFile.file:type_name -> cipd.ObjectRef
-	3,  // 51: cipd.Repository.GetPrefixMetadata:input_type -> cipd.PrefixRequest
-	3,  // 52: cipd.Repository.GetInheritedPrefixMetadata:input_type -> cipd.PrefixRequest
-	3,  // 53: cipd.Repository.GetPermissions:input_type -> cipd.PrefixRequest
-	5,  // 54: cipd.Repository.UpdatePrefixMetadata:input_type -> cipd.PrefixMetadata
-	3,  // 55: cipd.Repository.GetRolesInPrefix:input_type -> cipd.PrefixRequest
-	4,  // 56: cipd.Repository.GetRolesInPrefixOnBehalfOf:input_type -> cipd.PrefixRequestOnBehalfOf
-	9,  // 57: cipd.Repository.ListPrefix:input_type -> cipd.ListPrefixRequest
-	11, // 58: cipd.Repository.HidePackage:input_type -> cipd.PackageRequest
-	11, // 59: cipd.Repository.UnhidePackage:input_type -> cipd.PackageRequest
-	11, // 60: cipd.Repository.DeletePackage:input_type -> cipd.PackageRequest
-	12, // 61: cipd.Repository.RegisterInstance:input_type -> cipd.Instance
-	14, // 62: cipd.Repository.ListInstances:input_type -> cipd.ListInstancesRequest
-	16, // 63: cipd.Repository.SearchInstances:input_type -> cipd.SearchInstancesRequest
-	18, // 64: cipd.Repository.CreateRef:input_type -> cipd.Ref
-	19, // 65: cipd.Repository.DeleteRef:input_type -> cipd.DeleteRefRequest
-	20, // 66: cipd.Repository.ListRefs:input_type -> cipd.ListRefsRequest
-	23, // 67: cipd.Repository.AttachTags:input_type -> cipd.AttachTagsRequest
-	24, // 68: cipd.Repository.DetachTags:input_type -> cipd.DetachTagsRequest
-	26, // 69: cipd.Repository.AttachMetadata:input_type -> cipd.AttachMetadataRequest
-	27, // 70: cipd.Repository.DetachMetadata:input_type -> cipd.DetachMetadataRequest
-	28, // 71: cipd.Repository.ListMetadata:input_type -> cipd.ListMetadataRequest
-	30, // 72: cipd.Repository.ResolveVersion:input_type -> cipd.ResolveVersionRequest
-	31, // 73: cipd.Repository.GetInstanceURL:input_type -> cipd.GetInstanceURLRequest
-	33, // 74: cipd.Repository.DescribeInstance:input_type -> cipd.DescribeInstanceRequest
-	35, // 75: cipd.Repository.DescribeClient:input_type -> cipd.DescribeClientRequest
-	37, // 76: cipd.Repository.DescribeBootstrapBundle:input_type -> cipd.DescribeBootstrapBundleRequest
-	5,  // 77: cipd.Repository.GetPrefixMetadata:output_type -> cipd.PrefixMetadata
-	6,  // 78: cipd.Repository.GetInheritedPrefixMetadata:output_type -> cipd.InheritedPrefixMetadata
-	8,  // 79: cipd.Repository.GetPermissions:output_type -> cipd.Permissions
-	5,  // 80: cipd.Repository.UpdatePrefixMetadata:output_type -> cipd.PrefixMetadata
-	7,  // 81: cipd.Repository.GetRolesInPrefix:output_type -> cipd.RolesInPrefixResponse
-	7,  // 82: cipd.Repository.GetRolesInPrefixOnBehalfOf:output_type -> cipd.RolesInPrefixResponse
-	10, // 83: cipd.Repository.ListPrefix:output_type -> cipd.ListPrefixResponse
-	50, // 84: cipd.Repository.HidePackage:output_type -> google.protobuf.Empty
-	50, // 85: cipd.Repository.UnhidePackage:output_type -> google.protobuf.Empty
-	50, // 86: cipd.Repository.DeletePackage:output_type -> google.protobuf.Empty
-	13, // 87: cipd.Repository.RegisterInstance:output_type -> cipd.RegisterInstanceResponse
-	15, // 88: cipd.Repository.ListInstances:output_type -> cipd.ListInstancesResponse
-	17, // 89: cipd.Repository.SearchInstances:output_type -> cipd.SearchInstancesResponse
-	50, // 90: cipd.Repository.CreateRef:output_type -> google.protobuf.Empty
-	50, // 91: cipd.Repository.DeleteRef:output_type -> google.protobuf.Empty
-	21, // 92: cipd.Repository.ListRefs:output_type -> cipd.ListRefsResponse
-	50, // 93: cipd.Repository.AttachTags:output_type -> google.protobuf.Empty
-	50, // 94: cipd.Repository.DetachTags:output_type -> google.protobuf.Empty
-	50, // 95: cipd.Repository.AttachMetadata:output_type -> google.protobuf.Empty
-	50, // 96: cipd.Repository.DetachMetadata:output_type -> google.protobuf.Empty
-	29, // 97: cipd.Repository.ListMetadata:output_type -> cipd.ListMetadataResponse
-	12, // 98: cipd.Repository.ResolveVersion:output_type -> cipd.Instance
-	48, // 99: cipd.Repository.GetInstanceURL:output_type -> cipd.ObjectURL
-	34, // 100: cipd.Repository.DescribeInstance:output_type -> cipd.DescribeInstanceResponse
-	36, // 101: cipd.Repository.DescribeClient:output_type -> cipd.DescribeClientResponse
-	38, // 102: cipd.Repository.DescribeBootstrapBundle:output_type -> cipd.DescribeBootstrapBundleResponse
-	77, // [77:103] is the sub-list for method output_type
-	51, // [51:77] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	41, // 48: cipd.Permissions.GrantsEntry.value:type_name -> cipd.Permissions.Grant
+	50, // 49: cipd.DescribeBootstrapBundleResponse.BootstrapFile.status:type_name -> google.rpc.Status
+	46, // 50: cipd.DescribeBootstrapBundleResponse.BootstrapFile.instance:type_name -> cipd.ObjectRef
+	46, // 51: cipd.DescribeBootstrapBundleResponse.BootstrapFile.file:type_name -> cipd.ObjectRef
+	3,  // 52: cipd.Repository.GetPrefixMetadata:input_type -> cipd.PrefixRequest
+	3,  // 53: cipd.Repository.GetInheritedPrefixMetadata:input_type -> cipd.PrefixRequest
+	3,  // 54: cipd.Repository.GetPermissions:input_type -> cipd.PrefixRequest
+	5,  // 55: cipd.Repository.UpdatePrefixMetadata:input_type -> cipd.PrefixMetadata
+	3,  // 56: cipd.Repository.GetRolesInPrefix:input_type -> cipd.PrefixRequest
+	4,  // 57: cipd.Repository.GetRolesInPrefixOnBehalfOf:input_type -> cipd.PrefixRequestOnBehalfOf
+	9,  // 58: cipd.Repository.ListPrefix:input_type -> cipd.ListPrefixRequest
+	11, // 59: cipd.Repository.HidePackage:input_type -> cipd.PackageRequest
+	11, // 60: cipd.Repository.UnhidePackage:input_type -> cipd.PackageRequest
+	11, // 61: cipd.Repository.DeletePackage:input_type -> cipd.PackageRequest
+	12, // 62: cipd.Repository.RegisterInstance:input_type -> cipd.Instance
+	14, // 63: cipd.Repository.ListInstances:input_type -> cipd.ListInstancesRequest
+	16, // 64: cipd.Repository.SearchInstances:input_type -> cipd.SearchInstancesRequest
+	18, // 65: cipd.Repository.CreateRef:input_type -> cipd.Ref
+	19, // 66: cipd.Repository.DeleteRef:input_type -> cipd.DeleteRefRequest
+	20, // 67: cipd.Repository.ListRefs:input_type -> cipd.ListRefsRequest
+	23, // 68: cipd.Repository.AttachTags:input_type -> cipd.AttachTagsRequest
+	24, // 69: cipd.Repository.DetachTags:input_type -> cipd.DetachTagsRequest
+	26, // 70: cipd.Repository.AttachMetadata:input_type -> cipd.AttachMetadataRequest
+	27, // 71: cipd.Repository.DetachMetadata:input_type -> cipd.DetachMetadataRequest
+	28, // 72: cipd.Repository.ListMetadata:input_type -> cipd.ListMetadataRequest
+	30, // 73: cipd.Repository.ResolveVersion:input_type -> cipd.ResolveVersionRequest
+	31, // 74: cipd.Repository.GetInstanceURL:input_type -> cipd.GetInstanceURLRequest
+	33, // 75: cipd.Repository.DescribeInstance:input_type -> cipd.DescribeInstanceRequest
+	35, // 76: cipd.Repository.DescribeClient:input_type -> cipd.DescribeClientRequest
+	37, // 77: cipd.Repository.DescribeBootstrapBundle:input_type -> cipd.DescribeBootstrapBundleRequest
+	5,  // 78: cipd.Repository.GetPrefixMetadata:output_type -> cipd.PrefixMetadata
+	6,  // 79: cipd.Repository.GetInheritedPrefixMetadata:output_type -> cipd.InheritedPrefixMetadata
+	8,  // 80: cipd.Repository.GetPermissions:output_type -> cipd.Permissions
+	5,  // 81: cipd.Repository.UpdatePrefixMetadata:output_type -> cipd.PrefixMetadata
+	7,  // 82: cipd.Repository.GetRolesInPrefix:output_type -> cipd.RolesInPrefixResponse
+	7,  // 83: cipd.Repository.GetRolesInPrefixOnBehalfOf:output_type -> cipd.RolesInPrefixResponse
+	10, // 84: cipd.Repository.ListPrefix:output_type -> cipd.ListPrefixResponse
+	51, // 85: cipd.Repository.HidePackage:output_type -> google.protobuf.Empty
+	51, // 86: cipd.Repository.UnhidePackage:output_type -> google.protobuf.Empty
+	51, // 87: cipd.Repository.DeletePackage:output_type -> google.protobuf.Empty
+	13, // 88: cipd.Repository.RegisterInstance:output_type -> cipd.RegisterInstanceResponse
+	15, // 89: cipd.Repository.ListInstances:output_type -> cipd.ListInstancesResponse
+	17, // 90: cipd.Repository.SearchInstances:output_type -> cipd.SearchInstancesResponse
+	51, // 91: cipd.Repository.CreateRef:output_type -> google.protobuf.Empty
+	51, // 92: cipd.Repository.DeleteRef:output_type -> google.protobuf.Empty
+	21, // 93: cipd.Repository.ListRefs:output_type -> cipd.ListRefsResponse
+	51, // 94: cipd.Repository.AttachTags:output_type -> google.protobuf.Empty
+	51, // 95: cipd.Repository.DetachTags:output_type -> google.protobuf.Empty
+	51, // 96: cipd.Repository.AttachMetadata:output_type -> google.protobuf.Empty
+	51, // 97: cipd.Repository.DetachMetadata:output_type -> google.protobuf.Empty
+	29, // 98: cipd.Repository.ListMetadata:output_type -> cipd.ListMetadataResponse
+	12, // 99: cipd.Repository.ResolveVersion:output_type -> cipd.Instance
+	49, // 100: cipd.Repository.GetInstanceURL:output_type -> cipd.ObjectURL
+	34, // 101: cipd.Repository.DescribeInstance:output_type -> cipd.DescribeInstanceResponse
+	36, // 102: cipd.Repository.DescribeClient:output_type -> cipd.DescribeClientResponse
+	38, // 103: cipd.Repository.DescribeBootstrapBundle:output_type -> cipd.DescribeBootstrapBundleResponse
+	78, // [78:104] is the sub-list for method output_type
+	52, // [52:78] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_init() }
@@ -3398,13 +3514,18 @@ func file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_init() {
 	if File_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto != nil {
 		return
 	}
+	file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_msgTypes[38].OneofWrappers = []any{
+		(*Permissions_Grant_GlobalGroup)(nil),
+		(*Permissions_Grant_Realm)(nil),
+		(*Permissions_Grant_LegacyRole)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc), len(file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   41,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -149,6 +149,9 @@ type RepositoryClient interface {
 	//
 	// This operation will return a response for any potentially valid prefix,
 	// even if the prefix does not exist.
+	//
+	// Will not return an error response unless the request is malformed (e.g.
+	// the given prefix is syntactically invalid).
 	GetPermissions(ctx context.Context, in *PrefixRequest, opts ...grpc.CallOption) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//
@@ -904,6 +907,9 @@ type RepositoryServer interface {
 	//
 	// This operation will return a response for any potentially valid prefix,
 	// even if the prefix does not exist.
+	//
+	// Will not return an error response unless the request is malformed (e.g.
+	// the given prefix is syntactically invalid).
 	GetPermissions(context.Context, *PrefixRequest) (*Permissions, error)
 	// Updates or creates metadata associated with the given prefix.
 	//

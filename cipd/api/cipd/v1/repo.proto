@@ -636,18 +636,38 @@ message Permissions {
   // Only populated if caller has `cipd.packages.diagnoseACL`.
   bool legacy_acls_disabled = 3;
 
-  // Map of all possible CIPD permissions to whether the caller has them in the
-  // requested prefix.
+  // Describes how a specific permission was granted to the caller (first
+  // matching source in evaluation order: global_group -> realm -> legacy_role).
+  //
+  // `source` is only populated if the caller has `cipd.packages.diagnoseACL`;
+  // otherwise an empty Grant message indicates the permission is granted
+  // without disclosing its origin.
+  message Grant {
+    oneof source {
+      // Granted via membership in a global ACL group from prefixes.cfg.
+      string global_group = 1;
+
+      // Granted via a LUCI Realm binding (same value as `Permissions.realm`).
+      string realm = 2;
+
+      // Granted via legacy Datastore ACL fallback.
+      bool legacy_role = 3;
+    }
+  }
+
+  // Map of CIPD permissions granted to the caller in the requested prefix to
+  // how each permission was granted. Absent keys indicate ungranted
+  // permissions.
   //
   // Note that if legacy ACLs are enabled, or if the caller is part of one
   // of the special groups (like "cipd-prefixes-viewers"), you will also see
   // permissions here granted via those paths.
   //
-  // Realm permissions will only be true if the caller has them unconditionally
-  // (specifically, permissions which are checked with an attribute in other
-  // RPCs are checked here without attributes, so conditional bindings will not
-  // match).
-  map<string, bool> permissions = 4;
+  // Realm permissions will only be included if the caller has them
+  // unconditionally (specifically, permissions which are checked with an
+  // attribute in other RPCs are checked here without attributes, so
+  // conditional bindings will not match).
+  map<string, Grant> grants = 4;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
