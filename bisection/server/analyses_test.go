@@ -31,7 +31,6 @@ import (
 	analysispb "go.chromium.org/luci/analysis/proto/v1"
 	"go.chromium.org/luci/buildbucket/bbperms"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/count"
@@ -56,11 +55,15 @@ func mockCheckAccessAnalyses(ctx context.Context, methodName string, req proto.M
 func TestGetAnalysis(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
-	datastore.GetTestable(c).AutoIndex(true)
+	setupCtx := func() context.Context {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		datastore.GetTestable(c).AutoIndex(true)
+		return c
+	}
 
-	ftt.Run("Invalid analysis_id", t, func(t *ftt.Test) {
+	t.Run("Invalid analysis_id", func(t *testing.T) {
+		c := setupCtx()
 		req := &pb.GetAnalysisRequest{AnalysisId: 0}
 		_, err := server.GetAnalysis(c, req)
 		assert.Loosely(t, err, should.NotBeNil)
@@ -72,14 +75,16 @@ func TestGetAnalysis(t *testing.T) {
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("Not found", t, func(t *ftt.Test) {
+	t.Run("Not found", func(t *testing.T) {
+		c := setupCtx()
 		req := &pb.GetAnalysisRequest{AnalysisId: 123}
 		_, err := server.GetAnalysis(c, req)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
 	})
 
-	ftt.Run("Found", t, func(t *ftt.Test) {
+	t.Run("Found", func(t *testing.T) {
+		c := setupCtx()
 		cfa := &model.CompileFailureAnalysis{
 			Id: 100,
 		}
@@ -96,9 +101,12 @@ func TestGetAnalysis(t *testing.T) {
 func TestQueryAnalysis(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
-	datastore.GetTestable(c).AutoIndex(true)
+	setupCtx := func() context.Context {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		datastore.GetTestable(c).AutoIndex(true)
+		return c
+	}
 
 	authorizedCtx := func(c context.Context) context.Context {
 		return auth.WithState(c, &authtest.FakeState{
@@ -121,59 +129,68 @@ func TestQueryAnalysis(t *testing.T) {
 		}
 	}
 
-	ftt.Run("No BuildFailure Info", t, func(t *ftt.Test) {
+	t.Run("No BuildFailure Info", func(t *testing.T) {
+		c := setupCtx()
 		req := &pb.QueryAnalysisRequest{}
 		_, err := server.QueryAnalysis(c, req)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("No bbid", t, func(t *ftt.Test) {
+	t.Run("No bbid", func(t *testing.T) {
+		c := setupCtx()
 		req := &pb.QueryAnalysisRequest{BuildFailure: &pb.BuildFailure{}}
 		_, err := server.QueryAnalysis(c, req)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("Negative bbid", t, func(t *ftt.Test) {
+	t.Run("Negative bbid", func(t *testing.T) {
+		c := setupCtx()
 		req := &pb.QueryAnalysisRequest{BuildFailure: &pb.BuildFailure{Bbid: -1}}
 		_, err := server.QueryAnalysis(c, req)
 		assert.Loosely(t, err, should.NotBeNil)
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("Caller lacks builds.get permission", t, func(t *ftt.Test) {
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c := mc.Ctx
+	t.Run("Caller lacks builds.get permission", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient, *pb.QueryAnalysisRequest) {
+			t.Helper()
+			c := setupCtx()
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mc := buildbucket.NewMockedClient(c, ctl)
+			c = mc.Ctx
 
-		// Seed an analysis in Datastore to verify unauthorized callers cannot read it.
-		failedBuild := &model.LuciFailedBuild{
-			Id:               555,
-			BuildFailureType: pb.BuildFailureType_COMPILE,
-		}
-		assert.Loosely(t, datastore.Put(c, failedBuild), should.BeNil)
-		compileFailure := &model.CompileFailure{
-			Id:    555,
-			Build: datastore.KeyForObj(c, failedBuild),
-		}
-		assert.Loosely(t, datastore.Put(c, compileFailure), should.BeNil)
-		compileFailureAnalysis := &model.CompileFailureAnalysis{
-			CompileFailure:     datastore.KeyForObj(c, compileFailure),
-			FirstFailedBuildId: 555,
-		}
-		assert.Loosely(t, datastore.Put(c, compileFailureAnalysis), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+			// Seed an analysis in Datastore to verify unauthorized callers cannot read it.
+			failedBuild := &model.LuciFailedBuild{
+				Id:               555,
+				BuildFailureType: pb.BuildFailureType_COMPILE,
+			}
+			assert.Loosely(t, datastore.Put(c, failedBuild), should.BeNil)
+			compileFailure := &model.CompileFailure{
+				Id:    555,
+				Build: datastore.KeyForObj(c, failedBuild),
+			}
+			assert.Loosely(t, datastore.Put(c, compileFailure), should.BeNil)
+			compileFailureAnalysis := &model.CompileFailureAnalysis{
+				CompileFailure:     datastore.KeyForObj(c, compileFailure),
+				FirstFailedBuildId: 555,
+			}
+			assert.Loosely(t, datastore.Put(c, compileFailureAnalysis), should.BeNil)
+			datastore.GetTestable(c).CatchupIndexes()
 
-		req := &pb.QueryAnalysisRequest{
-			BuildFailure: &pb.BuildFailure{
-				FailedStepName: "compile",
-				Bbid:           555,
-			},
+			req := &pb.QueryAnalysisRequest{
+				BuildFailure: &pb.BuildFailure{
+					FailedStepName: "compile",
+					Bbid:           555,
+				},
+			}
+			return c, mc, req
 		}
 
-		t.Run("Buildbucket returns NotFound", func(t *ftt.Test) {
+		t.Run("Buildbucket returns NotFound", func(t *testing.T) {
+			c, mc, req := setup(t)
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
 
@@ -182,8 +199,9 @@ func TestQueryAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
 		})
 
-		t.Run("Caller only has builds.getLimited", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
+		t.Run("Caller only has builds.getLimited", func(t *testing.T) {
+			c, mc, req := setup(t)
+			c = auth.WithState(c, &authtest.FakeState{
 				Identity: "user:caller@example.com",
 				IdentityPermissions: []authtest.RealmPermission{
 					{
@@ -202,11 +220,12 @@ func TestQueryAnalysis(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Unsupported step", t, func(t *ftt.Test) {
+	t.Run("Unsupported step", func(t *testing.T) {
+		c := setupCtx()
 		ctl := gomock.NewController(t)
 		defer ctl.Finish()
 		mc := buildbucket.NewMockedClient(authorizedCtx(c), ctl)
-		c := mc.Ctx
+		c = mc.Ctx
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(chromiumCIBuild(123), nil).Times(1)
 
@@ -221,11 +240,12 @@ func TestQueryAnalysis(t *testing.T) {
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("No analysis found", t, func(t *ftt.Test) {
+	t.Run("No analysis found", func(t *testing.T) {
+		c := setupCtx()
 		ctl := gomock.NewController(t)
 		defer ctl.Finish()
 		mc := buildbucket.NewMockedClient(authorizedCtx(c), ctl)
-		c := mc.Ctx
+		c = mc.Ctx
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(chromiumCIBuild(123), nil).Times(1)
 
@@ -240,11 +260,12 @@ func TestQueryAnalysis(t *testing.T) {
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
 	})
 
-	ftt.Run("Analysis found", t, func(t *ftt.Test) {
+	t.Run("Analysis found", func(t *testing.T) {
+		c := setupCtx()
 		ctl := gomock.NewController(t)
 		defer ctl.Finish()
 		mc := buildbucket.NewMockedClient(authorizedCtx(c), ctl)
-		c := mc.Ctx
+		c = mc.Ctx
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(chromiumCIBuild(123), nil).Times(1)
 
@@ -675,11 +696,12 @@ func TestQueryAnalysis(t *testing.T) {
 		assert.Loosely(t, genaiResult.Suspect.VerificationDetails.Status, should.Equal(string(model.SuspectVerificationStatus_Unverified)))
 	})
 
-	ftt.Run("Analysis found for generate_build_files", t, func(t *ftt.Test) {
+	t.Run("Analysis found for generate_build_files", func(t *testing.T) {
+		c := setupCtx()
 		ctl := gomock.NewController(t)
 		defer ctl.Finish()
 		mc := buildbucket.NewMockedClient(authorizedCtx(c), ctl)
-		c := mc.Ctx
+		c = mc.Ctx
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(chromiumCIBuild(124), nil).Times(1)
 
@@ -717,11 +739,12 @@ func TestQueryAnalysis(t *testing.T) {
 		assert.Loosely(t, len(res.Analyses), should.Equal(1))
 	})
 
-	ftt.Run("Analysis found for a similar failure", t, func(t *ftt.Test) {
+	t.Run("Analysis found for a similar failure", func(t *testing.T) {
+		c := setupCtx()
 		ctl := gomock.NewController(t)
 		defer ctl.Finish()
 		mc := buildbucket.NewMockedClient(authorizedCtx(c), ctl)
-		c := mc.Ctx
+		c = mc.Ctx
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(chromiumCIBuild(123), nil).Times(1)
 
@@ -770,7 +793,7 @@ func TestQueryAnalysis(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, len(res.Analyses), should.Equal(1))
 
-		t.Run("Denied caller cannot read merged analysis", func(t *ftt.Test) {
+		t.Run("Denied caller cannot read merged analysis", func(t *testing.T) {
 			deniedCtx := auth.WithState(c, &authtest.FakeState{
 				Identity: "user:outsider@example.com",
 			})
@@ -789,113 +812,111 @@ func TestListAnalyses(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
 
-	ftt.Run("List existing analyses", t, func(t *ftt.Test) {
-		// Set up context and AEAD so that page tokens can be generated
-		c := memory.Use(context.Background())
-		c = secrets.GeneratePrimaryTinkAEADForTest(c)
-		testutil.UpdateIndices(c)
+	// Set up context and AEAD so that page tokens can be generated
+	c := memory.Use(context.Background())
+	c = secrets.GeneratePrimaryTinkAEADForTest(c)
+	testutil.UpdateIndices(c)
 
-		// Prepares datastore
-		failureAnalysis1 := &model.CompileFailureAnalysis{
-			Id:         1,
-			Project:    "chromium",
-			CreateTime: (&timestamppb.Timestamp{Seconds: 100}).AsTime(),
-		}
-		failureAnalysis2 := &model.CompileFailureAnalysis{
-			Id:         2,
-			Project:    "chrome",
-			CreateTime: (&timestamppb.Timestamp{Seconds: 102}).AsTime(),
-		}
-		failureAnalysis3 := &model.CompileFailureAnalysis{
-			Id:         3,
-			Project:    "chromium",
-			CreateTime: (&timestamppb.Timestamp{Seconds: 101}).AsTime(),
-		}
-		failureAnalysis4 := &model.CompileFailureAnalysis{
-			Id:         4,
-			Project:    "chrome",
-			CreateTime: (&timestamppb.Timestamp{Seconds: 103}).AsTime(),
-		}
-		failureAnalysis5 := &model.CompileFailureAnalysis{
-			Id:         5,
-			Project:    "",
-			CreateTime: (&timestamppb.Timestamp{Seconds: 99}).AsTime(),
-		}
-		assert.Loosely(t, datastore.Put(c, failureAnalysis1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, failureAnalysis2), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, failureAnalysis3), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, failureAnalysis4), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, failureAnalysis5), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	// Prepares datastore
+	failureAnalysis1 := &model.CompileFailureAnalysis{
+		Id:         1,
+		Project:    "chromium",
+		CreateTime: (&timestamppb.Timestamp{Seconds: 100}).AsTime(),
+	}
+	failureAnalysis2 := &model.CompileFailureAnalysis{
+		Id:         2,
+		Project:    "chrome",
+		CreateTime: (&timestamppb.Timestamp{Seconds: 102}).AsTime(),
+	}
+	failureAnalysis3 := &model.CompileFailureAnalysis{
+		Id:         3,
+		Project:    "chromium",
+		CreateTime: (&timestamppb.Timestamp{Seconds: 101}).AsTime(),
+	}
+	failureAnalysis4 := &model.CompileFailureAnalysis{
+		Id:         4,
+		Project:    "chrome",
+		CreateTime: (&timestamppb.Timestamp{Seconds: 103}).AsTime(),
+	}
+	failureAnalysis5 := &model.CompileFailureAnalysis{
+		Id:         5,
+		Project:    "",
+		CreateTime: (&timestamppb.Timestamp{Seconds: 99}).AsTime(),
+	}
+	assert.Loosely(t, datastore.Put(c, failureAnalysis1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, failureAnalysis2), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, failureAnalysis3), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, failureAnalysis4), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, failureAnalysis5), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		t.Run("Invalid page size", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				PageSize: -5,
-			}
-			_, err := server.ListAnalyses(c, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	t.Run("Invalid page size", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			PageSize: -5,
+		}
+		_, err := server.ListAnalyses(c, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	})
+
+	t.Run("Specifying page size is optional", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{}
+		res, err := server.ListAnalyses(c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Analyses), should.Equal(3))
+
+		t.Run("Next page token is empty if there are no more analyses", func(t *testing.T) {
+			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
 		})
+	})
 
-		t.Run("Specifying page size is optional", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{}
-			res, err := server.ListAnalyses(c, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Analyses), should.Equal(3))
+	t.Run("Filter by project chrome", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project: "chrome",
+		}
+		res, err := server.ListAnalyses(c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Analyses), should.Equal(2))
+		assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(4))
+		assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(2))
+	})
 
-			t.Run("Next page token is empty if there are no more analyses", func(t *ftt.Test) {
-				assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-			})
-		})
+	t.Run("Filter by project chromium (includes legacy empty project)", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project: "chromium",
+		}
+		res, err := server.ListAnalyses(c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Analyses), should.Equal(3))
+		assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(3))
+		assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(1))
+		assert.Loosely(t, res.Analyses[2].AnalysisId, should.Equal(5))
+	})
 
-		t.Run("Filter by project chrome", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project: "chrome",
-			}
-			res, err := server.ListAnalyses(c, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Analyses), should.Equal(2))
-			assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(4))
-			assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(2))
-		})
+	t.Run("Response is limited by the page size", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project:  "chromium",
+			PageSize: 2,
+		}
+		res, err := server.ListAnalyses(c, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, len(res.Analyses), should.Equal(int(req.PageSize)))
+		assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
 
-		t.Run("Filter by project chromium (includes legacy empty project)", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project: "chromium",
-			}
-			res, err := server.ListAnalyses(c, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Analyses), should.Equal(3))
+		t.Run("Returned analyses are sorted correctly", func(t *testing.T) {
 			assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(3))
 			assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(1))
-			assert.Loosely(t, res.Analyses[2].AnalysisId, should.Equal(5))
-		})
 
-		t.Run("Response is limited by the page size", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project:  "chromium",
-				PageSize: 2,
-			}
-			res, err := server.ListAnalyses(c, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, len(res.Analyses), should.Equal(int(req.PageSize)))
-			assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-
-			t.Run("Returned analyses are sorted correctly", func(t *ftt.Test) {
-				assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(3))
-				assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(1))
-
-				t.Run("Page token will get the next page of analyses", func(t *ftt.Test) {
-					req = &pb.ListAnalysesRequest{
-						Project:   "chromium",
-						PageSize:  2,
-						PageToken: res.NextPageToken,
-					}
-					res, err = server.ListAnalyses(c, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, len(res.Analyses), should.Equal(1))
-					assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(5))
-				})
+			t.Run("Page token will get the next page of analyses", func(t *testing.T) {
+				req = &pb.ListAnalysesRequest{
+					Project:   "chromium",
+					PageSize:  2,
+					PageToken: res.NextPageToken,
+				}
+				res, err = server.ListAnalyses(c, req)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, len(res.Analyses), should.Equal(1))
+				assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(5))
 			})
 		})
 	})
@@ -904,7 +925,7 @@ func TestListAnalyses(t *testing.T) {
 func TestGetAnalysisResultDatastoreQueries(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("rich_analysis_reuses_suspects_and_reruns", t, func(t *ftt.Test) {
+	t.Run("rich_analysis_reuses_suspects_and_reruns", func(t *testing.T) {
 		c := memory.Use(t.Context())
 		testutil.UpdateIndices(c)
 
@@ -1150,7 +1171,7 @@ func TestGetAnalysisResultDatastoreQueries(t *testing.T) {
 		assert.Loosely(t, counter.RunQuery.Total(), should.BeLessThanOrEqual(int64(4)))
 	})
 
-	ftt.Run("fallback_mixed_culprits_external_nsa_suspect_and_uncached_rerun", t, func(t *ftt.Test) {
+	t.Run("fallback_mixed_culprits_external_nsa_suspect_and_uncached_rerun", func(t *testing.T) {
 		c := memory.Use(t.Context())
 		testutil.UpdateIndices(c)
 
@@ -1241,7 +1262,7 @@ func TestGetAnalysisResultDatastoreQueries(t *testing.T) {
 		assert.Loosely(t, res.NthSectionResult.Suspect.ReviewUrl, should.Equal("https://review/external-nsa"))
 	})
 
-	ftt.Run("nthsection_nil_suspect_key_uses_parent_lookup", t, func(t *ftt.Test) {
+	t.Run("nthsection_nil_suspect_key_uses_parent_lookup", func(t *testing.T) {
 		c := memory.Use(t.Context())
 		testutil.UpdateIndices(c)
 
@@ -1287,153 +1308,149 @@ func TestGetAnalysisResultDatastoreQueries(t *testing.T) {
 func TestListAnalysesDatastoreQueries(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("batched_builds_and_bounded_rpcs", t, func(t *ftt.Test) {
-		c := memory.Use(t.Context())
-		c = secrets.GeneratePrimaryTinkAEADForTest(c)
-		testutil.UpdateIndices(c)
-		server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
+	c := memory.Use(t.Context())
+	c = secrets.GeneratePrimaryTinkAEADForTest(c)
+	testutil.UpdateIndices(c)
+	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
 
-		putFixture := func(analysisID, bbid, rerunBBID int64, createSec int64, reviewURL string, build *model.LuciFailedBuild) {
-			t.Helper()
-			if build != nil {
-				assert.Loosely(t, datastore.Put(c, build), should.BeNil)
-			}
-			cf := &model.CompileFailure{
-				Id:    bbid,
-				Build: datastore.MakeKey(c, "LuciFailedBuild", bbid),
-			}
-			assert.Loosely(t, datastore.Put(c, cf), should.BeNil)
-
-			cfa := &model.CompileFailureAnalysis{
-				Id:             analysisID,
-				Project:        "chromium",
-				CompileFailure: datastore.KeyForObj(c, cf),
-				CreateTime:     time.Unix(createSec, 0).UTC(),
-				Status:         pb.AnalysisStatus_FOUND,
-				RunStatus:      pb.AnalysisRunStatus_ENDED,
-				InitialRegressionRange: &pb.RegressionRange{
-					FirstFailed: &buildbucketpb.GitilesCommit{Host: "h", Project: "p", Ref: "r", Id: "commit0"},
-					LastPassed:  &buildbucketpb.GitilesCommit{Host: "h", Project: "p", Ref: "r", Id: "commit3"},
-				},
-			}
-			assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-
-			ga := &model.CompileGenAIAnalysis{ParentAnalysis: datastore.KeyForObj(c, cfa), Status: pb.AnalysisStatus_FOUND}
-			nsa := &model.CompileNthSectionAnalysis{
-				ParentAnalysis: datastore.KeyForObj(c, cfa),
-				Status:         pb.AnalysisStatus_FOUND,
-				BlameList:      testutil.CreateBlamelist(4),
-			}
-			assert.Loosely(t, datastore.Put(c, ga, nsa), should.BeNil)
-
-			rerunBuild := &model.CompileRerunBuild{Id: rerunBBID}
-			assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
-
-			suspect := &model.Suspect{
-				Type:               model.SuspectType_GenAI,
-				ParentAnalysis:     datastore.KeyForObj(c, ga),
-				ReviewUrl:          reviewURL,
-				VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
-				SuspectRerunBuild:  datastore.KeyForObj(c, rerunBuild),
-			}
-			assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
-
-			cfa.VerifiedCulprits = []*datastore.Key{datastore.KeyForObj(c, suspect)}
-			assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-
-			assert.Loosely(t, datastore.Put(c, &model.SingleRerun{
-				Analysis:   datastore.KeyForObj(c, cfa),
-				Suspect:    datastore.KeyForObj(c, suspect),
-				RerunBuild: datastore.KeyForObj(c, rerunBuild),
-				Status:     pb.RerunStatus_RERUN_STATUS_FAILED,
-				StartTime:  time.Unix(createSec+100, 0).UTC(),
-				EndTime:    time.Unix(createSec+110, 0).UTC(),
-				GitilesCommit: buildbucketpb.GitilesCommit{
-					Host:    "h",
-					Project: "p",
-					Ref:     "r",
-					Id:      "commit1",
-				},
-				Type: model.RerunBuildType_CulpritVerification,
-			}), should.BeNil)
+	putFixture := func(analysisID, bbid, rerunBBID int64, createSec int64, reviewURL string, build *model.LuciFailedBuild) {
+		t.Helper()
+		if build != nil {
+			assert.Loosely(t, datastore.Put(c, build), should.BeNil)
 		}
+		cf := &model.CompileFailure{
+			Id:    bbid,
+			Build: datastore.MakeKey(c, "LuciFailedBuild", bbid),
+		}
+		assert.Loosely(t, datastore.Put(c, cf), should.BeNil)
 
-		putFixture(8101, 8001, 9201, 101, "https://review/1", &model.LuciFailedBuild{
-			Id:               8001,
-			LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-1"},
-			BuildFailureType: pb.BuildFailureType_COMPILE,
-		})
-		putFixture(8102, 8002, 9202, 102, "https://review/2", &model.LuciFailedBuild{
-			Id:               8002,
-			LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-2"},
-			BuildFailureType: pb.BuildFailureType_COMPILE,
-		})
-		putFixture(8103, 8003, 9203, 103, "https://review/3", &model.LuciFailedBuild{
-			Id:               8003,
-			LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-3"},
-			BuildFailureType: pb.BuildFailureType_COMPILE,
-		})
-		// Omit LuciFailedBuild for 8104 to verify missing builds do not fail the batch.
-		putFixture(8104, 8004, 9204, 104, "https://review/4", nil)
-		datastore.GetTestable(c).CatchupIndexes()
+		cfa := &model.CompileFailureAnalysis{
+			Id:             analysisID,
+			Project:        "chromium",
+			CompileFailure: datastore.KeyForObj(c, cf),
+			CreateTime:     time.Unix(createSec, 0).UTC(),
+			Status:         pb.AnalysisStatus_FOUND,
+			RunStatus:      pb.AnalysisRunStatus_ENDED,
+			InitialRegressionRange: &pb.RegressionRange{
+				FirstFailed: &buildbucketpb.GitilesCommit{Host: "h", Project: "p", Ref: "r", Id: "commit0"},
+				LastPassed:  &buildbucketpb.GitilesCommit{Host: "h", Project: "p", Ref: "r", Id: "commit3"},
+			},
+		}
+		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
 
-		countedCtx, counter := count.FilterRDS(c)
-		res, err := server.ListAnalyses(countedCtx, &pb.ListAnalysesRequest{
-			Project:  "chromium",
-			PageSize: 10,
-		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(res.Analyses), should.Equal(4))
+		ga := &model.CompileGenAIAnalysis{ParentAnalysis: datastore.KeyForObj(c, cfa), Status: pb.AnalysisStatus_FOUND}
+		nsa := &model.CompileNthSectionAnalysis{
+			ParentAnalysis: datastore.KeyForObj(c, cfa),
+			Status:         pb.AnalysisStatus_FOUND,
+			BlameList:      testutil.CreateBlamelist(4),
+		}
+		assert.Loosely(t, datastore.Put(c, ga, nsa), should.BeNil)
 
-		// Results are ordered by -create_time (ids 8104, 8103, 8102, 8101).
-		assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(8104))
-		assert.Loosely(t, res.Analyses[0].Builder, should.BeNil)
-		assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(8103))
-		assert.Loosely(t, res.Analyses[1].Builder.Builder, should.Equal("builder-3"))
-		assert.Loosely(t, res.Analyses[1].Culprits[0].ReviewUrl, should.Equal("https://review/3"))
-		assert.Loosely(t, res.Analyses[1].Culprits[0].VerificationDetails.SuspectRerun.Bbid, should.Equal(9203))
-		assert.Loosely(t, res.Analyses[1].GenAiResult.Suspect.ReviewUrl, should.Equal("https://review/3"))
-		assert.Loosely(t, res.Analyses[1].NthSectionResult, should.NotBeNil)
+		rerunBuild := &model.CompileRerunBuild{Id: rerunBBID}
+		assert.Loosely(t, datastore.Put(c, rerunBuild), should.BeNil)
 
-		// 1 batched GetMulti for all LuciFailedBuilds across the page.
-		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
-		// At most 1 page query + 4 queries (GenAI, NthSection, Suspects, SingleReruns) * 4 analyses = 17.
-		assert.Loosely(t, counter.RunQuery.Total(), should.BeLessThanOrEqual(int64(17)))
+		suspect := &model.Suspect{
+			Type:               model.SuspectType_GenAI,
+			ParentAnalysis:     datastore.KeyForObj(c, ga),
+			ReviewUrl:          reviewURL,
+			VerificationStatus: model.SuspectVerificationStatus_ConfirmedCulprit,
+			SuspectRerunBuild:  datastore.KeyForObj(c, rerunBuild),
+		}
+		assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
+
+		cfa.VerifiedCulprits = []*datastore.Key{datastore.KeyForObj(c, suspect)}
+		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+
+		assert.Loosely(t, datastore.Put(c, &model.SingleRerun{
+			Analysis:   datastore.KeyForObj(c, cfa),
+			Suspect:    datastore.KeyForObj(c, suspect),
+			RerunBuild: datastore.KeyForObj(c, rerunBuild),
+			Status:     pb.RerunStatus_RERUN_STATUS_FAILED,
+			StartTime:  time.Unix(createSec+100, 0).UTC(),
+			EndTime:    time.Unix(createSec+110, 0).UTC(),
+			GitilesCommit: buildbucketpb.GitilesCommit{
+				Host:    "h",
+				Project: "p",
+				Ref:     "r",
+				Id:      "commit1",
+			},
+			Type: model.RerunBuildType_CulpritVerification,
+		}), should.BeNil)
+	}
+
+	putFixture(8101, 8001, 9201, 101, "https://review/1", &model.LuciFailedBuild{
+		Id:               8001,
+		LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-1"},
+		BuildFailureType: pb.BuildFailureType_COMPILE,
 	})
+	putFixture(8102, 8002, 9202, 102, "https://review/2", &model.LuciFailedBuild{
+		Id:               8002,
+		LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-2"},
+		BuildFailureType: pb.BuildFailureType_COMPILE,
+	})
+	putFixture(8103, 8003, 9203, 103, "https://review/3", &model.LuciFailedBuild{
+		Id:               8003,
+		LuciBuild:        model.LuciBuild{Project: "chromium", Bucket: "ci", Builder: "builder-3"},
+		BuildFailureType: pb.BuildFailureType_COMPILE,
+	})
+	// Omit LuciFailedBuild for 8104 to verify missing builds do not fail the batch.
+	putFixture(8104, 8004, 9204, 104, "https://review/4", nil)
+	datastore.GetTestable(c).CatchupIndexes()
+
+	countedCtx, counter := count.FilterRDS(c)
+	res, err := server.ListAnalyses(countedCtx, &pb.ListAnalysesRequest{
+		Project:  "chromium",
+		PageSize: 10,
+	})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(res.Analyses), should.Equal(4))
+
+	// Results are ordered by -create_time (ids 8104, 8103, 8102, 8101).
+	assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(8104))
+	assert.Loosely(t, res.Analyses[0].Builder, should.BeNil)
+	assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(8103))
+	assert.Loosely(t, res.Analyses[1].Builder.Builder, should.Equal("builder-3"))
+	assert.Loosely(t, res.Analyses[1].Culprits[0].ReviewUrl, should.Equal("https://review/3"))
+	assert.Loosely(t, res.Analyses[1].Culprits[0].VerificationDetails.SuspectRerun.Bbid, should.Equal(9203))
+	assert.Loosely(t, res.Analyses[1].GenAiResult.Suspect.ReviewUrl, should.Equal("https://review/3"))
+	assert.Loosely(t, res.Analyses[1].NthSectionResult, should.NotBeNil)
+
+	// 1 batched GetMulti for all LuciFailedBuilds across the page.
+	assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
+	// At most 1 page query + 4 queries (GenAI, NthSection, Suspects, SingleReruns) * 4 analyses = 17.
+	assert.Loosely(t, counter.RunQuery.Total(), should.BeLessThanOrEqual(int64(17)))
 }
 
 func TestValidateListAnalysesRequest(t *testing.T) {
 	t.Parallel()
-	ftt.Run("validateListAnalysesRequest", t, func(t *ftt.Test) {
-		t.Run("Empty project", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project: "",
-			}
-			err := validateListAnalysesRequest(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err.Error(), should.ContainSubstring("project must not be empty"))
-		})
+	t.Run("Empty project", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project: "",
+		}
+		err := validateListAnalysesRequest(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err.Error(), should.ContainSubstring("project must not be empty"))
+	})
 
-		t.Run("Invalid page size", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project:  "chromium",
-				PageSize: -5,
-			}
-			err := validateListAnalysesRequest(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err.Error(), should.ContainSubstring("Page size can't be negative"))
-		})
+	t.Run("Invalid page size", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project:  "chromium",
+			PageSize: -5,
+		}
+		err := validateListAnalysesRequest(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err.Error(), should.ContainSubstring("Page size can't be negative"))
+	})
 
-		t.Run("Valid request", func(t *ftt.Test) {
-			req := &pb.ListAnalysesRequest{
-				Project:  "chromium",
-				PageSize: 10,
-			}
-			err := validateListAnalysesRequest(req)
-			assert.Loosely(t, err, should.BeNil)
-		})
+	t.Run("Valid request", func(t *testing.T) {
+		req := &pb.ListAnalysesRequest{
+			Project:  "chromium",
+			PageSize: 10,
+		}
+		err := validateListAnalysesRequest(req)
+		assert.Loosely(t, err, should.BeNil)
 	})
 }
 
@@ -1441,79 +1458,77 @@ func TestListTestAnalyses(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
 
-	ftt.Run("List existing analyses", t, func(t *ftt.Test) {
-		// Set up context and AEAD so that page tokens can be generated
-		ctx := memory.Use(context.Background())
-		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
-		testutil.UpdateIndices(ctx)
+	// Set up context and AEAD so that page tokens can be generated
+	ctx := memory.Use(context.Background())
+	ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
+	testutil.UpdateIndices(ctx)
 
-		// Prepares datastore
-		for i := 1; i < 5; i++ {
-			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-				ID:             int64(i),
-				CreateTime:     time.Unix(int64(100+i), 0).UTC(),
-				TestFailureKey: datastore.MakeKey(ctx, "TestFailure", i),
-			})
-			testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-				ID:        int64(i),
-				Analysis:  tfa,
-				IsPrimary: true,
-			})
+	// Prepares datastore
+	for i := 1; i < 5; i++ {
+		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+			ID:             int64(i),
+			CreateTime:     time.Unix(int64(100+i), 0).UTC(),
+			TestFailureKey: datastore.MakeKey(ctx, "TestFailure", i),
+		})
+		testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+			ID:        int64(i),
+			Analysis:  tfa,
+			IsPrimary: true,
+		})
+	}
+
+	t.Run("Empty project", func(t *testing.T) {
+		req := &pb.ListTestAnalysesRequest{
+			PageSize: 3,
 		}
+		_, err := server.ListTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	})
 
-		t.Run("Empty project", func(t *ftt.Test) {
-			req := &pb.ListTestAnalysesRequest{
-				PageSize: 3,
-			}
-			_, err := server.ListTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
-		})
+	t.Run("Invalid page size", func(t *testing.T) {
+		req := &pb.ListTestAnalysesRequest{
+			Project:  "chromium",
+			PageSize: -5,
+		}
+		_, err := server.ListTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	})
 
-		t.Run("Invalid page size", func(t *ftt.Test) {
-			req := &pb.ListTestAnalysesRequest{
-				Project:  "chromium",
-				PageSize: -5,
-			}
-			_, err := server.ListTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
-		})
+	t.Run("Specifying page size is optional", func(t *testing.T) {
+		req := &pb.ListTestAnalysesRequest{
+			Project: "chromium",
+		}
+		res, err := server.ListTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Analyses), should.Equal(4))
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+	})
 
-		t.Run("Specifying page size is optional", func(t *ftt.Test) {
-			req := &pb.ListTestAnalysesRequest{
-				Project: "chromium",
-			}
-			res, err := server.ListTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Analyses), should.Equal(4))
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-		})
+	t.Run("Response is limited by the page size", func(t *testing.T) {
+		req := &pb.ListTestAnalysesRequest{
+			Project:  "chromium",
+			PageSize: 3,
+		}
+		res, err := server.ListTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, len(res.Analyses), should.Equal(int(req.PageSize)))
+		assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
+		assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(4))
+		assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(3))
+		assert.Loosely(t, res.Analyses[2].AnalysisId, should.Equal(2))
 
-		t.Run("Response is limited by the page size", func(t *ftt.Test) {
-			req := &pb.ListTestAnalysesRequest{
-				Project:  "chromium",
-				PageSize: 3,
-			}
-			res, err := server.ListTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.That(t, len(res.Analyses), should.Equal(int(req.PageSize)))
-			assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-			assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(4))
-			assert.Loosely(t, res.Analyses[1].AnalysisId, should.Equal(3))
-			assert.Loosely(t, res.Analyses[2].AnalysisId, should.Equal(2))
-
-			// Next page.
-			req = &pb.ListTestAnalysesRequest{
-				Project:   "chromium",
-				PageSize:  3,
-				PageToken: res.NextPageToken,
-			}
-			res, err = server.ListTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Analyses), should.Equal(1))
-			assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(1))
-		})
+		// Next page.
+		req = &pb.ListTestAnalysesRequest{
+			Project:   "chromium",
+			PageSize:  3,
+			PageToken: res.NextPageToken,
+		}
+		res, err = server.ListTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Analyses), should.Equal(1))
+		assert.Loosely(t, res.Analyses[0].AnalysisId, should.Equal(1))
 	})
 }
 
@@ -1521,155 +1536,163 @@ func TestGetTestAnalyses(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses}
 
-	ftt.Run("List existing analyses", t, func(t *ftt.Test) {
-		// Set up context and AEAD so that page tokens can be generated
-		ctx := memory.Use(context.Background())
-		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
-		testutil.UpdateIndices(ctx)
+	// Set up context and AEAD so that page tokens can be generated
+	ctx := memory.Use(context.Background())
+	ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
+	testutil.UpdateIndices(ctx)
 
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-			ID:             int64(100),
-			CreateTime:     time.Unix(int64(100), 0).UTC(),
-			TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 100),
-		})
-		testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-			ID:        int64(100),
-			Analysis:  tfa,
-			IsPrimary: true,
-			TestID:    "testID",
-			StartHour: time.Unix(int64(100), 0).UTC(),
-		})
+	tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+		ID:             int64(100),
+		CreateTime:     time.Unix(int64(100), 0).UTC(),
+		TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 100),
+	})
+	testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+		ID:        int64(100),
+		Analysis:  tfa,
+		IsPrimary: true,
+		TestID:    "testID",
+		StartHour: time.Unix(int64(100), 0).UTC(),
+	})
 
-		t.Run("Invalid analysis_id", func(t *ftt.Test) {
-			req := &pb.GetTestAnalysisRequest{
-				AnalysisId: 0,
-			}
-			_, err := server.GetTestAnalysis(ctx, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	t.Run("Invalid analysis_id", func(t *testing.T) {
+		req := &pb.GetTestAnalysisRequest{
+			AnalysisId: 0,
+		}
+		_, err := server.GetTestAnalysis(ctx, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 
-			req = &pb.GetTestAnalysisRequest{
-				AnalysisId: -5,
-			}
-			_, err = server.GetTestAnalysis(ctx, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
-		})
+		req = &pb.GetTestAnalysisRequest{
+			AnalysisId: -5,
+		}
+		_, err = server.GetTestAnalysis(ctx, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
+	})
 
-		t.Run("Not found", func(t *ftt.Test) {
-			req := &pb.GetTestAnalysisRequest{
-				AnalysisId: 101,
-			}
-			_, err := server.GetTestAnalysis(ctx, req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
-		})
+	t.Run("Not found", func(t *testing.T) {
+		req := &pb.GetTestAnalysisRequest{
+			AnalysisId: 101,
+		}
+		_, err := server.GetTestAnalysis(ctx, req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
+	})
 
-		t.Run("Found", func(t *ftt.Test) {
-			req := &pb.GetTestAnalysisRequest{
-				AnalysisId: 100,
-			}
-			res, err := server.GetTestAnalysis(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.TestAnalysis{
-				AnalysisId: 100,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "bucket",
-					Builder: "builder",
+	t.Run("Found", func(t *testing.T) {
+		req := &pb.GetTestAnalysisRequest{
+			AnalysisId: 100,
+		}
+		res, err := server.GetTestAnalysis(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.TestAnalysis{
+			AnalysisId: 100,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			SampleBbid:  8000,
+			CreatedTime: timestamppb.New(time.Unix(100, 0).UTC()),
+			StartCommit: &buildbucketpb.GitilesCommit{},
+			EndCommit:   &buildbucketpb.GitilesCommit{},
+			TestFailures: []*pb.TestFailure{
+				{
+					TestId:    "testID",
+					IsPrimary: true,
+					Variant:   &pb.Variant{},
+					StartHour: timestamppb.New(time.Unix(100, 0).UTC()),
 				},
-				SampleBbid:  8000,
-				CreatedTime: timestamppb.New(time.Unix(100, 0).UTC()),
-				StartCommit: &buildbucketpb.GitilesCommit{},
-				EndCommit:   &buildbucketpb.GitilesCommit{},
-				TestFailures: []*pb.TestFailure{
-					{
-						TestId:    "testID",
-						IsPrimary: true,
-						Variant:   &pb.Variant{},
-						StartHour: timestamppb.New(time.Unix(100, 0).UTC()),
-					},
-				},
-			}))
-		})
+			},
+		}))
 	})
 }
 
 func TestBatchGetTestAnalyses(t *testing.T) {
 	t.Parallel()
 	server := &AnalysesServer{ACL: mockCheckAccessAnalyses, LUCIAnalysisHost: "fake-host"}
-	ftt.Run("With server", t, func(t *ftt.Test) {
+
+	setup := func() (context.Context, *analysis.FakeTestVariantBranchesClient) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
-
-		t.Run("invalid request", func(t *ftt.Test) {
-			t.Run("missing project", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{},
-				}
-				_, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err.Error(), should.ContainSubstring("project: unspecified"))
-			})
-			t.Run("missing test failures", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project:      "chromium",
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{},
-				}
-				_, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err.Error(), should.ContainSubstring("test_failures: unspecified"))
-			})
-
-			t.Run("missing test id", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project:      "chromium",
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{}},
-				}
-				_, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0]: test_id: unspecified"))
-			})
-
-			t.Run("invalid variant hash", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project: "chromium",
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{
-						TestId:      "testid",
-						VariantHash: "randomstring",
-						RefHash:     "randomstring",
-					}},
-				}
-				_, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0].variant_hash"))
-			})
-
-			t.Run("invalid source position", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project: "chromium",
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{
-						TestId:         "testid",
-						VariantHash:    "aaaaaaaaaaaaaaa",
-						RefHash:        "aaaaaaaaaaaaaaa",
-						SourcePosition: -1,
-					}},
-				}
-				_, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0]: source_position: must not be negative"))
-			})
-		})
-
 		fakeAnalysisClient := &analysis.FakeTestVariantBranchesClient{}
 		ctx = analysis.UseFakeClient(ctx, fakeAnalysisClient)
+		return ctx, fakeAnalysisClient
+	}
 
-		t.Run("valid request", func(t *ftt.Test) {
+	t.Run("invalid request", func(t *testing.T) {
+		t.Run("missing project", func(t *testing.T) {
+			ctx, _ := setup()
+			req := &pb.BatchGetTestAnalysesRequest{
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{},
+			}
+			_, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err.Error(), should.ContainSubstring("project: unspecified"))
+		})
+		t.Run("missing test failures", func(t *testing.T) {
+			ctx, _ := setup()
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project:      "chromium",
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{},
+			}
+			_, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err.Error(), should.ContainSubstring("test_failures: unspecified"))
+		})
+
+		t.Run("missing test id", func(t *testing.T) {
+			ctx, _ := setup()
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project:      "chromium",
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{}},
+			}
+			_, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0]: test_id: unspecified"))
+		})
+
+		t.Run("invalid variant hash", func(t *testing.T) {
+			ctx, _ := setup()
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project: "chromium",
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{
+					TestId:      "testid",
+					VariantHash: "randomstring",
+					RefHash:     "randomstring",
+				}},
+			}
+			_, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0].variant_hash"))
+		})
+
+		t.Run("invalid source position", func(t *testing.T) {
+			ctx, _ := setup()
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project: "chromium",
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{{
+					TestId:         "testid",
+					VariantHash:    "aaaaaaaaaaaaaaa",
+					RefHash:        "aaaaaaaaaaaaaaa",
+					SourcePosition: -1,
+				}},
+			}
+			_, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err.Error(), should.ContainSubstring("test_variants[0]: source_position: must not be negative"))
+		})
+	})
+
+	t.Run("valid request", func(t *testing.T) {
+		setupValid := func(t *testing.T) (context.Context, *analysis.FakeTestVariantBranchesClient, []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier) {
+			t.Helper()
+			ctx, fakeAnalysisClient := setup()
 			testFailureInRequest := []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{}
 			for i := 1; i < 6; i++ {
 				tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
@@ -1724,86 +1747,145 @@ func TestBatchGetTestAnalyses(t *testing.T) {
 						UnexpectedResults: 1,
 					},
 				}}), // One segment -> return nil.
+			}
+			return ctx, fakeAnalysisClient, testFailureInRequest
+		}
 
+		t.Run("request with multiple test failures", func(t *testing.T) {
+			ctx, fakeAnalysisClient, testFailureInRequest := setupValid(t)
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project:      "chromium",
+				TestFailures: testFailureInRequest,
+			}
+			segments := [][]*analysispb.Segment{
+				nil, // No changepoint data -> return nil.
+				{{
+					StartPosition: 1,
+					EndPosition:   100,
+					Counts: &analysispb.Segment_Counts{
+						TotalResults:      1,
+						UnexpectedResults: 1,
+					},
+				}}, // One segment -> return nil.
+				{{
+					StartPosition: 111,
+					EndPosition:   200,
+					Counts: &analysispb.Segment_Counts{
+						TotalResults:      1,
+						UnexpectedResults: 1,
+					},
+				},
+					{
+						StartPosition: 1,
+						EndPosition:   105,
+						Counts: &analysispb.Segment_Counts{
+							TotalResults:      1,
+							UnexpectedResults: 0,
+						},
+					}}, // Two segment, failure not ongoing, regression range (105,111]-> return nil.
+				{{
+					StartPosition: 109,
+					EndPosition:   200,
+					Counts: &analysispb.Segment_Counts{
+						TotalResults:      1,
+						UnexpectedResults: 1,
+					},
+				},
+					{
+						StartPosition: 1,
+						EndPosition:   101,
+						Counts: &analysispb.Segment_Counts{
+							TotalResults:      1,
+							UnexpectedResults: 0,
+						},
+					}}, // Two segment, failure is ongoing, regression range (101,109] -> return test analysis 104.
+				{{
+					StartPosition: 109,
+					EndPosition:   200,
+					Counts: &analysispb.Segment_Counts{
+						TotalResults:      1,
+						UnexpectedResults: 1,
+					},
+				},
+					{
+						StartPosition: 1,
+						EndPosition:   101,
+						Counts: &analysispb.Segment_Counts{
+							TotalResults:      1,
+							UnexpectedResults: 0,
+						},
+					}}, // Two segment, failure is ongoing, regression range (101,109] -> not return test analysis because test failure is diverged.
 			}
 
-			t.Run("request with multiple test failures", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project:      "chromium",
-					TestFailures: testFailureInRequest,
-				}
-				segments := [][]*analysispb.Segment{
-					nil, // No changepoint data -> return nil.
-					{{
-						StartPosition: 1,
-						EndPosition:   100,
-						Counts: &analysispb.Segment_Counts{
-							TotalResults:      1,
-							UnexpectedResults: 1,
-						},
-					}}, // One segment -> return nil.
-					{{
-						StartPosition: 111,
-						EndPosition:   200,
-						Counts: &analysispb.Segment_Counts{
-							TotalResults:      1,
-							UnexpectedResults: 1,
+			var branches []*analysispb.TestVariantBranch
+			for i, segs := range segments {
+				branches = append(branches, makeFakeTestVariantBranch(i+1, segs))
+			}
+
+			fakeAnalysisClient.TestVariantBranches = branches
+
+			resp, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&pb.BatchGetTestAnalysesResponse{
+				TestAnalyses: []*pb.TestAnalysis{nil, nil, nil, {
+					AnalysisId:  104,
+					Builder:     &buildbucketpb.BuilderID{Project: "chromium", Bucket: "bucket", Builder: "builder"},
+					CreatedTime: timestamppb.New(time.Unix(int64(100), 0).UTC()),
+					EndCommit:   &buildbucketpb.GitilesCommit{Position: 110},
+					SampleBbid:  8000,
+					StartCommit: &buildbucketpb.GitilesCommit{Position: 101},
+					TestFailures: []*pb.TestFailure{
+						{
+							TestId:      "testid4",
+							VariantHash: "aaaaaaaaaaaaaaa4",
+							RefHash:     "bbbbbbbbbbbbbbb4",
+							Variant:     &pb.Variant{},
+							IsDiverged:  false,
+							IsPrimary:   true,
+							StartHour:   timestamppb.New(time.Unix(int64(99), 0).UTC()),
 						},
 					},
-						{
-							StartPosition: 1,
-							EndPosition:   105,
-							Counts: &analysispb.Segment_Counts{
-								TotalResults:      1,
-								UnexpectedResults: 0,
-							},
-						}}, // Two segment, failure not ongoing, regression range (105,111]-> return nil.
-					{{
-						StartPosition: 109,
-						EndPosition:   200,
-						Counts: &analysispb.Segment_Counts{
-							TotalResults:      1,
-							UnexpectedResults: 1,
-						},
+				}, nil},
+			}))
+		})
+
+		t.Run("request with source position", func(t *testing.T) {
+			ctx, _, _ := setupValid(t)
+			req := &pb.BatchGetTestAnalysesRequest{
+				Project: "chromium",
+				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{
+					{
+						TestId:         "testid1",
+						VariantHash:    "aaaaaaaaaaaaaaa1",
+						RefHash:        "bbbbbbbbbbbbbbb1",
+						SourcePosition: 105,
 					},
-						{
-							StartPosition: 1,
-							EndPosition:   101,
-							Counts: &analysispb.Segment_Counts{
-								TotalResults:      1,
-								UnexpectedResults: 0,
-							},
-						}}, // Two segment, failure is ongoing, regression range (101,109] -> return test analysis 104.
-					{{
-						StartPosition: 109,
-						EndPosition:   200,
-						Counts: &analysispb.Segment_Counts{
-							TotalResults:      1,
-							UnexpectedResults: 1,
-						},
+					{
+						TestId:         "testid2",
+						VariantHash:    "aaaaaaaaaaaaaaa2",
+						RefHash:        "bbbbbbbbbbbbbbb2",
+						SourcePosition: 112, // Not found
 					},
-						{
-							StartPosition: 1,
-							EndPosition:   101,
-							Counts: &analysispb.Segment_Counts{
-								TotalResults:      1,
-								UnexpectedResults: 0,
-							},
-						}}, // Two segment, failure is ongoing, regression range (101,109] -> not return test analysis because test failure is diverged.
-				}
-
-				var branches []*analysispb.TestVariantBranch
-				for i, segs := range segments {
-					branches = append(branches, makeFakeTestVariantBranch(i+1, segs))
-				}
-
-				fakeAnalysisClient.TestVariantBranches = branches
-
-				resp, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&pb.BatchGetTestAnalysesResponse{
-					TestAnalyses: []*pb.TestAnalysis{nil, nil, nil, {
-						AnalysisId:  104,
+					{
+						TestId:         "testid3",
+						VariantHash:    "aaaaaaaaaaaaaaa2", // Not found
+						RefHash:        "bbbbbbbbbbbbbbb2",
+						SourcePosition: 105,
+					},
+					{
+						TestId:         "testid5", // Diverge
+						VariantHash:    "aaaaaaaaaaaaaaa5",
+						RefHash:        "bbbbbbbbbbbbbbb5",
+						SourcePosition: 109,
+					},
+				},
+			}
+			resp, err := server.BatchGetTestAnalyses(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&pb.BatchGetTestAnalysesResponse{
+				TestAnalyses: []*pb.TestAnalysis{
+					{
+						AnalysisId:  101,
 						Builder:     &buildbucketpb.BuilderID{Project: "chromium", Bucket: "bucket", Builder: "builder"},
 						CreatedTime: timestamppb.New(time.Unix(int64(100), 0).UTC()),
 						EndCommit:   &buildbucketpb.GitilesCommit{Position: 110},
@@ -1811,99 +1893,44 @@ func TestBatchGetTestAnalyses(t *testing.T) {
 						StartCommit: &buildbucketpb.GitilesCommit{Position: 101},
 						TestFailures: []*pb.TestFailure{
 							{
-								TestId:      "testid4",
-								VariantHash: "aaaaaaaaaaaaaaa4",
-								RefHash:     "bbbbbbbbbbbbbbb4",
+								TestId:      "testid1",
+								VariantHash: "aaaaaaaaaaaaaaa1",
+								RefHash:     "bbbbbbbbbbbbbbb1",
 								Variant:     &pb.Variant{},
 								IsDiverged:  false,
 								IsPrimary:   true,
 								StartHour:   timestamppb.New(time.Unix(int64(99), 0).UTC()),
 							},
 						},
-					}, nil},
-				}))
-			})
-
-			t.Run("request with source position", func(t *ftt.Test) {
-				req := &pb.BatchGetTestAnalysesRequest{
-					Project: "chromium",
-					TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{
-						{
-							TestId:         "testid1",
-							VariantHash:    "aaaaaaaaaaaaaaa1",
-							RefHash:        "bbbbbbbbbbbbbbb1",
-							SourcePosition: 105,
-						},
-						{
-							TestId:         "testid2",
-							VariantHash:    "aaaaaaaaaaaaaaa2",
-							RefHash:        "bbbbbbbbbbbbbbb2",
-							SourcePosition: 112, // Not found
-						},
-						{
-							TestId:         "testid3",
-							VariantHash:    "aaaaaaaaaaaaaaa2", // Not found
-							RefHash:        "bbbbbbbbbbbbbbb2",
-							SourcePosition: 105,
-						},
-						{
-							TestId:         "testid5", // Diverge
-							VariantHash:    "aaaaaaaaaaaaaaa5",
-							RefHash:        "bbbbbbbbbbbbbbb5",
-							SourcePosition: 109,
-						},
 					},
-				}
-				resp, err := server.BatchGetTestAnalyses(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&pb.BatchGetTestAnalysesResponse{
-					TestAnalyses: []*pb.TestAnalysis{
-						{
-							AnalysisId:  101,
-							Builder:     &buildbucketpb.BuilderID{Project: "chromium", Bucket: "bucket", Builder: "builder"},
-							CreatedTime: timestamppb.New(time.Unix(int64(100), 0).UTC()),
-							EndCommit:   &buildbucketpb.GitilesCommit{Position: 110},
-							SampleBbid:  8000,
-							StartCommit: &buildbucketpb.GitilesCommit{Position: 101},
-							TestFailures: []*pb.TestFailure{
-								{
-									TestId:      "testid1",
-									VariantHash: "aaaaaaaaaaaaaaa1",
-									RefHash:     "bbbbbbbbbbbbbbb1",
-									Variant:     &pb.Variant{},
-									IsDiverged:  false,
-									IsPrimary:   true,
-									StartHour:   timestamppb.New(time.Unix(int64(99), 0).UTC()),
-								},
-							},
-						},
-						{},
-						{},
-						{},
-					},
-				}))
-			})
-		})
-		t.Run("valid request, permission denied obtaining LUCI Analysis test variant branches", func(t *ftt.Test) {
-			// When a project does not exist in LUCI, LUCI Analysis returns a permission denied error.
-			fakeAnalysisClient.BatchGetErr = status.Error(codes.PermissionDenied, "permission denied")
-
-			req := &pb.BatchGetTestAnalysesRequest{
-				Project: "other",
-				TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{
-					{
-						TestId:      "aaaa",
-						VariantHash: "1234567890abcdef",
-						RefHash:     "1234567890abcdef",
-					},
+					{},
+					{},
+					{},
 				},
-			}
-
-			// Expect a response with an empty item for each requested test failure in this case.
-			rsp, err := server.BatchGetTestAnalyses(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rsp.TestAnalyses, should.Match([]*pb.TestAnalysis{nil}))
+			}))
 		})
+	})
+
+	t.Run("valid request, permission denied obtaining LUCI Analysis test variant branches", func(t *testing.T) {
+		ctx, fakeAnalysisClient := setup()
+		// When a project does not exist in LUCI, LUCI Analysis returns a permission denied error.
+		fakeAnalysisClient.BatchGetErr = status.Error(codes.PermissionDenied, "permission denied")
+
+		req := &pb.BatchGetTestAnalysesRequest{
+			Project: "other",
+			TestFailures: []*pb.BatchGetTestAnalysesRequest_TestFailureIdentifier{
+				{
+					TestId:      "aaaa",
+					VariantHash: "1234567890abcdef",
+					RefHash:     "1234567890abcdef",
+				},
+			},
+		}
+
+		// Expect a response with an empty item for each requested test failure in this case.
+		rsp, err := server.BatchGetTestAnalyses(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rsp.TestAnalyses, should.Match([]*pb.TestAnalysis{nil}))
 	})
 }
 
@@ -1936,141 +1963,150 @@ func testGroupACL(ctx context.Context, methodName string, req proto.Message) (co
 func TestVerifyBuildGetPermission(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("verifyBuildGetPermission", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+		return mc.Ctx, mc
+	}
 
-		expectedReq := &buildbucketpb.GetBuildRequest{
-			Id: 123,
-			Mask: &buildbucketpb.BuildMask{
-				Fields: &fieldmaskpb.FieldMask{
-					Paths: []string{"id", "builder"},
+	expectedReq := &buildbucketpb.GetBuildRequest{
+		Id: 123,
+		Mask: &buildbucketpb.BuildMask{
+			Fields: &fieldmaskpb.FieldMask{
+				Paths: []string{"id", "builder"},
+			},
+		},
+	}
+
+	chromiumCIBuild := &buildbucketpb.Build{
+		Id: 123,
+		Builder: &buildbucketpb.BuilderID{
+			Project: "chromium",
+			Bucket:  "ci",
+			Builder: "linux-rel",
+		},
+	}
+
+	t.Run("Caller has full builds.get permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:caller@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGet,
 				},
 			},
-		}
+		})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(chromiumCIBuild, nil).Times(1)
 
-		chromiumCIBuild := &buildbucketpb.Build{
-			Id: 123,
-			Builder: &buildbucketpb.BuilderID{
-				Project: "chromium",
-				Bucket:  "ci",
-				Builder: "linux-rel",
+		builder, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, builder, should.Match(chromiumCIBuild.Builder))
+	})
+
+	t.Run("Caller only has builds.getLimited permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:caller@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGetLimited,
+				},
 			},
+		})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(chromiumCIBuild, nil).Times(1)
+
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
+
+	t.Run("Caller lacks permission on target realm returns NotFound without leaking realm", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:caller@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGet,
+				},
+			},
+		})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(&buildbucketpb.Build{
+				Id: 123,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "secret-project",
+					Bucket:  "internal",
+				},
+			}, nil).Times(1)
+
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
+
+	t.Run("Build has empty project or bucket", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:caller@example.com",
+		})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(&buildbucketpb.Build{Id: 123}, nil).Times(1)
+
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("failed to verify access to build"))
+	})
+
+	t.Run("Buildbucket returns NotFound", func(t *testing.T) {
+		c, mc := setup(t)
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
+
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
+
+	t.Run("Buildbucket returns Canceled", func(t *testing.T) {
+		c, mc := setup(t)
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(nil, status.Errorf(codes.Canceled, "raw upstream detail")).Times(1)
+
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.Canceled))
+		assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
+	})
+
+	t.Run("Transient Buildbucket errors preserve code without leaking details", func(t *testing.T) {
+		c, mc := setup(t)
+		for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted} {
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+				Return(nil, status.Errorf(code, "raw upstream detail")).Times(1)
+
+			_, err := verifyBuildGetPermission(c, 123)
+			assert.Loosely(t, status.Code(err), should.Equal(code))
+			assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
 		}
+	})
 
-		t.Run("Caller has full builds.get permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:caller@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGet,
-					},
-				},
-			})
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(chromiumCIBuild, nil).Times(1)
+	t.Run("Non-transient Buildbucket error returns Internal without leaking details", func(t *testing.T) {
+		c, mc := setup(t)
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
+			Return(nil, status.Errorf(codes.PermissionDenied, "raw upstream detail")).Times(1)
 
-			builder, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, builder, should.Match(chromiumCIBuild.Builder))
-		})
-
-		t.Run("Caller only has builds.getLimited permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:caller@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGetLimited,
-					},
-				},
-			})
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(chromiumCIBuild, nil).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Caller lacks permission on target realm returns NotFound without leaking realm", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:caller@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGet,
-					},
-				},
-			})
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(&buildbucketpb.Build{
-					Id: 123,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "secret-project",
-						Bucket:  "internal",
-					},
-				}, nil).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Build has empty project or bucket", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:caller@example.com",
-			})
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(&buildbucketpb.Build{Id: 123}, nil).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("failed to verify access to build"))
-		})
-
-		t.Run("Buildbucket returns NotFound", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Buildbucket returns Canceled", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(nil, status.Errorf(codes.Canceled, "raw upstream detail")).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.Canceled))
-			assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
-		})
-
-		t.Run("Transient Buildbucket errors preserve code without leaking details", func(t *ftt.Test) {
-			for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted} {
-				mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-					Return(nil, status.Errorf(code, "raw upstream detail")).Times(1)
-
-				_, err := verifyBuildGetPermission(c, 123)
-				assert.Loosely(t, status.Code(err), should.Equal(code))
-				assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
-			}
-		})
-
-		t.Run("Non-transient Buildbucket error returns Internal without leaking details", func(t *ftt.Test) {
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Eq(expectedReq), gomock.Any()).
-				Return(nil, status.Errorf(codes.PermissionDenied, "raw upstream detail")).Times(1)
-
-			_, err := verifyBuildGetPermission(c, 123)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
-			assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
-		})
+		_, err := verifyBuildGetPermission(c, 123)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.Internal))
+		assert.Loosely(t, status.Convert(err).Message(), should.NotContainSubstring("raw upstream detail"))
 	})
 }
 
@@ -2082,100 +2118,105 @@ func TestVerifyQueryAnalysisPermissions(t *testing.T) {
 		CloudProject: "test-project",
 	}
 
-	ftt.Run("verifyQueryAnalysisPermissions", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+		return mc.Ctx, mc
+	}
 
-		validReq := &pb.QueryAnalysisRequest{
-			BuildFailure: &pb.BuildFailure{
-				Bbid:           123,
-				FailedStepName: "compile",
+	validReq := &pb.QueryAnalysisRequest{
+		BuildFailure: &pb.BuildFailure{
+			Bbid:           123,
+			FailedStepName: "compile",
+		},
+	}
+
+	t.Run("Caller not in access group", func(t *testing.T) {
+		c, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:outsider@example.com",
+		})
+
+		// Rejects before validating request or calling Buildbucket.
+		_, err := server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+	})
+
+	t.Run("Invalid BuildFailure or bbid", func(t *testing.T) {
+		c, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+		})
+
+		_, err := server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+
+		_, err = server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{
+			BuildFailure: &pb.BuildFailure{Bbid: 0},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+
+		_, err = server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{
+			BuildFailure: &pb.BuildFailure{Bbid: -10},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+	})
+
+	t.Run("Caller only has builds.getLimited permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGetLimited,
+				},
 			},
-		}
-
-		t.Run("Caller not in access group", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:outsider@example.com",
-			})
-
-			// Rejects before validating request or calling Buildbucket.
-			_, err := server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
 		})
 
-		t.Run("Invalid BuildFailure or bbid", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-			})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+			},
+		}, nil).Times(1)
 
-			_, err := server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		_, err := server.verifyQueryAnalysisPermissions(c, validReq)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
 
-			_, err = server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{
-				BuildFailure: &pb.BuildFailure{Bbid: 0},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-
-			_, err = server.verifyQueryAnalysisPermissions(c, &pb.QueryAnalysisRequest{
-				BuildFailure: &pb.BuildFailure{Bbid: -10},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+	t.Run("Authorized caller with builds.get permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGet,
+				},
+			},
 		})
 
-		t.Run("Caller only has builds.getLimited permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGetLimited,
-					},
-				},
-			})
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+			},
+		}, nil).Times(1)
 
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-				},
-			}, nil).Times(1)
-
-			_, err := server.verifyQueryAnalysisPermissions(c, validReq)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Authorized caller with builds.get permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGet,
-					},
-				},
-			})
-
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-				},
-			}, nil).Times(1)
-
-			gotCtx, err := server.verifyQueryAnalysisPermissions(c, validReq)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, gotCtx, should.NotBeNil)
-		})
+		gotCtx, err := server.verifyQueryAnalysisPermissions(c, validReq)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gotCtx, should.NotBeNil)
 	})
 }
 
@@ -2187,119 +2228,125 @@ func TestVerifyTriggerAnalysisPermissions(t *testing.T) {
 		CloudProject: "test-project",
 	}
 
-	ftt.Run("verifyTriggerAnalysisPermissions", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+		return mc.Ctx, mc
+	}
 
-		validReq := &pb.TriggerAnalysisRequest{
-			BuildFailure: &pb.BuildFailure{
-				Bbid:           123,
-				FailedStepName: "compile",
+	validReq := &pb.TriggerAnalysisRequest{
+		BuildFailure: &pb.BuildFailure{
+			Bbid:           123,
+			FailedStepName: "compile",
+		},
+	}
+
+	t.Run("Caller not in access group", func(t *testing.T) {
+		c, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity: "user:outsider@example.com",
+		})
+
+		// Rejects before validating request or calling Buildbucket.
+		_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+	})
+
+	t.Run("Invalid BuildFailure or bbid", func(t *testing.T) {
+		c, _ := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+		})
+
+		_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+
+		_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
+			BuildFailure: &pb.BuildFailure{Bbid: 0},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+
+		_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
+			BuildFailure: &pb.BuildFailure{Bbid: -10},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+	})
+
+	t.Run("Caller only has builds.getLimited permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGetLimited,
+				},
 			},
-		}
-
-		t.Run("Caller not in access group", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity: "user:outsider@example.com",
-			})
-
-			// Rejects before validating request or calling Buildbucket.
-			_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
 		})
 
-		t.Run("Invalid BuildFailure or bbid", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-			})
-
-			_, _, err := server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-
-			_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
-				BuildFailure: &pb.BuildFailure{Bbid: 0},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-
-			_, _, err = server.verifyTriggerAnalysisPermissions(c, &pb.TriggerAnalysisRequest{
-				BuildFailure: &pb.BuildFailure{Bbid: -10},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-		})
-
-		t.Run("Caller only has builds.getLimited permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGetLimited,
-					},
-				},
-			})
-
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-				},
-			}, nil).Times(1)
-
-			_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Build not found in Buildbucket", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-			})
-
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
-
-			_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
-		})
-
-		t.Run("Authorized caller with builds.get permission", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
-				Identity:       "user:caller@example.com",
-				IdentityGroups: []string{"luci-bisection-access"},
-				IdentityPermissions: []authtest.RealmPermission{
-					{
-						Realm:      "chromium:ci",
-						Permission: bbperms.BuildsGet,
-					},
-				},
-			})
-
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
-				Id: 123,
-				Builder: &buildbucketpb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-				},
-			}, nil).Times(1)
-
-			gotCtx, builder, err := server.verifyTriggerAnalysisPermissions(c, validReq)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, gotCtx, should.NotBeNil)
-			assert.Loosely(t, builder, should.Match(&buildbucketpb.BuilderID{
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
 				Project: "chromium",
 				Bucket:  "ci",
-			}))
+			},
+		}, nil).Times(1)
+
+		_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
+
+	t.Run("Build not found in Buildbucket", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
 		})
+
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
+
+		_, _, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, status.Convert(err).Message(), should.Equal("build not found"))
+	})
+
+	t.Run("Authorized caller with builds.get permission", func(t *testing.T) {
+		c, mc := setup(t)
+		c = auth.WithState(c, &authtest.FakeState{
+			Identity:       "user:caller@example.com",
+			IdentityGroups: []string{"luci-bisection-access"},
+			IdentityPermissions: []authtest.RealmPermission{
+				{
+					Realm:      "chromium:ci",
+					Permission: bbperms.BuildsGet,
+				},
+			},
+		})
+
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
+			Id: 123,
+			Builder: &buildbucketpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+			},
+		}, nil).Times(1)
+
+		gotCtx, builder, err := server.verifyTriggerAnalysisPermissions(c, validReq)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gotCtx, should.NotBeNil)
+		assert.Loosely(t, builder, should.Match(&buildbucketpb.BuilderID{
+			Project: "chromium",
+			Bucket:  "ci",
+		}))
 	})
 }
 
@@ -2322,14 +2369,20 @@ func TestTriggerAnalysis(t *testing.T) {
 		})
 	}
 
-	ftt.Run("Validation Errors", t, func(t *ftt.Test) {
-		c := authorizedCtx(memory.Use(context.Background()))
+	setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+		t.Helper()
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+		return mc.Ctx, mc
+	}
 
-		t.Run("No BuildFailure Info", func(t *ftt.Test) {
+	t.Run("Validation Errors", func(t *testing.T) {
+		t.Run("No BuildFailure Info", func(t *testing.T) {
+			c, _ := setup(t)
+			c = authorizedCtx(c)
 			req := &pb.TriggerAnalysisRequest{}
 			_, err := server.TriggerAnalysis(c, req)
 			assert.Loosely(t, err, should.NotBeNil)
@@ -2337,7 +2390,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("BuildFailure must not be empty"))
 		})
 
-		t.Run("No bbid", func(t *ftt.Test) {
+		t.Run("No bbid", func(t *testing.T) {
+			c, _ := setup(t)
+			c = authorizedCtx(c)
 			req := &pb.TriggerAnalysisRequest{
 				BuildFailure: &pb.BuildFailure{},
 			}
@@ -2347,7 +2402,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("bbid must not be empty"))
 		})
 
-		t.Run("Negative bbid", func(t *ftt.Test) {
+		t.Run("Negative bbid", func(t *testing.T) {
+			c, _ := setup(t)
+			c = authorizedCtx(c)
 			req := &pb.TriggerAnalysisRequest{
 				BuildFailure: &pb.BuildFailure{
 					Bbid:           -1,
@@ -2360,7 +2417,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("bbid must be positive"))
 		})
 
-		t.Run("Unsupported step", func(t *ftt.Test) {
+		t.Run("Unsupported step", func(t *testing.T) {
+			c, mc := setup(t)
+			c = authorizedCtx(c)
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
 				Id: 123,
 				Builder: &buildbucketpb.BuilderID{
@@ -2382,15 +2441,9 @@ func TestTriggerAnalysis(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Permission Checks", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		testutil.UpdateIndices(c)
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
-
-		t.Run("Buildbucket denies access without persisting Datastore entities", func(t *ftt.Test) {
+	t.Run("Permission Checks", func(t *testing.T) {
+		t.Run("Buildbucket denies access without persisting Datastore entities", func(t *testing.T) {
+			c, mc := setup(t)
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil, status.Errorf(codes.NotFound, "not found")).Times(1)
 
@@ -2408,8 +2461,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, datastore.Get(c, &model.LuciFailedBuild{Id: 800000001}), should.Equal(datastore.ErrNoSuchEntity))
 		})
 
-		t.Run("BuildsGetLimited-only caller denied without persisting Datastore entities", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
+		t.Run("BuildsGetLimited-only caller denied without persisting Datastore entities", func(t *testing.T) {
+			c, mc := setup(t)
+			c = auth.WithState(c, &authtest.FakeState{
 				Identity: "user:caller@example.com",
 				IdentityPermissions: []authtest.RealmPermission{
 					{
@@ -2442,16 +2496,10 @@ func TestTriggerAnalysis(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Project and Bucket Allowlist Checks", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-		testutil.UpdateIndices(c)
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
-
-		t.Run("Unsupported foreign project rejected before AnalyzeBuild", func(t *ftt.Test) {
-			c := auth.WithState(c, &authtest.FakeState{
+	t.Run("Project and Bucket Allowlist Checks", func(t *testing.T) {
+		t.Run("Unsupported foreign project rejected before AnalyzeBuild", func(t *testing.T) {
+			c, mc := setup(t)
+			c = auth.WithState(c, &authtest.FakeState{
 				Identity: "user:attacker@example.com",
 				IdentityPermissions: []authtest.RealmPermission{
 					{
@@ -2481,10 +2529,11 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, datastore.Get(c, &model.LuciFailedBuild{Id: 800000010}), should.Equal(datastore.ErrNoSuchEntity))
 		})
 
-		t.Run("Unsupported bucket in supported project rejected", func(t *ftt.Test) {
+		t.Run("Unsupported bucket in supported project rejected", func(t *testing.T) {
 			for _, bucket := range []string{"try", "ci.shadow"} {
-				t.Run(bucket, func(t *ftt.Test) {
-					c := auth.WithState(c, &authtest.FakeState{
+				t.Run(bucket, func(t *testing.T) {
+					c, mc := setup(t)
+					c = auth.WithState(c, &authtest.FakeState{
 						Identity: "user:caller@example.com",
 						IdentityPermissions: []authtest.RealmPermission{
 							{
@@ -2517,15 +2566,10 @@ func TestTriggerAnalysis(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Build Does Not Meet Criteria", t, func(t *ftt.Test) {
-		c := authorizedCtx(memory.Use(context.Background()))
-		testutil.UpdateIndices(c)
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
-
-		t.Run("Build not found", func(t *ftt.Test) {
+	t.Run("Build Does Not Meet Criteria", func(t *testing.T) {
+		t.Run("Build not found", func(t *testing.T) {
+			c, mc := setup(t)
+			c = authorizedCtx(c)
 			// Mock GetBuild to return not found error
 			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil, status.Errorf(codes.NotFound, "build not found")).Times(1)
@@ -2541,7 +2585,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
 		})
 
-		t.Run("Build without compile failure", func(t *ftt.Test) {
+		t.Run("Build without compile failure", func(t *testing.T) {
+			c, mc := setup(t)
+			c = authorizedCtx(c)
 			// Mock GetBuild to return a build without compile failure
 			build := &buildbucketpb.Build{
 				Id: 123,
@@ -2572,7 +2618,9 @@ func TestTriggerAnalysis(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Message(), should.ContainSubstring("does not meet criteria"))
 		})
 
-		t.Run("Cannot find regression range", func(t *ftt.Test) {
+		t.Run("Cannot find regression range", func(t *testing.T) {
+			c, mc := setup(t)
+			c = authorizedCtx(c)
 			// Mock GetBuild to return a failed build
 			build := &buildbucketpb.Build{
 				Id: 124,
@@ -2618,12 +2666,9 @@ func TestTriggerAnalysis(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Empty step name is not allowed", t, func(t *ftt.Test) {
-		c := authorizedCtx(memory.Use(context.Background()))
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+	t.Run("Empty step name is not allowed", func(t *testing.T) {
+		c, mc := setup(t)
+		c = authorizedCtx(c)
 
 		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&buildbucketpb.Build{
 			Id: 123,

@@ -26,7 +26,6 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -54,16 +53,19 @@ func mockCheckAccess(ctx context.Context, methodName string, req proto.Message) 
 
 func TestUpdateAnalysisProgress(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
-
-	cl := testclock.New(testclock.TestTimeUTC)
-	c = clock.Set(c, cl)
-
-	c, scheduler := tq.TestingContext(c, nil)
 	cancelanalysis.RegisterTaskClass()
 	culpritverification.RegisterTaskClass()
-	ftt.Run("UpdateAnalysisProgress Culprit Verification", t, func(t *ftt.Test) {
+
+	setupBase := func() context.Context {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		cl := testclock.New(testclock.TestTimeUTC)
+		c = clock.Set(c, cl)
+		return c
+	}
+
+	t.Run("UpdateAnalysisProgress Culprit Verification", func(t *testing.T) {
+		c, scheduler := tq.TestingContext(setupBase(), nil)
 		// Setup the models
 		// Set up suspects
 		analysis := &model.CompileFailureAnalysis{
@@ -193,7 +195,7 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 		expected := proto.Clone(task).(*tpb.CancelAnalysisTask)
 		assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
 
-		t.Run("Late update does not overwrite terminal status", func(t *ftt.Test) {
+		t.Run("Late update does not overwrite terminal status", func(t *testing.T) {
 			// Set suspect status to Canceled
 			suspect.VerificationStatus = model.SuspectVerificationStatus_Canceled
 			assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
@@ -223,36 +225,42 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 		})
 	})
 
-	ftt.Run("UpdateAnalysisProgress NthSection", t, func(t *ftt.Test) {
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(c, ctl)
-		c = mc.Ctx
+	t.Run("UpdateAnalysisProgress NthSection", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *buildbucket.MockedClient) {
+			t.Helper()
+			c, _ := tq.TestingContext(setupBase(), nil)
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mc := buildbucket.NewMockedClient(c, ctl)
+			c = mc.Ctx
 
-		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
-			Builder: &bbpb.BuilderID{
-				Project: "chromium",
-				Bucket:  "ci",
-				Builder: "linux-rel",
-			},
-		}, nil).AnyTimes()
-		mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
-			Config: &bbpb.BuilderConfig{},
-		}, nil).AnyTimes()
+			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.Build{
+				Builder: &bbpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "linux-rel",
+				},
+			}, nil).AnyTimes()
+			mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+				Config: &bbpb.BuilderConfig{},
+			}, nil).AnyTimes()
 
-		// Define hosts bots should talk to.
-		c = hosts.UseHosts(c, hosts.ModuleOptions{
-			APIHost: "test-bisection-host",
-		})
+			// Define hosts bots should talk to.
+			c = hosts.UseHosts(c, hosts.ModuleOptions{
+				APIHost: "test-bisection-host",
+			})
 
-		// Set up the config
-		projectCfg := config.CreatePlaceholderProjectConfig()
-		projectCfg.CompileAnalysisConfig.NthsectionEnabled = true
-		projectCfg.CompileAnalysisConfig.CulpritVerificationEnabled = true
-		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-		assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
+			// Set up the config
+			projectCfg := config.CreatePlaceholderProjectConfig()
+			projectCfg.CompileAnalysisConfig.NthsectionEnabled = true
+			projectCfg.CompileAnalysisConfig.CulpritVerificationEnabled = true
+			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
+			assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
+			return c, mc
+		}
 
-		t.Run("Schedule run for next commit", func(t *ftt.Test) {
+		t.Run("Schedule run for next commit", func(t *testing.T) {
+			c, mc := setup(t)
 			bbres := &bbpb.Build{
 				Builder: &bbpb.BuilderID{
 					Project: "chromium",
@@ -355,7 +363,8 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 			assert.Loosely(t, cfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
 		})
 
-		t.Run("Culprit found", func(t *ftt.Test) {
+		t.Run("Culprit found", func(t *testing.T) {
+			c, mc := setup(t)
 			c, scheduler := tq.TestingContext(c, nil)
 
 			fb := &model.LuciFailedBuild{
@@ -494,7 +503,8 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
 		})
 
-		t.Run("Nthsection couldn't find suspect", func(t *ftt.Test) {
+		t.Run("Nthsection couldn't find suspect", func(t *testing.T) {
+			c, mc := setup(t)
 			fb := &model.LuciFailedBuild{
 				LuciBuild: model.LuciBuild{Project: "chromium"},
 			}
@@ -609,7 +619,8 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 			assert.Loosely(t, cfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 		})
 
-		t.Run("Nthsection regression range conflicts", func(t *ftt.Test) {
+		t.Run("Nthsection regression range conflicts", func(t *testing.T) {
+			c, mc := setup(t)
 			fb := &model.LuciFailedBuild{
 				LuciBuild: model.LuciBuild{Project: "chromium"},
 			}
@@ -709,7 +720,8 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 		})
 	})
 
-	ftt.Run("verifyUpdateAnalysisProgressRequest", t, func(t *ftt.Test) {
+	t.Run("verifyUpdateAnalysisProgressRequest", func(t *testing.T) {
+		c := setupBase()
 		req := &pb.UpdateAnalysisProgressRequest{}
 		assert.Loosely(t, verifyUpdateAnalysisProgressRequest(c, req), should.NotBeNil)
 		req.AnalysisId = 123
