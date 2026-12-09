@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -59,87 +58,7 @@ func TestGroupsServer(t *testing.T) {
 	// Last-Modified header derived from the above modified time.
 	lastModifiedHeader := "Mon, 04 Jul 2022 15:45:00 +0000"
 
-	ftt.Run("ListGroups RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
-		}
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-			Identity:       "user:someone@example.com",
-			IdentityGroups: []string{"testers"},
-		})
-		testTime := time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC)
-		ctx, tc := testclock.UseTime(ctx, testTime)
-
-		// Groups built from model.AuthGroup definition.
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.AuthGroup{
-				ID:     "z-test-group",
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					"user:test-user-1",
-					"user:test-user-2",
-				},
-				Globs: []string{
-					"test-user-1@example.com",
-					"test-user-2@example.com",
-				},
-				Nested: []string{
-					"group/tester",
-				},
-				Description:              "This is a test group.",
-				Owners:                   "testers",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-1@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			},
-			&model.AuthGroup{
-				ID:     "test-group-2",
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					"user:test-user-2",
-				},
-				Globs: []string{
-					"test-user-2@example.com",
-				},
-				Nested: []string{
-					"group/test-group",
-				},
-				Description:              "This is another test group.",
-				Owners:                   "test-group",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-2@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			},
-			&model.AuthGroup{
-				ID:      "test-group-3",
-				Parent:  model.RootKey(ctx),
-				Members: []string{},
-				Globs:   []string{},
-				Nested: []string{
-					"group/tester",
-				},
-				Description:              "This is yet another test group.",
-				Owners:                   "testers",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-1@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			},
-			&model.AuthGroup{
-				ID:     "google/test-google-group",
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					"user:test-user-1",
-					"user:test-user-2",
-				},
-				Description:              "This is a test google group.",
-				Owners:                   "test-group",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-2@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			},
-		), should.BeNil)
-		assert.Loosely(t, putRev(ctx, 123), should.BeNil)
-
+	t.Run("ListGroups RPC call", func(t *testing.T) {
 		// What the initial expected response should be, built with pb.
 		initialExpected := &rpcpb.ListGroupsResponse{
 			Groups: []*rpcpb.AuthGroup{
@@ -186,16 +105,6 @@ func TestGroupsServer(t *testing.T) {
 			},
 		}
 
-		initialResp, err := srv.ListGroups(ctx, &rpcpb.ListGroupsRequest{})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, initialResp, should.Match(initialExpected))
-
-		// Remove a group from Datastore and update the AuthDB revision.
-		toRemove, err := model.GetAuthGroup(ctx, "z-test-group")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, datastore.Delete(ctx, toRemove), should.BeNil)
-		assert.Loosely(t, putRev(ctx, 124), should.BeNil)
-
 		// What the fresh expected response should be, built with pb.
 		freshExpected := &rpcpb.ListGroupsResponse{
 			Groups: []*rpcpb.AuthGroup{
@@ -232,35 +141,138 @@ func TestGroupsServer(t *testing.T) {
 			},
 		}
 
-		t.Run("returns cached groups", func(t *ftt.Test) {
+		setup := func(t *testing.T) (context.Context, testclock.TestClock, Server) {
+			t.Helper()
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+				Identity:       "user:someone@example.com",
+				IdentityGroups: []string{"testers"},
+			})
+			testTime := time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC)
+			ctx, tc := testclock.UseTime(ctx, testTime)
+
+			// Groups built from model.AuthGroup definition.
+			assert.Loosely(t, datastore.Put(ctx,
+				&model.AuthGroup{
+					ID:     "z-test-group",
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						"user:test-user-1",
+						"user:test-user-2",
+					},
+					Globs: []string{
+						"test-user-1@example.com",
+						"test-user-2@example.com",
+					},
+					Nested: []string{
+						"group/tester",
+					},
+					Description:              "This is a test group.",
+					Owners:                   "testers",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-1@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				},
+				&model.AuthGroup{
+					ID:     "test-group-2",
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						"user:test-user-2",
+					},
+					Globs: []string{
+						"test-user-2@example.com",
+					},
+					Nested: []string{
+						"group/test-group",
+					},
+					Description:              "This is another test group.",
+					Owners:                   "test-group",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-2@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				},
+				&model.AuthGroup{
+					ID:      "test-group-3",
+					Parent:  model.RootKey(ctx),
+					Members: []string{},
+					Globs:   []string{},
+					Nested: []string{
+						"group/tester",
+					},
+					Description:              "This is yet another test group.",
+					Owners:                   "testers",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-1@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				},
+				&model.AuthGroup{
+					ID:     "google/test-google-group",
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						"user:test-user-1",
+						"user:test-user-2",
+					},
+					Description:              "This is a test google group.",
+					Owners:                   "test-group",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-2@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				},
+			), should.BeNil)
+			assert.Loosely(t, putRev(ctx, 123), should.BeNil)
+
+			initialResp, err := srv.ListGroups(ctx, &rpcpb.ListGroupsRequest{})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, initialResp, should.Match(initialExpected))
+
+			// Remove a group from Datastore and update the AuthDB revision.
+			toRemove, err := model.GetAuthGroup(ctx, "z-test-group")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, datastore.Delete(ctx, toRemove), should.BeNil)
+			assert.Loosely(t, putRev(ctx, 124), should.BeNil)
+
+			return ctx, tc, srv
+		}
+
+		t.Run("returns cached groups", func(t *testing.T) {
+			ctx, tc, srv := setup(t)
 			tc.Add(maxStaleness - 1)
 			resp, err := srv.ListGroups(ctx, &rpcpb.ListGroupsRequest{})
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(initialExpected))
 		})
 
-		t.Run("refreshes when cached groups are stale", func(t *ftt.Test) {
+		t.Run("refreshes when cached groups are stale", func(t *testing.T) {
+			ctx, tc, srv := setup(t)
 			tc.Add(maxStaleness)
 			resp, err := srv.ListGroups(ctx, &rpcpb.ListGroupsRequest{})
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(freshExpected))
 		})
 
-		t.Run("returns fresh groups if requested", func(t *ftt.Test) {
+		t.Run("returns fresh groups if requested", func(t *testing.T) {
+			ctx, _, srv := setup(t)
 			resp, err := srv.ListGroups(ctx, &rpcpb.ListGroupsRequest{Fresh: true})
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(freshExpected))
 		})
 	})
 
-	ftt.Run("GetGroup RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+	t.Run("GetGroup RPC call", func(t *testing.T) {
+		setup := func() (context.Context, Server) {
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+				Identity:       "user:someone@example.com",
+				IdentityGroups: []string{"testers"},
+			})
+			return ctx, srv
 		}
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-			Identity:       "user:someone@example.com",
-			IdentityGroups: []string{"testers"},
-		})
+
+		ctx, srv := setup()
 		request := &rpcpb.GetGroupRequest{}
 
 		_, err := srv.GetGroup(ctx, request)
@@ -318,8 +330,9 @@ func TestGroupsServer(t *testing.T) {
 		actualGroupResponse, err := srv.GetGroup(ctx, request)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, actualGroupResponse, should.Match(expectedResponse))
-		t.Run("AdminGroup can view external group", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
+		t.Run("AdminGroup can view external group", func(t *testing.T) {
+			ctx, srv := setup()
+			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity:       "user:someone@example.com",
 				IdentityGroups: []string{model.AdminGroup},
 			})
@@ -361,8 +374,9 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, actualGroupResponse, should.Match(expectedResponse))
 		})
-		t.Run("Non admin group redacts external group", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
+		t.Run("Non admin group redacts external group", func(t *testing.T) {
+			ctx, srv := setup()
+			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity:       "user:someone@example.com",
 				IdentityGroups: []string{"testers"},
 			})
@@ -403,16 +417,20 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetLegacyAuthGroup REST call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+	t.Run("GetLegacyAuthGroup REST call", func(t *testing.T) {
+		setup := func() (context.Context, Server) {
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+				Identity:       "user:someone@example.com",
+				IdentityGroups: []string{"testers"},
+			})
+			return ctx, srv
 		}
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-			Identity:       "user:someone@example.com",
-			IdentityGroups: []string{"testers"},
-		})
 
-		t.Run("empty name", func(t *ftt.Test) {
+		t.Run("empty name", func(t *testing.T) {
+			ctx, srv := setup()
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -426,7 +444,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, rw.Body.Bytes(), should.BeEmpty)
 		})
 
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
+			ctx, srv := setup()
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -440,7 +459,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, rw.Body.Bytes(), should.BeEmpty)
 		})
 
-		t.Run("returns group details", func(t *ftt.Test) {
+		t.Run("returns group details", func(t *testing.T) {
+			ctx, srv := setup()
 			// Setup by adding a group in Datastore.
 			assert.Loosely(t, datastore.Put(ctx,
 				&model.AuthGroup{
@@ -498,17 +518,21 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("CreateGroup RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+	t.Run("CreateGroup RPC call", func(t *testing.T) {
+		setup := func() (context.Context, Server) {
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+				Identity: "user:someone@example.com",
+			})
+			ctx = info.SetImageVersion(ctx, "test-version")
+			ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
+			return ctx, srv
 		}
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-			Identity: "user:someone@example.com",
-		})
-		ctx = info.SetImageVersion(ctx, "test-version")
-		ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
 
-		t.Run("Invalid name", func(t *ftt.Test) {
+		t.Run("Invalid name", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "#^&",
@@ -519,7 +543,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Invalid name (looks like external group)", func(t *ftt.Test) {
+		t.Run("Invalid name (looks like external group)", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "mdb/foo",
@@ -530,7 +555,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Invalid members", func(t *ftt.Test) {
+		t.Run("Invalid members", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "test-group",
@@ -543,7 +569,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Invalid globs", func(t *ftt.Test) {
+		t.Run("Invalid globs", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "test-group",
@@ -556,7 +583,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Group already exists", func(t *ftt.Test) {
+		t.Run("Group already exists", func(t *testing.T) {
+			ctx, srv := setup()
 			assert.Loosely(t, datastore.Put(ctx,
 				&model.AuthGroup{
 					ID:          "test-group",
@@ -577,7 +605,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
 		})
 
-		t.Run("Group refers to another group that doesn't exist", func(t *ftt.Test) {
+		t.Run("Group refers to another group that doesn't exist", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "test-group",
@@ -591,7 +620,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("some referenced groups don't exist: bad1, bad2, invalid-owner"))
 		})
 
-		t.Run("Successful creation", func(t *ftt.Test) {
+		t.Run("Successful creation", func(t *testing.T) {
+			ctx, srv := setup()
 			request := &rpcpb.CreateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "test-group",
@@ -610,40 +640,45 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("UpdateGroup RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+	t.Run("UpdateGroup RPC call", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+				Identity:       "user:someone@example.com",
+				IdentityGroups: []string{"owners"},
+			})
+			ctx = info.SetImageVersion(ctx, "test-version")
+			ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
+
+			assert.Loosely(t, datastore.Put(ctx,
+				&model.AuthGroup{
+					ID:     "test-group",
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						"user:test-user-1",
+						"user:test-user-2",
+					},
+					Globs: []string{
+						"test-user-1@example.com",
+						"test-user-2@example.com",
+					},
+					Nested: []string{
+						"group/tester",
+					},
+					Description:              "This is a test group.",
+					Owners:                   "owners",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-1@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				}), should.BeNil)
+			return ctx, srv
 		}
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-			Identity:       "user:someone@example.com",
-			IdentityGroups: []string{"owners"},
-		})
-		ctx = info.SetImageVersion(ctx, "test-version")
-		ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
 
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.AuthGroup{
-				ID:     "test-group",
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					"user:test-user-1",
-					"user:test-user-2",
-				},
-				Globs: []string{
-					"test-user-1@example.com",
-					"test-user-2@example.com",
-				},
-				Nested: []string{
-					"group/tester",
-				},
-				Description:              "This is a test group.",
-				Owners:                   "owners",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-1@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			}), should.BeNil)
-
-		t.Run("Cannot update external group", func(t *ftt.Test) {
+		t.Run("Cannot update external group", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "mdb/foo",
@@ -656,7 +691,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("cannot update external group"))
 		})
 
-		t.Run("Group not found", func(t *ftt.Test) {
+		t.Run("Group not found", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "non-existent-group",
@@ -668,7 +704,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 
-		t.Run("Invalid field mask", func(t *ftt.Test) {
+		t.Run("Invalid field mask", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:        "test-group",
@@ -681,7 +718,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Set owners to group that doesn't exist", func(t *ftt.Test) {
+		t.Run("Set owners to group that doesn't exist", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:   "test-group",
@@ -694,7 +732,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Set invalid member identity", func(t *ftt.Test) {
+		t.Run("Set invalid member identity", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:    "test-group",
@@ -707,7 +746,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Cyclic dependency", func(t *ftt.Test) {
+		t.Run("Cyclic dependency", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.UpdateGroupRequest{
 				Group: &rpcpb.AuthGroup{
 					Name:   "test-group",
@@ -720,69 +760,83 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
 		})
 
-		t.Run("Permissions", func(t *ftt.Test) {
-			request := &rpcpb.UpdateGroupRequest{
-				Group: &rpcpb.AuthGroup{
-					Name:        "test-group",
-					Description: "update",
-				},
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"description"}},
+		t.Run("Permissions", func(t *testing.T) {
+			newRequest := func() *rpcpb.UpdateGroupRequest {
+				return &rpcpb.UpdateGroupRequest{
+					Group: &rpcpb.AuthGroup{
+						Name:        "test-group",
+						Description: "update",
+					},
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"description"}},
+				}
 			}
-			t.Run("Anonymous is denied", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{})
-				_, err := srv.UpdateGroup(ctx, request)
+			t.Run("Anonymous is denied", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{})
+				_, err := srv.UpdateGroup(ctx, newRequest())
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 
-			t.Run("Normal user is denied", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Normal user is denied", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: "user:someone@example.com",
 				})
-				_, err := srv.UpdateGroup(ctx, request)
+				_, err := srv.UpdateGroup(ctx, newRequest())
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 
-			t.Run("Group owner succeeds", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Group owner succeeds", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity:       "user:someone@example.com",
 					IdentityGroups: []string{"owners"},
 				})
-				_, err := srv.UpdateGroup(ctx, request)
+				_, err := srv.UpdateGroup(ctx, newRequest())
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("Admin succeeds", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Admin succeeds", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity:       "user:someone@example.com",
 					IdentityGroups: []string{model.AdminGroup},
 				})
-				_, err := srv.UpdateGroup(ctx, request)
+				_, err := srv.UpdateGroup(ctx, newRequest())
 				assert.Loosely(t, err, should.BeNil)
 			})
 		})
 
-		t.Run("Etags", func(t *ftt.Test) {
-			request := &rpcpb.UpdateGroupRequest{
-				Group: &rpcpb.AuthGroup{
-					Name:        "test-group",
-					Description: "update",
-				},
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"description"}},
+		t.Run("Etags", func(t *testing.T) {
+			newRequest := func() *rpcpb.UpdateGroupRequest {
+				return &rpcpb.UpdateGroupRequest{
+					Group: &rpcpb.AuthGroup{
+						Name:        "test-group",
+						Description: "update",
+					},
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"description"}},
+				}
 			}
 
-			t.Run("Incorrect etag is aborted", func(t *ftt.Test) {
+			t.Run("Incorrect etag is aborted", func(t *testing.T) {
+				ctx, srv := setup(t)
+				request := newRequest()
 				request.Group.Etag = "blah"
 				_, err := srv.UpdateGroup(ctx, request)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
 			})
 
-			t.Run("Empty etag succeeds", func(t *ftt.Test) {
+			t.Run("Empty etag succeeds", func(t *testing.T) {
+				ctx, srv := setup(t)
+				request := newRequest()
 				request.Group.Etag = ""
 				_, err := srv.UpdateGroup(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("Correct etag succeeds if present", func(t *ftt.Test) {
+			t.Run("Correct etag succeeds if present", func(t *testing.T) {
+				ctx, srv := setup(t)
+				request := newRequest()
 				request.Group.Etag = etag
 				_, err := srv.UpdateGroup(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
@@ -790,37 +844,42 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("DeleteGroup RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+	t.Run("DeleteGroup RPC call", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := memory.Use(context.Background())
+			ctx = info.SetImageVersion(ctx, "test-version")
+			ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
+
+			assert.Loosely(t, datastore.Put(ctx,
+				&model.AuthGroup{
+					ID:     "test-group",
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						"user:test-user-1",
+						"user:test-user-2",
+					},
+					Globs: []string{
+						"test-user-1@example.com",
+						"test-user-2@example.com",
+					},
+					Nested: []string{
+						"group/tester",
+					},
+					Description:              "This is a test group.",
+					Owners:                   "owners",
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-user-1@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				}), should.BeNil)
+			return ctx, srv
 		}
-		ctx := memory.Use(context.Background())
-		ctx = info.SetImageVersion(ctx, "test-version")
-		ctx, _ = tq.TestingContext(txndefer.FilterRDS(ctx), nil)
 
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.AuthGroup{
-				ID:     "test-group",
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					"user:test-user-1",
-					"user:test-user-2",
-				},
-				Globs: []string{
-					"test-user-1@example.com",
-					"test-user-2@example.com",
-				},
-				Nested: []string{
-					"group/tester",
-				},
-				Description:              "This is a test group.",
-				Owners:                   "owners",
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-user-1@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			}), should.BeNil)
-
-		t.Run("Cannot delete external group", func(t *ftt.Test) {
+		t.Run("Cannot delete external group", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.DeleteGroupRequest{
 				Name: "mdb/foo",
 			}
@@ -830,7 +889,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("cannot delete external group"))
 		})
 
-		t.Run("Group not found", func(t *ftt.Test) {
+		t.Run("Group not found", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.DeleteGroupRequest{
 				Name: "non-existent-group",
 			}
@@ -839,8 +899,9 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 
-		t.Run("Group referenced elsewhere", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
+		t.Run("Group referenced elsewhere", func(t *testing.T) {
+			ctx, srv := setup(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity:       "user:someone@example.com",
 				IdentityGroups: []string{"owners"},
 			})
@@ -860,17 +921,19 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
 		})
 
-		t.Run("Permissions", func(t *ftt.Test) {
-			t.Run("Anonymous is denied", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{})
+		t.Run("Permissions", func(t *testing.T) {
+			t.Run("Anonymous is denied", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{})
 				_, err := srv.DeleteGroup(ctx, &rpcpb.DeleteGroupRequest{
 					Name: "test-group",
 				})
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 
-			t.Run("Normal user is denied", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Normal user is denied", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: "user:someone@example.com",
 				})
 				_, err := srv.DeleteGroup(ctx, &rpcpb.DeleteGroupRequest{
@@ -879,8 +942,9 @@ func TestGroupsServer(t *testing.T) {
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 
-			t.Run("Group owner succeeds", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Group owner succeeds", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity:       "user:someone@example.com",
 					IdentityGroups: []string{"owners"},
 				})
@@ -890,8 +954,9 @@ func TestGroupsServer(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("Admin succeeds", func(t *ftt.Test) {
-				ctx := auth.WithState(ctx, &authtest.FakeState{
+			t.Run("Admin succeeds", func(t *testing.T) {
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity:       "user:someone@example.com",
 					IdentityGroups: []string{model.AdminGroup},
 				})
@@ -902,13 +967,19 @@ func TestGroupsServer(t *testing.T) {
 			})
 		})
 
-		t.Run("Etags", func(t *ftt.Test) {
-			ctx := auth.WithState(ctx, &authtest.FakeState{
-				Identity:       "user:someone@example.com",
-				IdentityGroups: []string{"owners"},
-			})
+		t.Run("Etags", func(t *testing.T) {
+			setupWithOwner := func(t *testing.T) (context.Context, Server) {
+				t.Helper()
+				ctx, srv := setup(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity:       "user:someone@example.com",
+					IdentityGroups: []string{"owners"},
+				})
+				return ctx, srv
+			}
 
-			t.Run("Incorrect etag is aborted", func(t *ftt.Test) {
+			t.Run("Incorrect etag is aborted", func(t *testing.T) {
+				ctx, srv := setupWithOwner(t)
 				_, err := srv.DeleteGroup(ctx, &rpcpb.DeleteGroupRequest{
 					Name: "test-group",
 					Etag: "blah",
@@ -916,14 +987,16 @@ func TestGroupsServer(t *testing.T) {
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
 			})
 
-			t.Run("Empty etag succeeds", func(t *ftt.Test) {
+			t.Run("Empty etag succeeds", func(t *testing.T) {
+				ctx, srv := setupWithOwner(t)
 				_, err := srv.DeleteGroup(ctx, &rpcpb.DeleteGroupRequest{
 					Name: "test-group",
 				})
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("Correct etag succeeds if present", func(t *ftt.Test) {
+			t.Run("Correct etag succeeds if present", func(t *testing.T) {
+				ctx, srv := setupWithOwner(t)
 				_, err := srv.DeleteGroup(ctx, &rpcpb.DeleteGroupRequest{
 					Name: "test-group",
 					Etag: etag,
@@ -933,7 +1006,7 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Expansion of a group works", t, func(t *ftt.Test) {
+	t.Run("Expansion of a group works", func(t *testing.T) {
 		const (
 			// Identities, groups, globs
 			owningGroup = "owning-group"
@@ -946,56 +1019,62 @@ func TestGroupsServer(t *testing.T) {
 			testGlob1   = "user:t2*"
 		)
 
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := memory.Use(context.Background())
+			assert.Loosely(t, datastore.Put(ctx,
+				&model.AuthGroup{
+					ID:     owningGroup,
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						testUser0,
+						testUser1,
+					},
+					Nested: []string{
+						nestedGroup,
+					},
+				},
+				&model.AuthGroup{
+					ID:     soloGroup,
+					Parent: model.RootKey(ctx),
+					Globs: []string{
+						testGlob1,
+					},
+					Description:              "This is a solo group",
+					Owners:                   model.AdminGroup,
+					CreatedTS:                createdTime,
+					CreatedBy:                "user:test-solo-user@example.com",
+					AuthVersionedEntityMixin: versionedEntity,
+				},
+				&model.AuthGroup{
+					ID:     nestedGroup,
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						testUser2,
+					},
+					Globs: []string{
+						testGlob0,
+						testGlob1,
+					},
+					Owners: owningGroup,
+				}), should.BeNil)
+			assert.Loosely(t, putRev(ctx, 123), should.BeNil)
+			return ctx, srv
 		}
-		ctx := memory.Use(context.Background())
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.AuthGroup{
-				ID:     owningGroup,
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					testUser0,
-					testUser1,
-				},
-				Nested: []string{
-					nestedGroup,
-				},
-			},
-			&model.AuthGroup{
-				ID:     soloGroup,
-				Parent: model.RootKey(ctx),
-				Globs: []string{
-					testGlob1,
-				},
-				Description:              "This is a solo group",
-				Owners:                   model.AdminGroup,
-				CreatedTS:                createdTime,
-				CreatedBy:                "user:test-solo-user@example.com",
-				AuthVersionedEntityMixin: versionedEntity,
-			},
-			&model.AuthGroup{
-				ID:     nestedGroup,
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					testUser2,
-				},
-				Globs: []string{
-					testGlob0,
-					testGlob1,
-				},
-				Owners: owningGroup,
-			}), should.BeNil)
-		assert.Loosely(t, putRev(ctx, 123), should.BeNil)
 
-		t.Run("GetExpandedGroup RPC call", func(t *ftt.Test) {
-			t.Run("unknown group is not found", func(t *ftt.Test) {
+		t.Run("GetExpandedGroup RPC call", func(t *testing.T) {
+			t.Run("unknown group is not found", func(t *testing.T) {
+				ctx, srv := setup(t)
 				request := &rpcpb.GetGroupRequest{Name: "unknown"}
 				_, err := srv.GetExpandedGroup(ctx, request)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 			})
 
-			t.Run("works for standalone group", func(t *ftt.Test) {
+			t.Run("works for standalone group", func(t *testing.T) {
+				ctx, srv := setup(t)
 				request := &rpcpb.GetGroupRequest{Name: soloGroup}
 				expandedGroup, err := srv.GetExpandedGroup(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
@@ -1007,7 +1086,8 @@ func TestGroupsServer(t *testing.T) {
 				}))
 			})
 
-			t.Run("nested memberships returned", func(t *ftt.Test) {
+			t.Run("nested memberships returned", func(t *testing.T) {
+				ctx, srv := setup(t)
 				request := &rpcpb.GetGroupRequest{Name: owningGroup}
 				expandedGroup, err := srv.GetExpandedGroup(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
@@ -1020,7 +1100,8 @@ func TestGroupsServer(t *testing.T) {
 				}))
 			})
 
-			t.Run("works for nested group with no subgroups", func(t *ftt.Test) {
+			t.Run("works for nested group with no subgroups", func(t *testing.T) {
+				ctx, srv := setup(t)
 				request := &rpcpb.GetGroupRequest{Name: nestedGroup}
 				expandedGroup, err := srv.GetExpandedGroup(ctx, request)
 				assert.Loosely(t, err, should.BeNil)
@@ -1033,8 +1114,9 @@ func TestGroupsServer(t *testing.T) {
 			})
 		})
 
-		t.Run("GetLegacyListing REST call", func(t *ftt.Test) {
-			t.Run("empty name", func(t *ftt.Test) {
+		t.Run("GetLegacyListing REST call", func(t *testing.T) {
+			t.Run("empty name", func(t *testing.T) {
+				ctx, srv := setup(t)
 				rw := httptest.NewRecorder()
 				rctx := &router.Context{
 					Request: (&http.Request{}).WithContext(ctx),
@@ -1048,7 +1130,8 @@ func TestGroupsServer(t *testing.T) {
 				assert.Loosely(t, rw.Body.Bytes(), should.BeEmpty)
 			})
 
-			t.Run("unknown group is not found", func(t *ftt.Test) {
+			t.Run("unknown group is not found", func(t *testing.T) {
+				ctx, srv := setup(t)
 				rw := httptest.NewRecorder()
 				rctx := &router.Context{
 					Request: (&http.Request{}).WithContext(ctx),
@@ -1062,7 +1145,8 @@ func TestGroupsServer(t *testing.T) {
 				assert.Loosely(t, rw.Body.Bytes(), should.BeEmpty)
 			})
 
-			t.Run("works for standalone group", func(t *ftt.Test) {
+			t.Run("works for standalone group", func(t *testing.T) {
+				ctx, srv := setup(t)
 				rw := httptest.NewRecorder()
 				rctx := &router.Context{
 					Request: (&http.Request{}).WithContext(ctx),
@@ -1087,7 +1171,8 @@ func TestGroupsServer(t *testing.T) {
 				}))
 			})
 
-			t.Run("nested memberships returned", func(t *ftt.Test) {
+			t.Run("nested memberships returned", func(t *testing.T) {
+				ctx, srv := setup(t)
 				rw := httptest.NewRecorder()
 				rctx := &router.Context{
 					Request: (&http.Request{}).WithContext(ctx),
@@ -1119,7 +1204,8 @@ func TestGroupsServer(t *testing.T) {
 				}))
 			})
 
-			t.Run("works for nested group with no subgroup", func(t *ftt.Test) {
+			t.Run("works for nested group with no subgroup", func(t *testing.T) {
+				ctx, srv := setup(t)
 				rw := httptest.NewRecorder()
 				rctx := &router.Context{
 					Request: (&http.Request{}).WithContext(ctx),
@@ -1149,7 +1235,7 @@ func TestGroupsServer(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetSubgraph RPC call", t, func(t *ftt.Test) {
+	t.Run("GetSubgraph RPC call", func(t *testing.T) {
 		const (
 			// Identities, groups, globs
 			owningGroup = "owning-group"
@@ -1162,44 +1248,49 @@ func TestGroupsServer(t *testing.T) {
 			testGlob1   = "user:t2*"
 		)
 
-		srv := Server{
-			authGroupsProvider: &CachingGroupsProvider{},
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			srv := Server{
+				authGroupsProvider: &CachingGroupsProvider{},
+			}
+			ctx := memory.Use(context.Background())
+			assert.Loosely(t, datastore.Put(ctx,
+				&model.AuthGroup{
+					ID:     owningGroup,
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						testUser0,
+						testUser1,
+					},
+					Nested: []string{
+						nestedGroup,
+					},
+				},
+				&model.AuthGroup{
+					ID:     soloGroup,
+					Parent: model.RootKey(ctx),
+					Globs: []string{
+						testGlob1,
+					},
+				},
+				&model.AuthGroup{
+					ID:     nestedGroup,
+					Parent: model.RootKey(ctx),
+					Members: []string{
+						testUser2,
+					},
+					Globs: []string{
+						testGlob0,
+						testGlob1,
+					},
+					Owners: owningGroup,
+				}), should.BeNil)
+			assert.Loosely(t, putRev(ctx, 123), should.BeNil)
+			return ctx, srv
 		}
-		ctx := memory.Use(context.Background())
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.AuthGroup{
-				ID:     owningGroup,
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					testUser0,
-					testUser1,
-				},
-				Nested: []string{
-					nestedGroup,
-				},
-			},
-			&model.AuthGroup{
-				ID:     soloGroup,
-				Parent: model.RootKey(ctx),
-				Globs: []string{
-					testGlob1,
-				},
-			},
-			&model.AuthGroup{
-				ID:     nestedGroup,
-				Parent: model.RootKey(ctx),
-				Members: []string{
-					testUser2,
-				},
-				Globs: []string{
-					testGlob0,
-					testGlob1,
-				},
-				Owners: owningGroup,
-			}), should.BeNil)
-		assert.Loosely(t, putRev(ctx, 123), should.BeNil)
 
-		t.Run("Identity principal", func(t *ftt.Test) {
+		t.Run("Identity principal", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := &rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_IDENTITY,
@@ -1245,7 +1336,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, actualSubgraph, should.Match(expectedSubgraph))
 		})
 
-		t.Run("Group principal", func(t *ftt.Test) {
+		t.Run("Group principal", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GROUP,
@@ -1274,7 +1366,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, actualSubgraph, should.Match(expectedSubgraph))
 		})
 
-		t.Run("Glob principal", func(t *ftt.Test) {
+		t.Run("Glob principal", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GLOB,
@@ -1316,7 +1409,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, actualSubgraph, should.Match(expectedSubgraph))
 		})
 
-		t.Run("Unspecified Principal kind", func(t *ftt.Test) {
+		t.Run("Unspecified Principal kind", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_PRINCIPAL_KIND_UNSPECIFIED,
@@ -1329,7 +1423,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Empty principal name returns InvalidArgument", func(t *ftt.Test) {
+		t.Run("Empty principal name returns InvalidArgument", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_IDENTITY,
@@ -1342,7 +1437,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Nil principal returns InvalidArgument", func(t *ftt.Test) {
+		t.Run("Nil principal returns InvalidArgument", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: nil,
 			}
@@ -1352,7 +1448,8 @@ func TestGroupsServer(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("Group principal not in groups graph", func(t *ftt.Test) {
+		t.Run("Group principal not in groups graph", func(t *testing.T) {
+			ctx, srv := setup(t)
 			request := rpcpb.GetSubgraphRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GROUP,

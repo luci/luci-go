@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -35,7 +34,8 @@ func TestChangeLogsServer(t *testing.T) {
 	t.Parallel()
 	srv := Server{}
 
-	ftt.Run("ListChangeLogs RPC call", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -83,85 +83,89 @@ func TestChangeLogsServer(t *testing.T) {
 				AppVersion:       "123-45abc",
 			},
 		), should.BeNil)
+		return ctx
+	}
 
-		t.Run("List all", func(t *ftt.Test) {
-			res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
-				PageSize: 2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
-			assert.Loosely(t, len(res.Changes), should.Equal(2))
-			assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
-				ChangeType:       "REALMS_GLOBALS_CHANGED",
-				Comment:          "comment",
-				PermissionsAdded: []string{"a.existInRealm"},
-				Target:           "AuthRealmsGlobals$globals",
-				When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
-				Who:              "user:test@example.com",
-				AppVersion:       "123-45abc",
-			}))
-			assert.Loosely(t, res.Changes[1], should.Match(&rpcpb.AuthDBChange{
-				ChangeType:     "IPWL_CREATED",
-				Comment:        "comment",
-				Description:    "description",
-				OldDescription: "",
-				Target:         "AuthIPWhitelist$a",
-				When:           timestamppb.New(time.Date(2021, time.December, 12, 1, 0, 0, 0, time.UTC)),
-				Who:            "user:test@example.com",
-				AppVersion:     "123-45abc",
-			}))
+	t.Run("List all", func(t *testing.T) {
+		ctx := setup(t)
+		res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
+			PageSize: 2,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.NextPageToken, should.NotBeEmpty)
+		assert.Loosely(t, len(res.Changes), should.Equal(2))
+		assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
+			ChangeType:       "REALMS_GLOBALS_CHANGED",
+			Comment:          "comment",
+			PermissionsAdded: []string{"a.existInRealm"},
+			Target:           "AuthRealmsGlobals$globals",
+			When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
+			Who:              "user:test@example.com",
+			AppVersion:       "123-45abc",
+		}))
+		assert.Loosely(t, res.Changes[1], should.Match(&rpcpb.AuthDBChange{
+			ChangeType:     "IPWL_CREATED",
+			Comment:        "comment",
+			Description:    "description",
+			OldDescription: "",
+			Target:         "AuthIPWhitelist$a",
+			When:           timestamppb.New(time.Date(2021, time.December, 12, 1, 0, 0, 0, time.UTC)),
+			Who:            "user:test@example.com",
+			AppVersion:     "123-45abc",
+		}))
 
-			res, err = srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
-				PageToken: res.NextPageToken,
-				PageSize:  2,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.NextPageToken, should.BeEmpty)
-			assert.Loosely(t, len(res.Changes), should.Equal(1))
-			assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
-				ChangeType:        "CONF_OAUTH_CLIENT_CHANGED",
-				Comment:           "comment",
-				OauthClientId:     "123.test.example.com",
-				OauthClientSecret: "aBcD",
-				Target:            "AuthGlobalConfig$test",
-				When:              timestamppb.New(time.Date(2019, time.December, 11, 1, 0, 0, 0, time.UTC)),
-				Who:               "user:test@example.com",
-				AppVersion:        "123-45abc",
-			}))
+		res, err = srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
+			PageToken: res.NextPageToken,
+			PageSize:  2,
 		})
-		t.Run("Filter by target", func(t *ftt.Test) {
-			res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
-				Target:   "AuthRealmsGlobals$globals",
-				PageSize: 3,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Changes), should.Equal(1))
-			assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
-				ChangeType:       "REALMS_GLOBALS_CHANGED",
-				Comment:          "comment",
-				PermissionsAdded: []string{"a.existInRealm"},
-				Target:           "AuthRealmsGlobals$globals",
-				When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
-				Who:              "user:test@example.com",
-				AppVersion:       "123-45abc",
-			}))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+		assert.Loosely(t, len(res.Changes), should.Equal(1))
+		assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
+			ChangeType:        "CONF_OAUTH_CLIENT_CHANGED",
+			Comment:           "comment",
+			OauthClientId:     "123.test.example.com",
+			OauthClientSecret: "aBcD",
+			Target:            "AuthGlobalConfig$test",
+			When:              timestamppb.New(time.Date(2019, time.December, 11, 1, 0, 0, 0, time.UTC)),
+			Who:               "user:test@example.com",
+			AppVersion:        "123-45abc",
+		}))
+	})
+	t.Run("Filter by target", func(t *testing.T) {
+		ctx := setup(t)
+		res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
+			Target:   "AuthRealmsGlobals$globals",
+			PageSize: 3,
 		})
-		t.Run("Filter by AuthDBRev", func(t *ftt.Test) {
-			res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
-				AuthDbRev: 10020,
-				PageSize:  3,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res.Changes), should.Equal(1))
-			assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
-				ChangeType:       "REALMS_GLOBALS_CHANGED",
-				Comment:          "comment",
-				PermissionsAdded: []string{"a.existInRealm"},
-				Target:           "AuthRealmsGlobals$globals",
-				When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
-				Who:              "user:test@example.com",
-				AppVersion:       "123-45abc",
-			}))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Changes), should.Equal(1))
+		assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
+			ChangeType:       "REALMS_GLOBALS_CHANGED",
+			Comment:          "comment",
+			PermissionsAdded: []string{"a.existInRealm"},
+			Target:           "AuthRealmsGlobals$globals",
+			When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
+			Who:              "user:test@example.com",
+			AppVersion:       "123-45abc",
+		}))
+	})
+	t.Run("Filter by AuthDBRev", func(t *testing.T) {
+		ctx := setup(t)
+		res, err := srv.ListChangeLogs(ctx, &rpcpb.ListChangeLogsRequest{
+			AuthDbRev: 10020,
+			PageSize:  3,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res.Changes), should.Equal(1))
+		assert.Loosely(t, res.Changes[0], should.Match(&rpcpb.AuthDBChange{
+			ChangeType:       "REALMS_GLOBALS_CHANGED",
+			Comment:          "comment",
+			PermissionsAdded: []string{"a.existInRealm"},
+			Target:           "AuthRealmsGlobals$globals",
+			When:             timestamppb.New(time.Date(2021, time.January, 11, 1, 0, 0, 0, time.UTC)),
+			Who:              "user:test@example.com",
+			AppVersion:       "123-45abc",
+		}))
 	})
 }

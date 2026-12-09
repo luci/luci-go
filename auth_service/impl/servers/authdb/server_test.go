@@ -27,7 +27,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -71,16 +70,21 @@ func TestAuthDBServing(t *testing.T) {
 
 	t.Parallel()
 
-	ftt.Run("Testing pRPC API", t, func(t *ftt.Test) {
-		server := Server{}
-		ctx := memory.Use(context.Background())
-		assert.Loosely(t, datastore.Put(ctx,
-			testAuthDBSnapshot(1),
-			testAuthDBSnapshot(2),
-			testAuthDBSnapshot(3),
-			testAuthDBSnapshot(4)), should.BeNil)
+	t.Run("Testing pRPC API", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			server := Server{}
+			ctx := memory.Use(context.Background())
+			assert.Loosely(t, datastore.Put(ctx,
+				testAuthDBSnapshot(1),
+				testAuthDBSnapshot(2),
+				testAuthDBSnapshot(3),
+				testAuthDBSnapshot(4)), should.BeNil)
+			return ctx, server
+		}
 
-		t.Run("Testing Error Codes", func(t *ftt.Test) {
+		t.Run("Testing Error Codes", func(t *testing.T) {
+			ctx, server := setup(t)
 			requestNegative := &rpcpb.GetSnapshotRequest{
 				Revision: -1,
 			}
@@ -94,7 +98,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 
-		t.Run("Testing valid revision ID", func(t *ftt.Test) {
+		t.Run("Testing valid revision ID", func(t *testing.T) {
+			ctx, server := setup(t)
 			request := &rpcpb.GetSnapshotRequest{
 				Revision: 2,
 			}
@@ -108,7 +113,8 @@ func TestAuthDBServing(t *testing.T) {
 			}))
 		})
 
-		t.Run("Testing GetSnapshotLatest", func(t *ftt.Test) {
+		t.Run("Testing GetSnapshotLatest", func(t *testing.T) {
+			ctx, server := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, testAuthDBSnapshotLatest(4)), should.BeNil)
 			request := &rpcpb.GetSnapshotRequest{
 				Revision: 0,
@@ -123,7 +129,8 @@ func TestAuthDBServing(t *testing.T) {
 			}))
 		})
 
-		t.Run("Testing skipbody", func(t *ftt.Test) {
+		t.Run("Testing skipbody", func(t *testing.T) {
+			ctx, server := setup(t)
 			requestSnapshotSkip := &rpcpb.GetSnapshotRequest{
 				Revision: 3,
 				SkipBody: true,
@@ -150,7 +157,8 @@ func TestAuthDBServing(t *testing.T) {
 			}))
 		})
 
-		t.Run("Testing GetSnapshot with sharded DB in datastore.", func(t *ftt.Test) {
+		t.Run("Testing GetSnapshot with sharded DB in datastore.", func(t *testing.T) {
+			ctx, server := setup(t)
 			shardedSnapshot := &model.AuthDBSnapshot{
 				Kind: "AuthDBSnapshot",
 				ID:   42,
@@ -187,14 +195,17 @@ func TestAuthDBServing(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Testing legacy API Server with JSON response", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		assert.Loosely(t, datastore.Put(ctx, testAuthDBSnapshot(3)),
-			should.BeNil)
+	t.Run("Testing legacy API Server with JSON response", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Server) {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			assert.Loosely(t, datastore.Put(ctx, testAuthDBSnapshot(3)),
+				should.BeNil)
+			return ctx, Server{}
+		}
 
-		server := Server{}
-
-		t.Run("skip_body=1", func(t *ftt.Test) {
+		t.Run("skip_body=1", func(t *testing.T) {
+			ctx, server := setup(t)
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{
@@ -223,7 +234,8 @@ func TestAuthDBServing(t *testing.T) {
 				}))
 		})
 
-		t.Run("skip_body not set", func(t *ftt.Test) {
+		t.Run("skip_body not set", func(t *testing.T) {
+			ctx, server := setup(t)
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -249,7 +261,8 @@ func TestAuthDBServing(t *testing.T) {
 				}))
 		})
 
-		t.Run("invalid revision name", func(t *ftt.Test) {
+		t.Run("invalid revision name", func(t *testing.T) {
+			ctx, server := setup(t)
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -262,7 +275,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("invalid negative revision", func(t *ftt.Test) {
+		t.Run("invalid negative revision", func(t *testing.T) {
+			ctx, server := setup(t)
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -275,7 +289,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("revision not found", func(t *ftt.Test) {
+		t.Run("revision not found", func(t *testing.T) {
+			ctx, server := setup(t)
 			rw := httptest.NewRecorder()
 			rctx := &router.Context{
 				Request: (&http.Request{}).WithContext(ctx),
@@ -288,95 +303,100 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 	})
-	ftt.Run("GetPrincipalPermissions RPC call", t, func(t *ftt.Test) {
-		srv := Server{
-			permissionsProvider: &CachingPermissionsProvider{},
-		}
-		ctx := memory.Use(context.Background())
+	t.Run("GetPrincipalPermissions RPC call", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, Server, *rpcpb.PrincipalPermissions) {
+			t.Helper()
+			srv := Server{
+				permissionsProvider: &CachingPermissionsProvider{},
+			}
+			ctx := memory.Use(context.Background())
 
-		// Set up Datastore with realms and groups.
-		const authDBRev = 1000
-		group1 := &protocol.AuthGroup{
-			Name: "gr1",
-			Members: []string{
-				"user:a@example.com", "user:b@example.com", "user:eve@test.com"},
-			Globs: []string{"user:*@example.com", "project:*"},
-		}
-		group2 := &protocol.AuthGroup{
-			Name:   "gr2",
-			Nested: []string{"gr2-a"},
-		}
-		group2a := &protocol.AuthGroup{
-			Name:    "gr2-a",
-			Members: []string{"user:a@example.com"},
-		}
-		groups := []*protocol.AuthGroup{group1, group2, group2a}
-		realms := &protocol.Realms{
-			Permissions: []*protocol.Permission{
-				{Name: "luci.dev.p1"},
-				{Name: "luci.dev.p2"},
-				{Name: "luci.dev.p3"},
-			},
-			Realms: []*protocol.Realm{
-				{
-					Name: "p:r",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{0, 1, 2},
-							Principals:  []string{"group:gr1"},
+			// Set up Datastore with realms and groups.
+			const authDBRev = 1000
+			group1 := &protocol.AuthGroup{
+				Name: "gr1",
+				Members: []string{
+					"user:a@example.com", "user:b@example.com", "user:eve@test.com"},
+				Globs: []string{"user:*@example.com", "project:*"},
+			}
+			group2 := &protocol.AuthGroup{
+				Name:   "gr2",
+				Nested: []string{"gr2-a"},
+			}
+			group2a := &protocol.AuthGroup{
+				Name:    "gr2-a",
+				Members: []string{"user:a@example.com"},
+			}
+			groups := []*protocol.AuthGroup{group1, group2, group2a}
+			realms := &protocol.Realms{
+				Permissions: []*protocol.Permission{
+					{Name: "luci.dev.p1"},
+					{Name: "luci.dev.p2"},
+					{Name: "luci.dev.p3"},
+				},
+				Realms: []*protocol.Realm{
+					{
+						Name: "p:r",
+						Bindings: []*protocol.Binding{
+							{
+								Permissions: []uint32{0, 1, 2},
+								Principals:  []string{"group:gr1"},
+							},
+							{
+								Permissions: []uint32{1, 2},
+								Principals:  []string{"group:gr2"},
+							},
+							{
+								Permissions: []uint32{0},
+								Principals:  []string{"user:u1"},
+							},
+							{
+								Permissions: []uint32{0},
+								Principals:  []string{"glob:g1"},
+							},
 						},
-						{
-							Permissions: []uint32{1, 2},
-							Principals:  []string{"group:gr2"},
+					},
+					{
+						Name: "p:r2",
+						Bindings: []*protocol.Binding{
+							{
+								Permissions: []uint32{2},
+								Principals:  []string{"group:gr1"},
+							},
 						},
-						{
-							Permissions: []uint32{0},
-							Principals:  []string{"user:u1"},
-						},
-						{
-							Permissions: []uint32{0},
-							Principals:  []string{"glob:g1"},
+					},
+					{
+						Name: "p:r3",
+						Bindings: []*protocol.Binding{
+							{
+								Permissions: []uint32{0},
+								Principals:  []string{"group:gr2"},
+							},
 						},
 					},
 				},
-				{
-					Name: "p:r2",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{2},
-							Principals:  []string{"group:gr1"},
-						},
+			}
+			storeTestAuthDBSnapshot(ctx, realms, groups, authDBRev, t)
+			storeTestAuthDBSnapshotLatest(ctx, authDBRev, t)
+
+			gr1Expected := &rpcpb.PrincipalPermissions{
+				Name: "group:gr1",
+				RealmPermissions: []*rpcpb.RealmPermissions{
+					{
+						Name:        "p:r",
+						Permissions: []string{"luci.dev.p1", "luci.dev.p2", "luci.dev.p3"},
+					},
+					{
+						Name:        "p:r2",
+						Permissions: []string{"luci.dev.p3"},
 					},
 				},
-				{
-					Name: "p:r3",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{0},
-							Principals:  []string{"group:gr2"},
-						},
-					},
-				},
-			},
-		}
-		storeTestAuthDBSnapshot(ctx, realms, groups, authDBRev, t)
-		storeTestAuthDBSnapshotLatest(ctx, authDBRev, t)
-
-		gr1Expected := &rpcpb.PrincipalPermissions{
-			Name: "group:gr1",
-			RealmPermissions: []*rpcpb.RealmPermissions{
-				{
-					Name:        "p:r",
-					Permissions: []string{"luci.dev.p1", "luci.dev.p2", "luci.dev.p3"},
-				},
-				{
-					Name:        "p:r2",
-					Permissions: []string{"luci.dev.p3"},
-				},
-			},
+			}
+			return ctx, srv, gr1Expected
 		}
 
-		t.Run("group lookup works", func(t *ftt.Test) {
+		t.Run("group lookup works", func(t *testing.T) {
+			ctx, srv, gr1Expected := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GROUP,
@@ -388,7 +408,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(gr1Expected))
 		})
 
-		t.Run("nested group lookup works", func(t *ftt.Test) {
+		t.Run("nested group lookup works", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GROUP,
@@ -414,7 +435,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(expected))
 		})
 
-		t.Run("user lookup works", func(t *ftt.Test) {
+		t.Run("user lookup works", func(t *testing.T) {
+			ctx, srv, gr1Expected := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_IDENTITY,
@@ -429,7 +451,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(gr1Expected))
 		})
 
-		t.Run("glob lookup works", func(t *ftt.Test) {
+		t.Run("glob lookup works", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GLOB,
@@ -455,7 +478,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(expected))
 		})
 
-		t.Run("returns NotFound when group not found in graph", func(t *ftt.Test) {
+		t.Run("returns NotFound when group not found in graph", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			// Principal that does not exist should return empty realms permissions.
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
@@ -468,12 +492,14 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("returns invalid argument for empty request", func(t *ftt.Test) {
+		t.Run("returns invalid argument for empty request", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			resp, err := srv.GetPrincipalPermissions(ctx, &rpcpb.GetPrincipalPermissionsRequest{})
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 			assert.Loosely(t, resp, should.BeNil)
 		})
-		t.Run("returns invalid argument for empty principal name", func(t *ftt.Test) {
+		t.Run("returns invalid argument for empty principal name", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_GROUP,
@@ -485,7 +511,8 @@ func TestAuthDBServing(t *testing.T) {
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("returns invalid argument if principal kind is not valid", func(t *ftt.Test) {
+		t.Run("returns invalid argument if principal kind is not valid", func(t *testing.T) {
+			ctx, srv, _ := setup(t)
 			req := &rpcpb.GetPrincipalPermissionsRequest{
 				Principal: &rpcpb.Principal{
 					Kind: rpcpb.PrincipalKind_PRINCIPAL_KIND_UNSPECIFIED,
@@ -502,114 +529,112 @@ func TestAuthDBServing(t *testing.T) {
 func TestMembershipsServing(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Legacy membership check call", t, func(t *ftt.Test) {
-		srv := Server{}
+	srv := Server{}
 
-		testDB, err := authdb.NewSnapshotDB(&protocol.AuthDB{
-			Groups: []*protocol.AuthGroup{
-				{
-					Name:    "group-a",
-					Members: []string{"user:somebody@example.com"},
-					Globs:   []string{"user:tester-*@test.com"},
-				},
-				{
-					Name:   "group-b",
-					Nested: []string{"group-a"},
-				},
+	testDB, err := authdb.NewSnapshotDB(&protocol.AuthDB{
+		Groups: []*protocol.AuthGroup{
+			{
+				Name:    "group-a",
+				Members: []string{"user:somebody@example.com"},
+				Globs:   []string{"user:tester-*@test.com"},
 			},
-		}, "", 1, false)
+			{
+				Name:   "group-b",
+				Nested: []string{"group-a"},
+			},
+		},
+	}, "", 1, false)
+	assert.Loosely(t, err, should.BeNil)
+
+	ctx := auth.WithState(context.Background(), &authtest.FakeState{
+		FakeDB: testDB,
+	})
+
+	t.Run("validates identity", func(t *testing.T) {
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{
+				URL: &url.URL{
+					RawQuery: "identity=somebody@example.com&groups=group-a",
+				},
+			}).WithContext(ctx),
+			Writer: rw,
+		}
+		err := srv.CheckLegacyMembership(rctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+	})
+
+	t.Run("validates groups", func(t *testing.T) {
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{
+				URL: &url.URL{
+					RawQuery: "identity=user:foo@bar.com&groups=",
+				},
+			}).WithContext(ctx),
+			Writer: rw,
+		}
+		err := srv.CheckLegacyMembership(rctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+	})
+
+	t.Run("not a member for unknown group", func(t *testing.T) {
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{
+				URL: &url.URL{
+					RawQuery: "identity=user:somebody@example.com&groups=c",
+				},
+			}).WithContext(ctx),
+			Writer: rw,
+		}
+		err := srv.CheckLegacyMembership(rctx)
 		assert.Loosely(t, err, should.BeNil)
 
-		ctx := auth.WithState(context.Background(), &authtest.FakeState{
-			FakeDB: testDB,
-		})
+		actual := map[string]any{}
+		assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
+		assert.Loosely(t, actual, should.Match(map[string]any{
+			"is_member": false,
+		}))
+	})
 
-		t.Run("validates identity", func(t *ftt.Test) {
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{
-					URL: &url.URL{
-						RawQuery: "identity=somebody@example.com&groups=group-a",
-					},
-				}).WithContext(ctx),
-				Writer: rw,
-			}
-			err := srv.CheckLegacyMembership(rctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-		})
+	t.Run("nested works", func(t *testing.T) {
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{
+				URL: &url.URL{
+					RawQuery: "identity=user:somebody@example.com&groups=group-b",
+				},
+			}).WithContext(ctx),
+			Writer: rw,
+		}
+		err := srv.CheckLegacyMembership(rctx)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("validates groups", func(t *ftt.Test) {
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{
-					URL: &url.URL{
-						RawQuery: "identity=user:foo@bar.com&groups=",
-					},
-				}).WithContext(ctx),
-				Writer: rw,
-			}
-			err := srv.CheckLegacyMembership(rctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-		})
+		actual := map[string]any{}
+		assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
+		assert.Loosely(t, actual, should.Match(map[string]any{
+			"is_member": true,
+		}))
+	})
 
-		t.Run("not a member for unknown group", func(t *ftt.Test) {
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{
-					URL: &url.URL{
-						RawQuery: "identity=user:somebody@example.com&groups=c",
-					},
-				}).WithContext(ctx),
-				Writer: rw,
-			}
-			err := srv.CheckLegacyMembership(rctx)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("glob works", func(t *testing.T) {
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{
+				URL: &url.URL{
+					RawQuery: "identity=user:tester-a@test.com&groups=group-a",
+				},
+			}).WithContext(ctx),
+			Writer: rw,
+		}
+		err := srv.CheckLegacyMembership(rctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			actual := map[string]any{}
-			assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
-			assert.Loosely(t, actual, should.Match(map[string]any{
-				"is_member": false,
-			}))
-		})
-
-		t.Run("nested works", func(t *ftt.Test) {
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{
-					URL: &url.URL{
-						RawQuery: "identity=user:somebody@example.com&groups=group-b",
-					},
-				}).WithContext(ctx),
-				Writer: rw,
-			}
-			err := srv.CheckLegacyMembership(rctx)
-			assert.Loosely(t, err, should.BeNil)
-
-			actual := map[string]any{}
-			assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
-			assert.Loosely(t, actual, should.Match(map[string]any{
-				"is_member": true,
-			}))
-		})
-
-		t.Run("glob works", func(t *ftt.Test) {
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{
-					URL: &url.URL{
-						RawQuery: "identity=user:tester-a@test.com&groups=group-a",
-					},
-				}).WithContext(ctx),
-				Writer: rw,
-			}
-			err := srv.CheckLegacyMembership(rctx)
-			assert.Loosely(t, err, should.BeNil)
-
-			actual := map[string]any{}
-			assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
-			assert.Loosely(t, actual, should.Match(map[string]any{
-				"is_member": true,
-			}))
-		})
+		actual := map[string]any{}
+		assert.Loosely(t, json.NewDecoder(rw.Body).Decode(&actual), should.BeNil)
+		assert.Loosely(t, actual, should.Match(map[string]any{
+			"is_member": true,
+		}))
 	})
 }

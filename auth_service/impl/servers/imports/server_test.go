@@ -27,7 +27,6 @@ import (
 	"github.com/julienschmidt/httprouter"
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -38,6 +37,7 @@ import (
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/auth_service/api/configspb"
 	"go.chromium.org/luci/auth_service/impl/info"
@@ -72,23 +72,31 @@ func TestIngestTarball(t *testing.T) {
 		return rw.Body.Bytes(), nil
 	}
 
-	ftt.Run("Test tarball", t, func(t *ftt.Test) {
+	// Set up data for test cases.
+	testConfig := &configspb.GroupImporterConfig{
+		TarballUpload: []*configspb.GroupImporterConfig_TarballUploadEntry{
+			{
+				Name:               "test_groups.tar.gz",
+				AuthorizedUploader: []string{"test-user@example.com"},
+				Systems:            []string{"test"},
+			},
+		},
+	}
+
+	tarfile := testsupport.BuildTargz(map[string][]byte{
+		"at_root":      []byte("a\nb"),
+		"test/group-1": []byte("a@example.com\nb@example.com"),
+		"test/group-2": []byte("a@example.com\nb@example.com"),
+	})
+
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+		t.Helper()
 		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
 			Identity: "user:test-user@example.com",
 		})
 		ctx = info.SetImageVersion(ctx, "test-version")
 		ctx, taskScheduler := tq.TestingContext(txndefer.FilterRDS(ctx), nil)
 
-		// Set up data for test cases.
-		testConfig := &configspb.GroupImporterConfig{
-			TarballUpload: []*configspb.GroupImporterConfig_TarballUploadEntry{
-				{
-					Name:               "test_groups.tar.gz",
-					AuthorizedUploader: []string{"test-user@example.com"},
-					Systems:            []string{"test"},
-				},
-			},
-		}
 		assert.Loosely(t, datastore.Put(ctx, &model.AuthDBSnapshotLatest{
 			Kind:         "AuthDBSnapshotLatest",
 			ID:           "latest",
@@ -96,63 +104,68 @@ func TestIngestTarball(t *testing.T) {
 			AuthDBSha256: "test-sha",
 			ModifiedTS:   time.Date(2021, time.August, 16, 12, 20, 0, 0, time.UTC),
 		}), should.BeNil)
+		return ctx, taskScheduler
+	}
 
-		tarfile := testsupport.BuildTargz(map[string][]byte{
-			"at_root":      []byte("a\nb"),
-			"test/group-1": []byte("a@example.com\nb@example.com"),
-			"test/group-2": []byte("a@example.com\nb@example.com"),
-		})
+	t.Run("not configured", func(t *testing.T) {
+		ctx, _ := setup(t)
+		_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(nil)))
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+	})
 
-		t.Run("not configured", func(t *ftt.Test) {
-			_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(nil)))
+	t.Run("with importer configuration", func(t *testing.T) {
+		setupConfigured := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx, taskScheduler := setup(t)
+			assert.Loosely(t, importscfg.SetInTest(ctx, testConfig, nil), should.BeNil)
+			return ctx, taskScheduler
+		}
+
+		t.Run("not authorized", func(t *testing.T) {
+			ctx, _ := setupConfigured(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: "user:somebody@example.com",
+			})
+			_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("with importer configuration", func(t *ftt.Test) {
-			assert.Loosely(t, importscfg.SetInTest(ctx, testConfig, nil), should.BeNil)
+		t.Run("empty tarball", func(t *testing.T) {
+			ctx, _ := setupConfigured(t)
+			_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(nil)))
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
 
-			t.Run("not authorized", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: "user:somebody@example.com",
-				})
-				_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
+		t.Run("aborts if admin group doesn't exist", func(t *testing.T) {
+			ctx, _ := setupConfigured(t)
+			_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
 
-			t.Run("empty tarball", func(t *ftt.Test) {
-				_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(nil)))
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
+		t.Run("groups actually imported", func(t *testing.T) {
+			ctx, taskScheduler := setupConfigured(t)
+			// Set up datastore to have the admin group.
+			assert.Loosely(t, datastore.Put(ctx, &model.AuthGroup{
+				Kind:   "AuthGroup",
+				ID:     model.AdminGroup,
+				Parent: model.RootKey(ctx),
+			}), should.BeNil)
 
-			t.Run("aborts if admin group doesn't exist", func(t *ftt.Test) {
-				_, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
+			res, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
+			assert.Loosely(t, err, should.BeNil)
 
-			t.Run("groups actually imported", func(t *ftt.Test) {
-				// Set up datastore to have the admin group.
-				assert.Loosely(t, datastore.Put(ctx, &model.AuthGroup{
-					Kind:   "AuthGroup",
-					ID:     model.AdminGroup,
-					Parent: model.RootKey(ctx),
-				}), should.BeNil)
+			actual := GroupsJSON{}
+			assert.Loosely(t, json.Unmarshal(res, &actual), should.BeNil)
 
-				res, err := callEndpoint(ctx, "test_groups.tar.gz", io.NopCloser(bytes.NewReader(tarfile)))
-				assert.Loosely(t, err, should.BeNil)
-
-				actual := GroupsJSON{}
-				assert.Loosely(t, json.Unmarshal(res, &actual), should.BeNil)
-
-				expected := GroupsJSON{
-					Groups: []string{
-						"test/group-1",
-						"test/group-2",
-					},
-					AuthDBRev: 1,
-				}
-				assert.Loosely(t, actual, should.Match(expected))
-				assert.Loosely(t, taskScheduler.Tasks(), should.HaveLength(2))
-			})
+			expected := GroupsJSON{
+				Groups: []string{
+					"test/group-1",
+					"test/group-2",
+				},
+				AuthDBRev: 1,
+			}
+			assert.Loosely(t, actual, should.Match(expected))
+			assert.Loosely(t, taskScheduler.Tasks(), should.HaveLength(2))
 		})
 	})
 }

@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth"
@@ -33,30 +32,28 @@ import (
 func TestAccountsServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With server", t, func(t *ftt.Test) {
-		ctx := auth.WithState(context.Background(), &authtest.FakeState{})
-		srv := Server{}
+	ctx := auth.WithState(context.Background(), &authtest.FakeState{})
+	srv := Server{}
 
-		t.Run("GetSelf anonymous", func(t *ftt.Test) {
-			resp, err := srv.GetSelf(ctx, &emptypb.Empty{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&rpcpb.SelfInfo{
-				Identity: "anonymous:anonymous",
-				Ip:       "127.0.0.1",
-			}))
-		})
+	t.Run("GetSelf anonymous", func(t *testing.T) {
+		resp, err := srv.GetSelf(ctx, &emptypb.Empty{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&rpcpb.SelfInfo{
+			Identity: "anonymous:anonymous",
+			Ip:       "127.0.0.1",
+		}))
+	})
 
-		t.Run("GetSelf authenticated", func(t *ftt.Test) {
-			ctx := auth.WithState(context.Background(), &authtest.FakeState{
-				Identity:       "user:someone@example.com",
-				PeerIPOverride: net.ParseIP("192.168.0.1"),
-			})
-			resp, err := srv.GetSelf(ctx, &emptypb.Empty{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&rpcpb.SelfInfo{
-				Identity: "user:someone@example.com",
-				Ip:       "192.168.0.1",
-			}))
+	t.Run("GetSelf authenticated", func(t *testing.T) {
+		ctx := auth.WithState(context.Background(), &authtest.FakeState{
+			Identity:       "user:someone@example.com",
+			PeerIPOverride: net.ParseIP("192.168.0.1"),
 		})
+		resp, err := srv.GetSelf(ctx, &emptypb.Empty{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&rpcpb.SelfInfo{
+			Identity: "user:someone@example.com",
+			Ip:       "192.168.0.1",
+		}))
 	})
 }

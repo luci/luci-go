@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -42,7 +41,7 @@ func TestAllowlistsServer(t *testing.T) {
 	srv := Server{}
 	createdTime := time.Date(2021, time.September, 16, 15, 20, 0, 0, time.UTC)
 
-	ftt.Run("GetAllowlist RPC call", t, func(t *ftt.Test) {
+	t.Run("GetAllowlist RPC call", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 
 		request := &rpcpb.GetAllowlistRequest{
@@ -83,7 +82,7 @@ func TestAllowlistsServer(t *testing.T) {
 		assert.Loosely(t, actualResponse, should.Match(expectedResponse))
 	})
 
-	ftt.Run("ListAllowlists RPC call", t, func(t *ftt.Test) {
+	t.Run("ListAllowlists RPC call", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 
 		assert.Loosely(t, datastore.Put(ctx,
