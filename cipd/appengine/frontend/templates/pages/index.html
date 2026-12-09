@@ -83,6 +83,7 @@
 
       {{if or .Metadata.HasAnyPermissions (not .IsAnonymous)}}
       <h6 class="mb-2"><b>Your permissions</b></h6>
+      {{if or .Metadata.PermissionGroups .Metadata.CallerLegacyRole}}
       <div class="d-flex flex-wrap gap-1 mb-2">
         {{range $grp := .Metadata.PermissionGroups}}
         <button type="button"
@@ -93,6 +94,14 @@
                 aria-controls="{{$grp.ID}}">
           {{$grp.Label}} <span class="perm-chip-count ms-1">{{$grp.Granted}}/{{$grp.Total}}</span>
         </button>
+        {{end}}
+        {{with .Metadata.CallerLegacyRole}}
+        <button type="button"
+                class="btn btn-sm rounded-pill perm-chip btn-outline-secondary"
+                data-bs-toggle="collapse"
+                data-bs-target="#perm-group-legacy"
+                aria-expanded="false"
+                aria-controls="perm-group-legacy">{{.Label}}</button>
         {{end}}
       </div>
       <div class="mb-3">
@@ -105,6 +114,26 @@
               <tr{{if not $perm.Granted}} class="text-muted"{{end}}>
                 <td style="width: 1.4em;">{{if $perm.Granted}}<span class="text-success fw-bold" title="Granted">&#10003;</span>{{else}}<span title="Not granted">&mdash;</span>{{end}}</td>
                 <td><code class="text-reset perm-name" data-bs-toggle="tooltip" title="{{$perm.Description}}">{{$perm.Name}}</code></td>
+                <td class="text-end small text-muted">
+                  {{- if or $perm.OriginPrefix $perm.OriginLabel -}}
+                    {{$perm.OriginPrefix}}{{if $perm.OriginLabel}}{{if $perm.OriginHref}}<a href="{{$perm.OriginHref}}"{{if $perm.OriginExt}} target="_blank"{{end}}><code class="text-reset">{{$perm.OriginLabel}}</code></a>{{else}}<code class="text-reset">{{$perm.OriginLabel}}</code>{{end}}{{end}}
+                  {{- end -}}
+                </td>
+              </tr>
+              {{end}}
+            </table>
+          </div>
+        </div>
+        {{end}}
+        {{with .Metadata.CallerLegacyRole}}
+        <div class="collapse mb-2" id="perm-group-legacy">
+          <div class="card card-body p-2">
+            <table class="table table-sm mb-0">
+              {{range $role := .Roles}}
+              <tr>
+                <td style="width: 1.4em;"><span class="text-success fw-bold" title="Granted">&#10003;</span></td>
+                <td>{{$role.Label}}</td>
+                <td class="text-end small text-muted">via <a href="{{$role.PrefixHref}}"><code class="text-reset">{{$role.Prefix}}</code></a></td>
               </tr>
               {{end}}
             </table>
@@ -112,6 +141,9 @@
         </div>
         {{end}}
       </div>
+      {{else}}
+      <p>None</p>
+      {{end}}
       {{end}}
 
       {{if and .Metadata.CanDiagnose (not .Metadata.LegacyACLsDisabled)}}
@@ -138,20 +170,6 @@
         {{else}}
         <p>None</p>
         {{end}}
-        {{else if not .IsAnonymous}}
-        <h6 class="mb-2"><b>Your legacy roles</b></h6>
-        {{if .Metadata.CallerRoles}}
-        <ul>
-          {{range $role := .Metadata.CallerRoles}}
-          <li>{{$role}}</li>
-          {{end}}
-        </ul>
-        {{else}}
-        <p>None</p>
-        {{end}}
-        <p class="text-muted small">
-          Viewing full legacy ACLs requires <code class="text-reset">cipd.packages.readLegacyRoles</code> permission (or legacy <code class="text-reset">OWNER</code> role).
-        </p>
         {{end}}
       {{end}}
 

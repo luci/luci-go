@@ -3,6 +3,9 @@
     "anonymous:anonymous",
     "user:*"
   ],
+  "authenticated": [
+    "user:*"
+  ],
   "administrators": [
     "user:admin@example.com"
   ],

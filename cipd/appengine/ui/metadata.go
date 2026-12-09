@@ -17,6 +17,7 @@ package ui
 import (
 	"cmp"
 	"context"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -64,9 +65,21 @@ type prefixMetadataBlock struct {
 	// principal. Populated only when CanDiagnose && CanViewLegacyACLs && !LegacyACLsDisabled.
 	ACLs []*metadataACL
 
-	// CallerRoles is legacy roles of the current caller.
-	// Populated only when CanDiagnose && !CanViewLegacyACLs && !LegacyACLsDisabled.
-	CallerRoles []string
+	// CallerLegacyRole describes the caller's active legacy Datastore role(s)
+	// on this prefix, populated when CanDiagnose && !LegacyACLsDisabled for
+	// authenticated callers.
+	CallerLegacyRole *legacyRoleBlock
+}
+
+type legacyRoleBlock struct {
+	Label string            // highest role label, e.g. "Legacy Reader", "Legacy Owner"
+	Roles []*legacyRoleItem // active roles (strongest first, deduplicated per prefix)
+}
+
+type legacyRoleItem struct {
+	Label      string // e.g. "Legacy Reader"
+	Prefix     string // granting prefix or "[root]"
+	PrefixHref string // link to the granting prefix page
 }
 
 type permissionGroupBlock struct {
@@ -79,10 +92,13 @@ type permissionGroupBlock struct {
 }
 
 type permissionItem struct {
-	Name        string // full permission name, e.g. "cipd.packages.listInstances"
-	Description string // tooltip description
-	Granted     bool
-	// TODO(b/567257598): populate grant origin fields from GetPermissions.
+	Name         string // full permission name, e.g. "cipd.packages.listInstances"
+	Description  string // tooltip description
+	Granted      bool
+	OriginPrefix string // e.g. "via group ", "via realm ", "via legacy role"
+	OriginLabel  string // e.g. "administrators", "chromium:refs-only"
+	OriginHref   string // optional link target
+	OriginExt    bool   // open link in a new tab (for external auth/config URLs)
 }
 
 type metadataACL struct {
@@ -96,6 +112,45 @@ type metadataACL struct {
 	PrefixHref string      // link to the corresponding prefix page
 }
 
+func legacyRoleBlockFor(roles []*repopb.RolesInPrefixResponse_RoleInPrefix) *legacyRoleBlock {
+	if len(roles) == 0 {
+		return nil
+	}
+	// Walk from strongest role down to weakest, keeping the strongest role
+	// granted at each distinct prefix (skipping implied lower roles at the same
+	// prefix, while keeping earlier-prefix grants of lower roles).
+	sorted := slices.Clone(roles)
+	slices.SortFunc(sorted, func(a, b *repopb.RolesInPrefixResponse_RoleInPrefix) int {
+		return cmp.Compare(b.Role, a.Role)
+	})
+	var items []*legacyRoleItem
+	seenPrefixes := stringset.New(len(sorted))
+	for _, r := range sorted {
+		if r.Role == repopb.Role_ROLE_UNSPECIFIED {
+			continue
+		}
+		if !seenPrefixes.Add(r.Prefix) {
+			continue
+		}
+		pfxLabel := r.Prefix
+		if pfxLabel == "" {
+			pfxLabel = "[root]"
+		}
+		items = append(items, &legacyRoleItem{
+			Label:      "Legacy " + roleLabel(r.Role),
+			Prefix:     pfxLabel,
+			PrefixHref: listingPageURL(r.Prefix, ""),
+		})
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return &legacyRoleBlock{
+		Label: items[0].Label,
+		Roles: items,
+	}
+}
+
 func roleLabel(r repopb.Role) string {
 	switch r {
 	case repopb.Role_READER:
@@ -106,6 +161,30 @@ func roleLabel(r repopb.Role) string {
 		return "Owner"
 	default:
 		return r.String()
+	}
+}
+
+func populatePermissionOrigin(ctx context.Context, item *permissionItem, grant *repopb.Permissions_Grant, cfgURL *url.URL, authGroupsURL string) {
+	if grant == nil {
+		return
+	}
+	switch src := grant.Source.(type) {
+	case *repopb.Permissions_Grant_GlobalGroup:
+		item.OriginPrefix = "via group "
+		item.OriginLabel = src.GlobalGroup
+		if authGroupsURL != "" {
+			item.OriginHref = authGroupsURL + src.GlobalGroup
+		}
+		item.OriginExt = true
+	case *repopb.Permissions_Grant_Realm:
+		item.OriginPrefix = "via realm "
+		item.OriginLabel = src.Realm
+		item.OriginHref, _ = auth.RealmConfigURL(ctx, cfgURL, src.Realm)
+		item.OriginExt = true
+	case *repopb.Permissions_Grant_LegacyRole:
+		if src.LegacyRole {
+			item.OriginPrefix = "via legacy role"
+		}
 	}
 }
 
@@ -129,24 +208,44 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 	_, canViewLegacyACLs := permsResp.Grants[perm.ReadLegacyRoles.Perm().Name()]
 	_, canReadInstanceInfo := permsResp.Grants[perm.ReadInstanceInfo.Perm().Name()]
 
+	cfgURL := cfgclient.ServiceURL(ctx)
+
+	authGroupsURL := ""
+	if hasDiagnoseACL {
+		if authURL, err := auth.GetState(ctx).DB().GetAuthServiceURL(ctx); err == nil && authURL != "" {
+			authGroupsURL = strings.TrimRight(authURL, "/") + "/auth/groups/"
+		}
+	}
+
 	allGroups := perm.AllGroups()
 	permGroups := make([]*permissionGroupBlock, 0, len(allGroups))
 	hasAnyPerm := false
 	for _, g := range allGroups {
 		gPerms := g.Permissions()
-		items := make([]*permissionItem, len(gPerms))
+		items := make([]*permissionItem, 0, len(gPerms))
 		grantedCount := 0
-		for i, p := range gPerms {
-			_, granted := permsResp.Grants[p.Perm().Name()]
+		for _, p := range gPerms {
+			permName := p.Perm().Name()
+			grant, granted := permsResp.Grants[permName]
 			if granted {
 				grantedCount++
 				hasAnyPerm = true
 			}
-			items[i] = &permissionItem{
-				Name:        p.Perm().Name(),
+			if !granted && !hasDiagnoseACL {
+				continue
+			}
+			item := &permissionItem{
+				Name:        permName,
 				Description: p.Description(),
 				Granted:     granted,
 			}
+			if granted && hasDiagnoseACL {
+				populatePermissionOrigin(ctx, item, grant, cfgURL, authGroupsURL)
+			}
+			items = append(items, item)
+		}
+		if grantedCount == 0 && !hasDiagnoseACL {
+			continue
 		}
 		chipClass := "btn-secondary"
 		switch {
@@ -174,7 +273,7 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		PermissionGroups:    permGroups,
 		CanReadInstanceInfo: canReadInstanceInfo,
 	}
-	if cfgURL := cfgclient.ServiceURL(ctx); cfgURL != nil && cfgURL.Scheme != "file" {
+	if cfgURL != nil && cfgURL.Scheme != "file" {
 		if out.OwningLuciProject != "" {
 			out.OwningLuciProjectHref = cfgURL.JoinPath("config_set", "projects", out.OwningLuciProject).String()
 		}
@@ -191,6 +290,16 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		return out, nil
 	}
 
+	if auth.CurrentIdentity(ctx) != identity.AnonymousIdentity {
+		roles, err := svc.GetRolesInPrefix(ctx, &repopb.PrefixRequest{
+			Prefix: pfx,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out.CallerLegacyRole = legacyRoleBlockFor(roles.Roles)
+	}
+
 	var meta *repopb.InheritedPrefixMetadata
 	if canViewLegacyACLs {
 		resp, err := svc.GetInheritedPrefixMetadata(ctx, &repopb.PrefixRequest{
@@ -201,27 +310,13 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 			meta = resp
 			out.CanViewLegacyACLs = true
 		case codes.PermissionDenied:
-			// Permissions changed between RPCs; fall through to caller roles.
+			// Permissions changed between RPCs.
 		default:
 			return nil, err
 		}
 	}
 
 	if !out.CanViewLegacyACLs {
-		// Anonymous callers do not render CallerRoles.
-		if auth.CurrentIdentity(ctx) == identity.AnonymousIdentity {
-			return out, nil
-		}
-		roles, err := svc.GetRolesInPrefix(ctx, &repopb.PrefixRequest{
-			Prefix: pfx,
-		})
-		if err != nil {
-			return nil, err
-		}
-		out.CallerRoles = make([]string, len(roles.Roles))
-		for i, r := range roles.Roles {
-			out.CallerRoles[i] = roleLabel(r.Role)
-		}
 		return out, nil
 	}
 
