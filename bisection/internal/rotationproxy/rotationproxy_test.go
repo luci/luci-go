@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -29,13 +28,13 @@ func TestGetOnCallEmails(t *testing.T) {
 		"oncallator:chrome-build-sheriff": `{"emails":["jdoe@example.com", "esmith@example.com"],"updated_unix_timestamp":1669331526}`,
 	})
 
-	ftt.Run("Chromium arborists are returned", t, func(t *ftt.Test) {
+	t.Run("Chromium arborists are returned", func(t *testing.T) {
 		emails, err := GetOnCallEmails(ctx, "chromium/src")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, emails, should.Match([]string{"jdoe@example.com", "esmith@example.com"}))
 	})
 
-	ftt.Run("unknown project", t, func(t *ftt.Test) {
+	t.Run("unknown project", func(t *testing.T) {
 		_, err := GetOnCallEmails(ctx, "infra/infra")
 		assert.Loosely(t, err, should.ErrLike("could not get on-call rotation for project"))
 		assert.Loosely(t, err, should.ErrLike("infra/infra"))

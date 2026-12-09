@@ -21,7 +21,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -29,89 +28,87 @@ import (
 func TestFetchArtifactContentByURL(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("fetchArtifactContentByURL", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("successfully fetches content", func(t *ftt.Test) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				fmt.Fprint(w, "test artifact content")
-			}))
-			defer server.Close()
+	t.Run("successfully fetches content", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "test artifact content")
+		}))
+		defer server.Close()
 
-			client := &clientImpl{
-				httpClient: server.Client(),
-			}
+		client := &clientImpl{
+			httpClient: server.Client(),
+		}
 
-			content, err := client.fetchArtifactContentByURL(ctx, server.URL)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, content, should.Equal("test artifact content"))
-		})
+		content, err := client.fetchArtifactContentByURL(ctx, server.URL)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, content, should.Equal("test artifact content"))
+	})
 
-		t.Run("handles empty URL", func(t *ftt.Test) {
-			client := &clientImpl{
-				httpClient: &http.Client{},
-			}
+	t.Run("handles empty URL", func(t *testing.T) {
+		client := &clientImpl{
+			httpClient: &http.Client{},
+		}
 
-			content, err := client.fetchArtifactContentByURL(ctx, "")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("empty fetch URL"))
-			assert.Loosely(t, content, should.BeEmpty)
-		})
+		content, err := client.fetchArtifactContentByURL(ctx, "")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("empty fetch URL"))
+		assert.Loosely(t, content, should.BeEmpty)
+	})
 
-		t.Run("handles HTTP error status", func(t *ftt.Test) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			}))
-			defer server.Close()
+	t.Run("handles HTTP error status", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
 
-			client := &clientImpl{
-				httpClient: server.Client(),
-			}
+		client := &clientImpl{
+			httpClient: server.Client(),
+		}
 
-			content, err := client.fetchArtifactContentByURL(ctx, server.URL)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("unexpected status code: 404"))
-			assert.Loosely(t, content, should.BeEmpty)
-		})
+		content, err := client.fetchArtifactContentByURL(ctx, server.URL)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("unexpected status code: 404"))
+		assert.Loosely(t, content, should.BeEmpty)
+	})
 
-		t.Run("respects size limit", func(t *ftt.Test) {
-			// Create a large response (12MB, exceeding the 10MB limit)
-			largeContent := make([]byte, 12*1024*1024)
-			for i := range largeContent {
-				largeContent[i] = 'A'
-			}
+	t.Run("respects size limit", func(t *testing.T) {
+		// Create a large response (12MB, exceeding the 10MB limit)
+		largeContent := make([]byte, 12*1024*1024)
+		for i := range largeContent {
+			largeContent[i] = 'A'
+		}
 
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				w.Write(largeContent)
-			}))
-			defer server.Close()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			w.Write(largeContent)
+		}))
+		defer server.Close()
 
-			client := &clientImpl{
-				httpClient: server.Client(),
-			}
+		client := &clientImpl{
+			httpClient: server.Client(),
+		}
 
-			content, err := client.fetchArtifactContentByURL(ctx, server.URL)
-			assert.Loosely(t, err, should.BeNil)
-			// Content should be truncated to 10MB
-			assert.Loosely(t, len(content), should.Equal(10*1024*1024))
-		})
+		content, err := client.fetchArtifactContentByURL(ctx, server.URL)
+		assert.Loosely(t, err, should.BeNil)
+		// Content should be truncated to 10MB
+		assert.Loosely(t, len(content), should.Equal(10*1024*1024))
+	})
 
-		t.Run("handles server error", func(t *ftt.Test) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-			}))
-			defer server.Close()
+	t.Run("handles server error", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer server.Close()
 
-			client := &clientImpl{
-				httpClient: server.Client(),
-			}
+		client := &clientImpl{
+			httpClient: server.Client(),
+		}
 
-			content, err := client.fetchArtifactContentByURL(ctx, server.URL)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("unexpected status code: 500"))
-			assert.Loosely(t, content, should.BeEmpty)
-		})
+		content, err := client.fetchArtifactContentByURL(ctx, server.URL)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("unexpected status code: 500"))
+		assert.Loosely(t, content, should.BeEmpty)
 	})
 }
