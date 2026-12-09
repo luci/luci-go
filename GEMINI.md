@@ -66,6 +66,10 @@ test files are named with the `_test.go` suffix.
   `ftt` is deprecated and being removed from the repo. When writing new tests or
   rewriting existing tests, prefer table-driven tests and/or standard library
   `t.Run`.
+- Prefer parallel tests and subtests where possible using `t.Parallel()`. If a
+  parallel test or subtest is NOT possible, add a commented-out `t.Parallel()`
+  line, plus an additional comment line above explaingin WHY it is not
+  possible.
 - **Use `truth` (`go.chromium.org/luci/common/testing/truth`) for assertions.**
   Import `truth/assert`, `truth/check`, and `truth/should`, and use them
   idiomatically (see `common/testing/truth/report.go` and
