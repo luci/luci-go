@@ -20,7 +20,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,60 +33,58 @@ import (
 func TestAuthorizeAPIAccess(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("authorizeAPIAccess with UnfilteredAccessGroup", t, func(t *ftt.Test) {
-		mw := authorizeAPIAccess([]string{model.UnfilteredAccessGroup})
+	mw := authorizeAPIAccess([]string{model.UnfilteredAccessGroup})
 
-		t.Run("Anonymous user is denied", func(t *ftt.Test) {
-			ctx := memory.Use(context.Background())
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{}).WithContext(ctx),
-				Writer:  rw,
-			}
-			called := false
-			mw(rctx, func(c *router.Context) {
-				called = true
-			})
-			assert.Loosely(t, called, should.BeFalse)
-			assert.Loosely(t, rw.Code, should.Equal(http.StatusForbidden))
-			assert.Loosely(t, rw.Body.String(), should.ContainSubstring("anonymous identity"))
+	t.Run("Anonymous user is denied", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{}).WithContext(ctx),
+			Writer:  rw,
+		}
+		called := false
+		mw(rctx, func(c *router.Context) {
+			called = true
 		})
+		assert.Loosely(t, called, should.BeFalse)
+		assert.Loosely(t, rw.Code, should.Equal(http.StatusForbidden))
+		assert.Loosely(t, rw.Body.String(), should.ContainSubstring("anonymous identity"))
+	})
 
-		t.Run("User not in unfiltered access group is denied", func(t *ftt.Test) {
-			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-				Identity:       "user:someone@example.com",
-				IdentityGroups: []string{"some-other-group"},
-			})
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{}).WithContext(ctx),
-				Writer:  rw,
-			}
-			called := false
-			mw(rctx, func(c *router.Context) {
-				called = true
-			})
-			assert.Loosely(t, called, should.BeFalse)
-			assert.Loosely(t, rw.Code, should.Equal(http.StatusForbidden))
-			assert.Loosely(t, rw.Body.String(), should.ContainSubstring("access denied"))
+	t.Run("User not in unfiltered access group is denied", func(t *testing.T) {
+		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+			Identity:       "user:someone@example.com",
+			IdentityGroups: []string{"some-other-group"},
 		})
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{}).WithContext(ctx),
+			Writer:  rw,
+		}
+		called := false
+		mw(rctx, func(c *router.Context) {
+			called = true
+		})
+		assert.Loosely(t, called, should.BeFalse)
+		assert.Loosely(t, rw.Code, should.Equal(http.StatusForbidden))
+		assert.Loosely(t, rw.Body.String(), should.ContainSubstring("access denied"))
+	})
 
-		t.Run("User in unfiltered access group is allowed", func(t *ftt.Test) {
-			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
-				Identity:       "user:someone@example.com",
-				IdentityGroups: []string{model.UnfilteredAccessGroup},
-			})
-			rw := httptest.NewRecorder()
-			rctx := &router.Context{
-				Request: (&http.Request{}).WithContext(ctx),
-				Writer:  rw,
-			}
-			called := false
-			mw(rctx, func(c *router.Context) {
-				called = true
-			})
-			assert.Loosely(t, called, should.BeTrue)
-			assert.Loosely(t, rw.Code, should.Equal(http.StatusOK))
+	t.Run("User in unfiltered access group is allowed", func(t *testing.T) {
+		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{
+			Identity:       "user:someone@example.com",
+			IdentityGroups: []string{model.UnfilteredAccessGroup},
 		})
+		rw := httptest.NewRecorder()
+		rctx := &router.Context{
+			Request: (&http.Request{}).WithContext(ctx),
+			Writer:  rw,
+		}
+		called := false
+		mw(rctx, func(c *router.Context) {
+			called = true
+		})
+		assert.Loosely(t, called, should.BeTrue)
+		assert.Loosely(t, rw.Code, should.Equal(http.StatusOK))
 	})
 }

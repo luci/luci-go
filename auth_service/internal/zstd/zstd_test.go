@@ -17,7 +17,6 @@ package zstd
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,12 +24,10 @@ import (
 func TestCompression(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("zstd", t, func(t *ftt.Test) {
-		raw := []byte("abc")
-		compressed := make([]byte, 0, len(raw))
-		compressed = Compress(raw, compressed)
-		decompressed, err := Decompress(compressed, nil)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, string(decompressed), should.Equal("abc"))
-	})
+	raw := []byte("abc")
+	compressed := make([]byte, 0, len(raw))
+	compressed = Compress(raw, compressed)
+	decompressed, err := Decompress(compressed, nil)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, string(decompressed), should.Equal("abc"))
 }
