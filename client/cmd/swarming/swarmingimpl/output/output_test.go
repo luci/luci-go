@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/client/cmd/swarming/swarmingimpl/clipb"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,7 +27,8 @@ import (
 func TestSink(t *testing.T) {
 	t.Parallel()
 
-	withSink := func(cb func(sink *Sink)) string {
+	withSink := func(t *testing.T, cb func(sink *Sink)) string {
+		t.Helper()
 		buf := &bytes.Buffer{}
 		sink := NewSink(buf)
 		cb(sink)
@@ -37,8 +37,8 @@ func TestSink(t *testing.T) {
 		return buf.String()
 	}
 
-	ftt.Run("Proto", t, func(t *ftt.Test) {
-		out := withSink(func(sink *Sink) {
+	t.Run("Proto", func(t *testing.T) {
+		out := withSink(t, func(sink *Sink) {
 			assert.Loosely(t, Proto(sink, &clipb.ResultSummaryEntry{
 				Output:  "hi",
 				Outputs: []string{"a", "b", "c"},
@@ -55,8 +55,8 @@ func TestSink(t *testing.T) {
 `))
 	})
 
-	ftt.Run("JSON", t, func(t *ftt.Test) {
-		out := withSink(func(sink *Sink) {
+	t.Run("JSON", func(t *testing.T) {
+		out := withSink(t, func(sink *Sink) {
 			assert.Loosely(t, JSON(sink, map[string]int{"a": 1, "b": 2}), should.BeNil)
 		})
 		assert.Loosely(t, out, should.Equal(`{
@@ -66,16 +66,16 @@ func TestSink(t *testing.T) {
 `))
 	})
 
-	ftt.Run("List", t, func(t *ftt.Test) {
-		t.Run("Zero", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+	t.Run("List", func(t *testing.T) {
+		t.Run("Zero", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, List[*clipb.ResultSummaryEntry](sink, nil), should.BeNil)
 			})
 			assert.Loosely(t, out, should.Equal("[]\n"))
 		})
 
-		t.Run("One", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+		t.Run("One", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, List(sink, []*clipb.ResultSummaryEntry{
 					{
 						Output:  "hi 1",
@@ -96,8 +96,8 @@ func TestSink(t *testing.T) {
 `))
 		})
 
-		t.Run("Many", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+		t.Run("Many", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, List(sink, []*clipb.ResultSummaryEntry{
 					{
 						Output:  "hi 1",
@@ -131,16 +131,16 @@ func TestSink(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Map", t, func(t *ftt.Test) {
-		t.Run("Zero", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+	t.Run("Map", func(t *testing.T) {
+		t.Run("Zero", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, Map[*clipb.ResultSummaryEntry](sink, nil), should.BeNil)
 			})
 			assert.Loosely(t, out, should.Equal("{}\n"))
 		})
 
-		t.Run("One", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+		t.Run("One", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, Map(sink, map[string]*clipb.ResultSummaryEntry{
 					"a": {
 						Output:  "hi 1",
@@ -161,8 +161,8 @@ func TestSink(t *testing.T) {
 `))
 		})
 
-		t.Run("Many", func(t *ftt.Test) {
-			out := withSink(func(sink *Sink) {
+		t.Run("Many", func(t *testing.T) {
+			out := withSink(t, func(sink *Sink) {
 				assert.Loosely(t, Map(sink, map[string]*clipb.ResultSummaryEntry{
 					"a": {
 						Output:  "hi 1",
