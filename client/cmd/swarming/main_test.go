@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"go.chromium.org/luci/client/cmd/swarming/swarmingimpl/clipb"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -64,23 +63,19 @@ func runCmd(t testing.TB, cmd string, args ...string) int {
 func TestBotsCommand(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ok`, t, func(t *ftt.Test) {
-		dir := t.TempDir()
-		jsonPath := filepath.Join(dir, "out.json")
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "out.json")
 
-		assert.Loosely(t, runCmd(t, "bots", "-json", jsonPath), should.BeZero)
-	})
+	assert.Loosely(t, runCmd(t, "bots", "-json", jsonPath), should.BeZero)
 }
 
 func TestTasksCommand(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ok`, t, func(t *ftt.Test) {
-		dir := t.TempDir()
-		jsonPath := filepath.Join(dir, "out.json")
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "out.json")
 
-		assert.Loosely(t, runCmd(t, "tasks", "-limit", "1", "-json", jsonPath), should.BeZero)
-	})
+	assert.Loosely(t, runCmd(t, "tasks", "-limit", "1", "-json", jsonPath), should.BeZero)
 }
 
 // triggerTask triggers a task and returns the triggered TaskRequest.
@@ -146,13 +141,11 @@ func TestWithCAS(t *testing.T) {
 	t.Parallel()
 	t.Skip("no Linux bots in infra.tests dev pool")
 
-	ftt.Run(`ok`, t, func(t *ftt.Test) {
-		// TODO(jwata): ensure the digest is uploaded on CAS.
-		// https://cas-viewer-dev.appspot.com/projects/chromium-swarm-dev/instances/default_instance/blobs/ad455795d66ac6d3bc0905f6a137dda1fb1d2de252a9f2a73329428fe1cf645a/77/tree
-		// Use the same digest with the output so that the content is kept on
-		// CAS (hopefully...)
-		runIntegrationTest(t, []string{"-digest", "ad455795d66ac6d3bc0905f6a137dda1fb1d2de252a9f2a73329428fe1cf645a/77"})
-	})
+	// TODO(jwata): ensure the digest is uploaded on CAS.
+	// https://cas-viewer-dev.appspot.com/projects/chromium-swarm-dev/instances/default_instance/blobs/ad455795d66ac6d3bc0905f6a137dda1fb1d2de252a9f2a73329428fe1cf645a/77/tree
+	// Use the same digest with the output so that the content is kept on
+	// CAS (hopefully...)
+	runIntegrationTest(t, []string{"-digest", "ad455795d66ac6d3bc0905f6a137dda1fb1d2de252a9f2a73329428fe1cf645a/77"})
 }
 
 const spawnTaskInputJSON = `
@@ -191,17 +184,15 @@ const spawnTaskInputJSON = `
 func TestSpawnTasksCommand(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`ok`, t, func(t *ftt.Test) {
-		// prepare input file.
-		dir := t.TempDir()
-		inputPath := filepath.Join(dir, "input.json")
-		err := os.WriteFile(inputPath, []byte(spawnTaskInputJSON), 0600)
-		assert.Loosely(t, err, should.BeNil)
+	// prepare input file.
+	dir := t.TempDir()
+	inputPath := filepath.Join(dir, "input.json")
+	err := os.WriteFile(inputPath, []byte(spawnTaskInputJSON), 0600)
+	assert.Loosely(t, err, should.BeNil)
 
-		outputPath := filepath.Join(dir, "output.json")
-		assert.Loosely(t, runCmd(t, "spawn_task", "-json-input", inputPath, "-json-output", outputPath), should.BeZero)
+	outputPath := filepath.Join(dir, "output.json")
+	assert.Loosely(t, runCmd(t, "spawn_task", "-json-input", inputPath, "-json-output", outputPath), should.BeZero)
 
-		results := readTriggerResults(t, outputPath)
-		assert.Loosely(t, results.Tasks, should.HaveLength(1))
-	})
+	results := readTriggerResults(t, outputPath)
+	assert.Loosely(t, results.Tasks, should.HaveLength(1))
 }
