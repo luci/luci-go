@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -31,16 +30,14 @@ func TestLogging(t *testing.T) {
 	t.Parallel()
 	c := memory.Use(context.Background())
 
-	ftt.Run("Logging", t, func(t *ftt.Test) {
-		testutil.CreateCompileFailureAnalysisAnalysisChain(c, t, 123, "chromium", 456)
-		c, err := UpdateLoggingWithAnalysisID(c, 456)
-		assert.Loosely(t, err, should.BeNil)
+	testutil.CreateCompileFailureAnalysisAnalysisChain(c, t, 123, "chromium", 456)
+	c, err := UpdateLoggingWithAnalysisID(c, 456)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Check the logging fields
-		entries := logging.GetFields(c).SortedEntries()
-		assert.Loosely(t, checkEntries(entries, "analyzed_bbid", int64(123)), should.BeTrue)
-		assert.Loosely(t, checkEntries(entries, "analysis_id", int64(456)), should.BeTrue)
-	})
+	// Check the logging fields
+	entries := logging.GetFields(c).SortedEntries()
+	assert.Loosely(t, checkEntries(entries, "analyzed_bbid", int64(123)), should.BeTrue)
+	assert.Loosely(t, checkEntries(entries, "analysis_id", int64(456)), should.BeTrue)
 }
 
 func checkEntries(entries []*logging.FieldEntry, k string, v any) bool {

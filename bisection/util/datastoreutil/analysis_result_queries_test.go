@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/count"
@@ -35,15 +34,16 @@ import (
 
 func TestGetBuild(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
 
-	ftt.Run("No build found", t, func(t *ftt.Test) {
+	t.Run("No build found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		buildModel, err := GetBuild(c, 100)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, buildModel, should.BeNil)
 	})
 
-	ftt.Run("Build found", t, func(t *ftt.Test) {
+	t.Run("Build found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		// Prepare datastore
 		failed_build := &model.LuciFailedBuild{
 			Id: 101,
@@ -104,7 +104,7 @@ func TestBuilds(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		ftt.Run(tc.name, t, func(t *ftt.Test) {
+		t.Run(tc.name, func(t *testing.T) {
 			c := memory.Use(t.Context())
 			assert.Loosely(t, datastore.Put(c, newBuild(201, "builder-1"), newBuild(202, "builder-2")), should.BeNil)
 
@@ -119,15 +119,16 @@ func TestBuilds(t *testing.T) {
 
 func TestGetAnalysisForBuild(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
 
-	ftt.Run("No build found", t, func(t *ftt.Test) {
+	t.Run("No build found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		analysis, err := GetAnalysisForBuild(c, 100)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, analysis, should.BeNil)
 	})
 
-	ftt.Run("No analysis found", t, func(t *ftt.Test) {
+	t.Run("No analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		// Prepare datastore
 		failedBuild := &model.LuciFailedBuild{
 			Id: 101,
@@ -141,7 +142,8 @@ func TestGetAnalysisForBuild(t *testing.T) {
 		assert.Loosely(t, analysis, should.BeNil)
 	})
 
-	ftt.Run("Analysis found", t, func(t *ftt.Test) {
+	t.Run("Analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		// Prepare datastore
 		failedBuild := &model.LuciFailedBuild{
 			Id: 101,
@@ -170,7 +172,8 @@ func TestGetAnalysisForBuild(t *testing.T) {
 		assert.Loosely(t, analysis.FirstFailedBuildId, should.Equal(101))
 	})
 
-	ftt.Run("Related analysis found", t, func(t *ftt.Test) {
+	t.Run("Related analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		// Prepare datastore
 		firstFailedBuild := &model.LuciFailedBuild{
 			Id: 200,
@@ -212,9 +215,9 @@ func TestGetAnalysisForBuild(t *testing.T) {
 
 func TestGetGenAIAnalysis(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
 
-	ftt.Run("No genai analysis found", t, func(t *ftt.Test) {
+	t.Run("No genai analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		compileFailureAnalysis := &model.CompileFailureAnalysis{
 			Id: 1230004,
 		}
@@ -223,7 +226,8 @@ func TestGetGenAIAnalysis(t *testing.T) {
 		assert.Loosely(t, genaiAnalysis, should.BeNil)
 	})
 
-	ftt.Run("GenAI analysis found", t, func(t *ftt.Test) {
+	t.Run("GenAI analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		// Prepare datastore
 		compileFailureAnalysis := &model.CompileFailureAnalysis{
 			Id: 1230004,
@@ -247,10 +251,15 @@ func TestGetGenAIAnalysis(t *testing.T) {
 
 func TestGetSuspectsForGenAIAnalysis(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
 
-	ftt.Run("No suspects found", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		return c
+	}
+
+	t.Run("No suspects found", func(t *testing.T) {
+		c := setup()
 		genaiAnalysis := &model.CompileGenAIAnalysis{}
 		assert.Loosely(t, datastore.Put(c, genaiAnalysis), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
@@ -260,7 +269,8 @@ func TestGetSuspectsForGenAIAnalysis(t *testing.T) {
 		assert.Loosely(t, suspect, should.BeNil)
 	})
 
-	ftt.Run("Suspect found", t, func(t *ftt.Test) {
+	t.Run("Suspect found", func(t *testing.T) {
+		c := setup()
 		genaiAnalysis := &model.CompileGenAIAnalysis{}
 		assert.Loosely(t, datastore.Put(c, genaiAnalysis), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
@@ -281,10 +291,15 @@ func TestGetSuspectsForGenAIAnalysis(t *testing.T) {
 
 func TestGetSuspectForNthSectionAnalysis(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
-	testutil.UpdateIndices(c)
 
-	ftt.Run("No suspects found", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		c := memory.Use(context.Background())
+		testutil.UpdateIndices(c)
+		return c
+	}
+
+	t.Run("No suspects found", func(t *testing.T) {
+		c := setup()
 		nthSectionAnalysis := &model.CompileNthSectionAnalysis{}
 		assert.Loosely(t, datastore.Put(c, nthSectionAnalysis), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
@@ -294,7 +309,8 @@ func TestGetSuspectForNthSectionAnalysis(t *testing.T) {
 		assert.Loosely(t, suspect, should.BeNil)
 	})
 
-	ftt.Run("Suspect found", t, func(t *ftt.Test) {
+	t.Run("Suspect found", func(t *testing.T) {
+		c := setup()
 		nthSectionAnalysis := &model.CompileNthSectionAnalysis{}
 		assert.Loosely(t, datastore.Put(c, nthSectionAnalysis), should.BeNil)
 		datastore.GetTestable(c).CatchupIndexes()
@@ -312,7 +328,7 @@ func TestGetSuspectForNthSectionAnalysis(t *testing.T) {
 		assert.Loosely(t, suspect.Id, should.Equal(123))
 	})
 
-	ftt.Run("direct_get_by_suspect_key", t, func(t *ftt.Test) {
+	t.Run("direct_get_by_suspect_key", func(t *testing.T) {
 		c := memory.Use(t.Context())
 		testutil.UpdateIndices(c)
 
@@ -336,7 +352,7 @@ func TestGetSuspectForNthSectionAnalysis(t *testing.T) {
 		assert.Loosely(t, counter.RunQuery.Total(), should.Equal(int64(0)))
 	})
 
-	ftt.Run("dangling_suspect_key", t, func(t *ftt.Test) {
+	t.Run("dangling_suspect_key", func(t *testing.T) {
 		c := memory.Use(t.Context())
 		testutil.UpdateIndices(c)
 
@@ -363,15 +379,21 @@ func TestGetSuspectForNthSectionAnalysis(t *testing.T) {
 
 func TestGetCompileFailureForAnalysisID(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
-	datastore.GetTestable(c).AutoIndex(true)
 
-	ftt.Run("No analysis found", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		c := memory.Use(context.Background())
+		datastore.GetTestable(c).AutoIndex(true)
+		return c
+	}
+
+	t.Run("No analysis found", func(t *testing.T) {
+		c := setup()
 		_, err := GetCompileFailureForAnalysisID(c, 100)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Have analysis for compile failure", t, func(t *ftt.Test) {
+	t.Run("Have analysis for compile failure", func(t *testing.T) {
+		c := setup()
 		build := &model.LuciFailedBuild{
 			Id: 111,
 		}
@@ -405,57 +427,55 @@ func TestGetRerunsForRerunBuild(t *testing.T) {
 	cl := testclock.New(testclock.TestTimeUTC)
 	c = clock.Set(c, cl)
 
-	ftt.Run("GetRerunsForRerunBuild", t, func(t *ftt.Test) {
-		// Set up reruns
-		rerunBuildModel := &model.CompileRerunBuild{
-			Id: 8800,
-		}
-		assert.Loosely(t, datastore.Put(c, rerunBuildModel), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	// Set up reruns
+	rerunBuildModel := &model.CompileRerunBuild{
+		Id: 8800,
+	}
+	assert.Loosely(t, datastore.Put(c, rerunBuildModel), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		reruns, err := GetRerunsForRerunBuild(c, rerunBuildModel)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(reruns), should.BeZero)
-		_, err = GetLastRerunForRerunBuild(c, rerunBuildModel)
-		assert.Loosely(t, err, should.NotBeNil)
+	reruns, err := GetRerunsForRerunBuild(c, rerunBuildModel)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(reruns), should.BeZero)
+	_, err = GetLastRerunForRerunBuild(c, rerunBuildModel)
+	assert.Loosely(t, err, should.NotBeNil)
 
-		singleRerun1 := &model.SingleRerun{
-			Id:         1,
-			RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
-			StartTime:  clock.Now(c),
-		}
+	singleRerun1 := &model.SingleRerun{
+		Id:         1,
+		RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
+		StartTime:  clock.Now(c),
+	}
 
-		singleRerun2 := &model.SingleRerun{
-			Id:         2,
-			RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
-			StartTime:  clock.Now(c).Add(time.Hour),
-		}
+	singleRerun2 := &model.SingleRerun{
+		Id:         2,
+		RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
+		StartTime:  clock.Now(c).Add(time.Hour),
+	}
 
-		singleRerun3 := &model.SingleRerun{
-			Id:         3,
-			RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
-			StartTime:  clock.Now(c).Add(time.Minute),
-		}
+	singleRerun3 := &model.SingleRerun{
+		Id:         3,
+		RerunBuild: datastore.KeyForObj(c, rerunBuildModel),
+		StartTime:  clock.Now(c).Add(time.Minute),
+	}
 
-		assert.Loosely(t, datastore.Put(c, singleRerun1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, singleRerun2), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, singleRerun3), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	assert.Loosely(t, datastore.Put(c, singleRerun1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, singleRerun2), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, singleRerun3), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		reruns, err = GetRerunsForRerunBuild(c, rerunBuildModel)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(reruns), should.Equal(3))
-		r, err := GetLastRerunForRerunBuild(c, rerunBuildModel)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, r.Id, should.Equal(2))
-	})
+	reruns, err = GetRerunsForRerunBuild(c, rerunBuildModel)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(reruns), should.Equal(3))
+	r, err := GetLastRerunForRerunBuild(c, rerunBuildModel)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, r.Id, should.Equal(2))
 }
 
 func TestGetNthSectionAnalysis(t *testing.T) {
 	t.Parallel()
-	c := memory.Use(context.Background())
 
-	ftt.Run("No nthsection analysis found", t, func(t *ftt.Test) {
+	t.Run("No nthsection analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		cfa := &model.CompileFailureAnalysis{
 			Id: 123,
 		}
@@ -464,7 +484,8 @@ func TestGetNthSectionAnalysis(t *testing.T) {
 		assert.Loosely(t, nsa, should.BeNil)
 	})
 
-	ftt.Run("More than one nthsection analysis found", t, func(t *ftt.Test) {
+	t.Run("More than one nthsection analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		cfa := &model.CompileFailureAnalysis{
 			Id: 456,
 		}
@@ -482,7 +503,8 @@ func TestGetNthSectionAnalysis(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Nthsection analysis found", t, func(t *ftt.Test) {
+	t.Run("Nthsection analysis found", func(t *testing.T) {
+		c := memory.Use(context.Background())
 		cfa := &model.CompileFailureAnalysis{
 			Id: 789,
 		}
@@ -502,50 +524,46 @@ func TestGetCompileFailureAnalysis(t *testing.T) {
 	t.Parallel()
 	c := memory.Use(context.Background())
 
-	ftt.Run("GetCompileFailureAnalysis", t, func(t *ftt.Test) {
-		_, err := GetCompileFailureAnalysis(c, 123)
-		assert.Loosely(t, err, should.NotBeNil)
-		cfa := &model.CompileFailureAnalysis{
-			Id: 123,
-		}
-		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-		analysis, err := GetCompileFailureAnalysis(c, 123)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, analysis.Id, should.Equal(123))
-	})
+	_, err := GetCompileFailureAnalysis(c, 123)
+	assert.Loosely(t, err, should.NotBeNil)
+	cfa := &model.CompileFailureAnalysis{
+		Id: 123,
+	}
+	assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+	analysis, err := GetCompileFailureAnalysis(c, 123)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, analysis.Id, should.Equal(123))
 }
 
 func TestGetOtherSuspectsWithSameCL(t *testing.T) {
 	t.Parallel()
 	c := memory.Use(context.Background())
 
-	ftt.Run("GetOtherSuspectsWithSameCL", t, func(t *ftt.Test) {
-		analysis := &model.CompileGenAIAnalysis{Id: 1}
-		assert.Loosely(t, datastore.Put(c, analysis), should.BeNil)
+	analysis := &model.CompileGenAIAnalysis{Id: 1}
+	assert.Loosely(t, datastore.Put(c, analysis), should.BeNil)
 
-		suspect := &model.Suspect{
-			ReviewUrl:      "https://this/is/review/url",
-			Id:             123,
-			ParentAnalysis: datastore.KeyForObj(c, analysis),
-		}
-		assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
-		suspects, err := GetOtherSuspectsWithSameCL(c, suspect)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(suspects), should.BeZero)
+	suspect := &model.Suspect{
+		ReviewUrl:      "https://this/is/review/url",
+		Id:             123,
+		ParentAnalysis: datastore.KeyForObj(c, analysis),
+	}
+	assert.Loosely(t, datastore.Put(c, suspect), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	suspects, err := GetOtherSuspectsWithSameCL(c, suspect)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(suspects), should.BeZero)
 
-		suspect1 := &model.Suspect{
-			ReviewUrl:      "https://this/is/review/url",
-			Id:             124,
-			ParentAnalysis: datastore.KeyForObj(c, analysis),
-		}
-		assert.Loosely(t, datastore.Put(c, suspect1), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
-		suspects, err = GetOtherSuspectsWithSameCL(c, suspect)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(suspects), should.Equal(1))
-		assert.Loosely(t, suspects[0].Id, should.Equal(124))
-	})
+	suspect1 := &model.Suspect{
+		ReviewUrl:      "https://this/is/review/url",
+		Id:             124,
+		ParentAnalysis: datastore.KeyForObj(c, analysis),
+	}
+	assert.Loosely(t, datastore.Put(c, suspect1), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	suspects, err = GetOtherSuspectsWithSameCL(c, suspect)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(suspects), should.Equal(1))
+	assert.Loosely(t, suspects[0].Id, should.Equal(124))
 }
 
 func TestGetLatestBuildFailureAndAnalysis(t *testing.T) {
@@ -555,67 +573,65 @@ func TestGetLatestBuildFailureAndAnalysis(t *testing.T) {
 	cl := testclock.New(testclock.TestTimeUTC)
 	c = clock.Set(c, cl)
 
-	ftt.Run("GetLatestBuildFailureAndAnalysis", t, func(t *ftt.Test) {
-		build, err := GetLatestBuildFailureForBuilder(c, "project", "bucket", "builder")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, build, should.BeNil)
-		analysis, err := GetLatestAnalysisForBuilder(c, "project", "bucket", "builder")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, analysis, should.BeNil)
+	build, err := GetLatestBuildFailureForBuilder(c, "project", "bucket", "builder")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, build, should.BeNil)
+	analysis, err := GetLatestAnalysisForBuilder(c, "project", "bucket", "builder")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, analysis, should.BeNil)
 
-		bf1 := &model.LuciFailedBuild{
-			Id: 123,
-			LuciBuild: model.LuciBuild{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "builder",
-				EndTime: clock.Now(c),
-			},
-		}
+	bf1 := &model.LuciFailedBuild{
+		Id: 123,
+		LuciBuild: model.LuciBuild{
+			Project: "project",
+			Bucket:  "bucket",
+			Builder: "builder",
+			EndTime: clock.Now(c),
+		},
+	}
 
-		bf2 := &model.LuciFailedBuild{
-			Id: 456,
-			LuciBuild: model.LuciBuild{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "builder",
-				EndTime: clock.Now(c).Add(time.Hour),
-			},
-		}
+	bf2 := &model.LuciFailedBuild{
+		Id: 456,
+		LuciBuild: model.LuciBuild{
+			Project: "project",
+			Bucket:  "bucket",
+			Builder: "builder",
+			EndTime: clock.Now(c).Add(time.Hour),
+		},
+	}
 
-		assert.Loosely(t, datastore.Put(c, bf1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, bf2), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
-		build, err = GetLatestBuildFailureForBuilder(c, "project", "bucket", "builder")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, build.Id, should.Equal(456))
+	assert.Loosely(t, datastore.Put(c, bf1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, bf2), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
+	build, err = GetLatestBuildFailureForBuilder(c, "project", "bucket", "builder")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, build.Id, should.Equal(456))
 
-		cf1 := &model.CompileFailure{
-			Id:    123,
-			Build: datastore.KeyForObj(c, bf1),
-		}
-		assert.Loosely(t, datastore.Put(c, cf1), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	cf1 := &model.CompileFailure{
+		Id:    123,
+		Build: datastore.KeyForObj(c, bf1),
+	}
+	assert.Loosely(t, datastore.Put(c, cf1), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		cf2 := &model.CompileFailure{
-			Id:               456,
-			Build:            datastore.KeyForObj(c, bf2),
-			MergedFailureKey: datastore.KeyForObj(c, cf1),
-		}
-		assert.Loosely(t, datastore.Put(c, cf2), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	cf2 := &model.CompileFailure{
+		Id:               456,
+		Build:            datastore.KeyForObj(c, bf2),
+		MergedFailureKey: datastore.KeyForObj(c, cf1),
+	}
+	assert.Loosely(t, datastore.Put(c, cf2), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		cfa := &model.CompileFailureAnalysis{
-			Id:             789,
-			CompileFailure: datastore.KeyForObj(c, cf1),
-		}
-		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	cfa := &model.CompileFailureAnalysis{
+		Id:             789,
+		CompileFailure: datastore.KeyForObj(c, cf1),
+	}
+	assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		analysis, err = GetLatestAnalysisForBuilder(c, "project", "bucket", "builder")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, analysis.Id, should.Equal(789))
-	})
+	analysis, err = GetLatestAnalysisForBuilder(c, "project", "bucket", "builder")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, analysis.Id, should.Equal(789))
 }
 
 func TestGetRerunsForAnalysis(t *testing.T) {
@@ -625,43 +641,41 @@ func TestGetRerunsForAnalysis(t *testing.T) {
 	cl := testclock.New(testclock.TestTimeUTC)
 	c = clock.Set(c, cl)
 
-	ftt.Run("GetRerunsForAnalysis", t, func(t *ftt.Test) {
-		cfa := &model.CompileFailureAnalysis{
-			Id: 123,
-		}
-		assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	cfa := &model.CompileFailureAnalysis{
+		Id: 123,
+	}
+	assert.Loosely(t, datastore.Put(c, cfa), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		nsa := &model.CompileNthSectionAnalysis{
-			ParentAnalysis: datastore.KeyForObj(c, cfa),
-		}
-		assert.Loosely(t, datastore.Put(c, nsa), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	nsa := &model.CompileNthSectionAnalysis{
+		ParentAnalysis: datastore.KeyForObj(c, cfa),
+	}
+	assert.Loosely(t, datastore.Put(c, nsa), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		rr1 := &model.SingleRerun{
-			Type:     model.RerunBuildType_CulpritVerification,
-			Analysis: datastore.KeyForObj(c, cfa),
-		}
+	rr1 := &model.SingleRerun{
+		Type:     model.RerunBuildType_CulpritVerification,
+		Analysis: datastore.KeyForObj(c, cfa),
+	}
 
-		rr2 := &model.SingleRerun{
-			Id:       333,
-			Type:     model.RerunBuildType_NthSection,
-			Analysis: datastore.KeyForObj(c, cfa),
-		}
+	rr2 := &model.SingleRerun{
+		Id:       333,
+		Type:     model.RerunBuildType_NthSection,
+		Analysis: datastore.KeyForObj(c, cfa),
+	}
 
-		assert.Loosely(t, datastore.Put(c, rr1), should.BeNil)
-		assert.Loosely(t, datastore.Put(c, rr2), should.BeNil)
-		datastore.GetTestable(c).CatchupIndexes()
+	assert.Loosely(t, datastore.Put(c, rr1), should.BeNil)
+	assert.Loosely(t, datastore.Put(c, rr2), should.BeNil)
+	datastore.GetTestable(c).CatchupIndexes()
 
-		reruns, err := GetRerunsForAnalysis(c, cfa)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(reruns), should.Equal(2))
+	reruns, err := GetRerunsForAnalysis(c, cfa)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(reruns), should.Equal(2))
 
-		nsectionReruns, err := GetRerunsForNthSectionAnalysis(c, nsa)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(nsectionReruns), should.Equal(1))
-		assert.Loosely(t, nsectionReruns[0].Id, should.Equal(333))
-	})
+	nsectionReruns, err := GetRerunsForNthSectionAnalysis(c, nsa)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(nsectionReruns), should.Equal(1))
+	assert.Loosely(t, nsectionReruns[0].Id, should.Equal(333))
 }
 
 func TestGetTestFailureAnalysis(t *testing.T) {
@@ -669,26 +683,30 @@ func TestGetTestFailureAnalysis(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test failure analysis", t, func(t *ftt.Test) {
-		testutil.CreateTestFailureAnalysis(ctx, t, nil)
-		tfa, err := GetTestFailureAnalysis(ctx, 1000)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, tfa.ID, should.Equal(1000))
-	})
+	testutil.CreateTestFailureAnalysis(ctx, t, nil)
+	tfa, err := GetTestFailureAnalysis(ctx, 1000)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, tfa.ID, should.Equal(1000))
 }
 
 func TestGetPrimaryTestFailure(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
 
-	ftt.Run("No primary failure", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
+		return ctx
+	}
+
+	t.Run("No primary failure", func(t *testing.T) {
+		ctx := setup()
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, nil)
 		_, err := GetPrimaryTestFailure(ctx, tfa)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Have primary failure", t, func(t *ftt.Test) {
+	t.Run("Have primary failure", func(t *testing.T) {
+		ctx := setup()
 		tf := testutil.CreateTestFailure(ctx, t, nil)
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 			ID:             1002,
@@ -702,16 +720,22 @@ func TestGetPrimaryTestFailure(t *testing.T) {
 
 func TestGetTestFailureBundle(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
 
-	ftt.Run("No test failures", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
+		return ctx
+	}
+
+	t.Run("No test failures", func(t *testing.T) {
+		ctx := setup()
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, nil)
 		_, err := GetTestFailureBundle(ctx, tfa)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Have test failure", t, func(t *ftt.Test) {
+	t.Run("Have test failure", func(t *testing.T) {
+		ctx := setup()
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 			ID: 1002,
 		})
@@ -749,16 +773,14 @@ func TestGetTestSingleRerun(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test single rerun", t, func(t *ftt.Test) {
-		_, err := GetTestSingleRerun(ctx, 123)
-		assert.Loosely(t, err, should.NotBeNil)
-		testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID: 123,
-		})
-		rerun, err := GetTestSingleRerun(ctx, 123)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, rerun.ID, should.Equal(123))
+	_, err := GetTestSingleRerun(ctx, 123)
+	assert.Loosely(t, err, should.NotBeNil)
+	testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID: 123,
 	})
+	rerun, err := GetTestSingleRerun(ctx, 123)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, rerun.ID, should.Equal(123))
 }
 
 func TestGetTestFailure(t *testing.T) {
@@ -766,16 +788,14 @@ func TestGetTestFailure(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test failure", t, func(t *ftt.Test) {
-		_, err := GetTestFailure(ctx, 123)
-		assert.Loosely(t, err, should.NotBeNil)
-		testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-			ID: 123,
-		})
-		rerun, err := GetTestFailure(ctx, 123)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, rerun.ID, should.Equal(123))
+	_, err := GetTestFailure(ctx, 123)
+	assert.Loosely(t, err, should.NotBeNil)
+	testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+		ID: 123,
 	})
+	rerun, err := GetTestFailure(ctx, 123)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, rerun.ID, should.Equal(123))
 }
 
 func TestGetTestNthSectionAnalysis(t *testing.T) {
@@ -783,24 +803,27 @@ func TestGetTestNthSectionAnalysis(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test nthsection analysis", t, func(t *ftt.Test) {
-		_, err := GetTestNthSectionAnalysis(ctx, 123)
-		assert.Loosely(t, err, should.NotBeNil)
-		testutil.CreateTestNthSectionAnalysis(ctx, t, &testutil.TestNthSectionAnalysisCreationOption{
-			ID: 123,
-		})
-		rerun, err := GetTestNthSectionAnalysis(ctx, 123)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, rerun.ID, should.Equal(123))
+	_, err := GetTestNthSectionAnalysis(ctx, 123)
+	assert.Loosely(t, err, should.NotBeNil)
+	testutil.CreateTestNthSectionAnalysis(ctx, t, &testutil.TestNthSectionAnalysisCreationOption{
+		ID: 123,
 	})
+	rerun, err := GetTestNthSectionAnalysis(ctx, 123)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, rerun.ID, should.Equal(123))
 }
 
 func TestGetTestNthSectionForAnalysis(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test nthsection analysis", t, func(t *ftt.Test) {
+	setup := func() context.Context {
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
+		return ctx
+	}
+
+	t.Run("Get test nthsection analysis", func(t *testing.T) {
+		ctx := setup()
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{})
 		nsa, err := GetTestNthSectionForAnalysis(ctx, tfa)
 		assert.Loosely(t, err, should.BeNil)
@@ -814,7 +837,8 @@ func TestGetTestNthSectionForAnalysis(t *testing.T) {
 		assert.Loosely(t, nsa.ID, should.Equal(123))
 	})
 
-	ftt.Run("Get test nthsection analysis - multiple found", t, func(t *ftt.Test) {
+	t.Run("Get test nthsection analysis - multiple found", func(t *testing.T) {
+		ctx := setup()
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{})
 		testutil.CreateTestNthSectionAnalysis(ctx, t, &testutil.TestNthSectionAnalysisCreationOption{
 			ID:                123,
@@ -835,25 +859,23 @@ func TestGetInProgressReruns(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get in progress rerun", t, func(t *ftt.Test) {
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{})
-		testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          100,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			Status:      bisectionpb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-		})
-		testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          101,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_NthSection,
-			Status:      bisectionpb.RerunStatus_RERUN_STATUS_FAILED,
-		})
-		reruns, err := GetInProgressReruns(ctx, tfa)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(reruns), should.Equal(1))
-		assert.Loosely(t, reruns[0].ID, should.Equal(100))
+	tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{})
+	testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID:          100,
+		AnalysisKey: datastore.KeyForObj(ctx, tfa),
+		Type:        model.RerunBuildType_CulpritVerification,
+		Status:      bisectionpb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
 	})
+	testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID:          101,
+		AnalysisKey: datastore.KeyForObj(ctx, tfa),
+		Type:        model.RerunBuildType_NthSection,
+		Status:      bisectionpb.RerunStatus_RERUN_STATUS_FAILED,
+	})
+	reruns, err := GetInProgressReruns(ctx, tfa)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(reruns), should.Equal(1))
+	assert.Loosely(t, reruns[0].ID, should.Equal(100))
 }
 
 func TestGetVerificationRerunsForTestCulprit(t *testing.T) {
@@ -861,42 +883,43 @@ func TestGetVerificationRerunsForTestCulprit(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get verification reruns for test culprit", t, func(t *ftt.Test) {
-		suspectRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID: 100,
-		})
-		parentRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID: 101,
-		})
-		suspect := testutil.CreateSuspect(ctx, t, &testutil.SuspectCreationOption{
-			SuspectRerunKey: datastore.KeyForObj(ctx, suspectRerun),
-			ParentRerunKey:  datastore.KeyForObj(ctx, parentRerun),
-		})
-		countedCtx, counter := count.FilterRDS(ctx)
-		s, p, err := GetVerificationRerunsForTestCulprit(countedCtx, suspect)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, s.ID, should.Equal(100))
-		assert.Loosely(t, p.ID, should.Equal(101))
-		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
+	suspectRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID: 100,
+	})
+	parentRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID: 101,
+	})
+	suspect := testutil.CreateSuspect(ctx, t, &testutil.SuspectCreationOption{
+		SuspectRerunKey: datastore.KeyForObj(ctx, suspectRerun),
+		ParentRerunKey:  datastore.KeyForObj(ctx, parentRerun),
+	})
+	countedCtx, counter := count.FilterRDS(ctx)
+	s, p, err := GetVerificationRerunsForTestCulprit(countedCtx, suspect)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, s.ID, should.Equal(100))
+	assert.Loosely(t, p.ID, should.Equal(101))
+	assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
 
-		t.Run("No verification reruns", func(t *ftt.Test) {
-			emptySuspect := testutil.CreateSuspect(ctx, t, &testutil.SuspectCreationOption{ID: 102})
-			countedCtx, counter := count.FilterRDS(ctx)
-			s, p, err := GetVerificationRerunsForTestCulprit(countedCtx, emptySuspect)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, s, should.BeNil)
-			assert.Loosely(t, p, should.BeNil)
-			assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(0)))
-		})
+	t.Run("No verification reruns", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
+		emptySuspect := testutil.CreateSuspect(ctx, t, &testutil.SuspectCreationOption{ID: 102})
+		countedCtx, counter := count.FilterRDS(ctx)
+		s, p, err := GetVerificationRerunsForTestCulprit(countedCtx, emptySuspect)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, s, should.BeNil)
+		assert.Loosely(t, p, should.BeNil)
+		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(0)))
 	})
 }
 
 func TestGetTestFailuresByIDs(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
 
-	ftt.Run("GetTestFailuresByIDs", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
 		testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
 			ID:     200,
 			TestID: "test200",
@@ -905,29 +928,33 @@ func TestGetTestFailuresByIDs(t *testing.T) {
 			ID:     201,
 			TestID: "test201",
 		})
+		return ctx
+	}
 
-		t.Run("Empty input", func(t *ftt.Test) {
-			countedCtx, counter := count.FilterRDS(ctx)
-			res, err := GetTestFailuresByIDs(countedCtx, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res), should.Equal(0))
-			assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(0)))
-		})
+	t.Run("Empty input", func(t *testing.T) {
+		ctx := setup(t)
+		countedCtx, counter := count.FilterRDS(ctx)
+		res, err := GetTestFailuresByIDs(countedCtx, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res), should.Equal(0))
+		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(0)))
+	})
 
-		t.Run("Deduplicated batch fetch", func(t *ftt.Test) {
-			countedCtx, counter := count.FilterRDS(ctx)
-			res, err := GetTestFailuresByIDs(countedCtx, []int64{200, 201, 200})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(res), should.Equal(2))
-			assert.Loosely(t, res[200].TestID, should.Equal("test200"))
-			assert.Loosely(t, res[201].TestID, should.Equal("test201"))
-			assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
-		})
+	t.Run("Deduplicated batch fetch", func(t *testing.T) {
+		ctx := setup(t)
+		countedCtx, counter := count.FilterRDS(ctx)
+		res, err := GetTestFailuresByIDs(countedCtx, []int64{200, 201, 200})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(res), should.Equal(2))
+		assert.Loosely(t, res[200].TestID, should.Equal("test200"))
+		assert.Loosely(t, res[201].TestID, should.Equal("test201"))
+		assert.Loosely(t, counter.GetMulti.Total(), should.Equal(int64(1)))
+	})
 
-		t.Run("Missing entity returns error", func(t *ftt.Test) {
-			_, err := GetTestFailuresByIDs(ctx, []int64{200, 999})
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+	t.Run("Missing entity returns error", func(t *testing.T) {
+		ctx := setup(t)
+		_, err := GetTestFailuresByIDs(ctx, []int64{200, 999})
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
@@ -936,24 +963,22 @@ func TestGetTestNthSectionReruns(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Get test nthsection rerun", t, func(t *ftt.Test) {
-		nsa := testutil.CreateTestNthSectionAnalysis(ctx, t, &testutil.TestNthSectionAnalysisCreationOption{
-			ID: 100,
-		})
-		testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:                    200,
-			NthSectionAnalysisKey: datastore.KeyForObj(ctx, nsa),
-			CreateTime:            time.Unix(100, 0).UTC(),
-		})
-		testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:                    201,
-			NthSectionAnalysisKey: datastore.KeyForObj(ctx, nsa),
-			CreateTime:            time.Unix(50, 0).UTC(),
-		})
-		reruns, err := GetTestNthSectionReruns(ctx, nsa)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, len(reruns), should.Equal(2))
-		assert.Loosely(t, reruns[0].ID, should.Equal(201))
-		assert.Loosely(t, reruns[1].ID, should.Equal(200))
+	nsa := testutil.CreateTestNthSectionAnalysis(ctx, t, &testutil.TestNthSectionAnalysisCreationOption{
+		ID: 100,
 	})
+	testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID:                    200,
+		NthSectionAnalysisKey: datastore.KeyForObj(ctx, nsa),
+		CreateTime:            time.Unix(100, 0).UTC(),
+	})
+	testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+		ID:                    201,
+		NthSectionAnalysisKey: datastore.KeyForObj(ctx, nsa),
+		CreateTime:            time.Unix(50, 0).UTC(),
+	})
+	reruns, err := GetTestNthSectionReruns(ctx, nsa)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, len(reruns), should.Equal(2))
+	assert.Loosely(t, reruns[0].ID, should.Equal(201))
+	assert.Loosely(t, reruns[1].ID, should.Equal(200))
 }

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,16 +29,16 @@ import (
 func TestGetTestFailures(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Get test failures by test id", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-
-		t.Run("No test failure found", func(t *ftt.Test) {
+	t.Run("Get test failures by test id", func(t *testing.T) {
+		t.Run("No test failure found", func(t *testing.T) {
+			c := memory.Use(context.Background())
 			testFailures, err := GetTestFailures(c, "testproject", "testID", "testRefHash", "")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, testFailures, should.HaveLength(0))
 		})
 
-		t.Run("Test failure found", func(t *ftt.Test) {
+		t.Run("Test failure found", func(t *testing.T) {
+			c := memory.Use(context.Background())
 			// Prepare datastore
 			testFailure := &model.TestFailure{
 				ID:          101,
@@ -59,16 +58,16 @@ func TestGetTestFailures(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Get test failures by test variant", t, func(t *ftt.Test) {
-		c := memory.Use(context.Background())
-
-		t.Run("No test failure found", func(t *ftt.Test) {
+	t.Run("Get test failures by test variant", func(t *testing.T) {
+		t.Run("No test failure found", func(t *testing.T) {
+			c := memory.Use(context.Background())
 			testFailures, err := GetTestFailures(c, "testproject", "testID", "testRefHash", "testVariantHash")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, testFailures, should.HaveLength(0))
 		})
 
-		t.Run("Test failure found", func(t *ftt.Test) {
+		t.Run("Test failure found", func(t *testing.T) {
+			c := memory.Use(context.Background())
 			// Prepare datastore
 			testFailure := &model.TestFailure{
 				ID:          102,
