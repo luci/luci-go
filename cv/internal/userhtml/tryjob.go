@@ -15,13 +15,70 @@
 package userhtml
 
 import (
+	"context"
 	"fmt"
 
+	"go.chromium.org/luci/buildbucket/bbperms"
+	bbpb "go.chromium.org/luci/buildbucket/proto"
 	bbutil "go.chromium.org/luci/buildbucket/protoutil"
+	"go.chromium.org/luci/server/auth"
+	"go.chromium.org/luci/server/auth/realms"
 
 	"go.chromium.org/luci/cv/internal/common"
 	"go.chromium.org/luci/cv/internal/tryjob"
 )
+
+// tryjobReadChecker checks whether the current caller has permission to view a
+// Buildbucket tryjob's builder/status, caching results per LUCI realm for the
+// duration of a request.
+type tryjobReadChecker struct {
+	cache map[string]bool
+}
+
+func newTryjobReadChecker() *tryjobReadChecker {
+	return &tryjobReadChecker{
+		cache: make(map[string]bool),
+	}
+}
+
+// renderedBuilder returns the Buildbucket BuilderID that will be rendered for
+// a tryjob, matching uiTryjob.Name()'s precedence (Result over Definition).
+func renderedBuilder(def *tryjob.Definition, res *tryjob.Result) *bbpb.BuilderID {
+	if b := res.GetBuildbucket().GetBuilder(); b != nil {
+		return b
+	}
+	return def.GetBuildbucket().GetBuilder()
+}
+
+func (c *tryjobReadChecker) canReadTryjob(ctx context.Context, def *tryjob.Definition, res *tryjob.Result) (bool, error) {
+	return c.canReadBuilder(ctx, renderedBuilder(def, res))
+}
+
+func (c *tryjobReadChecker) canReadBuilder(ctx context.Context, builder *bbpb.BuilderID) (bool, error) {
+	if builder == nil || builder.GetProject() == "" || builder.GetBucket() == "" {
+		return false, nil
+	}
+	realm := realms.Join(builder.GetProject(), builder.GetBucket())
+	if allowed, ok := c.cache[realm]; ok {
+		return allowed, nil
+	}
+	// Check BuildsGet OR BuildsGetLimited: role/buildbucket.reader grants
+	// buildbucket.builds.get without buildbucket.builds.getLimited, whereas
+	// role/buildbucket.limitedReader grants buildbucket.builds.getLimited
+	// (which covers builder, id, and status).
+	allowed, err := auth.HasPermission(ctx, bbperms.BuildsGet, realm, nil)
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		allowed, err = auth.HasPermission(ctx, bbperms.BuildsGetLimited, realm, nil)
+		if err != nil {
+			return false, err
+		}
+	}
+	c.cache[realm] = allowed
+	return allowed, nil
+}
 
 // uiTryjob is fed to the template to draw tryjob chips.
 type uiTryjob struct {
@@ -32,42 +89,52 @@ type uiTryjob struct {
 	Reused     bool
 }
 
-func makeUITryjobs(tjs []*tryjob.Tryjob, runID common.RunID) []*uiTryjob {
-	// TODO(crbug/1233963):  Make sure we are not leaking any sensitive info
-	// based on Read Perms. E.g. internal builder name.
+func makeUITryjobs(ctx context.Context, checker *tryjobReadChecker, tjs []*tryjob.Tryjob, runID common.RunID) ([]*uiTryjob, error) {
 	if len(tjs) == 0 {
-		return nil
+		return nil, nil
 	}
-	ret := make([]*uiTryjob, len(tjs))
-	for i, tj := range tjs {
-		ret[i] = &uiTryjob{
+	var ret []*uiTryjob
+	for _, tj := range tjs {
+		allowed, err := checker.canReadTryjob(ctx, tj.Definition, tj.Result)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			continue
+		}
+		ret = append(ret, &uiTryjob{
 			ExternalID: tj.ExternalID,
 			Definition: tj.Definition,
 			Status:     tj.Status,
 			Result:     tj.Result,
 			Reused:     tj.LaunchedBy != runID,
-		}
+		})
 	}
-	return ret
+	return ret, nil
 }
 
-func makeUITryjobsFromSnapshots(snapshots []*tryjob.ExecutionLogEntry_TryjobSnapshot) []*uiTryjob {
-	// TODO(crbug/1233963):  Make sure we are not leaking any sensitive info
-	// based on Read Perms. E.g. internal builder name.
+func makeUITryjobsFromSnapshots(ctx context.Context, checker *tryjobReadChecker, snapshots []*tryjob.ExecutionLogEntry_TryjobSnapshot) ([]*uiTryjob, error) {
 	if len(snapshots) == 0 {
-		return nil
+		return nil, nil
 	}
-	ret := make([]*uiTryjob, len(snapshots))
-	for i, snapshot := range snapshots {
-		ret[i] = &uiTryjob{
+	var ret []*uiTryjob
+	for _, snapshot := range snapshots {
+		allowed, err := checker.canReadTryjob(ctx, snapshot.GetDefinition(), snapshot.GetResult())
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			continue
+		}
+		ret = append(ret, &uiTryjob{
 			ExternalID: tryjob.ExternalID(snapshot.GetExternalId()),
 			Definition: snapshot.GetDefinition(),
 			Status:     snapshot.GetStatus(),
 			Result:     snapshot.GetResult(),
 			Reused:     snapshot.GetReused(),
-		}
+		})
 	}
-	return ret
+	return ret, nil
 }
 
 // Link returns the link to the Tryjob in the external system.

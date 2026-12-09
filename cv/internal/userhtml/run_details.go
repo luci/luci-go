@@ -77,9 +77,9 @@ func loadRunInfo(ctx context.Context, r *run.Run) ([]*run.RunCL, []*uiTryjob, []
 	var latestTryjobs []*tryjob.Tryjob
 	var runLogs []*run.LogEntry
 	var tryjobLogs []*tryjob.ExecutionLogEntry
-	eg, ctx := errgroup.WithContext(ctx)
+	eg, ectx := errgroup.WithContext(ctx)
 	eg.Go(func() (err error) {
-		cls, err = run.LoadRunCLs(ctx, common.RunID(r.ID), r.CLs)
+		cls, err = run.LoadRunCLs(ectx, common.RunID(r.ID), r.CLs)
 		if err != nil {
 			return err
 		}
@@ -88,42 +88,26 @@ func loadRunInfo(ctx context.Context, r *run.Run) ([]*run.RunCL, []*uiTryjob, []
 		return nil
 	})
 	eg.Go(func() (err error) {
-		runLogs, err = run.LoadRunLogEntries(ctx, r.ID)
+		runLogs, err = run.LoadRunLogEntries(ectx, r.ID)
 		return err
 	})
 	eg.Go(func() (err error) {
-		tryjobLogs, err = tryjob.LoadExecutionLogs(ctx, r.ID)
+		tryjobLogs, err = tryjob.LoadExecutionLogs(ectx, r.ID)
 		return err
 	})
 	eg.Go(func() (err error) {
-		if len(r.Tryjobs.GetState().GetExecutions()) > 0 {
-			// TODO(yiwzhang): backfill Tryjobs data reported from CQDaemon to
-			// Tryjobs.State.Executions
-			for _, execution := range r.Tryjobs.GetState().GetExecutions() {
-				// TODO(yiwzhang): display the tryjob as not-started even if no
-				// attempt has been triggered.
-				if attempt := tryjob.LatestAttempt(execution); attempt != nil {
-					latestTryjobs = append(latestTryjobs, &tryjob.Tryjob{
-						ID: common.TryjobID(attempt.GetTryjobId()),
-					})
-				}
-			}
-			if err := datastore.Get(ctx, latestTryjobs); err != nil {
-				return transient.Tag.Apply(errors.Fmt("failed to load tryjobs: %w", err))
-			}
-		} else {
-			for _, tj := range r.Tryjobs.GetTryjobs() {
-				launchedBy := r.ID
-				if tj.Reused {
-					launchedBy = ""
-				}
+		for _, execution := range r.Tryjobs.GetState().GetExecutions() {
+			// TODO(yiwzhang): display the tryjob as not-started even if no
+			// attempt has been triggered.
+			if attempt := tryjob.LatestAttempt(execution); attempt != nil {
 				latestTryjobs = append(latestTryjobs, &tryjob.Tryjob{
-					ExternalID: tryjob.ExternalID(tj.ExternalId),
-					Definition: tj.Definition,
-					Status:     tj.Status,
-					Result:     tj.Result,
-					LaunchedBy: launchedBy,
+					ID: common.TryjobID(attempt.GetTryjobId()),
 				})
+			}
+		}
+		if len(latestTryjobs) > 0 {
+			if err := datastore.Get(ectx, latestTryjobs); err != nil {
+				return transient.Tag.Apply(errors.Fmt("failed to load tryjobs: %w", err))
 			}
 		}
 		return nil
@@ -131,27 +115,39 @@ func loadRunInfo(ctx context.Context, r *run.Run) ([]*run.RunCL, []*uiTryjob, []
 	if err := eg.Wait(); err != nil {
 		return nil, nil, nil, err
 	}
-	uiLogEntries := make([]*uiLogEntry, len(runLogs)+len(tryjobLogs))
-	for i, rl := range runLogs {
-		uiLogEntries[i] = &uiLogEntry{
+
+	checker := newTryjobReadChecker()
+	uiTryjobs, err := makeUITryjobs(ctx, checker, latestTryjobs, r.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	uiLogEntries := make([]*uiLogEntry, 0, len(runLogs)+len(tryjobLogs))
+	for _, rl := range runLogs {
+		if rl.GetTryjobsUpdated() != nil {
+			// Legacy CQDaemon tryjob log entry; no longer rendered.
+			continue
+		}
+		uiLogEntries = append(uiLogEntries, &uiLogEntry{
 			runLog: rl,
 			run:    r,
 			cls:    cls,
-		}
+		})
 	}
-	offset := len(runLogs)
-	for i, tl := range tryjobLogs {
-		uiLogEntries[offset+i] = &uiLogEntry{
-			tryjobLog: tl,
-			run:       r,
-			cls:       cls,
+	for _, tl := range tryjobLogs {
+		entry, err := newTryjobUILogEntry(ctx, checker, tl, r, cls)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if entry != nil {
+			uiLogEntries = append(uiLogEntries, entry)
 		}
 	}
 	// ensure most recent log is at the top of the list.
 	sort.Slice(uiLogEntries, func(i, j int) bool {
 		return uiLogEntries[i].Time().After(uiLogEntries[j].Time())
 	})
-	return cls, makeUITryjobs(latestTryjobs, r.ID), uiLogEntries, nil
+	return cls, uiTryjobs, uiLogEntries, nil
 }
 
 type clAndNeighborRuns struct {

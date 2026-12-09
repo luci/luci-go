@@ -229,49 +229,22 @@ Run {{.Run.ID.Inner}}
         {{if .HasTryjobChips}}
         <tr class="log-entry-bottom">
           <td class="tryjob-chips" colspan="4">
-            {{if .LegacyTryjobsByStatus}}
-            <ul>
-              {{range $label, $jobs := .LegacyTryjobsByStatus}}
-              <li>{{$label}}:
-                {{range $jobs}}
-                {{if .Link}}
-                <a class="tryjob-chip {{.CSSClass}}" href="{{.Link}}">
-                    {{.Name}}
-                    {{if .Reused}}
-                      <span class="reused">reused</span>
-                    {{end}}
-                </a>
-                {{else}}
-                <span class="tryjob-chip {{.CSSClass}}">
-                    {{.Name}}
-                    {{if .Reused}}
-                      <span class="reused">reused</span>
-                    {{end}}
-                </span>
-                {{end}}
-                <span> </span>
-                {{end}}
-              </li>
+            {{range .Tryjobs}}
+            {{if .Link}}
+            <a class="tryjob-chip {{.CSSClass}}" href="{{.Link}}">
+              {{.Name}}
+              {{if .Reused}}
+                <span class="reused">reused</span>
               {{end}}
-            </ul>
+            </a>
             {{else}}
-              {{range .Tryjobs}}
-              {{if .Link}}
-              <a class="tryjob-chip {{.CSSClass}}" href="{{.Link}}">
-                {{.Name}}
-                {{if .Reused}}
-                  <span class="reused">reused</span>
-                {{end}}
-              </a>
-              {{else}}
-              <span class="tryjob-chip {{.CSSClass}}">
-                {{.Name}}
-                {{if .Reused}}
-                  <span class="reused">reused</span>
-                {{end}}
-              </span>
+            <span class="tryjob-chip {{.CSSClass}}">
+              {{.Name}}
+              {{if .Reused}}
+                <span class="reused">reused</span>
               {{end}}
-              {{end}}
+            </span>
+            {{end}}
             {{end}}
           </td>
         </tr>
