@@ -152,28 +152,41 @@ func HasRole(ctx context.Context, cfg *prefixcfg.Entry, metas []*repopb.PrefixMe
 	return yes, RolePolicyACL, nil
 }
 
-// RolesInPrefix returns a union of roles `ident` has in given supplied
-// PrefixMetadata objects.
+// LegacyRoleMatch pairs a legacy Datastore ACL role with the earliest
+// (shortest) prefix in the hierarchy where that role was granted ("" means
+// repository root).
+type LegacyRoleMatch struct {
+	Role   repopb.Role
+	Prefix string
+}
+
+// RolesInPrefix returns all roles `ident` has in the supplied PrefixMetadata
+// objects (ordered shortest prefix first), paired with the earliest prefix
+// where each role was granted.
 //
 // It understands the role inheritance defined by impliedRoles map.
 //
 // Returns only transient errors.
-func RolesInPrefix(ctx context.Context, ident identity.Identity, cfg *prefixcfg.Entry, metas []*repopb.PrefixMetadata) ([]repopb.Role, error) {
+func RolesInPrefix(ctx context.Context, ident identity.Identity, cfg *prefixcfg.Entry, metas []*repopb.PrefixMetadata) ([]LegacyRoleMatch, error) {
 	writeAllowed := IsWriteAllowed(ident, cfg)
-	roles := roleSet()
+	roles := make(map[repopb.Role]string, 3)
 	for _, meta := range metas {
 		for _, acl := range meta.Acls {
 			if _, ok := roles[acl.Role]; ok {
-				continue // seen this role already
+				continue // seen this role already at an earlier prefix
 			}
 			switch yes, err := isInACL(ctx, ident, acl); {
 			case err != nil:
 				return nil, err
 			case yes:
-				// Add acl.Role and all roles implied by it to 'roles' set.
+				// Record acl.Role and all roles implied by it if not already granted
+				// at an earlier prefix.
 				for _, r := range impliedRoles[acl.Role] {
-					if r == repopb.Role_READER || writeAllowed {
-						roles[r] = struct{}{}
+					if r != repopb.Role_READER && !writeAllowed {
+						continue
+					}
+					if _, seen := roles[r]; !seen {
+						roles[r] = meta.Prefix
 					}
 				}
 			}
@@ -181,10 +194,10 @@ func RolesInPrefix(ctx context.Context, ident identity.Identity, cfg *prefixcfg.
 	}
 
 	// Arrange the result in the order of Role enum definition.
-	out := make([]repopb.Role, 0, len(roles))
+	out := make([]LegacyRoleMatch, 0, len(roles))
 	for r := repopb.Role_READER; r <= repopb.Role_OWNER; r++ {
-		if _, ok := roles[r]; ok {
-			out = append(out, r)
+		if pfx, ok := roles[r]; ok {
+			out = append(out, LegacyRoleMatch{Role: r, Prefix: pfx})
 		}
 	}
 	return out, nil

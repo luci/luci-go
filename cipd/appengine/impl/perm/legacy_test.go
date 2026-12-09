@@ -123,8 +123,12 @@ func TestRoles(t *testing.T) {
 
 				// Get the same set of roles through RolesInPrefix.
 				t.Run("RolesInPrefix", func(t *ftt.Test) {
-					haveRoles, err := RolesInPrefix(ctx, tc.user, cfg, metas)
+					matches, err := RolesInPrefix(ctx, tc.user, cfg, metas)
 					assert.Loosely(t, err, should.BeNil)
+					haveRoles := make([]repopb.Role, len(matches))
+					for i, m := range matches {
+						haveRoles[i] = m.Role
+					}
 					assert.Loosely(t, haveRoles, should.Match(tc.expectedRoles))
 				})
 			})
@@ -144,4 +148,42 @@ func addPrefixACLs(metas []*repopb.PrefixMetadata, prefix string, acls map[repop
 		Prefix: prefix,
 		Acls:   a,
 	})
+}
+func TestRolesInPrefixEarliestPrefix(t *testing.T) {
+	t.Parallel()
+
+	fakeDB := authtest.NewFakeDB(
+		authtest.MockMembership("user:root-admin@example.com", "admins"),
+		authtest.MockMembership("user:layered@example.com", "parent-readers"),
+		authtest.MockMembership("user:layered@example.com", "child-owners"),
+	)
+
+	var metas []*repopb.PrefixMetadata
+	metas = addPrefixACLs(metas, "", map[repopb.Role][]string{
+		repopb.Role_OWNER: {"group:admins"},
+	})
+	metas = addPrefixACLs(metas, "a", map[repopb.Role][]string{
+		repopb.Role_READER: {"group:parent-readers"},
+	})
+	metas = addPrefixACLs(metas, "a/b", map[repopb.Role][]string{
+		repopb.Role_OWNER: {"group:child-owners"},
+	})
+
+	ctx := auth.WithState(t.Context(), &authtest.FakeState{FakeDB: fakeDB})
+
+	rootRoles, err := RolesInPrefix(ctx, "user:root-admin@example.com", nil, metas)
+	assert.NoErr(t, err)
+	assert.That(t, rootRoles, should.Match([]LegacyRoleMatch{
+		{Role: repopb.Role_READER, Prefix: ""},
+		{Role: repopb.Role_WRITER, Prefix: ""},
+		{Role: repopb.Role_OWNER, Prefix: ""},
+	}))
+
+	layeredRoles, err := RolesInPrefix(ctx, "user:layered@example.com", nil, metas)
+	assert.NoErr(t, err)
+	assert.That(t, layeredRoles, should.Match([]LegacyRoleMatch{
+		{Role: repopb.Role_READER, Prefix: "a"},
+		{Role: repopb.Role_WRITER, Prefix: "a/b"},
+		{Role: repopb.Role_OWNER, Prefix: "a/b"},
+	}))
 }

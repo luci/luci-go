@@ -2760,8 +2760,11 @@ func (x *PrefixMetadata_ACL) GetPrincipals() []string {
 }
 
 type RolesInPrefixResponse_RoleInPrefix struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Role          Role                   `protobuf:"varint,1,opt,name=role,proto3,enum=cipd.Role" json:"role,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Role  Role                   `protobuf:"varint,1,opt,name=role,proto3,enum=cipd.Role" json:"role,omitempty"`
+	// The earliest (shortest) prefix in the hierarchy where this role was
+	// granted ("" means the repository root).
+	Prefix        string `protobuf:"bytes,2,opt,name=prefix,proto3" json:"prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2801,6 +2804,13 @@ func (x *RolesInPrefixResponse_RoleInPrefix) GetRole() Role {
 		return x.Role
 	}
 	return Role_ROLE_UNSPECIFIED
+}
+
+func (x *RolesInPrefixResponse_RoleInPrefix) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
 }
 
 // Describes how a specific permission was granted to the caller (first
@@ -3100,12 +3110,13 @@ const file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc = "" +
 	"principals\x18\x02 \x03(\tR\n" +
 	"principals\"_\n" +
 	"\x17InheritedPrefixMetadata\x12D\n" +
-	"\x13per_prefix_metadata\x18\x01 \x03(\v2\x14.cipd.PrefixMetadataR\x11perPrefixMetadata\"\x87\x01\n" +
+	"\x13per_prefix_metadata\x18\x01 \x03(\v2\x14.cipd.PrefixMetadataR\x11perPrefixMetadata\"\x9f\x01\n" +
 	"\x15RolesInPrefixResponse\x12>\n" +
-	"\x05roles\x18\x01 \x03(\v2(.cipd.RolesInPrefixResponse.RoleInPrefixR\x05roles\x1a.\n" +
+	"\x05roles\x18\x01 \x03(\v2(.cipd.RolesInPrefixResponse.RoleInPrefixR\x05roles\x1aF\n" +
 	"\fRoleInPrefix\x12\x1e\n" +
 	"\x04role\x18\x01 \x01(\x0e2\n" +
-	".cipd.RoleR\x04role\"\x83\x03\n" +
+	".cipd.RoleR\x04role\x12\x16\n" +
+	"\x06prefix\x18\x02 \x01(\tR\x06prefix\"\x83\x03\n" +
 	"\vPermissions\x12.\n" +
 	"\x13owning_luci_project\x18\x01 \x01(\tR\x11owningLuciProject\x12\x14\n" +
 	"\x05realm\x18\x02 \x01(\tR\x05realm\x120\n" +

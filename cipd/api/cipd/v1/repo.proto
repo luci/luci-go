@@ -611,6 +611,10 @@ message InheritedPrefixMetadata {
 message RolesInPrefixResponse {
   message RoleInPrefix {
     Role role = 1;
+
+    // The earliest (shortest) prefix in the hierarchy where this role was
+    // granted ("" means the repository root).
+    string prefix = 2;
   }
 
   // Unordered set or roles the caller has in the requested prefix.

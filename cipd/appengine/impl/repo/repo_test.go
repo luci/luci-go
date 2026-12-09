@@ -557,8 +557,8 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
 				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER},
-					{Role: repopb.Role_WRITER},
+					{Role: repopb.Role_READER, Prefix: "a"},
+					{Role: repopb.Role_WRITER, Prefix: "a"},
 				},
 			}))
 		})
@@ -571,8 +571,8 @@ func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
 				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER},
-					{Role: repopb.Role_WRITER},
+					{Role: repopb.Role_READER, Prefix: "a"},
+					{Role: repopb.Role_WRITER, Prefix: "a"},
 				},
 			}))
 		})
@@ -657,8 +657,8 @@ func TestGetRolesInPrefix(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
 				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER},
-					{Role: repopb.Role_WRITER},
+					{Role: repopb.Role_READER, Prefix: "a"},
+					{Role: repopb.Role_WRITER, Prefix: "a"},
 				},
 			}))
 		})

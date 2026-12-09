@@ -424,7 +424,10 @@ func (impl *repoImpl) getRolesInPrefixImpl(ctx context.Context, ident identity.I
 		Roles: make([]*repopb.RolesInPrefixResponse_RoleInPrefix, len(roles)),
 	}
 	for i, r := range roles {
-		resp.Roles[i] = &repopb.RolesInPrefixResponse_RoleInPrefix{Role: r}
+		resp.Roles[i] = &repopb.RolesInPrefixResponse_RoleInPrefix{
+			Role:   r.Role,
+			Prefix: r.Prefix,
+		}
 	}
 	return resp, nil
 }
