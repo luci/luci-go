@@ -22,7 +22,6 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,23 +42,34 @@ import (
 
 func TestCronHandler(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	cl := testclock.New(testclock.TestTimeUTC)
-	baseTime := time.Unix(10000, 0).UTC()
-	cl.Set(baseTime)
-	ctx = clock.Set(ctx, cl)
-	testutil.UpdateIndices(ctx)
 
-	ftt.Run("Check daily limit", t, func(t *ftt.Test) {
-		setDailyLimit(ctx, t, 1)
-		t.Run("no analysis", func(t *ftt.Test) {
-			ctx, skdr := tq.TestingContext(ctx, nil)
+	setup := func(t *testing.T) (context.Context, time.Time) {
+		t.Helper()
+		ctx := memory.Use(context.Background())
+		cl := testclock.New(testclock.TestTimeUTC)
+		baseTime := time.Unix(10000, 0).UTC()
+		cl.Set(baseTime)
+		ctx = clock.Set(ctx, cl)
+		testutil.UpdateIndices(ctx)
+		return ctx, baseTime
+	}
+
+	t.Run("Check daily limit", func(t *testing.T) {
+		setupDailyLimit := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx, _ := setup(t)
+			setDailyLimit(ctx, t, 1)
+			return ctx
+		}
+
+		t.Run("no analysis", func(t *testing.T) {
+			ctx, skdr := tq.TestingContext(setupDailyLimit(t), nil)
 			err := CronHandler(ctx)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(2))
 		})
-		t.Run("analysis is disabled", func(t *ftt.Test) {
-			ctx, skdr := tq.TestingContext(ctx, nil)
+		t.Run("analysis is disabled", func(t *testing.T) {
+			ctx, skdr := tq.TestingContext(setupDailyLimit(t), nil)
 			testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 				Status:     pb.AnalysisStatus_DISABLED,
 				CreateTime: clock.Now(ctx),
@@ -68,8 +78,8 @@ func TestCronHandler(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(2))
 		})
-		t.Run("analysis is not supported", func(t *ftt.Test) {
-			ctx, skdr := tq.TestingContext(ctx, nil)
+		t.Run("analysis is not supported", func(t *testing.T) {
+			ctx, skdr := tq.TestingContext(setupDailyLimit(t), nil)
 			testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 				Status:     pb.AnalysisStatus_UNSUPPORTED,
 				CreateTime: clock.Now(ctx),
@@ -78,8 +88,8 @@ func TestCronHandler(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(2))
 		})
-		t.Run("analysis is not recent", func(t *ftt.Test) {
-			ctx, skdr := tq.TestingContext(ctx, nil)
+		t.Run("analysis is not recent", func(t *testing.T) {
+			ctx, skdr := tq.TestingContext(setupDailyLimit(t), nil)
 			testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 				Status:     pb.AnalysisStatus_FOUND,
 				CreateTime: clock.Now(ctx).Add(-25 * time.Hour),
@@ -88,8 +98,8 @@ func TestCronHandler(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(2))
 		})
-		t.Run("analysis is recent", func(t *ftt.Test) {
-			ctx, skdr := tq.TestingContext(ctx, nil)
+		t.Run("analysis is recent", func(t *testing.T) {
+			ctx, skdr := tq.TestingContext(setupDailyLimit(t), nil)
 			testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 				Project:    "chrome",
 				Status:     pb.AnalysisStatus_FOUND,
@@ -107,10 +117,11 @@ func TestCronHandler(t *testing.T) {
 		})
 	})
 
-	ftt.Run("schedule test failure detection task", t, func(t *ftt.Test) {
-		ctx, skdr := tq.TestingContext(ctx, nil)
-		setDailyLimit(ctx, t, 100)
-		t.Run("no exclude dimensions", func(t *ftt.Test) {
+	t.Run("schedule test failure detection task", func(t *testing.T) {
+		t.Run("no exclude dimensions", func(t *testing.T) {
+			ctx, baseTime := setup(t)
+			ctx, skdr := tq.TestingContext(ctx, nil)
+			setDailyLimit(ctx, t, 100)
 			testRerun := createTestSingleRerun(ctx, t, buildbucketpb.Status_SCHEDULED, baseTime.Add(-6*time.Minute), "")
 			// No OS dimension.
 			testRerun.Dimensions = &pb.Dimensions{
@@ -131,7 +142,9 @@ func TestCronHandler(t *testing.T) {
 				DimensionExcludes: []*pb.Dimension{},
 			}))
 		})
-		t.Run("exclude dimensions", func(t *ftt.Test) {
+		t.Run("exclude dimensions", func(t *testing.T) {
+			ctx, baseTime := setup(t)
+			ctx, skdr := tq.TestingContext(ctx, nil)
 			setDailyLimit(ctx, t, 100)
 			// Scheduled test rerun - os excluded.
 			createTestSingleRerun(ctx, t, buildbucketpb.Status_SCHEDULED, baseTime.Add(-6*time.Minute), "test_os1")

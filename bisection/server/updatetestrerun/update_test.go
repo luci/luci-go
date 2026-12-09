@@ -30,7 +30,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -51,9 +50,9 @@ import (
 
 func TestUpdate(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
 
-	ftt.Run("Invalid request", t, func(t *ftt.Test) {
+	t.Run("Invalid request", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		req := &pb.UpdateTestAnalysisProgressRequest{}
 		err := Update(ctx, req)
 		assert.Loosely(t, err, should.NotBeNil)
@@ -71,35 +70,40 @@ func TestUpdate(t *testing.T) {
 		assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.InvalidArgument))
 	})
 
-	ftt.Run("Update", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		// We need this because without this, updates on TestSingleRerun status
-		// will not be reflected in subsequent queries, due to the eventual
-		// consistency.
-		// LUCI Bisection is running on Firestore on Datastore mode in dev and prod,
-		// which uses strong consistency, so this should reflect the real world.
-		datastore.GetTestable(ctx).Consistent(true)
-		testutil.UpdateIndices(ctx)
+	t.Run("Update", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *model.TestFailureAnalysis) {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			// We need this because without this, updates on TestSingleRerun status
+			// will not be reflected in subsequent queries, due to the eventual
+			// consistency.
+			// LUCI Bisection is running on Firestore on Datastore mode in dev and prod,
+			// which uses strong consistency, so this should reflect the real world.
+			datastore.GetTestable(ctx).Consistent(true)
+			testutil.UpdateIndices(ctx)
 
-		cl := testclock.New(testclock.TestTimeUTC)
-		cl.Set(time.Unix(10000, 0).UTC())
-		ctx = clock.Set(ctx, cl)
+			cl := testclock.New(testclock.TestTimeUTC)
+			cl.Set(time.Unix(10000, 0).UTC())
+			ctx = clock.Set(ctx, cl)
 
-		ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
-			APIHost: "test-bisection-host",
-		})
+			ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
+				APIHost: "test-bisection-host",
+			})
 
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mc := buildbucket.NewMockedClient(ctx, ctl)
-		ctx = mc.Ctx
-		mockBuildBucket(mc, false)
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mc := buildbucket.NewMockedClient(ctx, ctl)
+			ctx = mc.Ctx
+			mockBuildBucket(mc, false)
 
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-			ID: 100,
-		})
+			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+				ID: 100,
+			})
+			return ctx, tfa
+		}
 
-		t.Run("No rerun", func(t *ftt.Test) {
+		t.Run("No rerun", func(t *testing.T) {
+			ctx, _ := setup(t)
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:  800,
 				BotId: "bot",
@@ -109,7 +113,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, status.Convert(err).Code(), should.Equal(codes.NotFound))
 		})
 
-		t.Run("Rerun ended", func(t *ftt.Test) {
+		t.Run("Rerun ended", func(t *testing.T) {
+			ctx, _ := setup(t)
 			// When a rerun has already ended (e.g., canceled due to culprit found),
 			// the update should be skipped gracefully instead of returning an error.
 			req := &pb.UpdateTestAnalysisProgressRequest{
@@ -124,7 +129,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 		})
 
-		t.Run("Invalid rerun type", func(t *ftt.Test) {
+		t.Run("Invalid rerun type", func(t *testing.T) {
+			ctx, tfa := setup(t)
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:  802,
 				BotId: "bot",
@@ -141,7 +147,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid rerun type"))
 		})
 
-		t.Run("No analysis", func(t *ftt.Test) {
+		t.Run("No analysis", func(t *testing.T) {
+			ctx, _ := setup(t)
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:  803,
 				BotId: "bot",
@@ -159,7 +166,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, err.Error(), should.ContainSubstring("get test failure analysis"))
 		})
 
-		t.Run("Tests did not run", func(t *ftt.Test) {
+		t.Run("Tests did not run", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa, _, rerun, _ := setupTestAnalysisForTesting(ctx, t, 1)
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:         8000,
@@ -177,7 +185,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, rerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_INFRA_FAILED))
 		})
 
-		t.Run("No primary test failure", func(t *ftt.Test) {
+		t.Run("No primary test failure", func(t *testing.T) {
+			ctx, tfa := setup(t)
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:         805,
 				BotId:        "bot",
@@ -214,7 +223,8 @@ func TestUpdate(t *testing.T) {
 			assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 		})
 
-		t.Run("No result for primary failure", func(t *ftt.Test) {
+		t.Run("No result for primary failure", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 				ID:             106,
 				TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 1061),
@@ -271,7 +281,8 @@ func TestUpdate(t *testing.T) {
 			assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 		})
 
-		t.Run("Primary test failure skipped", func(t *ftt.Test) {
+		t.Run("Primary test failure skipped", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa, tfs, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 2)
 			enableBisection(ctx, t, false, tfa.Project)
 
@@ -323,7 +334,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, len(reruns), should.Equal(1))
 		})
 
-		t.Run("Primary test failure expected", func(t *ftt.Test) {
+		t.Run("Primary test failure expected", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa, tfs, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 4)
 			enableBisection(ctx, t, true, tfa.Project)
 
@@ -402,7 +414,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, len(reruns), should.Equal(2))
 		})
 
-		t.Run("Primary test failure unexpected", func(t *ftt.Test) {
+		t.Run("Primary test failure unexpected", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa, tfs, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 4)
 			enableBisection(ctx, t, true, tfa.Project)
 
@@ -481,7 +494,8 @@ func TestUpdate(t *testing.T) {
 			assert.Loosely(t, len(reruns), should.Equal(2))
 		})
 
-		t.Run("Ended nthsection should not get updated", func(t *ftt.Test) {
+		t.Run("Ended nthsection should not get updated", func(t *testing.T) {
+			ctx, _ := setup(t)
 			tfa, _, _, nsa := setupTestAnalysisForTesting(ctx, t, 1)
 			enableBisection(ctx, t, true, tfa.Project)
 
@@ -523,222 +537,273 @@ func TestUpdate(t *testing.T) {
 		})
 	})
 
-	ftt.Run("process culprit verification update", t, func(t *ftt.Test) {
-		cl := testclock.New(testclock.TestTimeUTC)
-		cl.Set(time.Unix(10000, 0).UTC())
-		ctx = clock.Set(ctx, cl)
-		// set up tfa, rerun, suspect
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-			ID:             100,
-			TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 1000),
-			Status:         pb.AnalysisStatus_SUSPECTFOUND,
-			RunStatus:      pb.AnalysisRunStatus_STARTED,
-		})
-		testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-			ID:          1000,
-			IsPrimary:   true,
-			TestID:      "test0",
-			VariantHash: "hash0",
-			Analysis:    tfa,
-		})
-		suspect := testutil.CreateSuspect(ctx, t, nil)
-		suspectRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          8000,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect),
-		})
-		parentRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          8001,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect),
-		})
-		suspect.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun)
-		suspect.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun)
-		assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
-		datastore.GetTestable(ctx).CatchupIndexes()
-
-		req := &pb.UpdateTestAnalysisProgressRequest{
-			Bbid:         8000,
-			BotId:        "bot",
-			RunSucceeded: true,
-			Results: []*pb.TestResult{
-				{
-					TestId:      "test0",
-					VariantHash: "hash0",
-					IsExpected:  false,
-					Status:      pb.TestResultStatus_FAIL,
-				},
-			},
+	t.Run("process culprit verification update", func(t *testing.T) {
+		type culpritFixture struct {
+			ctx          context.Context
+			tfa          *model.TestFailureAnalysis
+			suspect      *model.Suspect
+			suspectRerun *model.TestSingleRerun
+			parentRerun  *model.TestSingleRerun
+			req          *pb.UpdateTestAnalysisProgressRequest
 		}
-		t.Run("suspect under verification", func(t *ftt.Test) {
-			err := Update(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-			assert.Loosely(t, datastore.Get(ctx, suspectRerun), should.BeNil)
-			assert.Loosely(t, suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
-			// Check suspect status.
-			assert.Loosely(t, datastore.Get(ctx, suspect), should.BeNil)
-			assert.Loosely(t, suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
-			// Check analysis - no update.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.BeNil)
-		})
 
-		t.Run("suspect verified", func(t *ftt.Test) {
-			// ParentSuspect finished running.
-			parentRerun.Status = pb.RerunStatus_RERUN_STATUS_PASSED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun), should.BeNil)
-
-			err := Update(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-			assert.Loosely(t, datastore.Get(ctx, suspectRerun), should.BeNil)
-			assert.Loosely(t, suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
-			// Check suspect status.
-			assert.Loosely(t, datastore.Get(ctx, suspect), should.BeNil)
-			assert.Loosely(t, suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
-			// Check analysis.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_FOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.Match(datastore.KeyForObj(ctx, suspect)))
-		})
-
-		t.Run("Late update does not overwrite terminal status", func(t *ftt.Test) {
-			// Set suspect status to Canceled
-			suspect.VerificationStatus = model.SuspectVerificationStatus_Canceled
+		setup := func(t *testing.T) culpritFixture {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			cl := testclock.New(testclock.TestTimeUTC)
+			cl.Set(time.Unix(10000, 0).UTC())
+			ctx = clock.Set(ctx, cl)
+			// set up tfa, rerun, suspect
+			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+				ID:             100,
+				TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 1000),
+				Status:         pb.AnalysisStatus_SUSPECTFOUND,
+				RunStatus:      pb.AnalysisRunStatus_STARTED,
+			})
+			testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+				ID:          1000,
+				IsPrimary:   true,
+				TestID:      "test0",
+				VariantHash: "hash0",
+				Analysis:    tfa,
+			})
+			suspect := testutil.CreateSuspect(ctx, t, nil)
+			suspectRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          8000,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect),
+			})
+			parentRerun := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          8001,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect),
+			})
+			suspect.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun)
+			suspect.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun)
 			assert.Loosely(t, datastore.Put(ctx, suspect), should.BeNil)
 			datastore.GetTestable(ctx).CatchupIndexes()
 
-			// Simulate another update
-			err := Update(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			req := &pb.UpdateTestAnalysisProgressRequest{
+				Bbid:         8000,
+				BotId:        "bot",
+				RunSucceeded: true,
+				Results: []*pb.TestResult{
+					{
+						TestId:      "test0",
+						VariantHash: "hash0",
+						IsExpected:  false,
+						Status:      pb.TestResultStatus_FAIL,
+					},
+				},
+			}
+			return culpritFixture{
+				ctx:          ctx,
+				tfa:          tfa,
+				suspect:      suspect,
+				suspectRerun: suspectRerun,
+				parentRerun:  parentRerun,
+				req:          req,
+			}
+		}
 
-			// Verify status is still Canceled
-			assert.Loosely(t, datastore.Get(ctx, suspect), should.BeNil)
-			assert.Loosely(t, suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Canceled))
+		t.Run("suspect under verification", func(t *testing.T) {
+			f := setup(t)
+			err := Update(f.ctx, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspectRerun), should.BeNil)
+			assert.Loosely(t, f.suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
+			// Check suspect status.
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect), should.BeNil)
+			assert.Loosely(t, f.suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
+			// Check analysis - no update.
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.BeNil)
 		})
 
-		t.Run("suspect not verified", func(t *ftt.Test) {
+		t.Run("suspect verified", func(t *testing.T) {
+			f := setup(t)
 			// ParentSuspect finished running.
-			parentRerun.Status = pb.RerunStatus_RERUN_STATUS_FAILED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun), should.BeNil)
+			f.parentRerun.Status = pb.RerunStatus_RERUN_STATUS_PASSED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun), should.BeNil)
 
-			err := Update(ctx, req)
+			err := Update(f.ctx, f.req)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-			assert.Loosely(t, datastore.Get(ctx, suspectRerun), should.BeNil)
-			assert.Loosely(t, suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
+			datastore.GetTestable(f.ctx).CatchupIndexes()
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspectRerun), should.BeNil)
+			assert.Loosely(t, f.suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
 			// Check suspect status.
-			assert.Loosely(t, datastore.Get(ctx, suspect), should.BeNil)
-			assert.Loosely(t, suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect), should.BeNil)
+			assert.Loosely(t, f.suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
 			// Check analysis.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.BeNil)
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_FOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.Match(datastore.KeyForObj(f.ctx, f.suspect)))
+		})
+
+		t.Run("Late update does not overwrite terminal status", func(t *testing.T) {
+			f := setup(t)
+			// Set suspect status to Canceled
+			f.suspect.VerificationStatus = model.SuspectVerificationStatus_Canceled
+			assert.Loosely(t, datastore.Put(f.ctx, f.suspect), should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
+
+			// Simulate another update
+			err := Update(f.ctx, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
+
+			// Verify status is still Canceled
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect), should.BeNil)
+			assert.Loosely(t, f.suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Canceled))
+		})
+
+		t.Run("suspect not verified", func(t *testing.T) {
+			f := setup(t)
+			// ParentSuspect finished running.
+			f.parentRerun.Status = pb.RerunStatus_RERUN_STATUS_FAILED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun), should.BeNil)
+
+			err := Update(f.ctx, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspectRerun), should.BeNil)
+			assert.Loosely(t, f.suspectRerun.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
+			// Check suspect status.
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect), should.BeNil)
+			assert.Loosely(t, f.suspect.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
+			// Check analysis.
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.BeNil)
 		})
 	})
 
-	ftt.Run("multiple suspects verification with in-progress reruns", t, func(t *ftt.Test) {
-		cl := testclock.New(testclock.TestTimeUTC)
-		cl.Set(time.Unix(10000, 0).UTC())
-		ctx = clock.Set(ctx, cl)
+	t.Run("multiple suspects verification with in-progress reruns", func(t *testing.T) {
+		type multiSuspectFixture struct {
+			ctx           context.Context
+			tfa           *model.TestFailureAnalysis
+			suspect1      *model.Suspect
+			suspectRerun1 *model.TestSingleRerun
+			parentRerun1  *model.TestSingleRerun
+			suspect2      *model.Suspect
+			parentRerun2  *model.TestSingleRerun
+		}
 
-		// Create analysis with two suspects being verified simultaneously.
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-			ID:             300,
-			TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 3000),
-			Status:         pb.AnalysisStatus_SUSPECTFOUND,
-			RunStatus:      pb.AnalysisRunStatus_STARTED,
-		})
-		testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-			ID:          3000,
-			IsPrimary:   true,
-			TestID:      "test0",
-			VariantHash: "hash0",
-			Analysis:    tfa,
-		})
+		setup := func(t *testing.T) multiSuspectFixture {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			cl := testclock.New(testclock.TestTimeUTC)
+			cl.Set(time.Unix(10000, 0).UTC())
+			ctx = clock.Set(ctx, cl)
 
-		// Create first suspect.
-		suspect1 := testutil.CreateSuspect(ctx, t, nil)
-		suspectRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9000,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect1),
-		})
-		parentRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9001,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect1),
-		})
-		suspect1.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun1)
-		suspect1.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun1)
-		assert.Loosely(t, datastore.Put(ctx, suspect1), should.BeNil)
+			// Create analysis with two suspects being verified simultaneously.
+			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+				ID:             300,
+				TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 3000),
+				Status:         pb.AnalysisStatus_SUSPECTFOUND,
+				RunStatus:      pb.AnalysisRunStatus_STARTED,
+			})
+			testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+				ID:          3000,
+				IsPrimary:   true,
+				TestID:      "test0",
+				VariantHash: "hash0",
+				Analysis:    tfa,
+			})
 
-		// Create second suspect.
-		suspect2 := testutil.CreateSuspect(ctx, t, nil)
-		suspectRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9002,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+			// Create first suspect.
+			suspect1 := testutil.CreateSuspect(ctx, t, nil)
+			suspectRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9000,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
 				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect2),
-		})
-		parentRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9003,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+				CulpritKey: datastore.KeyForObj(ctx, suspect1),
+			})
+			parentRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9001,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
 				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect2),
-		})
-		suspect2.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun2)
-		suspect2.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun2)
-		assert.Loosely(t, datastore.Put(ctx, suspect2), should.BeNil)
-		datastore.GetTestable(ctx).CatchupIndexes()
+				CulpritKey: datastore.KeyForObj(ctx, suspect1),
+			})
+			suspect1.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun1)
+			suspect1.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun1)
+			assert.Loosely(t, datastore.Put(ctx, suspect1), should.BeNil)
 
-		t.Run("first suspect rerun completes but parent still in progress", func(t *ftt.Test) {
+			// Create second suspect.
+			suspect2 := testutil.CreateSuspect(ctx, t, nil)
+			suspectRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9002,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect2),
+			})
+			parentRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9003,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect2),
+			})
+			suspect2.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun2)
+			suspect2.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun2)
+			assert.Loosely(t, datastore.Put(ctx, suspect2), should.BeNil)
+			datastore.GetTestable(ctx).CatchupIndexes()
+
+			return multiSuspectFixture{
+				ctx:           ctx,
+				tfa:           tfa,
+				suspect1:      suspect1,
+				suspectRerun1: suspectRerun1,
+				parentRerun1:  parentRerun1,
+				suspect2:      suspect2,
+				parentRerun2:  parentRerun2,
+			}
+		}
+
+		t.Run("first suspect rerun completes but parent still in progress", func(t *testing.T) {
+			f := setup(t)
 			// Complete only the first suspect's suspect rerun, leaving parent rerun in progress.
 			// This means the suspect is still under verification.
 			req := &pb.UpdateTestAnalysisProgressRequest{
@@ -755,32 +820,33 @@ func TestUpdate(t *testing.T) {
 				},
 			}
 
-			err := Update(ctx, req)
+			err := Update(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// First suspect's rerun is complete but parent is still in progress.
-			assert.Loosely(t, datastore.Get(ctx, suspectRerun1), should.BeNil)
-			assert.Loosely(t, suspectRerun1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspectRerun1), should.BeNil)
+			assert.Loosely(t, f.suspectRerun1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
 
 			// Suspect should still be under verification.
-			assert.Loosely(t, datastore.Get(ctx, suspect1), should.BeNil)
-			assert.Loosely(t, suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect1), should.BeNil)
+			assert.Loosely(t, f.suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
 
 			// Analysis should remain STARTED with SUSPECTFOUND status.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.BeNil)
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.BeNil)
 		})
 
-		t.Run("both suspects confirmed - first one wins", func(t *ftt.Test) {
+		t.Run("both suspects confirmed - first one wins", func(t *testing.T) {
+			f := setup(t)
 			// Complete both suspects' parent reruns.
-			parentRerun1.Status = pb.RerunStatus_RERUN_STATUS_PASSED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun1), should.BeNil)
-			parentRerun2.Status = pb.RerunStatus_RERUN_STATUS_PASSED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun2), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			f.parentRerun1.Status = pb.RerunStatus_RERUN_STATUS_PASSED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun1), should.BeNil)
+			f.parentRerun2.Status = pb.RerunStatus_RERUN_STATUS_PASSED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun2), should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Complete first suspect.
 			req1 := &pb.UpdateTestAnalysisProgressRequest{
@@ -796,9 +862,9 @@ func TestUpdate(t *testing.T) {
 					},
 				},
 			}
-			err := Update(ctx, req1)
+			err := Update(f.ctx, req1)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Complete second suspect.
 			req2 := &pb.UpdateTestAnalysisProgressRequest{
@@ -814,108 +880,133 @@ func TestUpdate(t *testing.T) {
 					},
 				},
 			}
-			err = Update(ctx, req2)
+			err = Update(f.ctx, req2)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Both suspects should be confirmed.
-			assert.Loosely(t, datastore.Get(ctx, suspect1), should.BeNil)
-			assert.Loosely(t, suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
-			assert.Loosely(t, datastore.Get(ctx, suspect2), should.BeNil)
-			assert.Loosely(t, suspect2.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect1), should.BeNil)
+			assert.Loosely(t, f.suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect2), should.BeNil)
+			assert.Loosely(t, f.suspect2.VerificationStatus, should.Equal(model.SuspectVerificationStatus_ConfirmedCulprit))
 
 			// Analysis should be ENDED with FOUND status, and the first culprit wins.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_FOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.Match(datastore.KeyForObj(ctx, suspect1)))
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_FOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.Match(datastore.KeyForObj(f.ctx, f.suspect1)))
 			// EndTime should now be set.
-			assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
+			assert.That(t, f.tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 		})
 	})
 
-	ftt.Run("multiple suspects all vindicated", t, func(t *ftt.Test) {
-		cl := testclock.New(testclock.TestTimeUTC)
-		cl.Set(time.Unix(10000, 0).UTC())
-		ctx = clock.Set(ctx, cl)
+	t.Run("multiple suspects all vindicated", func(t *testing.T) {
+		type multiVindicatedFixture struct {
+			ctx           context.Context
+			tfa           *model.TestFailureAnalysis
+			suspect1      *model.Suspect
+			suspectRerun1 *model.TestSingleRerun
+			parentRerun1  *model.TestSingleRerun
+			suspect2      *model.Suspect
+			parentRerun2  *model.TestSingleRerun
+		}
 
-		// Create analysis with two suspects, both will be vindicated.
-		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
-			ID:             400,
-			TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 4000),
-			Status:         pb.AnalysisStatus_SUSPECTFOUND,
-			RunStatus:      pb.AnalysisRunStatus_STARTED,
-		})
-		testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
-			ID:          4000,
-			IsPrimary:   true,
-			TestID:      "test0",
-			VariantHash: "hash0",
-			Analysis:    tfa,
-		})
+		setup := func(t *testing.T) multiVindicatedFixture {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			cl := testclock.New(testclock.TestTimeUTC)
+			cl.Set(time.Unix(10000, 0).UTC())
+			ctx = clock.Set(ctx, cl)
 
-		// Create first suspect.
-		suspect1 := testutil.CreateSuspect(ctx, t, nil)
-		suspectRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9100,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect1),
-		})
-		parentRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9101,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
-				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect1),
-		})
-		suspect1.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun1)
-		suspect1.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun1)
-		assert.Loosely(t, datastore.Put(ctx, suspect1), should.BeNil)
+			// Create analysis with two suspects, both will be vindicated.
+			tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
+				ID:             400,
+				TestFailureKey: datastore.MakeKey(ctx, "TestFailure", 4000),
+				Status:         pb.AnalysisStatus_SUSPECTFOUND,
+				RunStatus:      pb.AnalysisRunStatus_STARTED,
+			})
+			testFailure := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
+				ID:          4000,
+				IsPrimary:   true,
+				TestID:      "test0",
+				VariantHash: "hash0",
+				Analysis:    tfa,
+			})
 
-		// Create second suspect.
-		suspect2 := testutil.CreateSuspect(ctx, t, nil)
-		suspectRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9102,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+			// Create first suspect.
+			suspect1 := testutil.CreateSuspect(ctx, t, nil)
+			suspectRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9100,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
 				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect2),
-		})
-		parentRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
-			ID:          9103,
-			Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-			AnalysisKey: datastore.KeyForObj(ctx, tfa),
-			Type:        model.RerunBuildType_CulpritVerification,
-			TestResult: model.RerunTestResults{
-				Results: []model.RerunSingleTestResult{
-					{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+				CulpritKey: datastore.KeyForObj(ctx, suspect1),
+			})
+			parentRerun1 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9101,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
 				},
-			},
-			CulpritKey: datastore.KeyForObj(ctx, suspect2),
-		})
-		suspect2.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun2)
-		suspect2.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun2)
-		assert.Loosely(t, datastore.Put(ctx, suspect2), should.BeNil)
-		datastore.GetTestable(ctx).CatchupIndexes()
+				CulpritKey: datastore.KeyForObj(ctx, suspect1),
+			})
+			suspect1.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun1)
+			suspect1.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun1)
+			assert.Loosely(t, datastore.Put(ctx, suspect1), should.BeNil)
 
-		t.Run("first suspect rerun completes but parent still in progress", func(t *ftt.Test) {
+			// Create second suspect.
+			suspect2 := testutil.CreateSuspect(ctx, t, nil)
+			suspectRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9102,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect2),
+			})
+			parentRerun2 := testutil.CreateTestSingleRerun(ctx, t, &testutil.TestSingleRerunCreationOption{
+				ID:          9103,
+				Status:      pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+				AnalysisKey: datastore.KeyForObj(ctx, tfa),
+				Type:        model.RerunBuildType_CulpritVerification,
+				TestResult: model.RerunTestResults{
+					Results: []model.RerunSingleTestResult{
+						{TestFailureKey: datastore.KeyForObj(ctx, testFailure)},
+					},
+				},
+				CulpritKey: datastore.KeyForObj(ctx, suspect2),
+			})
+			suspect2.SuspectRerunBuild = datastore.KeyForObj(ctx, suspectRerun2)
+			suspect2.ParentRerunBuild = datastore.KeyForObj(ctx, parentRerun2)
+			assert.Loosely(t, datastore.Put(ctx, suspect2), should.BeNil)
+			datastore.GetTestable(ctx).CatchupIndexes()
+
+			return multiVindicatedFixture{
+				ctx:           ctx,
+				tfa:           tfa,
+				suspect1:      suspect1,
+				suspectRerun1: suspectRerun1,
+				parentRerun1:  parentRerun1,
+				suspect2:      suspect2,
+				parentRerun2:  parentRerun2,
+			}
+		}
+
+		t.Run("first suspect rerun completes but parent still in progress", func(t *testing.T) {
+			f := setup(t)
 			// Complete only the first suspect's suspect rerun, leaving parent rerun in progress.
 			req := &pb.UpdateTestAnalysisProgressRequest{
 				Bbid:         9100,
@@ -931,32 +1022,33 @@ func TestUpdate(t *testing.T) {
 				},
 			}
 
-			err := Update(ctx, req)
+			err := Update(f.ctx, req)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// First suspect's rerun is complete but parent is still in progress.
-			assert.Loosely(t, datastore.Get(ctx, suspectRerun1), should.BeNil)
-			assert.Loosely(t, suspectRerun1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspectRerun1), should.BeNil)
+			assert.Loosely(t, f.suspectRerun1.Status, should.Equal(pb.RerunStatus_RERUN_STATUS_FAILED))
 
 			// Suspect should still be under verification.
-			assert.Loosely(t, datastore.Get(ctx, suspect1), should.BeNil)
-			assert.Loosely(t, suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect1), should.BeNil)
+			assert.Loosely(t, f.suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_UnderVerification))
 
 			// Analysis should remain STARTED with SUSPECTFOUND status.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.BeNil)
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_STARTED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.BeNil)
 		})
 
-		t.Run("all suspects vindicated - analysis ends with SUSPECTFOUND", func(t *ftt.Test) {
+		t.Run("all suspects vindicated - analysis ends with SUSPECTFOUND", func(t *testing.T) {
+			f := setup(t)
 			// Complete both suspects' parent reruns with FAILED.
-			parentRerun1.Status = pb.RerunStatus_RERUN_STATUS_FAILED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun1), should.BeNil)
-			parentRerun2.Status = pb.RerunStatus_RERUN_STATUS_FAILED
-			assert.Loosely(t, datastore.Put(ctx, parentRerun2), should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			f.parentRerun1.Status = pb.RerunStatus_RERUN_STATUS_FAILED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun1), should.BeNil)
+			f.parentRerun2.Status = pb.RerunStatus_RERUN_STATUS_FAILED
+			assert.Loosely(t, datastore.Put(f.ctx, f.parentRerun2), should.BeNil)
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Complete first suspect.
 			req1 := &pb.UpdateTestAnalysisProgressRequest{
@@ -972,9 +1064,9 @@ func TestUpdate(t *testing.T) {
 					},
 				},
 			}
-			err := Update(ctx, req1)
+			err := Update(f.ctx, req1)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Complete second suspect.
 			req2 := &pb.UpdateTestAnalysisProgressRequest{
@@ -990,48 +1082,54 @@ func TestUpdate(t *testing.T) {
 					},
 				},
 			}
-			err = Update(ctx, req2)
+			err = Update(f.ctx, req2)
 			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
+			datastore.GetTestable(f.ctx).CatchupIndexes()
 
 			// Both suspects should be vindicated.
-			assert.Loosely(t, datastore.Get(ctx, suspect1), should.BeNil)
-			assert.Loosely(t, suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
-			assert.Loosely(t, datastore.Get(ctx, suspect2), should.BeNil)
-			assert.Loosely(t, suspect2.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect1), should.BeNil)
+			assert.Loosely(t, f.suspect1.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
+			assert.Loosely(t, datastore.Get(f.ctx, f.suspect2), should.BeNil)
+			assert.Loosely(t, f.suspect2.VerificationStatus, should.Equal(model.SuspectVerificationStatus_Vindicated))
 
 			// Analysis should be ENDED with SUSPECTFOUND status since no culprit was confirmed.
-			assert.Loosely(t, datastore.Get(ctx, tfa), should.BeNil)
-			assert.Loosely(t, tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
-			assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
-			assert.Loosely(t, tfa.VerifiedCulpritKey, should.BeNil)
+			assert.Loosely(t, datastore.Get(f.ctx, f.tfa), should.BeNil)
+			assert.Loosely(t, f.tfa.Status, should.Equal(pb.AnalysisStatus_SUSPECTFOUND))
+			assert.Loosely(t, f.tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
+			assert.Loosely(t, f.tfa.VerifiedCulpritKey, should.BeNil)
 			// EndTime should be set.
-			assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
+			assert.That(t, f.tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 		})
 	})
 }
 
 func TestScheduleNewRerun(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
+	culpritverification.RegisterTaskClass()
 
-	ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
-		APIHost: "test-bisection-host",
-	})
+	setup := func(t *testing.T, withBotID bool) context.Context {
+		t.Helper()
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
 
-	cl := testclock.New(testclock.TestTimeUTC)
-	cl.Set(time.Unix(10000, 0).UTC())
-	ctx = clock.Set(ctx, cl)
+		ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
+			APIHost: "test-bisection-host",
+		})
 
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	mc := buildbucket.NewMockedClient(ctx, ctl)
-	ctx = mc.Ctx
-	mockBuildBucket(mc, false)
+		cl := testclock.New(testclock.TestTimeUTC)
+		cl.Set(time.Unix(10000, 0).UTC())
+		ctx = clock.Set(ctx, cl)
 
-	ftt.Run("Nth section found culprit", t, func(t *ftt.Test) {
-		culpritverification.RegisterTaskClass()
+		ctl := gomock.NewController(t)
+		t.Cleanup(ctl.Finish)
+		mc := buildbucket.NewMockedClient(ctx, ctl)
+		ctx = mc.Ctx
+		mockBuildBucket(mc, withBotID)
+		return ctx
+	}
+
+	t.Run("Nth section found culprit", func(t *testing.T) {
+		ctx := setup(t, false)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 		tfa, _, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 1)
 		enableBisection(ctx, t, true, tfa.Project)
@@ -1087,7 +1185,8 @@ func TestScheduleNewRerun(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Nth section not found", t, func(t *ftt.Test) {
+	t.Run("Nth section not found", func(t *testing.T) {
+		ctx := setup(t, false)
 		tfa, _, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 1)
 		enableBisection(ctx, t, true, tfa.Project)
 		// Commit 1 pass -> commit 0 is the culprit.
@@ -1117,7 +1216,8 @@ func TestScheduleNewRerun(t *testing.T) {
 		assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 	})
 
-	ftt.Run("regression range conflicts", t, func(t *ftt.Test) {
+	t.Run("regression range conflicts", func(t *testing.T) {
+		ctx := setup(t, false)
 		tfa, _, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 1)
 		enableBisection(ctx, t, true, tfa.Project)
 		// Commit 0 pass -> no culprit.
@@ -1147,10 +1247,8 @@ func TestScheduleNewRerun(t *testing.T) {
 		assert.That(t, tfa.EndTime, should.Match(time.Unix(10000, 0).UTC()))
 	})
 
-	ftt.Run("Nth section should schedule another run", t, func(t *ftt.Test) {
-		mc := buildbucket.NewMockedClient(ctx, ctl)
-		ctx = mc.Ctx
-		mockBuildBucket(mc, true)
+	t.Run("Nth section should schedule another run", func(t *testing.T) {
+		ctx := setup(t, true)
 		tfa, tfs, rerun, nsa := setupTestAnalysisForTesting(ctx, t, 1)
 		enableBisection(ctx, t, true, tfa.Project)
 		// Commit 1 pass -> commit 0 is the culprit.
