@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -36,31 +35,32 @@ import (
 func TestInternalsServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With server", t, func(t *ftt.Test) {
+	setup := func() (context.Context, Server) {
 		ctx := secrets.Use(context.Background(), &testsecrets.Store{})
 		ctx = auth.WithState(ctx, &authtest.FakeState{
 			Identity: "user:someone@example.com",
 		})
+		return ctx, Server{}
+	}
 
-		srv := Server{}
+	t.Run("RefreshXSRFToken: OK", func(t *testing.T) {
+		ctx, srv := setup()
+		goodTok, err := xsrf.Token(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("RefreshXSRFToken: OK", func(t *ftt.Test) {
-			goodTok, err := xsrf.Token(ctx)
-			assert.Loosely(t, err, should.BeNil)
-
-			resp, err := srv.RefreshXSRFToken(ctx, &internalspb.RefreshXSRFTokenRequest{
-				XsrfToken: goodTok,
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			assert.Loosely(t, xsrf.Check(ctx, resp.XsrfToken), should.BeNil)
+		resp, err := srv.RefreshXSRFToken(ctx, &internalspb.RefreshXSRFTokenRequest{
+			XsrfToken: goodTok,
 		})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("RefreshXSRFToken: bad token", func(t *ftt.Test) {
-			_, err := srv.RefreshXSRFToken(ctx, &internalspb.RefreshXSRFTokenRequest{
-				XsrfToken: "bad token",
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, xsrf.Check(ctx, resp.XsrfToken), should.BeNil)
+	})
+
+	t.Run("RefreshXSRFToken: bad token", func(t *testing.T) {
+		ctx, srv := setup()
+		_, err := srv.RefreshXSRFToken(ctx, &internalspb.RefreshXSRFTokenRequest{
+			XsrfToken: "bad token",
 		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 }

@@ -25,7 +25,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -97,40 +96,39 @@ func TestOAuthServing(t *testing.T) {
 		PrimaryURL          string   `json:"primary_url"`
 	}
 
-	ftt.Run("Testing legacy endpoint with JSON response", t, func(t *ftt.Test) {
+	t.Run("AuthReplicationState entity not found", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
+		assert.Loosely(t, datastore.Put(ctx, testGlobalConfig), should.BeNil)
+		_, err := legacyCall(ctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		assert.Loosely(t, err.Error(), should.ContainSubstring("no Replication State entity found in datastore."))
+	})
 
-		t.Run("AuthReplicationState entity not found", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, testGlobalConfig), should.BeNil)
-			_, err := legacyCall(ctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			assert.Loosely(t, err.Error(), should.ContainSubstring("no Replication State entity found in datastore."))
-		})
+	t.Run("AuthGlobalConfig entity not found", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		assert.Loosely(t, datastore.Put(ctx, testAuthReplicationState(ctx)), should.BeNil)
+		_, err := legacyCall(ctx)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		assert.Loosely(t, err.Error(), should.ContainSubstring("no Global Config entity found in datastore."))
+	})
 
-		t.Run("AuthGlobalConfig entity not found", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, testAuthReplicationState(ctx)), should.BeNil)
-			_, err := legacyCall(ctx)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			assert.Loosely(t, err.Error(), should.ContainSubstring("no Global Config entity found in datastore."))
-		})
+	t.Run("OK", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		assert.Loosely(t, datastore.Put(ctx,
+			testGlobalConfig,
+			testAuthReplicationState(ctx)), should.BeNil)
+		actualBlob, err := legacyCall(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("OK", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx,
-				testGlobalConfig,
-				testAuthReplicationState(ctx)), should.BeNil)
-			actualBlob, err := legacyCall(ctx)
-			assert.Loosely(t, err, should.BeNil)
-
-			actualJSON := &OAuthJSON{}
-			expectedJSON := &OAuthJSON{
-				TokenServerURL:      testTokenServer,
-				ClientSecret:        testClientSecret,
-				AdditionalClientIDs: testAdditionalClientIDs,
-				ClientID:            testClientID,
-				PrimaryURL:          testPrimaryURL,
-			}
-			assert.Loosely(t, json.Unmarshal(actualBlob, actualJSON), should.BeNil)
-			assert.Loosely(t, actualJSON, should.Match(expectedJSON))
-		})
+		actualJSON := &OAuthJSON{}
+		expectedJSON := &OAuthJSON{
+			TokenServerURL:      testTokenServer,
+			ClientSecret:        testClientSecret,
+			AdditionalClientIDs: testAdditionalClientIDs,
+			ClientID:            testClientID,
+			PrimaryURL:          testPrimaryURL,
+		}
+		assert.Loosely(t, json.Unmarshal(actualBlob, actualJSON), should.BeNil)
+		assert.Loosely(t, actualJSON, should.Match(expectedJSON))
 	})
 }

@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	configpb "go.chromium.org/luci/common/proto/config"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -28,19 +27,20 @@ import (
 
 func TestConfigContext(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
 
 	projectsCfg := &configpb.ProjectsCfg{
 		Projects: []*configpb.Project{{Id: "boo"}},
 	}
 
-	ftt.Run("Getting without setting returns default", t, func(t *ftt.Test) {
+	t.Run("Getting without setting returns default", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		cfg, _, err := Get(ctx)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, cfg, should.Match(&configpb.ProjectsCfg{}))
 	})
 
-	ftt.Run("Testing config operations", t, func(t *ftt.Test) {
+	t.Run("Testing config operations", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		metadata := &config.Meta{
 			Path:     "projects.cfg",
 			Revision: "123abc",

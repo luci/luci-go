@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -48,14 +47,14 @@ var importsCfg = &configspb.GroupImporterConfig{
 func TestConfigContext(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Getting without setting setting returns default", t, func(t *ftt.Test) {
+	t.Run("Getting without setting setting returns default", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		cfg, _, err := Get(ctx)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, cfg, should.Match(&configspb.GroupImporterConfig{}))
 	})
 
-	ftt.Run("Testing config operations", t, func(t *ftt.Test) {
+	t.Run("Testing config operations", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		metadata := &config.Meta{
 			Path:     "permissions.cfg",
@@ -72,31 +71,31 @@ func TestConfigContext(t *testing.T) {
 func TestIsAuthorizedUploader(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("empty config", t, func(t *ftt.Test) {
+	t.Run("empty config", func(t *testing.T) {
 		authorized := IsAuthorizedUploader(
 			&configspb.GroupImporterConfig{}, "test-service-account@example.com", "example-tarball.tz")
 		assert.Loosely(t, authorized, should.BeFalse)
 	})
 
-	ftt.Run("empty tarball name", t, func(t *ftt.Test) {
+	t.Run("empty tarball name", func(t *testing.T) {
 		authorized := IsAuthorizedUploader(
 			importsCfg, "test-service-account@example.com", "")
 		assert.Loosely(t, authorized, should.BeFalse)
 	})
 
-	ftt.Run("unknown tarball", t, func(t *ftt.Test) {
+	t.Run("unknown tarball", func(t *testing.T) {
 		authorized := IsAuthorizedUploader(
 			importsCfg, "test-service-account@example.com", "test-tarball.tz")
 		assert.Loosely(t, authorized, should.BeFalse)
 	})
 
-	ftt.Run("unauthorized uploader", t, func(t *ftt.Test) {
+	t.Run("unauthorized uploader", func(t *testing.T) {
 		authorized := IsAuthorizedUploader(
 			importsCfg, "somebody@example.com", "example-tarball.tz")
 		assert.Loosely(t, authorized, should.BeFalse)
 	})
 
-	ftt.Run("authorized uploader", t, func(t *ftt.Test) {
+	t.Run("authorized uploader", func(t *testing.T) {
 		authorized := IsAuthorizedUploader(
 			importsCfg, "test-service-account@example.com", "example-tarball.tz")
 		assert.Loosely(t, authorized, should.BeTrue)

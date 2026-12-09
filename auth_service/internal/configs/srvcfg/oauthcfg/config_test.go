@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -29,7 +28,6 @@ import (
 
 func TestConfigContext(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
 	oauthCfg := &configspb.OAuthConfig{
 		PrimaryClientId:     "424242.test.example.com",
 		PrimaryClientSecret: "SuPeRsecRetSTring",
@@ -40,13 +38,15 @@ func TestConfigContext(t *testing.T) {
 		TokenServerUrl: "https://test-token-server.example.com",
 	}
 
-	ftt.Run("Getting without setting returns default", t, func(t *ftt.Test) {
+	t.Run("Getting without setting returns default", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		cfg, _, err := Get(ctx)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, cfg, should.Match(&configspb.OAuthConfig{}))
 	})
 
-	ftt.Run("Testing config operations", t, func(t *ftt.Test) {
+	t.Run("Testing config operations", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		metadata := &config.Meta{
 			Path:     "oauth.cfg",
 			Revision: "123abc",
