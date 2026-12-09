@@ -15,14 +15,24 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
 
 	"github.com/maruel/subcommands"
 
 	"go.chromium.org/luci/common/cli"
 
 	"go.chromium.org/luci/cipd/client/cipd"
+)
+
+const (
+	permDiagnoseACL     = "cipd.packages.diagnoseACL"
+	permReadLegacyRoles = "cipd.packages.readLegacyRoles"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -32,8 +42,8 @@ func cmdListACL(params Parameters) *subcommands.Command {
 	return &subcommands.Command{
 		Advanced:  true,
 		UsageLine: "acl-list <package subpath>",
-		ShortDesc: "lists package path Access Control List",
-		LongDesc:  "Lists package path Access Control List.",
+		ShortDesc: "lists permissions and ACLs for a package prefix",
+		LongDesc:  "Lists the caller's permissions, realm/project ownership, and (when permitted) legacy ACLs for a package prefix.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &listACLRun{}
 			c.registerBaseFlags()
@@ -46,6 +56,11 @@ func cmdListACL(params Parameters) *subcommands.Command {
 type listACLRun struct {
 	cipdSubcommand
 	clientOptions
+}
+
+type aclListResult struct {
+	Permissions *cipd.PrefixPermissions      `json:"permissions,omitempty"`
+	LegacyACLs  map[string][]cipd.PackageACL `json:"legacy_acls,omitempty"`
 }
 
 func (c *listACLRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -61,18 +76,76 @@ func (c *listACLRun) Run(a subcommands.Application, args []string, env subcomman
 	return c.done(listACL(ctx, pkg, c.clientOptions))
 }
 
-func listACL(ctx context.Context, packagePath string, clientOpts clientOptions) (map[string][]cipd.PackageACL, error) {
+func listACL(ctx context.Context, packagePath string, clientOpts clientOptions) (*aclListResult, error) {
 	client, err := clientOpts.makeCIPDClient(ctx, "", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close(ctx)
 
-	acls, err := client.FetchACL(ctx, packagePath)
+	return listACLWithClient(ctx, client, packagePath, os.Stdout)
+}
+
+func listACLWithClient(ctx context.Context, client cipd.Client, packagePath string, out io.Writer) (*aclListResult, error) {
+	perms, err := client.FetchPermissions(ctx, packagePath)
 	if err != nil {
 		return nil, err
 	}
 
+	res := &aclListResult{Permissions: perms}
+	if perms.Has(permDiagnoseACL) {
+		fmt.Fprintf(out, "Access control:\n")
+		fmt.Fprintf(out, "  Owning LUCI project: %s\n", cmp.Or(perms.OwningLUCIProject, "none"))
+		fmt.Fprintf(out, "  Realm:               %s\n", cmp.Or(perms.Realm, "none"))
+		legacyStatus := "enabled"
+		if perms.LegacyACLsDisabled {
+			legacyStatus = "disabled"
+		}
+		fmt.Fprintf(out, "  Legacy ACLs:         %s\n", legacyStatus)
+		fmt.Fprintf(out, "\n")
+	}
+
+	granted := slices.Sorted(maps.Keys(perms.Grants))
+
+	fmt.Fprintf(out, "Your permissions:\n")
+	if len(granted) == 0 {
+		fmt.Fprintf(out, "  none\n")
+	} else {
+		maxLen := 0
+		for _, name := range granted {
+			maxLen = max(maxLen, len(name))
+		}
+		for _, name := range granted {
+			if origin := formatGrantOrigin(perms.Grants[name]); origin != "" {
+				fmt.Fprintf(out, "  %-*s  %s\n", maxLen, name, origin)
+			} else {
+				fmt.Fprintf(out, "  %s\n", name)
+			}
+		}
+	}
+
+	if perms.Has(permReadLegacyRoles) {
+		byRole, err := fetchLegacyACLsByRole(ctx, client, packagePath)
+		if err != nil {
+			return nil, err
+		}
+		res.LegacyACLs = byRole
+		if perms.LegacyACLsDisabled {
+			fmt.Fprintf(out, "\nLegacy ACLs (disabled):\n")
+		} else {
+			fmt.Fprintf(out, "\nLegacy ACLs:\n")
+		}
+		printLegacyACLs(out, byRole)
+	}
+
+	return res, nil
+}
+
+func fetchLegacyACLsByRole(ctx context.Context, client cipd.Client, packagePath string) (map[string][]cipd.PackageACL, error) {
+	acls, err := client.FetchACL(ctx, packagePath)
+	if err != nil {
+		return nil, err
+	}
 	// Split by role, drop empty ACLs.
 	byRole := map[string][]cipd.PackageACL{}
 	for _, a := range acls {
@@ -80,17 +153,20 @@ func listACL(ctx context.Context, packagePath string, clientOpts clientOptions) 
 			byRole[a.Role] = append(byRole[a.Role], a)
 		}
 	}
+	return byRole, nil
+}
 
+func printLegacyACLs(out io.Writer, byRole map[string][]cipd.PackageACL) {
 	listRoleACL := func(title string, acls []cipd.PackageACL) {
-		fmt.Printf("%s:\n", title)
+		fmt.Fprintf(out, "  %s:\n", title)
 		if len(acls) == 0 {
-			fmt.Printf("  none\n")
+			fmt.Fprintf(out, "    none\n")
 			return
 		}
 		for _, a := range acls {
-			fmt.Printf("  via %q:\n", a.PackagePath)
+			fmt.Fprintf(out, "    via %q:\n", a.PackagePath)
 			for _, u := range a.Principals {
-				fmt.Printf("    %s\n", u)
+				fmt.Fprintf(out, "      %s\n", u)
 			}
 		}
 	}
@@ -98,6 +174,17 @@ func listACL(ctx context.Context, packagePath string, clientOpts clientOptions) 
 	listRoleACL("Owners", byRole["OWNER"])
 	listRoleACL("Writers", byRole["WRITER"])
 	listRoleACL("Readers", byRole["READER"])
+}
 
-	return byRole, nil
+func formatGrantOrigin(g cipd.PermissionGrant) string {
+	switch {
+	case g.GlobalGroup != "":
+		return fmt.Sprintf("via global group %q", g.GlobalGroup)
+	case g.Realm != "":
+		return fmt.Sprintf("via realm %q", g.Realm)
+	case g.LegacyRole:
+		return "via legacy role"
+	default:
+		return ""
+	}
 }
