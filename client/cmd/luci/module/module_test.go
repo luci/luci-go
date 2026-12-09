@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/client/cmd/luci/base"
 	"go.chromium.org/luci/client/cmd/luci/format"
 	"go.chromium.org/luci/client/cmd/luci/testutil"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
@@ -101,10 +100,10 @@ func (m *mockResultDBClient) ListArtifacts(ctx context.Context, in *pb.ListArtif
 }
 
 func TestModuleDetails(t *testing.T) {
-	ftt.Run(`FetchModuleDetails`, t, func(t *ftt.Test) {
+	t.Run(`FetchModuleDetails`, func(t *testing.T) {
 		ctx := context.Background()
 
-		t.Run(`Module failure with 0 tests ran and failed work unit`, func(t *ftt.Test) {
+		t.Run(`Module failure with 0 tests ran and failed work unit`, func(t *testing.T) {
 			failedWU := &pb.WorkUnit{
 				Name:       "rootInvocations/ants-i14600010609614895/workUnits/ants-wu98100269380597657",
 				WorkUnitId: "ants-wu98100269380597657",
@@ -172,7 +171,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, details.WorkUnits[0].Error.RawSummary, should.Equal("TradeFed harness error: DeviceNotAvailableException"))
 		})
 
-		t.Run(`Sharded module with 1 passed shard and 1 failed shard`, func(t *ftt.Test) {
+		t.Run(`Sharded module with 1 passed shard and 1 failed shard`, func(t *testing.T) {
 			shard0 := &pb.WorkUnit{
 				Name:       "rootInvocations/build-123/workUnits/shard-0",
 				WorkUnitId: "shard-0",
@@ -249,7 +248,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, details.WorkUnits[1].State, should.Equal("FAILED"))
 		})
 
-		t.Run(`Module with failed work unit and 0 tests ran`, func(t *ftt.Test) {
+		t.Run(`Module with failed work unit and 0 tests ran`, func(t *testing.T) {
 			wuWithSetupErr := &pb.WorkUnit{
 				Name:       "rootInvocations/test-inv/workUnits/wu-1",
 				WorkUnitId: "wu-1",
@@ -310,7 +309,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, details.WorkUnits[0].Error, should.NotBeNil)
 		})
 
-		t.Run(`Tree traversal early termination preserves invariant and prunes subtrees`, func(t *ftt.Test) {
+		t.Run(`Tree traversal early termination preserves invariant and prunes subtrees`, func(t *testing.T) {
 			targetWU := &pb.WorkUnit{
 				Name:       "rootInvocations/inv-tree/workUnits/target-module",
 				WorkUnitId: "target-module",
@@ -428,7 +427,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, fetchedNames["rootInvocations/inv-tree/workUnits/target-grandchild-1"], should.BeFalse)
 		})
 
-		t.Run(`SUCCEEDED TF_MODULE with FAILED child TF_TEST_RUN aggregates failure state, summary, and full summary artifact`, func(t *ftt.Test) {
+		t.Run(`SUCCEEDED TF_MODULE with FAILED child TF_TEST_RUN aggregates failure state, summary, and full summary artifact`, func(t *testing.T) {
 			fullSummary := "Instrumentation run failed due to 'Process crashed.'\nFull untruncated native crash stack trace"
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/full-summary" {
@@ -539,7 +538,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("To fetch full failure summary (testRunFailed_full_summary_markdown):\n      luci artifact get -invocationid=ants-i63900010575653989 -workunitid=ants-wu019:u-run-1 -artifactid=testRunFailed_full_summary_markdown"))
 		})
 
-		t.Run(`SUCCEEDED TF_MODULE with failed or execution-errored verdicts runs DiscoverWorkUnitError and reports FAILED`, func(t *ftt.Test) {
+		t.Run(`SUCCEEDED TF_MODULE with failed or execution-errored verdicts runs DiscoverWorkUnitError and reports FAILED`, func(t *testing.T) {
 			modWUName := "rootInvocations/ants-i63900010575653989/workUnits/ants-wu019:u-mod-1"
 			taskWUName := "rootInvocations/ants-i63900010575653989/workUnits/ants-wu019"
 			modWU := &pb.WorkUnit{
@@ -604,7 +603,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, details.WorkUnits[0].Error.RawSummary, should.Equal("Instrumentation run failed due to HWASan crash"))
 		})
 
-		t.Run(`QueryTestAggregations error propagated`, func(t *ftt.Test) {
+		t.Run(`QueryTestAggregations error propagated`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				queryTestAggregations: func(ctx context.Context, in *pb.QueryTestAggregationsRequest) (*pb.QueryTestAggregationsResponse, error) {
 					return nil, status.Errorf(codes.PermissionDenied, "access denied")
@@ -622,7 +621,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, errAndroid, should.ErrLike(base.AndroidAccessHint))
 		})
 
-		t.Run(`discoverModuleWorkUnits root WU error propagated`, func(t *ftt.Test) {
+		t.Run(`discoverModuleWorkUnits root WU error propagated`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				getWorkUnit: func(ctx context.Context, in *pb.GetWorkUnitRequest) (*pb.WorkUnit, error) {
 					return nil, status.Errorf(codes.PermissionDenied, "permission denied")
@@ -635,7 +634,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("permission denied"))
 		})
 
-		t.Run(`discoverModuleWorkUnits batch RPC error propagated`, func(t *ftt.Test) {
+		t.Run(`discoverModuleWorkUnits batch RPC error propagated`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				getWorkUnit: func(ctx context.Context, in *pb.GetWorkUnitRequest) (*pb.WorkUnit, error) {
 					return &pb.WorkUnit{
@@ -655,8 +654,8 @@ func TestModuleDetails(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`moduleGetRun`, t, func(t *ftt.Test) {
-		t.Run(`flag aliases -invocation-id, -invocation, -module-name, and -show-artifacts`, func(t *ftt.Test) {
+	t.Run(`moduleGetRun`, func(t *testing.T) {
+		t.Run(`flag aliases -invocation-id, -invocation, -module-name, and -show-artifacts`, func(t *testing.T) {
 			r := GetCmd(nil).CommandRun().(*moduleGetRun)
 			assert.Loosely(t, r.Flags.Parse([]string{"-invocation-id", "inv-1", "-module-name", "ModA", "-show-artifacts"}), should.BeNil)
 			assert.Loosely(t, r.invocationID, should.Equal("inv-1"))
@@ -668,7 +667,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, r2.invocationID, should.Equal("inv-2"))
 		})
 
-		t.Run(`rejects legacy invocation`, func(t *ftt.Test) {
+		t.Run(`rejects legacy invocation`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				getRootInvocation: func(ctx context.Context, in *pb.GetRootInvocationRequest) (*pb.RootInvocation, error) {
 					return nil, status.Error(codes.NotFound, "not found")
@@ -685,7 +684,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
 		})
 
-		t.Run(`fails immediately on PermissionDenied`, func(t *ftt.Test) {
+		t.Run(`fails immediately on PermissionDenied`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				getRootInvocation: func(ctx context.Context, in *pb.GetRootInvocationRequest) (*pb.RootInvocation, error) {
 					return nil, status.Error(codes.PermissionDenied, "caller does not have permission")
@@ -699,7 +698,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, r.Run(nil, nil, nil), should.Equal(1))
 		})
 
-		t.Run(`accepts positional URL and prints derived IDs`, func(t *ftt.Test) {
+		t.Run(`accepts positional URL and prints derived IDs`, func(t *testing.T) {
 			client := &mockResultDBClient{
 				queryTestAggregations: func(ctx context.Context, in *pb.QueryTestAggregationsRequest) (*pb.QueryTestAggregationsResponse, error) {
 					return &pb.QueryTestAggregationsResponse{
@@ -733,7 +732,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Module:        CellBroadcastReceiverMTS"))
 		})
 
-		t.Run(`surfaces RootInvocation metadata and honors -show-metadata`, func(t *ftt.Test) {
+		t.Run(`surfaces RootInvocation metadata and honors -show-metadata`, func(t *testing.T) {
 			wuProps, _ := structpb.NewStruct(map[string]any{"abi": "x86_64"})
 			invProps, _ := structpb.NewStruct(map[string]any{"scheduler": "ATP"})
 			wu := &pb.WorkUnit{
@@ -841,7 +840,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring(`"ATP"`))
 		})
 
-		t.Run(`surfaces direct and ancestor work unit artifact notices for failed module`, func(t *ftt.Test) {
+		t.Run(`surfaces direct and ancestor work unit artifact notices for failed module`, func(t *testing.T) {
 			modWUName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu505:u-mod-1"
 			taskWUName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu505"
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
@@ -958,7 +957,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("To fetch an ancestor work unit artifact:\n  luci artifact <get|head|tail> -invocationid=ants-i14600010609614895 -workunitid=ants-wu505 -artifactid=<ARTIFACT_ID>"))
 		})
 
-		t.Run(`bounds output to DefaultMaxOutputBytes and deduplicates ancestor RPCs for 100 failed shards with artifacts`, func(t *ftt.Test) {
+		t.Run(`bounds output to DefaultMaxOutputBytes and deduplicates ancestor RPCs for 100 failed shards with artifacts`, func(t *testing.T) {
 			taskWUName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu505"
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 
@@ -1080,7 +1079,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, len(out[idx:]) <= format.DefaultInlineGetArtifactBudget, should.BeTrue)
 		})
 
-		t.Run(`includes derived IDs prefix within DefaultMaxOutputBytes cap`, func(t *ftt.Test) {
+		t.Run(`includes derived IDs prefix within DefaultMaxOutputBytes cap`, func(t *testing.T) {
 			derivedPrefix := "Invocation ID: ants-i14600010609614895\n" + strings.Repeat("d", 1200) + "\n\n"
 			details := &ModuleDetails{
 				ModuleName:   "CellBroadcastReceiverMTS",
@@ -1109,7 +1108,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("host_log.txt"))
 		})
 
-		t.Run(`discovers and displays failed shard beyond maxDisplayedModuleWorkUnits`, func(t *ftt.Test) {
+		t.Run(`discovers and displays failed shard beyond maxDisplayedModuleWorkUnits`, func(t *testing.T) {
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 			taskWUName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu505"
 			taskWU := &pb.WorkUnit{
@@ -1205,7 +1204,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.ContainSubstring("Shard 22 native crash"))
 		})
 
-		t.Run(`bounds Layer 2 ListArtifacts fan-out on 100 SUCCEEDED shards when verdict fails and httpClient is non-nil`, func(t *ftt.Test) {
+		t.Run(`bounds Layer 2 ListArtifacts fan-out on 100 SUCCEEDED shards when verdict fails and httpClient is non-nil`, func(t *testing.T) {
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 			const numTasks = 20
 			const numShards = 100
@@ -1305,7 +1304,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, xmlFetches.Load() <= 5, should.BeTrue)
 		})
 
-		t.Run(`preserves SKIPPED module status and informational SUCCEEDED summaries`, func(t *ftt.Test) {
+		t.Run(`preserves SKIPPED module status and informational SUCCEEDED summaries`, func(t *testing.T) {
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 			skipModName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu-skip:u-mod"
 			skipRunName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu-skip:u-run"
@@ -1396,7 +1395,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, passDetails.WorkUnits[0].Error, should.BeNil)
 		})
 
-		t.Run(`sorts SUCCEEDED shard with ancestor Error ahead of healthy shards and keeps real ancestor summary over generic child wrapper`, func(t *ftt.Test) {
+		t.Run(`sorts SUCCEEDED shard with ancestor Error ahead of healthy shards and keeps real ancestor summary over generic child wrapper`, func(t *testing.T) {
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 			okTaskName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu-ok"
 			badTaskName := "rootInvocations/ants-i14600010609614895/workUnits/ants-wu-bad"
@@ -1512,7 +1511,7 @@ func TestModuleDetails(t *testing.T) {
 			assert.Loosely(t, out, should.NotContainSubstring("ANDROID_TRADEFED_TEST_HAS_FAIL_SUBTEST"))
 		})
 
-		t.Run(`preserves FLAKY on retried shards, ignores cross-module root summaries on SUCCEEDED shards, and caps child artifact RPCs`, func(t *ftt.Test) {
+		t.Run(`preserves FLAKY on retried shards, ignores cross-module root summaries on SUCCEEDED shards, and caps child artifact RPCs`, func(t *testing.T) {
 			rootWUName := "rootInvocations/ants-i14600010609614895/workUnits/root"
 			atiURL := "https://android-build.corp.google.com/test_investigate/invocation/I14600010609614895"
 
