@@ -21,7 +21,6 @@ import (
 
 	"github.com/golang/mock/gomock"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,13 +35,13 @@ func TestPublishAuthDBRevision(t *testing.T) {
 	t.Parallel()
 
 	testAppID := "chrome-infra-auth-test"
-	ftt.Run("PublishAuthDBRevision works", t, func(t *ftt.Test) {
-		t.Run("returns error for invalid revision", func(t *ftt.Test) {
+	t.Run("PublishAuthDBRevision works", func(t *testing.T) {
+		t.Run("returns error for invalid revision", func(t *testing.T) {
 			ctx := context.Background()
 			assert.Loosely(t, PublishAuthDBRevision(ctx, nil), should.ErrLike("invalid AuthDBRevision"))
 		})
 
-		t.Run("skips publishing for local dev server", func(t *ftt.Test) {
+		t.Run("skips publishing for local dev server", func(t *testing.T) {
 			ctx := memory.UseWithAppID(context.Background(), "dev~"+testAppID)
 
 			testModifiedTS := time.Date(2021, time.August, 16, 12, 20, 0, 0, time.UTC)
@@ -56,7 +55,7 @@ func TestPublishAuthDBRevision(t *testing.T) {
 		})
 	})
 
-	ftt.Run("publish works", t, func(t *ftt.Test) {
+	t.Run("publish works", func(t *testing.T) {
 		ctx := memory.UseWithAppID(context.Background(), testAppID)
 		ctx = auth.ModifyConfig(ctx, func(cfg auth.Config) auth.Config {
 			cfg.Signer = signingtest.NewSigner(&signing.ServiceInfo{

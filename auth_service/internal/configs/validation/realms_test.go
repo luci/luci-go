@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	realmsconf "go.chromium.org/luci/common/proto/realms"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -128,86 +127,99 @@ const (
 func TestProjectRealmsCfgValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Project realms config validation", t, func(t *ftt.Test) {
+	configSet := "projects/test-project"
+	path := "realms.cfg"
+
+	setup := func(t *testing.T) *validation.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		assert.Loosely(t, permissionscfg.SetInTest(
 			ctx, testsupport.PermissionsCfg(), testsupport.PermissionsCfgMeta(),
 		), should.BeNil)
+		return &validation.Context{Context: ctx}
+	}
 
-		vCtx := &validation.Context{Context: ctx}
-		configSet := "projects/test-project"
-		path := "realms.cfg"
+	t.Run("loading bad proto", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(`bad: "config"`)
+		assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
+	})
 
-		t.Run("loading bad proto", func(t *ftt.Test) {
-			content := []byte(`bad: "config"`)
-			assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
-		})
+	t.Run("returns error for invalid config", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(serviceRealmsCfgContent)
+		assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
+	})
 
-		t.Run("returns error for invalid config", func(t *ftt.Test) {
-			content := []byte(serviceRealmsCfgContent)
-			assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
-		})
-
-		t.Run("succeeds for valid config", func(t *ftt.Test) {
-			content := []byte(projectRealmsCfgContent)
-			assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.BeNil)
-		})
+	t.Run("succeeds for valid config", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(projectRealmsCfgContent)
+		assert.Loosely(t, validateProjectRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.BeNil)
 	})
 }
 
 func TestServiceRealmsCfgValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Service realms config validation", t, func(t *ftt.Test) {
+	configSet := "services/test-app-id"
+	path := "realms.cfg"
+
+	setup := func(t *testing.T) *validation.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		assert.Loosely(t, permissionscfg.SetInTest(
 			ctx, testsupport.PermissionsCfg(), testsupport.PermissionsCfgMeta(),
 		), should.BeNil)
+		return &validation.Context{Context: ctx}
+	}
 
-		vCtx := &validation.Context{Context: ctx}
-		configSet := "services/test-app-id"
-		path := "realms.cfg"
+	t.Run("loading bad proto", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(`bad: "config"`)
+		assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
+	})
 
-		t.Run("loading bad proto", func(t *ftt.Test) {
-			content := []byte(`bad: "config"`)
-			assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
-		})
+	t.Run("returns error for invalid config", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(`custom_roles {name: "role/missing-custom-prefix"}`)
+		assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
+	})
 
-		t.Run("returns error for invalid config", func(t *ftt.Test) {
-			content := []byte(`custom_roles {name: "role/missing-custom-prefix"}`)
-			assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.NotBeNil)
-		})
-
-		t.Run("succeeds for valid config", func(t *ftt.Test) {
-			content := []byte(serviceRealmsCfgContent)
-			assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
-			assert.Loosely(t, vCtx.Finalize(), should.BeNil)
-		})
+	t.Run("succeeds for valid config", func(t *testing.T) {
+		vCtx := setup(t)
+		content := []byte(serviceRealmsCfgContent)
+		assert.Loosely(t, validateServiceRealmsCfg(vCtx, configSet, path, content), should.BeNil)
+		assert.Loosely(t, vCtx.Finalize(), should.BeNil)
 	})
 }
 
 func TestRealmsValidator(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Common realms config validation", t, func(t *ftt.Test) {
-		vCtx := &validation.Context{Context: context.Background()}
-		validator := &realmsValidator{
-			db: testsupport.PermissionsDB(true),
+	t.Run("Common realms config validation", func(t *testing.T) {
+		setup := func() (*validation.Context, *realmsValidator) {
+			vCtx := &validation.Context{Context: context.Background()}
+			validator := &realmsValidator{
+				db: testsupport.PermissionsDB(true),
+			}
+			return vCtx, validator
 		}
 
-		t.Run("empty config is valid", func(t *ftt.Test) {
+		t.Run("empty config is valid", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{}
 			validator.Validate(vCtx, testCfg)
 			assert.Loosely(t, vCtx.Finalize(), should.BeNil)
 		})
 
-		t.Run("custom roles are validated", func(t *ftt.Test) {
-			t.Run("must have correct prefix", func(t *ftt.Test) {
+		t.Run("custom roles are validated", func(t *testing.T) {
+			t.Run("must have correct prefix", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "role/notCustom"},
@@ -218,7 +230,8 @@ func TestRealmsValidator(t *testing.T) {
 					fmt.Sprintf("role name should have prefix %q", constants.PrefixCustomRole)))
 			})
 
-			t.Run("duplicate definitions", func(t *ftt.Test) {
+			t.Run("duplicate definitions", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "customRole/tester"},
@@ -229,7 +242,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("custom role already defined"))
 			})
 
-			t.Run("references unknown permission", func(t *ftt.Test) {
+			t.Run("references unknown permission", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "customRole/tester", Permissions: []string{"luci.dev.test"}},
@@ -239,7 +253,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("permission \"luci.dev.test\" is not defined"))
 			})
 
-			t.Run("references unknown builtin role", func(t *ftt.Test) {
+			t.Run("references unknown builtin role", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "customRole/tester", Extends: []string{"role/dev.unknown"}},
@@ -249,7 +264,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("not defined in permissions DB"))
 			})
 
-			t.Run("references unknown custom role", func(t *ftt.Test) {
+			t.Run("references unknown custom role", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "customRole/tester", Extends: []string{"customRole/unknown"}},
@@ -259,7 +275,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("not defined in the realms config"))
 			})
 
-			t.Run("uses unrecognized role format", func(t *ftt.Test) {
+			t.Run("uses unrecognized role format", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{Name: "customRole/tester", Extends: []string{"foo/unknown"}},
@@ -269,7 +286,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("bad role reference"))
 			})
 
-			t.Run("duplicate extension of custom roles", func(t *ftt.Test) {
+			t.Run("duplicate extension of custom roles", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{
@@ -285,7 +303,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("in `extends` more than once"))
 			})
 
-			t.Run("cyclically extends itself", func(t *ftt.Test) {
+			t.Run("cyclically extends itself", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					CustomRoles: []*realmsconf.CustomRole{
 						{
@@ -301,8 +320,9 @@ func TestRealmsValidator(t *testing.T) {
 			})
 		})
 
-		t.Run("realms are validated", func(t *ftt.Test) {
-			t.Run("unknown special realm name", func(t *ftt.Test) {
+		t.Run("realms are validated", func(t *testing.T) {
+			t.Run("unknown special realm name", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "@notspecialenough"},
@@ -312,7 +332,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("unknown special realm name"))
 			})
 
-			t.Run("invalid realm name", func(t *ftt.Test) {
+			t.Run("invalid realm name", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "realmWithCapitals"},
@@ -322,7 +343,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("invalid realm name"))
 			})
 
-			t.Run("duplicate realm definitions", func(t *ftt.Test) {
+			t.Run("duplicate realm definitions", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "some"},
@@ -333,7 +355,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("realm already defined"))
 			})
 
-			t.Run("root realm extends", func(t *ftt.Test) {
+			t.Run("root realm extends", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "some"},
@@ -344,7 +367,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("root realm must not use `extends`"))
 			})
 
-			t.Run("extends unknown realm", func(t *ftt.Test) {
+			t.Run("extends unknown realm", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "some", Extends: []string{"unknown"}},
@@ -354,7 +378,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("referencing an undefined realm"))
 			})
 
-			t.Run("extends duplicate realm", func(t *ftt.Test) {
+			t.Run("extends duplicate realm", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "base"},
@@ -365,7 +390,8 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("specified in `extends` more than once"))
 			})
 
-			t.Run("cyclically extends itself", func(t *ftt.Test) {
+			t.Run("cyclically extends itself", func(t *testing.T) {
+				vCtx, validator := setup()
 				testCfg := &realmsconf.RealmsCfg{
 					Realms: []*realmsconf.Realm{
 						{Name: "a", Extends: []string{"b"}},
@@ -376,8 +402,9 @@ func TestRealmsValidator(t *testing.T) {
 				assert.Loosely(t, vCtx.Finalize(), should.ErrLike("cyclically extends itself"))
 			})
 
-			t.Run("realm bindings are validated", func(t *ftt.Test) {
-				t.Run("references unknown custom role", func(t *ftt.Test) {
+			t.Run("realm bindings are validated", func(t *testing.T) {
+				t.Run("references unknown custom role", func(t *testing.T) {
+					vCtx, validator := setup()
 					testCfg := &realmsconf.RealmsCfg{
 						Realms: []*realmsconf.Realm{{
 							Name: "realm",
@@ -390,7 +417,8 @@ func TestRealmsValidator(t *testing.T) {
 					assert.Loosely(t, vCtx.Finalize(), should.ErrLike("not defined in the realms config"))
 				})
 
-				t.Run("has invalid group name", func(t *ftt.Test) {
+				t.Run("has invalid group name", func(t *testing.T) {
+					vCtx, validator := setup()
 					testCfg := &realmsconf.RealmsCfg{
 						Realms: []*realmsconf.Realm{{
 							Name: "realm",
@@ -404,7 +432,8 @@ func TestRealmsValidator(t *testing.T) {
 					assert.Loosely(t, vCtx.Finalize(), should.ErrLike("invalid group name"))
 				})
 
-				t.Run("has invalid principal format", func(t *ftt.Test) {
+				t.Run("has invalid principal format", func(t *testing.T) {
+					vCtx, validator := setup()
 					testCfg := &realmsconf.RealmsCfg{
 						Realms: []*realmsconf.Realm{{
 							Name: "realm",
@@ -418,7 +447,8 @@ func TestRealmsValidator(t *testing.T) {
 					assert.Loosely(t, vCtx.Finalize(), should.ErrLike("invalid principal format"))
 				})
 
-				t.Run("references unknown attribute", func(t *ftt.Test) {
+				t.Run("references unknown attribute", func(t *testing.T) {
+					vCtx, validator := setup()
 					testCfg := &realmsconf.RealmsCfg{
 						Realms: []*realmsconf.Realm{{
 							Name: "realm",
@@ -441,7 +471,8 @@ func TestRealmsValidator(t *testing.T) {
 			})
 		})
 
-		t.Run("complex valid config succeeds", func(t *ftt.Test) {
+		t.Run("complex valid config succeeds", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{
 				CustomRoles: []*realmsconf.CustomRole{
 					{
@@ -525,14 +556,18 @@ func TestRealmsValidator(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Internal references not allowed", t, func(t *ftt.Test) {
-		vCtx := &validation.Context{Context: context.Background()}
-		validator := &realmsValidator{
-			db:            testsupport.PermissionsDB(true),
-			allowInternal: false,
+	t.Run("Internal references not allowed", func(t *testing.T) {
+		setup := func() (*validation.Context, *realmsValidator) {
+			vCtx := &validation.Context{Context: context.Background()}
+			validator := &realmsValidator{
+				db:            testsupport.PermissionsDB(true),
+				allowInternal: false,
+			}
+			return vCtx, validator
 		}
 
-		t.Run("references internal permission", func(t *ftt.Test) {
+		t.Run("references internal permission", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{
 				CustomRoles: []*realmsconf.CustomRole{
 					{Name: "customRole/tester", Permissions: []string{"luci.dev.implicitRoot"}},
@@ -542,7 +577,8 @@ func TestRealmsValidator(t *testing.T) {
 			assert.Loosely(t, vCtx.Finalize(), should.ErrLike("is internal"))
 		})
 
-		t.Run("references internal role", func(t *ftt.Test) {
+		t.Run("references internal role", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{
 				Realms: []*realmsconf.Realm{{
 					Name: "realm",
@@ -556,14 +592,18 @@ func TestRealmsValidator(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Internal references allowed", t, func(t *ftt.Test) {
-		vCtx := &validation.Context{Context: context.Background()}
-		validator := &realmsValidator{
-			db:            testsupport.PermissionsDB(true),
-			allowInternal: true,
+	t.Run("Internal references allowed", func(t *testing.T) {
+		setup := func() (*validation.Context, *realmsValidator) {
+			vCtx := &validation.Context{Context: context.Background()}
+			validator := &realmsValidator{
+				db:            testsupport.PermissionsDB(true),
+				allowInternal: true,
+			}
+			return vCtx, validator
 		}
 
-		t.Run("references internal permission", func(t *ftt.Test) {
+		t.Run("references internal permission", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{
 				CustomRoles: []*realmsconf.CustomRole{
 					{Name: "customRole/tester", Permissions: []string{"luci.dev.implicitRoot"}},
@@ -573,7 +613,8 @@ func TestRealmsValidator(t *testing.T) {
 			assert.Loosely(t, vCtx.Finalize(), should.BeNil)
 		})
 
-		t.Run("references internal role", func(t *ftt.Test) {
+		t.Run("references internal role", func(t *testing.T) {
+			vCtx, validator := setup()
 			testCfg := &realmsconf.RealmsCfg{
 				Realms: []*realmsconf.Realm{{
 					Name: "realm",
@@ -591,7 +632,7 @@ func TestRealmsValidator(t *testing.T) {
 func TestFindCycle(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Invalid start node", t, func(t *ftt.Test) {
+	t.Run("Invalid start node", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {},
 		}
@@ -599,7 +640,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("unrecognized"))
 	})
 
-	ftt.Run("No cycles", t, func(t *ftt.Test) {
+	t.Run("No cycles", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {"B", "C"},
 			"B": {"C"},
@@ -610,7 +651,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.BeEmpty)
 	})
 
-	ftt.Run("Trivial cycle", t, func(t *ftt.Test) {
+	t.Run("Trivial cycle", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {"A"},
 		}
@@ -619,7 +660,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.Match([]string{"A", "A"}))
 	})
 
-	ftt.Run("Loop", t, func(t *ftt.Test) {
+	t.Run("Loop", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {"B"},
 			"B": {"C"},
@@ -630,7 +671,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.Match([]string{"A", "B", "C", "A"}))
 	})
 
-	ftt.Run("Irrelevant cycle", t, func(t *ftt.Test) {
+	t.Run("Irrelevant cycle", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {"B"},
 			"B": {"C"},
@@ -641,7 +682,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.BeEmpty)
 	})
 
-	ftt.Run("Only one relevant cycle", t, func(t *ftt.Test) {
+	t.Run("Only one relevant cycle", func(t *testing.T) {
 		graph := map[string][]string{
 			"A": {"B"},
 			"B": {"C"},
@@ -653,7 +694,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.Match([]string{"A", "B", "C", "D", "A"}))
 	})
 
-	ftt.Run("Diamond with no cycles", t, func(t *ftt.Test) {
+	t.Run("Diamond with no cycles", func(t *testing.T) {
 		graph := map[string][]string{
 			"A":  {"B1", "B2"},
 			"B1": {"C"},
@@ -665,7 +706,7 @@ func TestFindCycle(t *testing.T) {
 		assert.Loosely(t, cycle, should.BeEmpty)
 	})
 
-	ftt.Run("Diamond with cycles", t, func(t *ftt.Test) {
+	t.Run("Diamond with cycles", func(t *testing.T) {
 		graph := map[string][]string{
 			"A":  {"B2", "B1"},
 			"B1": {"C"},
