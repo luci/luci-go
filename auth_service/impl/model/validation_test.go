@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/service/protocol"
@@ -29,96 +28,94 @@ import (
 func TestValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Validation works", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("empty AuthDB", func(t *ftt.Test) {
-			assert.Loosely(t, validateAuthDB(ctx, &protocol.AuthDB{}), should.BeNil)
-		})
+	t.Run("empty AuthDB", func(t *testing.T) {
+		assert.Loosely(t, validateAuthDB(ctx, &protocol.AuthDB{}), should.BeNil)
+	})
 
-		t.Run("bad group name", func(t *ftt.Test) {
-			db := &protocol.AuthDB{
-				Groups: []*protocol.AuthGroup{
-					{
-						Name:       "Not-a-valid-name!",
-						CreatedBy:  "user:somebody@example.com",
-						ModifiedBy: "user:somebody@example.com",
-					},
+	t.Run("bad group name", func(t *testing.T) {
+		db := &protocol.AuthDB{
+			Groups: []*protocol.AuthGroup{
+				{
+					Name:       "Not-a-valid-name!",
+					CreatedBy:  "user:somebody@example.com",
+					ModifiedBy: "user:somebody@example.com",
 				},
-			}
-			assert.Loosely(t, validateAuthDB(ctx, db),
-				should.ErrLike(customerrors.ErrInvalidName))
-		})
+			},
+		}
+		assert.Loosely(t, validateAuthDB(ctx, db),
+			should.ErrLike(customerrors.ErrInvalidName))
+	})
 
-		t.Run("bad creator", func(t *ftt.Test) {
-			db := &protocol.AuthDB{
-				Groups: []*protocol.AuthGroup{
-					{
-						Name:       "test-group",
-						ModifiedBy: "user:somebody@example.com",
-					},
+	t.Run("bad creator", func(t *testing.T) {
+		db := &protocol.AuthDB{
+			Groups: []*protocol.AuthGroup{
+				{
+					Name:       "test-group",
+					ModifiedBy: "user:somebody@example.com",
 				},
-			}
-			assert.Loosely(t, validateAuthDB(ctx, db),
-				should.ErrLike(customerrors.ErrInvalidIdentity))
-		})
+			},
+		}
+		assert.Loosely(t, validateAuthDB(ctx, db),
+			should.ErrLike(customerrors.ErrInvalidIdentity))
+	})
 
-		t.Run("bad modifier", func(t *ftt.Test) {
-			db := &protocol.AuthDB{
-				Groups: []*protocol.AuthGroup{
-					{
-						Name:      "test-group",
-						CreatedBy: "user:somebody@example.com",
-					},
+	t.Run("bad modifier", func(t *testing.T) {
+		db := &protocol.AuthDB{
+			Groups: []*protocol.AuthGroup{
+				{
+					Name:      "test-group",
+					CreatedBy: "user:somebody@example.com",
 				},
-			}
-			assert.Loosely(t, validateAuthDB(ctx, db),
-				should.ErrLike(customerrors.ErrInvalidIdentity))
-		})
+			},
+		}
+		assert.Loosely(t, validateAuthDB(ctx, db),
+			should.ErrLike(customerrors.ErrInvalidIdentity))
+	})
 
-		t.Run("unknown group", func(t *ftt.Test) {
-			db := &protocol.AuthDB{
-				Groups: []*protocol.AuthGroup{
-					{
-						Name:       "test-group",
-						CreatedBy:  "user:somebody@example.com",
-						ModifiedBy: "user:somebody@example.com",
-						Nested:     []string{"subgroup"},
-					},
+	t.Run("unknown group", func(t *testing.T) {
+		db := &protocol.AuthDB{
+			Groups: []*protocol.AuthGroup{
+				{
+					Name:       "test-group",
+					CreatedBy:  "user:somebody@example.com",
+					ModifiedBy: "user:somebody@example.com",
+					Nested:     []string{"subgroup"},
 				},
-			}
-			assert.Loosely(t, validateAuthDB(ctx, db), should.ErrLike("unknown nested group"))
-		})
+			},
+		}
+		assert.Loosely(t, validateAuthDB(ctx, db), should.ErrLike("unknown nested group"))
+	})
 
-		t.Run("valid non-empty", func(t *ftt.Test) {
-			db := &protocol.AuthDB{
-				Groups: []*protocol.AuthGroup{
-					{
-						Name:       "test-group-a",
-						CreatedBy:  "user:somebody@example.com",
-						ModifiedBy: "user:somebody@example.com",
-						Members:    []string{"user:a@example.com"},
-						Nested:     []string{"test-group-b", "external/test-external-group"},
-					},
-					{
-						Name:       "test-group-b",
-						CreatedBy:  "user:somebody@example.com",
-						ModifiedBy: "user:somebody@example.com",
-						Members:    []string{"user:b@example.com"},
-						Globs:      []string{"user:*body@example.com"},
-					},
-					{
-						Name:       "external/test-external-group",
-						CreatedBy:  "user:somebody@example.com",
-						ModifiedBy: "user:somebody@example.com",
-						Members:    []string{"user:e@external.domain"},
-					},
+	t.Run("valid non-empty", func(t *testing.T) {
+		db := &protocol.AuthDB{
+			Groups: []*protocol.AuthGroup{
+				{
+					Name:       "test-group-a",
+					CreatedBy:  "user:somebody@example.com",
+					ModifiedBy: "user:somebody@example.com",
+					Members:    []string{"user:a@example.com"},
+					Nested:     []string{"test-group-b", "external/test-external-group"},
 				},
-				IpWhitelists: []*protocol.AuthIPWhitelist{
-					{Name: "IP allowlist"},
+				{
+					Name:       "test-group-b",
+					CreatedBy:  "user:somebody@example.com",
+					ModifiedBy: "user:somebody@example.com",
+					Members:    []string{"user:b@example.com"},
+					Globs:      []string{"user:*body@example.com"},
 				},
-			}
-			assert.Loosely(t, validateAuthDB(ctx, db), should.BeNil)
-		})
+				{
+					Name:       "external/test-external-group",
+					CreatedBy:  "user:somebody@example.com",
+					ModifiedBy: "user:somebody@example.com",
+					Members:    []string{"user:e@external.domain"},
+				},
+			},
+			IpWhitelists: []*protocol.AuthIPWhitelist{
+				{Name: "IP allowlist"},
+			},
+		}
+		assert.Loosely(t, validateAuthDB(ctx, db), should.BeNil)
 	})
 }

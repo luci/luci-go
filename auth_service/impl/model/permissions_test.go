@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,152 +29,150 @@ import (
 
 func TestGetAuthorizationSnapshot(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Returns realms object", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		const testAuthDBRev = 12345
 
-		testRealms := &protocol.Realms{
-			Permissions: []*protocol.Permission{
-				{Name: "luci.dev.p1"},
-				{Name: "luci.dev.p2"},
-				{Name: "luci.dev.p3"},
+	ctx := memory.Use(context.Background())
+	const testAuthDBRev = 12345
+
+	testRealms := &protocol.Realms{
+		Permissions: []*protocol.Permission{
+			{Name: "luci.dev.p1"},
+			{Name: "luci.dev.p2"},
+			{Name: "luci.dev.p3"},
+		},
+		Realms: []*protocol.Realm{
+			{
+				Name: "p:@root",
 			},
-			Realms: []*protocol.Realm{
-				{
-					Name: "p:@root",
-				},
-				{
-					Name: "p:r",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{0, 1},
-							Principals:  []string{"group:gr1"},
-						},
-						{
-							Permissions: []uint32{0, 1, 2},
-							Principals:  []string{"group:gr3", "group:gr4"},
-						},
-						{
-							Permissions: []uint32{1, 2},
-							Principals:  []string{"group:gr2"},
-						},
+			{
+				Name: "p:r",
+				Bindings: []*protocol.Binding{
+					{
+						Permissions: []uint32{0, 1},
+						Principals:  []string{"group:gr1"},
+					},
+					{
+						Permissions: []uint32{0, 1, 2},
+						Principals:  []string{"group:gr3", "group:gr4"},
+					},
+					{
+						Permissions: []uint32{1, 2},
+						Principals:  []string{"group:gr2"},
 					},
 				},
 			},
-		}
-		testGroups := []*protocol.AuthGroup{
-			{Name: "group-a", Members: []string{"a@example.com"}},
-			{Name: "group-b", Nested: []string{"group-a"}},
-		}
-		testRequest := &protocol.ReplicationPushRequest{
-			Revision: &protocol.AuthDBRevision{
-				AuthDbRev: testAuthDBRev,
-			},
-			AuthDb: &protocol.AuthDB{
-				Realms: testRealms,
-				Groups: testGroups,
-			},
-		}
-		blob, err := proto.Marshal(testRequest)
-		assert.Loosely(t, err, should.BeNil)
+		},
+	}
+	testGroups := []*protocol.AuthGroup{
+		{Name: "group-a", Members: []string{"a@example.com"}},
+		{Name: "group-b", Nested: []string{"group-a"}},
+	}
+	testRequest := &protocol.ReplicationPushRequest{
+		Revision: &protocol.AuthDBRevision{
+			AuthDbRev: testAuthDBRev,
+		},
+		AuthDb: &protocol.AuthDB{
+			Realms: testRealms,
+			Groups: testGroups,
+		},
+	}
+	blob, err := proto.Marshal(testRequest)
+	assert.Loosely(t, err, should.BeNil)
 
-		testReplicationState := &AuthReplicationState{
-			AuthDBRev: testAuthDBRev,
-		}
-		err = StoreAuthDBSnapshot(ctx, testReplicationState, blob)
-		assert.Loosely(t, err, should.BeNil)
+	testReplicationState := &AuthReplicationState{
+		AuthDBRev: testAuthDBRev,
+	}
+	err = StoreAuthDBSnapshot(ctx, testReplicationState, blob)
+	assert.Loosely(t, err, should.BeNil)
 
-		authDBSnapshotLatest := &AuthDBSnapshotLatest{
-			Kind:         "AuthDBSnapshotLatest",
-			ID:           "latest",
-			AuthDBRev:    testAuthDBRev,
-			AuthDBSha256: "test-sha-256",
-			ModifiedTS:   testModifiedTS,
-		}
-		err = datastore.Put(ctx, authDBSnapshotLatest)
-		assert.Loosely(t, err, should.BeNil)
+	authDBSnapshotLatest := &AuthDBSnapshotLatest{
+		Kind:         "AuthDBSnapshotLatest",
+		ID:           "latest",
+		AuthDBRev:    testAuthDBRev,
+		AuthDBSha256: "test-sha-256",
+		ModifiedTS:   testModifiedTS,
+	}
+	err = datastore.Put(ctx, authDBSnapshotLatest)
+	assert.Loosely(t, err, should.BeNil)
 
-		actual, err := GetAuthDBFromSnapshot(ctx, testAuthDBRev)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, actual.Realms, should.Match(testRealms))
-		assert.Loosely(t, actual.Groups, should.Match(testGroups))
-	})
+	actual, err := GetAuthDBFromSnapshot(ctx, testAuthDBRev)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, actual.Realms, should.Match(testRealms))
+	assert.Loosely(t, actual.Groups, should.Match(testGroups))
 }
 
 func TestAnalyzePrincipalPermissions(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Returns correct permissions on valid group", t, func(t *ftt.Test) {
-		testRealms := &protocol.Realms{
-			Permissions: []*protocol.Permission{
-				{Name: "luci.dev.p1"},
-				{Name: "luci.dev.p2"},
-				{Name: "luci.dev.p3"},
-				{Name: "luci.dev.p4"},
+
+	testRealms := &protocol.Realms{
+		Permissions: []*protocol.Permission{
+			{Name: "luci.dev.p1"},
+			{Name: "luci.dev.p2"},
+			{Name: "luci.dev.p3"},
+			{Name: "luci.dev.p4"},
+		},
+		Realms: []*protocol.Realm{
+			{
+				Name: "p:@root",
 			},
-			Realms: []*protocol.Realm{
-				{
-					Name: "p:@root",
-				},
-				{
-					Name: "p:r",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{0, 1},
-							Principals:  []string{"group:gr1"},
-						},
-						{
-							Permissions: []uint32{0, 1, 2},
-							Principals:  []string{"group:gr3", "group:gr4"},
-						},
-						{
-							Permissions: []uint32{1, 2},
-							Principals:  []string{"group:gr1", "group:gr2"},
-						},
+			{
+				Name: "p:r",
+				Bindings: []*protocol.Binding{
+					{
+						Permissions: []uint32{0, 1},
+						Principals:  []string{"group:gr1"},
 					},
-				},
-				{
-					Name: "p:r2",
-					Bindings: []*protocol.Binding{
-						{
-							Permissions: []uint32{2},
-							Principals:  []string{"group:gr1"},
-						},
+					{
+						Permissions: []uint32{0, 1, 2},
+						Principals:  []string{"group:gr3", "group:gr4"},
+					},
+					{
+						Permissions: []uint32{1, 2},
+						Principals:  []string{"group:gr1", "group:gr2"},
 					},
 				},
 			},
-		}
-		expectedResult := map[string][]*RealmPermissions{
-			"group:gr1": {
-				{
-					Name:        "p:r",
-					Permissions: []uint32{0, 1, 2},
-				},
-				{
-					Name:        "p:r2",
-					Permissions: []uint32{2},
+			{
+				Name: "p:r2",
+				Bindings: []*protocol.Binding{
+					{
+						Permissions: []uint32{2},
+						Principals:  []string{"group:gr1"},
+					},
 				},
 			},
-			"group:gr2": {
-				{
-					Name:        "p:r",
-					Permissions: []uint32{1, 2},
-				},
+		},
+	}
+	expectedResult := map[string][]*RealmPermissions{
+		"group:gr1": {
+			{
+				Name:        "p:r",
+				Permissions: []uint32{0, 1, 2},
 			},
-			"group:gr3": {
-				{
-					Name:        "p:r",
-					Permissions: []uint32{0, 1, 2},
-				},
+			{
+				Name:        "p:r2",
+				Permissions: []uint32{2},
 			},
-			"group:gr4": {
-				{
-					Name:        "p:r",
-					Permissions: []uint32{0, 1, 2},
-				},
+		},
+		"group:gr2": {
+			{
+				Name:        "p:r",
+				Permissions: []uint32{1, 2},
 			},
-		}
-		actualPermissions, err := AnalyzePrincipalPermissions(testRealms)
-		assert.Loosely(t, actualPermissions, should.Match(expectedResult))
-		assert.Loosely(t, err, should.BeNil)
-	})
+		},
+		"group:gr3": {
+			{
+				Name:        "p:r",
+				Permissions: []uint32{0, 1, 2},
+			},
+		},
+		"group:gr4": {
+			{
+				Name:        "p:r",
+				Permissions: []uint32{0, 1, 2},
+			},
+		},
+	}
+	actualPermissions, err := AnalyzePrincipalPermissions(testRealms)
+	assert.Loosely(t, actualPermissions, should.Match(expectedResult))
+	assert.Loosely(t, err, should.BeNil)
 }

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/auth/service/protocol"
@@ -56,304 +55,302 @@ func makeTestConditions(names ...string) []*protocol.Condition {
 func TestMergeRealms(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Merging realms", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("empty permissions and project realms", func(t *ftt.Test) {
+	t.Run("empty permissions and project realms", func(t *testing.T) {
+		realmsGlobals := &AuthRealmsGlobals{
+			PermissionsList: &permissions.PermissionsList{
+				Permissions: makeTestPermissions(),
+			},
+		}
+		projectRealms := []*AuthProjectRealms{}
+		merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, merged, should.Match(&protocol.Realms{
+			ApiVersion:  RealmsAPIVersion,
+			Permissions: []*protocol.Permission{},
+			Realms:      []*protocol.Realm{},
+		}))
+	})
+
+	t.Run("permissions are remapped", func(t *testing.T) {
+		proj1Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p2", "luci.dev.z", "luci.dev.p1"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permissions p2, z, p1.
+							Permissions: []uint32{0, 1, 2},
+							Principals:  []string{"group:gr1"},
+						},
+						{
+							// Permission z only; should be dropped.
+							Permissions: []uint32{1},
+							Principals:  []string{"group:gr2"},
+						},
+						{
+							// Permission p1.
+							Permissions: []uint32{2},
+							Principals:  []string{"group:gr3"},
+						},
+					},
+				},
+			},
+		}
+		blob, err := ToStorableRealms(proj1Realms)
+		assert.Loosely(t, err, should.BeNil)
+		projectRealms := []*AuthProjectRealms{
+			{ID: "proj1", Realms: blob},
+		}
+
+		expectedRealms := &protocol.Realms{
+			ApiVersion:  RealmsAPIVersion,
+			Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permission p1.
+							Permissions: []uint32{0},
+							Principals:  []string{"group:gr3"},
+						},
+						{
+							// Permissions p1, p2.
+							Permissions: []uint32{0, 1},
+							Principals:  []string{"group:gr1"},
+						},
+					},
+				},
+			},
+		}
+
+		t.Run("when using PermissionsList", func(t *testing.T) {
 			realmsGlobals := &AuthRealmsGlobals{
 				PermissionsList: &permissions.PermissionsList{
-					Permissions: makeTestPermissions(),
+					Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
 				},
-			}
-			projectRealms := []*AuthProjectRealms{}
-			merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, merged, should.Match(&protocol.Realms{
-				ApiVersion:  RealmsAPIVersion,
-				Permissions: []*protocol.Permission{},
-				Realms:      []*protocol.Realm{},
-			}))
-		})
-
-		t.Run("permissions are remapped", func(t *ftt.Test) {
-			proj1Realms := &protocol.Realms{
-				Permissions: makeTestPermissions("luci.dev.p2", "luci.dev.z", "luci.dev.p1"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permissions p2, z, p1.
-								Permissions: []uint32{0, 1, 2},
-								Principals:  []string{"group:gr1"},
-							},
-							{
-								// Permission z only; should be dropped.
-								Permissions: []uint32{1},
-								Principals:  []string{"group:gr2"},
-							},
-							{
-								// Permission p1.
-								Permissions: []uint32{2},
-								Principals:  []string{"group:gr3"},
-							},
-						},
-					},
-				},
-			}
-			blob, err := ToStorableRealms(proj1Realms)
-			assert.Loosely(t, err, should.BeNil)
-			projectRealms := []*AuthProjectRealms{
-				{ID: "proj1", Realms: blob},
-			}
-
-			expectedRealms := &protocol.Realms{
-				ApiVersion:  RealmsAPIVersion,
-				Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permission p1.
-								Permissions: []uint32{0},
-								Principals:  []string{"group:gr3"},
-							},
-							{
-								// Permissions p1, p2.
-								Permissions: []uint32{0, 1},
-								Principals:  []string{"group:gr1"},
-							},
-						},
-					},
-				},
-			}
-
-			t.Run("when using PermissionsList", func(t *ftt.Test) {
-				realmsGlobals := &AuthRealmsGlobals{
-					PermissionsList: &permissions.PermissionsList{
-						Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
-					},
-				}
-
-				merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, merged, should.Match(expectedRealms))
-			})
-		})
-
-		t.Run("conditions are remapped", func(t *ftt.Test) {
-			realmsGlobals := &AuthRealmsGlobals{
-				PermissionsList: &permissions.PermissionsList{
-					Permissions: makeTestPermissions("luci.dev.p1"),
-				},
-			}
-
-			// Set up project realms.
-			proj1Realms := &protocol.Realms{
-				Permissions: makeTestPermissions("luci.dev.p1"),
-				Conditions:  makeTestConditions("a", "b"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								Permissions: []uint32{0},
-								Conditions:  []uint32{0, 1},
-								Principals:  []string{"group:gr1"},
-							},
-						},
-					},
-				},
-			}
-			blob1, err := ToStorableRealms(proj1Realms)
-			assert.Loosely(t, err, should.BeNil)
-			proj2Realms := &protocol.Realms{
-				Permissions: makeTestPermissions("luci.dev.p1"),
-				Conditions:  makeTestConditions("c", "a", "b"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj2:@root",
-						Bindings: []*protocol.Binding{
-							{
-								Permissions: []uint32{0},
-								// Condition c.
-								Conditions: []uint32{0},
-								Principals: []string{"group:gr2"},
-							},
-							{
-								Permissions: []uint32{0},
-								// Condition a.
-								Conditions: []uint32{1},
-								Principals: []string{"group:gr3"},
-							},
-							{
-								Permissions: []uint32{0},
-								// Conditions c, a, b.
-								Conditions: []uint32{0, 1, 2},
-								Principals: []string{"group:gr4"},
-							},
-						},
-					},
-				},
-			}
-			blob2, err := ToStorableRealms(proj2Realms)
-			assert.Loosely(t, err, should.BeNil)
-			projectRealms := []*AuthProjectRealms{
-				{ID: "proj1", Realms: blob1},
-				{ID: "proj2", Realms: blob2},
 			}
 
 			merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, merged, should.Match(&protocol.Realms{
-				ApiVersion:  RealmsAPIVersion,
-				Permissions: makeTestPermissions("luci.dev.p1"),
-				Conditions:  makeTestConditions("a", "b", "c"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								Permissions: []uint32{0},
-								Conditions:  []uint32{0, 1},
-								Principals:  []string{"group:gr1"},
-							},
-						},
-					},
-					{
-						Name: "proj2:@root",
-						Bindings: []*protocol.Binding{
-							{
-								Permissions: []uint32{0},
-								// Condition a.
-								Conditions: []uint32{0},
-								Principals: []string{"group:gr3"},
-							},
-							{
-								Permissions: []uint32{0},
-								// Conditions a, b, c.
-								Conditions: []uint32{0, 1, 2},
-								Principals: []string{"group:gr4"},
-							},
-							{
-								Permissions: []uint32{0},
-								// Condition c.
-								Conditions: []uint32{2},
-								Principals: []string{"group:gr2"},
-							},
-						},
-					},
-				},
-			}))
+			assert.Loosely(t, merged, should.Match(expectedRealms))
 		})
+	})
 
-		t.Run("permissions across multiple projects are remapped", func(t *ftt.Test) {
-			realmsGlobals := &AuthRealmsGlobals{
-				PermissionsList: &permissions.PermissionsList{
-					Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2", "luci.dev.p3"),
-				},
-			}
+	t.Run("conditions are remapped", func(t *testing.T) {
+		realmsGlobals := &AuthRealmsGlobals{
+			PermissionsList: &permissions.PermissionsList{
+				Permissions: makeTestPermissions("luci.dev.p1"),
+			},
+		}
 
-			// Set up project realms.
-			proj1Realms := &protocol.Realms{
-				Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permissions p1 and p2.
-								Permissions: []uint32{0, 1},
-								Principals:  []string{"group:gr1"},
-							},
-						},
-						Data: &protocol.RealmData{
-							EnforceInService: []string{"a"},
+		// Set up project realms.
+		proj1Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p1"),
+			Conditions:  makeTestConditions("a", "b"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							Permissions: []uint32{0},
+							Conditions:  []uint32{0, 1},
+							Principals:  []string{"group:gr1"},
 						},
 					},
 				},
-			}
-			blob1, err := ToStorableRealms(proj1Realms)
-			assert.Loosely(t, err, should.BeNil)
-			proj2Realms := &protocol.Realms{
-				Permissions: makeTestPermissions("luci.dev.p2", "luci.dev.p3"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj2:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permissions p2 and p3.
-								Permissions: []uint32{0, 1},
-								Principals:  []string{"group:gr2"},
-							},
+			},
+		}
+		blob1, err := ToStorableRealms(proj1Realms)
+		assert.Loosely(t, err, should.BeNil)
+		proj2Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p1"),
+			Conditions:  makeTestConditions("c", "a", "b"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj2:@root",
+					Bindings: []*protocol.Binding{
+						{
+							Permissions: []uint32{0},
+							// Condition c.
+							Conditions: []uint32{0},
+							Principals: []string{"group:gr2"},
+						},
+						{
+							Permissions: []uint32{0},
+							// Condition a.
+							Conditions: []uint32{1},
+							Principals: []string{"group:gr3"},
+						},
+						{
+							Permissions: []uint32{0},
+							// Conditions c, a, b.
+							Conditions: []uint32{0, 1, 2},
+							Principals: []string{"group:gr4"},
 						},
 					},
 				},
-			}
-			blob2, err := ToStorableRealms(proj2Realms)
-			assert.Loosely(t, err, should.BeNil)
-			projectRealms := []*AuthProjectRealms{
-				{ID: "proj1", Realms: blob1},
-				{ID: "proj2", Realms: blob2},
-			}
+			},
+		}
+		blob2, err := ToStorableRealms(proj2Realms)
+		assert.Loosely(t, err, should.BeNil)
+		projectRealms := []*AuthProjectRealms{
+			{ID: "proj1", Realms: blob1},
+			{ID: "proj2", Realms: blob2},
+		}
 
-			merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, merged, should.Match(&protocol.Realms{
-				ApiVersion:  RealmsAPIVersion,
+		merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, merged, should.Match(&protocol.Realms{
+			ApiVersion:  RealmsAPIVersion,
+			Permissions: makeTestPermissions("luci.dev.p1"),
+			Conditions:  makeTestConditions("a", "b", "c"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							Permissions: []uint32{0},
+							Conditions:  []uint32{0, 1},
+							Principals:  []string{"group:gr1"},
+						},
+					},
+				},
+				{
+					Name: "proj2:@root",
+					Bindings: []*protocol.Binding{
+						{
+							Permissions: []uint32{0},
+							// Condition a.
+							Conditions: []uint32{0},
+							Principals: []string{"group:gr3"},
+						},
+						{
+							Permissions: []uint32{0},
+							// Conditions a, b, c.
+							Conditions: []uint32{0, 1, 2},
+							Principals: []string{"group:gr4"},
+						},
+						{
+							Permissions: []uint32{0},
+							// Condition c.
+							Conditions: []uint32{2},
+							Principals: []string{"group:gr2"},
+						},
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("permissions across multiple projects are remapped", func(t *testing.T) {
+		realmsGlobals := &AuthRealmsGlobals{
+			PermissionsList: &permissions.PermissionsList{
 				Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2", "luci.dev.p3"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj1:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permissions p1 and p2.
-								Permissions: []uint32{0, 1},
-								Principals:  []string{"group:gr1"},
-							},
-						},
-						Data: &protocol.RealmData{
-							EnforceInService: []string{"a"},
-						},
-					},
-					{
-						Name: "proj2:@root",
-						Bindings: []*protocol.Binding{
-							{
-								// Permissions p2 and p3.
-								Permissions: []uint32{1, 2},
-								Principals:  []string{"group:gr2"},
-							},
-						},
-					},
-				},
-			}))
-		})
+			},
+		}
 
-		t.Run("Realm name should have matching project ID prefix", func(t *ftt.Test) {
-			realmsGlobals := &AuthRealmsGlobals{
-				PermissionsList: &permissions.PermissionsList{
-					Permissions: makeTestPermissions("luci.dev.p1"),
+		// Set up project realms.
+		proj1Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permissions p1 and p2.
+							Permissions: []uint32{0, 1},
+							Principals:  []string{"group:gr1"},
+						},
+					},
+					Data: &protocol.RealmData{
+						EnforceInService: []string{"a"},
+					},
 				},
-			}
-			proj1Realms := &protocol.Realms{
+			},
+		}
+		blob1, err := ToStorableRealms(proj1Realms)
+		assert.Loosely(t, err, should.BeNil)
+		proj2Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p2", "luci.dev.p3"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj2:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permissions p2 and p3.
+							Permissions: []uint32{0, 1},
+							Principals:  []string{"group:gr2"},
+						},
+					},
+				},
+			},
+		}
+		blob2, err := ToStorableRealms(proj2Realms)
+		assert.Loosely(t, err, should.BeNil)
+		projectRealms := []*AuthProjectRealms{
+			{ID: "proj1", Realms: blob1},
+			{ID: "proj2", Realms: blob2},
+		}
+
+		merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, merged, should.Match(&protocol.Realms{
+			ApiVersion:  RealmsAPIVersion,
+			Permissions: makeTestPermissions("luci.dev.p1", "luci.dev.p2", "luci.dev.p3"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj1:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permissions p1 and p2.
+							Permissions: []uint32{0, 1},
+							Principals:  []string{"group:gr1"},
+						},
+					},
+					Data: &protocol.RealmData{
+						EnforceInService: []string{"a"},
+					},
+				},
+				{
+					Name: "proj2:@root",
+					Bindings: []*protocol.Binding{
+						{
+							// Permissions p2 and p3.
+							Permissions: []uint32{1, 2},
+							Principals:  []string{"group:gr2"},
+						},
+					},
+				},
+			},
+		}))
+	})
+
+	t.Run("Realm name should have matching project ID prefix", func(t *testing.T) {
+		realmsGlobals := &AuthRealmsGlobals{
+			PermissionsList: &permissions.PermissionsList{
 				Permissions: makeTestPermissions("luci.dev.p1"),
-				Realms: []*protocol.Realm{
-					{
-						Name: "proj2:@root",
-					},
+			},
+		}
+		proj1Realms := &protocol.Realms{
+			Permissions: makeTestPermissions("luci.dev.p1"),
+			Realms: []*protocol.Realm{
+				{
+					Name: "proj2:@root",
 				},
-			}
-			blob, err := ToStorableRealms(proj1Realms)
-			assert.Loosely(t, err, should.BeNil)
-			projectRealms := []*AuthProjectRealms{
-				{ID: "proj1", Realms: blob},
-			}
+			},
+		}
+		blob, err := ToStorableRealms(proj1Realms)
+		assert.Loosely(t, err, should.BeNil)
+		projectRealms := []*AuthProjectRealms{
+			{ID: "proj1", Realms: blob},
+		}
 
-			merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, merged, should.BeNil)
-		})
+		merged, err := MergeRealms(ctx, realmsGlobals, projectRealms)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, merged, should.BeNil)
 	})
 }
