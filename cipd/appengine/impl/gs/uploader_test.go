@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -32,18 +31,19 @@ import (
 func TestUploader(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(c *ftt.Test) {
+	type call struct {
+		ContentRange string // expected Content-Range request header
+		Body         []byte // expected request body
+
+		Code  int    // HTTP response code (required)
+		Range string // Range response header
+		Err   error  // error to return instead of a response
+	}
+
+	setup := func(t *testing.T) (Uploader, func(call)) {
+		t.Helper()
 		ctx, cl := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 		cl.SetTimerCallback(func(d time.Duration, t clock.Timer) { cl.Add(d) })
-
-		type call struct {
-			ContentRange string // expected Content-Range request header
-			Body         []byte // expected request body
-
-			Code  int    // HTTP response code (required)
-			Range string // Range response header
-			Err   error  // error to return instead of a response
-		}
 
 		expected := []call{}
 		expect := func(c call) { expected = append(expected, c) }
@@ -55,16 +55,16 @@ func TestUploader(t *testing.T) {
 			next := expected[0]
 			expected = expected[1:]
 
-			assert.Loosely(c, r.Method, should.Equal("PUT"))
-			assert.Loosely(c, r.URL.Path, should.Equal("/file"))
-			assert.Loosely(c, r.Header.Get("Content-Range"), should.Equal(next.ContentRange))
+			assert.Loosely(t, r.Method, should.Equal("PUT"))
+			assert.Loosely(t, r.URL.Path, should.Equal("/file"))
+			assert.Loosely(t, r.Header.Get("Content-Range"), should.Equal(next.ContentRange))
 
 			body, err := io.ReadAll(r.Body)
-			assert.Loosely(c, err, should.BeNil)
+			assert.Loosely(t, err, should.BeNil)
 			if len(body) == 0 {
 				body = nil
 			}
-			assert.Loosely(c, body, should.Match(next.Body))
+			assert.Loosely(t, body, should.Match(next.Body))
 
 			if next.Err != nil {
 				return nil, next.Err
@@ -84,111 +84,116 @@ func TestUploader(t *testing.T) {
 			FileSize:    5,
 			requestMock: requestMock,
 		}
+		return upl, expect
+	}
 
-		c.Run("Happy path", func(c *ftt.Test) {
-			expect(call{
-				ContentRange: "bytes 0-2/5",
-				Body:         []uint8{0, 1, 2},
-				Code:         308,
-				Range:        "bytes=0-2",
-			})
-			n, err := upl.Write([]byte{0, 1, 2})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(3))
-
-			expect(call{
-				ContentRange: "bytes 3-4/5",
-				Body:         []uint8{3, 4},
-				Code:         201,
-			})
-			n, err = upl.Write([]byte{3, 4})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(2))
+	t.Run("Happy path", func(t *testing.T) {
+		upl, expect := setup(t)
+		expect(call{
+			ContentRange: "bytes 0-2/5",
+			Body:         []uint8{0, 1, 2},
+			Code:         308,
+			Range:        "bytes=0-2",
 		})
+		n, err := upl.Write([]byte{0, 1, 2})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(3))
 
-		c.Run("Restarts successfully", func(c *ftt.Test) {
-			expect(call{
-				ContentRange: "bytes 0-2/5",
-				Body:         []uint8{0, 1, 2},
-				Code:         308,
-				Range:        "bytes=0-2",
-			})
-			n, err := upl.Write([]byte{0, 1, 2})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(3))
-
-			// Tries to upload, fails, resumes, fails during the resuming, retries,
-			// succeeds.
-			expect(call{
-				ContentRange: "bytes 3-4/5",
-				Body:         []uint8{3, 4},
-				Code:         500,
-			})
-			expect(call{
-				ContentRange: "bytes */5",
-				Code:         500,
-			})
-			expect(call{
-				ContentRange: "bytes */5",
-				Code:         308,
-				Range:        "bytes=0-2",
-			})
-			expect(call{
-				ContentRange: "bytes 3-4/5",
-				Body:         []uint8{3, 4},
-				Code:         201,
-			})
-			n, err = upl.Write([]byte{3, 4})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(2))
+		expect(call{
+			ContentRange: "bytes 3-4/5",
+			Body:         []uint8{3, 4},
+			Code:         201,
 		})
+		n, err = upl.Write([]byte{3, 4})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+	})
 
-		c.Run("Restarting on first write", func(c *ftt.Test) {
-			expect(call{
-				ContentRange: "bytes 0-2/5",
-				Body:         []uint8{0, 1, 2},
-				Code:         500,
-			})
-			expect(call{
-				ContentRange: "bytes */5",
-				Code:         308,
-				// Note: no Range header here
-			})
-			expect(call{
-				ContentRange: "bytes 0-2/5",
-				Body:         []uint8{0, 1, 2},
-				Code:         308,
-				Range:        "bytes=0-2",
-			})
-			n, err := upl.Write([]byte{0, 1, 2})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(3))
+	t.Run("Restarts successfully", func(t *testing.T) {
+		upl, expect := setup(t)
+		expect(call{
+			ContentRange: "bytes 0-2/5",
+			Body:         []uint8{0, 1, 2},
+			Code:         308,
+			Range:        "bytes=0-2",
 		})
+		n, err := upl.Write([]byte{0, 1, 2})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(3))
 
-		c.Run("Restarting with far away offset", func(c *ftt.Test) {
-			expect(call{
-				ContentRange: "bytes 0-2/5",
-				Body:         []uint8{0, 1, 2},
-				Code:         308,
-				Range:        "bytes=0-2",
-			})
-			n, err := upl.Write([]byte{0, 1, 2})
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(3))
-
-			expect(call{
-				ContentRange: "bytes 3-4/5",
-				Body:         []uint8{3, 4},
-				Code:         500,
-			})
-			expect(call{
-				ContentRange: "bytes */5",
-				Code:         308,
-				Range:        "bytes=0-1",
-			})
-			n, err = upl.Write([]byte{3, 4})
-			assert.Loosely(c, err, should.Match(&RestartUploadError{Offset: 2}))
-			assert.Loosely(c, n, should.BeZero)
+		// Tries to upload, fails, resumes, fails during the resuming, retries,
+		// succeeds.
+		expect(call{
+			ContentRange: "bytes 3-4/5",
+			Body:         []uint8{3, 4},
+			Code:         500,
 		})
+		expect(call{
+			ContentRange: "bytes */5",
+			Code:         500,
+		})
+		expect(call{
+			ContentRange: "bytes */5",
+			Code:         308,
+			Range:        "bytes=0-2",
+		})
+		expect(call{
+			ContentRange: "bytes 3-4/5",
+			Body:         []uint8{3, 4},
+			Code:         201,
+		})
+		n, err = upl.Write([]byte{3, 4})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(2))
+	})
+
+	t.Run("Restarting on first write", func(t *testing.T) {
+		upl, expect := setup(t)
+		expect(call{
+			ContentRange: "bytes 0-2/5",
+			Body:         []uint8{0, 1, 2},
+			Code:         500,
+		})
+		expect(call{
+			ContentRange: "bytes */5",
+			Code:         308,
+			// Note: no Range header here
+		})
+		expect(call{
+			ContentRange: "bytes 0-2/5",
+			Body:         []uint8{0, 1, 2},
+			Code:         308,
+			Range:        "bytes=0-2",
+		})
+		n, err := upl.Write([]byte{0, 1, 2})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(3))
+	})
+
+	t.Run("Restarting with far away offset", func(t *testing.T) {
+		upl, expect := setup(t)
+		expect(call{
+			ContentRange: "bytes 0-2/5",
+			Body:         []uint8{0, 1, 2},
+			Code:         308,
+			Range:        "bytes=0-2",
+		})
+		n, err := upl.Write([]byte{0, 1, 2})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(3))
+
+		expect(call{
+			ContentRange: "bytes 3-4/5",
+			Body:         []uint8{3, 4},
+			Code:         500,
+		})
+		expect(call{
+			ContentRange: "bytes */5",
+			Code:         308,
+			Range:        "bytes=0-1",
+		})
+		n, err = upl.Write([]byte{3, 4})
+		assert.Loosely(t, err, should.Match(&RestartUploadError{Offset: 2}))
+		assert.Loosely(t, n, should.BeZero)
 	})
 }

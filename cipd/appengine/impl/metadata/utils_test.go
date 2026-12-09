@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,26 +27,24 @@ import (
 func TestGetACLs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		m := &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_WRITER,
-					Principals: []string{"a", "b"},
-				},
-				{
-					Role:       repopb.Role_WRITER,
-					Principals: []string{"b"},
-				},
-				{
-					Role:       repopb.Role_READER,
-					Principals: []string{"c"},
-				},
+	m := &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_WRITER,
+				Principals: []string{"a", "b"},
 			},
-		}
-		assert.Loosely(t, GetACLs(m), should.Match(map[repopb.Role]stringset.Set{
-			repopb.Role_READER: {"c": struct{}{}},
-			repopb.Role_WRITER: {"a": struct{}{}, "b": struct{}{}},
-		}))
-	})
+			{
+				Role:       repopb.Role_WRITER,
+				Principals: []string{"b"},
+			},
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"c"},
+			},
+		},
+	}
+	assert.Loosely(t, GetACLs(m), should.Match(map[repopb.Role]stringset.Set{
+		repopb.Role_READER: {"c": struct{}{}},
+		repopb.Role_WRITER: {"a": struct{}{}, "b": struct{}{}},
+	}))
 }

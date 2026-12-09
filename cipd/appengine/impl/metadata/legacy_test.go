@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,11 +35,13 @@ import (
 func TestLegacyMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With legacy entities", t, func(t *ftt.Test) {
+	ts := time.Unix(1525136124, 0).UTC()
+
+	setup := func(t *testing.T) (context.Context, legacyStorageImpl, *datastore.Key, *repopb.PrefixMetadata, map[string]*repopb.PrefixMetadata) {
+		t.Helper()
 		impl := legacyStorageImpl{}
 
 		ctx := memory.Use(context.Background())
-		ts := time.Unix(1525136124, 0).UTC()
 
 		root := rootKey(ctx)
 		assert.Loosely(t, datastore.Put(ctx, []*packageACL{
@@ -123,222 +124,241 @@ func TestLegacyMetadata(t *testing.T) {
 			},
 		}
 
-		t.Run("GetMetadata returns root metadata which has fingerprint", func(t *ftt.Test) {
-			md, err := impl.GetMetadata(ctx, "")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
-			assert.Loosely(t, rootMeta, should.Resemble(&repopb.PrefixMetadata{
-				Acls: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"group:administrators"},
-					},
-				},
-				Fingerprint: "G7Hov8WrEwWHx1dQd7SMsKJERUI",
-			}))
-		})
+		return ctx, impl, root, rootMeta, expected
+	}
 
-		t.Run("GetMetadata handles one prefix", func(t *ftt.Test) {
-			md, err := impl.GetMetadata(ctx, "a")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{
-				rootMeta,
-				expected["a"],
-			}))
-		})
-
-		t.Run("GetMetadata handles many prefixes", func(t *ftt.Test) {
-			// Returns only existing metadata, silently skipping undefined.
-			md, err := impl.GetMetadata(ctx, "a/b/c/d/e/")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{
-				rootMeta,
-				expected["a"],
-				expected["a/b"],
-				expected["a/b/c/d"],
-			}))
-		})
-
-		t.Run("GetMetadata handles root metadata", func(t *ftt.Test) {
-			md, err := impl.GetMetadata(ctx, "")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
-		})
-
-		t.Run("GetMetadata fails on bad prefix", func(t *ftt.Test) {
-			_, err := impl.GetMetadata(ctx, "???")
-			assert.Loosely(t, err, should.ErrLike("invalid package prefix"))
-		})
-
-		t.Run("UpdateMetadata noop call with existing metadata", func(t *ftt.Test) {
-			updated, err := impl.UpdateMetadata(ctx, "a", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				assert.Loosely(t, md, should.Resemble(expected["a"]))
-				return nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, updated, should.Resemble(expected["a"]))
-		})
-
-		t.Run("UpdateMetadata refuses to update root metadata", func(t *ftt.Test) {
-			_, err := impl.UpdateMetadata(ctx, "", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				panic("must not be called")
-			})
-			assert.Loosely(t, err, should.ErrLike("the root metadata is not modifiable"))
-		})
-
-		t.Run("UpdateMetadata updates existing metadata", func(t *ftt.Test) {
-			modTime := ts.Add(10 * time.Second)
-
-			newMD := proto.Clone(expected["a"]).(*repopb.PrefixMetadata)
-			newMD.UpdateTime = timestamppb.New(modTime)
-			newMD.UpdateUser = "user:updater@example.com"
-			newMD.Acls[0].Principals = []string{
-				"group:new-owning-group",
-				"user:new-owner@example.com",
-				"group:another-group",
-			}
-
-			updated, err := impl.UpdateMetadata(ctx, "a", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				assert.Loosely(t, md, should.Resemble(expected["a"]))
-				proto.Merge(md, newMD)
-				return nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// The returned metadata is different from newMD: order of principals is
-			// not preserved, and the fingerprint is populated.
-			newMD.Acls[0].Principals = []string{
-				"user:new-owner@example.com",
-				"group:new-owning-group",
-				"group:another-group",
-			}
-			newMD.Fingerprint = "MCRIAGe9tfXGxAZ-mTQbjQiJAlA" // new FP
-			assert.Loosely(t, updated, should.Resemble(newMD))
-
-			// GetMetadata sees the new metadata.
-			md, err := impl.GetMetadata(ctx, "a")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta, newMD}))
-
-			// Only touched "OWNER:..." legacy entity, since only owners changed.
-			legacy := prefixACLs(ctx, "a", nil)
-			assert.Loosely(t, datastore.Get(ctx, legacy), should.BeNil)
-			assert.Loosely(t, legacy, should.Resemble([]*packageACL{
+	t.Run("GetMetadata returns root metadata which has fingerprint", func(t *testing.T) {
+		ctx, impl, _, rootMeta, _ := setup(t)
+		md, err := impl.GetMetadata(ctx, "")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
+		assert.Loosely(t, rootMeta, should.Resemble(&repopb.PrefixMetadata{
+			Acls: []*repopb.PrefixMetadata_ACL{
 				{
-					ID:         "OWNER:a",
-					Parent:     root,
-					Users:      []string{"user:new-owner@example.com"},
-					Groups:     []string{"new-owning-group", "another-group"},
-					ModifiedBy: "user:updater@example.com",
-					ModifiedTS: modTime,
-					Rev:        1,
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"group:administrators"},
 				},
-				// Untouched.
-				{
-					ID:         "WRITER:a",
-					Parent:     root,
-					Users:      []string{"user:a-writer@example.com"},
-					Groups:     []string{"a-writer"},
-					ModifiedBy: "user:a-writer-mod@example.com",
-					ModifiedTS: ts.Add(5 * time.Second),
-				},
-				// Untouched.
-				{
-					ID:         "READER:a",
-					Parent:     root,
-					Users:      []string{"user:a-reader@example.com"},
-					Groups:     []string{"a-reader"},
-					ModifiedBy: "user:a-reader-mod@example.com",
-					ModifiedTS: ts,
-				},
-			}))
+			},
+			Fingerprint: "G7Hov8WrEwWHx1dQd7SMsKJERUI",
+		}))
+	})
+
+	t.Run("GetMetadata handles one prefix", func(t *testing.T) {
+		ctx, impl, _, rootMeta, expected := setup(t)
+		md, err := impl.GetMetadata(ctx, "a")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{
+			rootMeta,
+			expected["a"],
+		}))
+	})
+
+	t.Run("GetMetadata handles many prefixes", func(t *testing.T) {
+		ctx, impl, _, rootMeta, expected := setup(t)
+		// Returns only existing metadata, silently skipping undefined.
+		md, err := impl.GetMetadata(ctx, "a/b/c/d/e/")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{
+			rootMeta,
+			expected["a"],
+			expected["a/b"],
+			expected["a/b/c/d"],
+		}))
+	})
+
+	t.Run("GetMetadata handles root metadata", func(t *testing.T) {
+		ctx, impl, _, rootMeta, _ := setup(t)
+		md, err := impl.GetMetadata(ctx, "")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
+	})
+
+	t.Run("GetMetadata fails on bad prefix", func(t *testing.T) {
+		ctx, impl, _, _, _ := setup(t)
+		_, err := impl.GetMetadata(ctx, "???")
+		assert.Loosely(t, err, should.ErrLike("invalid package prefix"))
+	})
+
+	t.Run("UpdateMetadata noop call with existing metadata", func(t *testing.T) {
+		ctx, impl, _, _, expected := setup(t)
+		updated, err := impl.UpdateMetadata(ctx, "a", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			assert.Loosely(t, md, should.Resemble(expected["a"]))
+			return nil
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, updated, should.Resemble(expected["a"]))
+	})
 
-		t.Run("UpdateMetadata noop call with missing metadata", func(t *ftt.Test) {
-			updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				assert.Loosely(t, md, should.Resemble(&repopb.PrefixMetadata{Prefix: "z"}))
-				return nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, updated, should.BeNil)
-
-			// Still missing.
-			md, err := impl.GetMetadata(ctx, "z")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
+	t.Run("UpdateMetadata refuses to update root metadata", func(t *testing.T) {
+		ctx, impl, _, _, _ := setup(t)
+		_, err := impl.UpdateMetadata(ctx, "", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			panic("must not be called")
 		})
+		assert.Loosely(t, err, should.ErrLike("the root metadata is not modifiable"))
+	})
 
-		t.Run("UpdateMetadata creates new metadata", func(t *ftt.Test) {
-			updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				assert.Loosely(t, md, should.Resemble(&repopb.PrefixMetadata{Prefix: "z"}))
-				md.UpdateTime = timestamppb.New(ts)
-				md.UpdateUser = "user:updater@example.com"
-				md.Acls = []*repopb.PrefixMetadata_ACL{
-					{
-						Role: repopb.Role_READER,
-					},
-					{
-						Role:       repopb.Role_WRITER,
-						Principals: []string{"group:a", "user:a@example.com"},
-					},
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"group:b"},
-					},
-				}
-				return nil
-			})
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("UpdateMetadata updates existing metadata", func(t *testing.T) {
+		ctx, impl, root, rootMeta, expected := setup(t)
+		modTime := ts.Add(10 * time.Second)
 
-			// Changes compared to what was stored in the callback:
-			//  * Acls are ordered by Role now.
-			//  * READER is missing, the principals list was empty.
-			//  * Principals are sorted by "users first, then groups".
-			expected := &repopb.PrefixMetadata{
-				Prefix:      "z",
-				Fingerprint: "ppDqWKGcl8Pu1hMiXQ1hac0vAH0",
-				UpdateTime:  timestamppb.New(ts),
-				UpdateUser:  "user:updater@example.com",
-				Acls: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"group:b"},
-					},
-					{
-						Role:       repopb.Role_WRITER,
-						Principals: []string{"user:a@example.com", "group:a"},
-					},
+		newMD := proto.Clone(expected["a"]).(*repopb.PrefixMetadata)
+		newMD.UpdateTime = timestamppb.New(modTime)
+		newMD.UpdateUser = "user:updater@example.com"
+		newMD.Acls[0].Principals = []string{
+			"group:new-owning-group",
+			"user:new-owner@example.com",
+			"group:another-group",
+		}
+
+		updated, err := impl.UpdateMetadata(ctx, "a", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			assert.Loosely(t, md, should.Resemble(expected["a"]))
+			proto.Merge(md, newMD)
+			return nil
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// The returned metadata is different from newMD: order of principals is
+		// not preserved, and the fingerprint is populated.
+		newMD.Acls[0].Principals = []string{
+			"user:new-owner@example.com",
+			"group:new-owning-group",
+			"group:another-group",
+		}
+		newMD.Fingerprint = "MCRIAGe9tfXGxAZ-mTQbjQiJAlA" // new FP
+		assert.Loosely(t, updated, should.Resemble(newMD))
+
+		// GetMetadata sees the new metadata.
+		md, err := impl.GetMetadata(ctx, "a")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta, newMD}))
+
+		// Only touched "OWNER:..." legacy entity, since only owners changed.
+		legacy := prefixACLs(ctx, "a", nil)
+		assert.Loosely(t, datastore.Get(ctx, legacy), should.BeNil)
+		assert.Loosely(t, legacy, should.Resemble([]*packageACL{
+			{
+				ID:         "OWNER:a",
+				Parent:     root,
+				Users:      []string{"user:new-owner@example.com"},
+				Groups:     []string{"new-owning-group", "another-group"},
+				ModifiedBy: "user:updater@example.com",
+				ModifiedTS: modTime,
+				Rev:        1,
+			},
+			// Untouched.
+			{
+				ID:         "WRITER:a",
+				Parent:     root,
+				Users:      []string{"user:a-writer@example.com"},
+				Groups:     []string{"a-writer"},
+				ModifiedBy: "user:a-writer-mod@example.com",
+				ModifiedTS: ts.Add(5 * time.Second),
+			},
+			// Untouched.
+			{
+				ID:         "READER:a",
+				Parent:     root,
+				Users:      []string{"user:a-reader@example.com"},
+				Groups:     []string{"a-reader"},
+				ModifiedBy: "user:a-reader-mod@example.com",
+				ModifiedTS: ts,
+			},
+		}))
+	})
+
+	t.Run("UpdateMetadata noop call with missing metadata", func(t *testing.T) {
+		ctx, impl, _, rootMeta, _ := setup(t)
+		updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			assert.Loosely(t, md, should.Resemble(&repopb.PrefixMetadata{Prefix: "z"}))
+			return nil
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, updated, should.BeNil)
+
+		// Still missing.
+		md, err := impl.GetMetadata(ctx, "z")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
+	})
+
+	t.Run("UpdateMetadata creates new metadata", func(t *testing.T) {
+		ctx, impl, _, rootMeta, _ := setup(t)
+		updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			assert.Loosely(t, md, should.Resemble(&repopb.PrefixMetadata{Prefix: "z"}))
+			md.UpdateTime = timestamppb.New(ts)
+			md.UpdateUser = "user:updater@example.com"
+			md.Acls = []*repopb.PrefixMetadata_ACL{
+				{
+					Role: repopb.Role_READER,
+				},
+				{
+					Role:       repopb.Role_WRITER,
+					Principals: []string{"group:a", "user:a@example.com"},
+				},
+				{
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"group:b"},
 				},
 			}
-			assert.Loosely(t, updated, should.Resemble(expected))
-
-			// Stored indeed.
-			md, err := impl.GetMetadata(ctx, "z")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta, expected}))
+			return nil
 		})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("UpdateMetadata call with failing callback", func(t *ftt.Test) {
-			cbErr := errors.New("blah")
-			updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
-				md.UpdateUser = "user:must-be-ignored@example.com"
-				return cbErr
-			})
-			assert.Loosely(t, err, should.Equal(cbErr)) // exact same error object
-			assert.Loosely(t, updated, should.BeNil)
+		// Changes compared to what was stored in the callback:
+		//  * Acls are ordered by Role now.
+		//  * READER is missing, the principals list was empty.
+		//  * Principals are sorted by "users first, then groups".
+		expected := &repopb.PrefixMetadata{
+			Prefix:      "z",
+			Fingerprint: "ppDqWKGcl8Pu1hMiXQ1hac0vAH0",
+			UpdateTime:  timestamppb.New(ts),
+			UpdateUser:  "user:updater@example.com",
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"group:b"},
+				},
+				{
+					Role:       repopb.Role_WRITER,
+					Principals: []string{"user:a@example.com", "group:a"},
+				},
+			},
+		}
+		assert.Loosely(t, updated, should.Resemble(expected))
 
-			// Still missing.
-			md, err := impl.GetMetadata(ctx, "z")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
+		// Stored indeed.
+		md, err := impl.GetMetadata(ctx, "z")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta, expected}))
+	})
+
+	t.Run("UpdateMetadata call with failing callback", func(t *testing.T) {
+		ctx, impl, _, rootMeta, _ := setup(t)
+		cbErr := errors.New("blah")
+		updated, err := impl.UpdateMetadata(ctx, "z", func(_ context.Context, md *repopb.PrefixMetadata) error {
+			md.UpdateUser = "user:must-be-ignored@example.com"
+			return cbErr
 		})
+		assert.Loosely(t, err, should.Equal(cbErr)) // exact same error object
+		assert.Loosely(t, updated, should.BeNil)
+
+		// Still missing.
+		md, err := impl.GetMetadata(ctx, "z")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, md, should.Resemble([]*repopb.PrefixMetadata{rootMeta}))
 	})
 }
 
 func TestVisitMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
+	type visited struct {
+		prefix string
+		md     []string // pfx:role:principal, sorted
+	}
+
+	setup := func(t *testing.T) (context.Context, legacyStorageImpl, func(string) []visited) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ts := time.Unix(1525136124, 0).UTC()
 
@@ -351,11 +371,6 @@ func TestVisitMetadata(t *testing.T) {
 				ModifiedTS: ts,
 				Groups:     []string{group},
 			}), should.BeNil)
-		}
-
-		type visited struct {
-			prefix string
-			md     []string // pfx:role:principal, sorted
 		}
 
 		visit := func(pfx string) (res []visited) {
@@ -387,111 +402,118 @@ func TestVisitMetadata(t *testing.T) {
 		add("OWNER", "ab", "o-ab")
 		add("READER", "ab", "r-ab")
 
-		t.Run("Root listing", func(t *ftt.Test) {
-			assert.Loosely(t, visit(""), should.Resemble([]visited{
-				{
-					"", []string{
-						":OWNER:group:administrators",
-					},
-				},
-				{
-					"a", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-					},
-				},
-				{
-					"a/b/c", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-						"a/b/c:OWNER:group:o-abc",
-						"a/b/c:WRITER:group:w-abc",
-						"a/b/c:READER:group:r-abc",
-					},
-				},
-				{
-					"a/b/c/d", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-						"a/b/c:OWNER:group:o-abc",
-						"a/b/c:WRITER:group:w-abc",
-						"a/b/c:READER:group:r-abc",
-						"a/b/c/d:READER:group:r-abcd",
-					},
-				},
-				{
-					"ab", []string{
-						":OWNER:group:administrators",
-						"ab:OWNER:group:o-ab",
-						"ab:READER:group:r-ab",
-					},
-				},
-			}))
-		})
+		return ctx, impl, visit
+	}
 
-		t.Run("Prefix listing", func(t *ftt.Test) {
-			assert.Loosely(t, visit("a"), should.Resemble([]visited{
-				{
-					"a", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-					},
+	t.Run("Root listing", func(t *testing.T) {
+		_, _, visit := setup(t)
+		assert.Loosely(t, visit(""), should.Resemble([]visited{
+			{
+				"", []string{
+					":OWNER:group:administrators",
 				},
-				{
-					"a/b/c", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-						"a/b/c:OWNER:group:o-abc",
-						"a/b/c:WRITER:group:w-abc",
-						"a/b/c:READER:group:r-abc",
-					},
+			},
+			{
+				"a", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
 				},
-				{
-					"a/b/c/d", []string{
-						":OWNER:group:administrators",
-						"a:OWNER:group:o-a",
-						"a:READER:group:r-a",
-						"a/b/c:OWNER:group:o-abc",
-						"a/b/c:WRITER:group:w-abc",
-						"a/b/c:READER:group:r-abc",
-						"a/b/c/d:READER:group:r-abcd",
-					},
+			},
+			{
+				"a/b/c", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
+					"a/b/c:OWNER:group:o-abc",
+					"a/b/c:WRITER:group:w-abc",
+					"a/b/c:READER:group:r-abc",
 				},
-			}))
-		})
+			},
+			{
+				"a/b/c/d", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
+					"a/b/c:OWNER:group:o-abc",
+					"a/b/c:WRITER:group:w-abc",
+					"a/b/c:READER:group:r-abc",
+					"a/b/c/d:READER:group:r-abcd",
+				},
+			},
+			{
+				"ab", []string{
+					":OWNER:group:administrators",
+					"ab:OWNER:group:o-ab",
+					"ab:READER:group:r-ab",
+				},
+			},
+		}))
+	})
 
-		t.Run("Missing prefix listing", func(t *ftt.Test) {
-			assert.Loosely(t, visit("z/z/z"), should.Resemble([]visited{
-				{
-					"z/z/z", []string{":OWNER:group:administrators"},
+	t.Run("Prefix listing", func(t *testing.T) {
+		_, _, visit := setup(t)
+		assert.Loosely(t, visit("a"), should.Resemble([]visited{
+			{
+				"a", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
 				},
-			}))
-		})
+			},
+			{
+				"a/b/c", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
+					"a/b/c:OWNER:group:o-abc",
+					"a/b/c:WRITER:group:w-abc",
+					"a/b/c:READER:group:r-abc",
+				},
+			},
+			{
+				"a/b/c/d", []string{
+					":OWNER:group:administrators",
+					"a:OWNER:group:o-a",
+					"a:READER:group:r-a",
+					"a/b/c:OWNER:group:o-abc",
+					"a/b/c:WRITER:group:w-abc",
+					"a/b/c:READER:group:r-abc",
+					"a/b/c/d:READER:group:r-abcd",
+				},
+			},
+		}))
+	})
 
-		t.Run("Callback return value is respected, stopping right away", func(t *ftt.Test) {
-			seen := []string{}
-			err := impl.VisitMetadata(ctx, "a", func(p string, md []*repopb.PrefixMetadata) (bool, error) {
-				seen = append(seen, p)
-				return false, nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, seen, should.Resemble([]string{"a"}))
-		})
+	t.Run("Missing prefix listing", func(t *testing.T) {
+		_, _, visit := setup(t)
+		assert.Loosely(t, visit("z/z/z"), should.Resemble([]visited{
+			{
+				"z/z/z", []string{":OWNER:group:administrators"},
+			},
+		}))
+	})
 
-		t.Run("Callback return value is respected, stopping later", func(t *ftt.Test) {
-			seen := []string{}
-			err := impl.VisitMetadata(ctx, "a", func(p string, md []*repopb.PrefixMetadata) (bool, error) {
-				seen = append(seen, p)
-				return p != "a/b/c", nil
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, seen, should.Resemble([]string{"a", "a/b/c"})) // no a/b/c/d
+	t.Run("Callback return value is respected, stopping right away", func(t *testing.T) {
+		ctx, impl, _ := setup(t)
+		seen := []string{}
+		err := impl.VisitMetadata(ctx, "a", func(p string, md []*repopb.PrefixMetadata) (bool, error) {
+			seen = append(seen, p)
+			return false, nil
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, seen, should.Resemble([]string{"a"}))
+	})
+
+	t.Run("Callback return value is respected, stopping later", func(t *testing.T) {
+		ctx, impl, _ := setup(t)
+		seen := []string{}
+		err := impl.VisitMetadata(ctx, "a", func(p string, md []*repopb.PrefixMetadata) (bool, error) {
+			seen = append(seen, p)
+			return p != "a/b/c", nil
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, seen, should.Resemble([]string{"a", "a/b/c"})) // no a/b/c/d
 	})
 }
 
@@ -512,7 +534,7 @@ func TestParseKey(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		ftt.Run(fmt.Sprintf("works for %q", c.id), t, func(t *ftt.Test) {
+		t.Run(fmt.Sprintf("works for %q", c.id), func(t *testing.T) {
 			role, pfx, err := (&packageACL{ID: c.id}).parseKey()
 			assert.Loosely(t, role, should.Equal(c.role))
 			assert.Loosely(t, pfx, should.Equal(c.prefix))
@@ -528,7 +550,8 @@ func TestParseKey(t *testing.T) {
 func TestListACLsByPrefix(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) func(string, string) []string {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		add := func(role, pfx string) {
@@ -557,32 +580,43 @@ func TestListACLsByPrefix(t *testing.T) {
 		add("READER", "a/b/c/d")
 		add("READER", "ab")
 
-		t.Run("Root listing", func(t *ftt.Test) {
-			assert.Loosely(t, list("OWNER", ""), should.Resemble([]string{
-				"OWNER:a", "OWNER:a/b/c", "OWNER:ab",
-			}))
-			assert.Loosely(t, list("READER", ""), should.Resemble([]string{
-				"READER:a", "READER:a/b/c", "READER:a/b/c/d", "READER:ab",
-			}))
-			assert.Loosely(t, list("WRITER", ""), should.Resemble([]string(nil)))
-		})
+		return list
+	}
 
-		t.Run("Non-root listing", func(t *ftt.Test) {
-			assert.Loosely(t, list("OWNER", "a"), should.Resemble([]string{"OWNER:a/b/c"}))
-			assert.Loosely(t, list("READER", "a"), should.Resemble([]string{"READER:a/b/c", "READER:a/b/c/d"}))
-			assert.Loosely(t, list("WRITER", "a"), should.Resemble([]string(nil)))
-		})
+	t.Run("Root listing", func(t *testing.T) {
+		list := setup(t)
+		assert.Loosely(t, list("OWNER", ""), should.Resemble([]string{
+			"OWNER:a", "OWNER:a/b/c", "OWNER:ab",
+		}))
+		assert.Loosely(t, list("READER", ""), should.Resemble([]string{
+			"READER:a", "READER:a/b/c", "READER:a/b/c/d", "READER:ab",
+		}))
+		assert.Loosely(t, list("WRITER", ""), should.Resemble([]string(nil)))
+	})
 
-		t.Run("Non-existing prefix listing", func(t *ftt.Test) {
-			assert.Loosely(t, list("OWNER", "z"), should.Resemble([]string(nil)))
-		})
+	t.Run("Non-root listing", func(t *testing.T) {
+		list := setup(t)
+		assert.Loosely(t, list("OWNER", "a"), should.Resemble([]string{"OWNER:a/b/c"}))
+		assert.Loosely(t, list("READER", "a"), should.Resemble([]string{"READER:a/b/c", "READER:a/b/c/d"}))
+		assert.Loosely(t, list("WRITER", "a"), should.Resemble([]string(nil)))
+	})
+
+	t.Run("Non-existing prefix listing", func(t *testing.T) {
+		list := setup(t)
+		assert.Loosely(t, list("OWNER", "z"), should.Resemble([]string(nil)))
 	})
 }
 
 func TestMetadataGraph(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With metadataGraph", t, func(t *ftt.Test) {
+	type visited struct {
+		prefix string
+		md     []string // pfx:role:principal, sorted
+	}
+
+	setup := func(t *testing.T) func(string) []visited {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ts := time.Unix(1525136124, 0).UTC()
 
@@ -605,11 +639,6 @@ func TestMetadataGraph(t *testing.T) {
 					ModifiedTS: ts, // to mark as non-empty
 				},
 			})
-		}
-
-		type visited struct {
-			prefix string
-			md     []string // pfx:role:principal, sorted
 		}
 
 		freezeAndVisit := func(node string) (v []visited) {
@@ -640,108 +669,114 @@ func TestMetadataGraph(t *testing.T) {
 		insert("READER", "a/bc", "reader-abc")
 		insert("BOGUS", "a/b", "bogus-ab")
 
-		t.Run("Traverse from the root", func(t *ftt.Test) {
-			assert.Loosely(t, freezeAndVisit(""), should.Resemble([]visited{
-				{"", []string{":OWNER:group:root"}},
-				{
-					"a", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-					},
-				},
-				{
-					"a/b", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-					},
-				},
-				{
-					"a/b/c", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-					},
-				},
-				{
-					"a/b/c/d", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-						"a/b/c/d:OWNER:group:owner-abc",
-					},
-				},
-				{
-					"a/bc", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/bc:READER:group:reader-abc",
-					},
-				},
-				{
-					"b", []string{
-						":OWNER:group:root",
-						"b:OWNER:group:owner-b",
-					},
-				},
-			}))
-		})
+		return freezeAndVisit
+	}
 
-		t.Run("Traverse from some prefix", func(t *ftt.Test) {
-			assert.Loosely(t, freezeAndVisit("a/b"), should.Resemble([]visited{
-				{
-					"a/b", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-					},
+	t.Run("Traverse from the root", func(t *testing.T) {
+		freezeAndVisit := setup(t)
+		assert.Loosely(t, freezeAndVisit(""), should.Resemble([]visited{
+			{"", []string{":OWNER:group:root"}},
+			{
+				"a", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
 				},
-				{
-					"a/b/c", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-					},
+			},
+			{
+				"a/b", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
 				},
-				{
-					"a/b/c/d", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-						"a/b/c/d:OWNER:group:owner-abc",
-					},
+			},
+			{
+				"a/b/c", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
 				},
-			}))
-		})
+			},
+			{
+				"a/b/c/d", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
+					"a/b/c/d:OWNER:group:owner-abc",
+				},
+			},
+			{
+				"a/bc", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/bc:READER:group:reader-abc",
+				},
+			},
+			{
+				"b", []string{
+					":OWNER:group:root",
+					"b:OWNER:group:owner-b",
+				},
+			},
+		}))
+	})
 
-		t.Run("Traverse from some deep prefix", func(t *ftt.Test) {
-			assert.Loosely(t, freezeAndVisit("a/b/c/d/e"), should.Resemble([]visited{
-				{
-					"a/b/c/d/e", []string{
-						":OWNER:group:root",
-						"a:OWNER:group:owner-a",
-						"a:READER:group:reader-a",
-						"a/b:READER:group:reader-ab",
-						"a/b/c/d:OWNER:group:owner-abc",
-					},
+	t.Run("Traverse from some prefix", func(t *testing.T) {
+		freezeAndVisit := setup(t)
+		assert.Loosely(t, freezeAndVisit("a/b"), should.Resemble([]visited{
+			{
+				"a/b", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
 				},
-			}))
-		})
+			},
+			{
+				"a/b/c", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
+				},
+			},
+			{
+				"a/b/c/d", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
+					"a/b/c/d:OWNER:group:owner-abc",
+				},
+			},
+		}))
+	})
 
-		t.Run("Traverse from some non-existing prefix", func(t *ftt.Test) {
-			assert.Loosely(t, freezeAndVisit("z/z/z"), should.Resemble([]visited{
-				{
-					"z/z/z", []string{":OWNER:group:root"},
+	t.Run("Traverse from some deep prefix", func(t *testing.T) {
+		freezeAndVisit := setup(t)
+		assert.Loosely(t, freezeAndVisit("a/b/c/d/e"), should.Resemble([]visited{
+			{
+				"a/b/c/d/e", []string{
+					":OWNER:group:root",
+					"a:OWNER:group:owner-a",
+					"a:READER:group:reader-a",
+					"a/b:READER:group:reader-ab",
+					"a/b/c/d:OWNER:group:owner-abc",
 				},
-			}))
-		})
+			},
+		}))
+	})
+
+	t.Run("Traverse from some non-existing prefix", func(t *testing.T) {
+		freezeAndVisit := setup(t)
+		assert.Loosely(t, freezeAndVisit("z/z/z"), should.Resemble([]visited{
+			{
+				"z/z/z", []string{":OWNER:group:root"},
+			},
+		}))
 	})
 }

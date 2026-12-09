@@ -17,7 +17,6 @@ package metadata
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,9 +31,7 @@ func TestCalculateFingerprint(t *testing.T) {
 		return md.Fingerprint
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.Loosely(t, call(&repopb.PrefixMetadata{}), should.Equal("MvCPQuqSLssfbtMFiqBzZOdINQo"))
-		assert.Loosely(t, call(&repopb.PrefixMetadata{Fingerprint: "zzz"}), should.Equal("MvCPQuqSLssfbtMFiqBzZOdINQo"))
-		assert.Loosely(t, call(&repopb.PrefixMetadata{Prefix: "a"}), should.Equal("B96o1ElnpJUTe-Hf3dyT_S7KoTw"))
-	})
+	assert.Loosely(t, call(&repopb.PrefixMetadata{}), should.Equal("MvCPQuqSLssfbtMFiqBzZOdINQo"))
+	assert.Loosely(t, call(&repopb.PrefixMetadata{Fingerprint: "zzz"}), should.Equal("MvCPQuqSLssfbtMFiqBzZOdINQo"))
+	assert.Loosely(t, call(&repopb.PrefixMetadata{Prefix: "a"}), should.Equal("B96o1ElnpJUTe-Hf3dyT_S7KoTw"))
 }

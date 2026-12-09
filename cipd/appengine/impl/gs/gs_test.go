@@ -28,7 +28,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -37,20 +36,21 @@ import (
 func TestImpl(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocked service", t, func(c *ftt.Test) {
+	type call struct {
+		Method   string
+		Path     string
+		Query    url.Values
+		Range    string // value of Range request header
+		Code     int
+		Response any
+		Location string // value of Location response header
+		NonJSON  bool   // if true, do not put alt=json in the expected URL
+	}
+
+	setup := func(t *testing.T) (context.Context, *impl, *httptest.Server, func(call), func(string) *impl) {
+		t.Helper()
 		ctx, cl := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 		cl.SetTimerCallback(func(d time.Duration, t clock.Timer) { cl.Add(d) })
-
-		type call struct {
-			Method   string
-			Path     string
-			Query    url.Values
-			Range    string // value of Range request header
-			Code     int
-			Response any
-			Location string // value of Location response header
-			NonJSON  bool   // if true, do not put alt=json in the expected URL
-		}
 
 		lock := sync.Mutex{}
 		expected := []call{}
@@ -82,9 +82,9 @@ func TestImpl(t *testing.T) {
 			q := r.URL.Query()
 			q.Del("prettyPrint") // not really relevant to anything
 
-			assert.Loosely(c, r.Method+" "+r.URL.Path, should.Equal(next.Method+" "+next.Path))
-			assert.Loosely(c, q, should.Match(next.Query))
-			assert.Loosely(c, r.Header.Get("Range"), should.Equal(next.Range))
+			assert.Loosely(t, r.Method+" "+r.URL.Path, should.Equal(next.Method+" "+next.Path))
+			assert.Loosely(t, q, should.Match(next.Query))
+			assert.Loosely(t, r.Header.Get("Range"), should.Equal(next.Range))
 
 			var response []byte
 			var err error
@@ -96,7 +96,7 @@ func TestImpl(t *testing.T) {
 				} else {
 					w.Header().Set("Content-Type", "application/json")
 					response, err = json.Marshal(next.Response)
-					assert.Loosely(c, err, should.BeNil)
+					assert.Loosely(t, err, should.BeNil)
 				}
 			}
 
@@ -110,7 +110,7 @@ func TestImpl(t *testing.T) {
 				w.Write(response)
 			}
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		gs := &impl{
 			ctx:              ctx,
@@ -127,443 +127,474 @@ func TestImpl(t *testing.T) {
 			}
 		}
 
-		c.Run("Size - exists", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-			})
-			s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, err, should.BeNil)
-			assert.That(c, s, should.Equal[uint64](123))
-			assert.Loosely(c, yes, should.BeTrue)
+		return ctx, gs, srv, expect, withProject
+	}
+
+	t.Run("Size - exists", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
 		})
+		s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, s, should.Equal[uint64](123))
+		assert.Loosely(t, yes, should.BeTrue)
+	})
 
-		c.Run("Size - user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query:  url.Values{"userProject": {"proj"}},
-			})
-			s, yes, err := withProject("proj").Size(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, err, should.BeNil)
-			assert.That(c, s, should.Equal[uint64](123))
-			assert.Loosely(c, yes, should.BeTrue)
+	t.Run("Size - user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query:  url.Values{"userProject": {"proj"}},
 		})
+		s, yes, err := withProject("proj").Size(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, s, should.Equal[uint64](123))
+		assert.Loosely(t, yes, should.BeTrue)
+	})
 
-		c.Run("Size - missing", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Code:   http.StatusNotFound,
-			})
-			s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, s, should.BeZero)
-			assert.Loosely(c, yes, should.BeFalse)
+	t.Run("Size - missing", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Code:   http.StatusNotFound,
 		})
+		s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, s, should.BeZero)
+		assert.Loosely(t, yes, should.BeFalse)
+	})
 
-		c.Run("Size - error", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Code:   http.StatusForbidden,
-			})
-			s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusForbidden))
-			assert.Loosely(c, s, should.BeZero)
-			assert.Loosely(c, yes, should.BeFalse)
+	t.Run("Size - error", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Code:   http.StatusForbidden,
 		})
+		s, yes, err := gs.Size(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusForbidden))
+		assert.Loosely(t, s, should.BeZero)
+		assert.Loosely(t, yes, should.BeFalse)
+	})
 
-		c.Run("Copy unconditional", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-			})
-			assert.Loosely(c, gs.Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1), should.BeNil)
+	t.Run("Copy unconditional", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
 		})
+		assert.Loosely(t, gs.Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1), should.BeNil)
+	})
 
-		c.Run("Copy, user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query:  url.Values{"userProject": {"proj"}},
-			})
-			assert.Loosely(c, withProject("proj").Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1), should.BeNil)
+	t.Run("Copy, user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query:  url.Values{"userProject": {"proj"}},
 		})
+		assert.Loosely(t, withProject("proj").Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1), should.BeNil)
+	})
 
-		c.Run("Copy conditional", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifSourceGenerationMatch": {"1"},
-					"ifGenerationMatch":       {"2"},
-				},
-			})
-			assert.Loosely(c, gs.Copy(ctx, "/dst_bucket/dst_obj", 2, "/src_bucket/src_obj", 1), should.BeNil)
+	t.Run("Copy conditional", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifSourceGenerationMatch": {"1"},
+				"ifGenerationMatch":       {"2"},
+			},
 		})
+		assert.Loosely(t, gs.Copy(ctx, "/dst_bucket/dst_obj", 2, "/src_bucket/src_obj", 1), should.BeNil)
+	})
 
-		c.Run("Copy error", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Code:   http.StatusForbidden,
-			})
-			err := gs.Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1)
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusForbidden))
+	t.Run("Copy error", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Code:   http.StatusForbidden,
 		})
+		err := gs.Copy(ctx, "/dst_bucket/dst_obj", -1, "/src_bucket/src_obj", -1)
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusForbidden))
+	})
 
-		c.Run("Delete present", func(c *ftt.Test) {
-			expect(call{
-				Method: "DELETE",
-				Path:   "/b/bucket/o/a/b/c",
-			})
-			assert.Loosely(c, gs.Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	t.Run("Delete present", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "DELETE",
+			Path:   "/b/bucket/o/a/b/c",
 		})
+		assert.Loosely(t, gs.Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	})
 
-		c.Run("Delete present, user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "DELETE",
-				Path:   "/b/bucket/o/a/b/c",
-				Query:  url.Values{"userProject": {"proj"}},
-			})
-			assert.Loosely(c, withProject("proj").Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	t.Run("Delete present, user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "DELETE",
+			Path:   "/b/bucket/o/a/b/c",
+			Query:  url.Values{"userProject": {"proj"}},
 		})
+		assert.Loosely(t, withProject("proj").Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	})
 
-		c.Run("Delete missing", func(c *ftt.Test) {
-			expect(call{
-				Method: "DELETE",
-				Path:   "/b/bucket/o/a/b/c",
-				Code:   http.StatusNotFound,
-			})
-			assert.Loosely(c, gs.Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	t.Run("Delete missing", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "DELETE",
+			Path:   "/b/bucket/o/a/b/c",
+			Code:   http.StatusNotFound,
 		})
+		assert.Loosely(t, gs.Delete(ctx, "/bucket/a/b/c"), should.BeNil)
+	})
 
-		c.Run("Delete error", func(c *ftt.Test) {
-			expect(call{
-				Method: "DELETE",
-				Path:   "/b/bucket/o/a/b/c",
-				Code:   http.StatusForbidden,
-			})
-			assert.Loosely(c, StatusCode(gs.Delete(ctx, "/bucket/a/b/c")), should.Equal(http.StatusForbidden))
+	t.Run("Delete error", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "DELETE",
+			Path:   "/b/bucket/o/a/b/c",
+			Code:   http.StatusForbidden,
 		})
+		assert.Loosely(t, StatusCode(gs.Delete(ctx, "/bucket/a/b/c")), should.Equal(http.StatusForbidden))
+	})
 
-		c.Run("Publish success", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-			})
-			assert.Loosely(c, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	t.Run("Publish success", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
 		})
+		assert.Loosely(t, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	})
 
-		c.Run("Publish success, user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-					"userProject":             {"proj"},
-				},
-			})
-			assert.Loosely(c, withProject("proj").Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	t.Run("Publish success, user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+				"userProject":             {"proj"},
+			},
 		})
+		assert.Loosely(t, withProject("proj").Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	})
 
-		c.Run("Publish bad precondition on srcGen", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-				Code: http.StatusPreconditionFailed,
-			})
-			expect(call{
-				Method: "GET",
-				Path:   "/b/dst_bucket/o/dst_obj",
-				Code:   http.StatusNotFound,
-			})
-			err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusPreconditionFailed))
-			assert.Loosely(c, err, should.ErrLike("unexpected generation number"))
+	t.Run("Publish bad precondition on srcGen", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
+			Code: http.StatusPreconditionFailed,
 		})
-
-		c.Run("Publish general error", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-				Code: http.StatusForbidden,
-			})
-			err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusForbidden))
+		expect(call{
+			Method: "GET",
+			Path:   "/b/dst_bucket/o/dst_obj",
+			Code:   http.StatusNotFound,
 		})
+		err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusPreconditionFailed))
+		assert.Loosely(t, err, should.ErrLike("unexpected generation number"))
+	})
 
-		c.Run("Publish missing source object", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-				Code: http.StatusNotFound,
-			})
-			expect(call{
-				Method: "GET",
-				Path:   "/b/dst_bucket/o/dst_obj",
-				Code:   http.StatusNotFound,
-			})
-			err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusNotFound))
-			assert.Loosely(c, err, should.ErrLike("the source object is missing"))
+	t.Run("Publish general error", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
+			Code: http.StatusForbidden,
 		})
+		err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusForbidden))
+	})
 
-		c.Run("Publish already published (failed precondition on dstGen)", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-				Code: http.StatusPreconditionFailed,
-			})
-			expect(call{
-				Method: "GET",
-				Path:   "/b/dst_bucket/o/dst_obj",
-			})
-			assert.Loosely(c, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	t.Run("Publish missing source object", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
+			Code: http.StatusNotFound,
 		})
-
-		c.Run("Publish already published, only srcDst precondition", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch": {"0"},
-				},
-				Code: http.StatusPreconditionFailed,
-			})
-			assert.Loosely(c, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", -1), should.BeNil)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/dst_bucket/o/dst_obj",
+			Code:   http.StatusNotFound,
 		})
+		err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusNotFound))
+		assert.Loosely(t, err, should.ErrLike("the source object is missing"))
+	})
 
-		c.Run("Publish error when checking presence", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
-				Query: url.Values{
-					"ifGenerationMatch":       {"0"},
-					"ifSourceGenerationMatch": {"1"},
-				},
-				Code: http.StatusNotFound,
-			})
-			expect(call{
-				Method: "GET",
-				Path:   "/b/dst_bucket/o/dst_obj",
-				Code:   http.StatusForbidden,
-			})
-			err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusForbidden))
+	t.Run("Publish already published (failed precondition on dstGen)", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
+			Code: http.StatusPreconditionFailed,
 		})
-
-		c.Run("StartUpload success", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/upload/storage/v1/b/bucket/o",
-				Query: url.Values{
-					"name":       {"a/b/c"},
-					"uploadType": {"resumable"},
-				},
-				Location: "http://upload-session.example.com/a/b/c",
-			})
-			url, err := gs.StartUpload(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, url, should.Equal("http://upload-session.example.com/a/b/c"))
+		expect(call{
+			Method: "GET",
+			Path:   "/b/dst_bucket/o/dst_obj",
 		})
+		assert.Loosely(t, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1), should.BeNil)
+	})
 
-		c.Run("StartUpload success, user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/upload/storage/v1/b/bucket/o",
-				Query: url.Values{
-					"name":        {"a/b/c"},
-					"uploadType":  {"resumable"},
-					"userProject": {"proj"},
-				},
-				Location: "http://upload-session.example.com/a/b/c",
-			})
-			url, err := withProject("proj").StartUpload(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, url, should.Equal("http://upload-session.example.com/a/b/c"))
+	t.Run("Publish already published, only srcDst precondition", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch": {"0"},
+			},
+			Code: http.StatusPreconditionFailed,
 		})
+		assert.Loosely(t, gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", -1), should.BeNil)
+	})
 
-		c.Run("StartUpload error", func(c *ftt.Test) {
-			expect(call{
-				Method: "POST",
-				Path:   "/upload/storage/v1/b/bucket/o",
-				Query: url.Values{
-					"name":       {"a/b/c"},
-					"uploadType": {"resumable"},
-				},
-				Code: http.StatusForbidden,
-			})
-			url, err := gs.StartUpload(ctx, "/bucket/a/b/c")
-			assert.Loosely(c, StatusCode(err), should.Equal(http.StatusForbidden))
-			assert.Loosely(c, url, should.BeEmpty)
+	t.Run("Publish error when checking presence", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/b/src_bucket/o/src_obj/copyTo/b/dst_bucket/o/dst_obj",
+			Query: url.Values{
+				"ifGenerationMatch":       {"0"},
+				"ifSourceGenerationMatch": {"1"},
+			},
+			Code: http.StatusNotFound,
 		})
-
-		c.Run("CancelUpload success", func(c *ftt.Test) {
-			expect(call{
-				Method:  "DELETE",
-				Path:    "/upload_url",
-				NonJSON: true,
-				Code:    499,
-			})
-			assert.Loosely(c, gs.CancelUpload(ctx, srv.URL+"/upload_url"), should.BeNil)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/dst_bucket/o/dst_obj",
+			Code:   http.StatusForbidden,
 		})
+		err := gs.Publish(ctx, "/dst_bucket/dst_obj", "/src_bucket/src_obj", 1)
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusForbidden))
+	})
 
-		c.Run("CancelUpload error", func(c *ftt.Test) {
-			expect(call{
-				Method:  "DELETE",
-				Path:    "/upload_url",
-				NonJSON: true,
-				Code:    400,
-			})
-			assert.Loosely(c, gs.CancelUpload(ctx, srv.URL+"/upload_url"), should.NotBeNil)
+	t.Run("StartUpload success", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/upload/storage/v1/b/bucket/o",
+			Query: url.Values{
+				"name":       {"a/b/c"},
+				"uploadType": {"resumable"},
+			},
+			Location: "http://upload-session.example.com/a/b/c",
 		})
+		url, err := gs.StartUpload(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url, should.Equal("http://upload-session.example.com/a/b/c"))
+	})
 
-		c.Run("Reader works", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Response: map[string]string{
-					"generation": "123",
-					"size":       "1000",
-				},
-			})
-			r, err := gs.Reader(ctx, "/bucket/a/b/c", 0, 0)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, r, should.NotBeNil)
-
-			assert.Loosely(c, r.Generation(), should.Equal(123))
-			assert.Loosely(c, r.Size(), should.Equal(1000))
-
-			// Read from the middle.
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"alt":        {"media"},
-					"generation": {"123"},
-				},
-				Range:    "bytes=100-104",
-				Response: "12345",
-			})
-			buf := make([]byte, 5)
-			n, err := r.ReadAt(buf, 100)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, n, should.Equal(5))
-			assert.Loosely(c, string(buf), should.Equal("12345"))
-
-			// Read close to the end.
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"alt":        {"media"},
-					"generation": {"123"},
-				},
-				Range:    "bytes=998-999",
-				Response: "12",
-			})
-			buf = make([]byte, 5)
-			n, err = r.ReadAt(buf, 998)
-			assert.Loosely(c, err, should.Equal(io.EOF))
-			assert.Loosely(c, n, should.Equal(2))
-			assert.Loosely(c, string(buf), should.Equal("12\x00\x00\x00"))
-
-			// Read past the end.
-			n, err = r.ReadAt(buf, 1000)
-			assert.Loosely(c, err, should.Equal(io.EOF))
-			assert.Loosely(c, n, should.BeZero)
+	t.Run("StartUpload success, user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/upload/storage/v1/b/bucket/o",
+			Query: url.Values{
+				"name":        {"a/b/c"},
+				"uploadType":  {"resumable"},
+				"userProject": {"proj"},
+			},
+			Location: "http://upload-session.example.com/a/b/c",
 		})
+		url, err := withProject("proj").StartUpload(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, url, should.Equal("http://upload-session.example.com/a/b/c"))
+	})
 
-		c.Run("Reader with generation", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"generation": {"123"},
-				},
-				Response: map[string]string{
-					"generation": "123",
-					"size":       "1000",
-				},
-			})
-			r, err := gs.Reader(ctx, "/bucket/a/b/c", 123, 0)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, r, should.NotBeNil)
-			assert.Loosely(c, r.Generation(), should.Equal(123))
-			assert.Loosely(c, r.Size(), should.Equal(1000))
+	t.Run("StartUpload error", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "POST",
+			Path:   "/upload/storage/v1/b/bucket/o",
+			Query: url.Values{
+				"name":       {"a/b/c"},
+				"uploadType": {"resumable"},
+			},
+			Code: http.StatusForbidden,
 		})
+		url, err := gs.StartUpload(ctx, "/bucket/a/b/c")
+		assert.Loosely(t, StatusCode(err), should.Equal(http.StatusForbidden))
+		assert.Loosely(t, url, should.BeEmpty)
+	})
 
-		c.Run("Reader with user project", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"userProject": {"proj"},
-				},
-				Response: map[string]string{
-					"size": "1000",
-				},
-			})
-			r, err := withProject("proj").Reader(ctx, "/bucket/a/b/c", 0, 0)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, r, should.NotBeNil)
-			assert.Loosely(c, r.Size(), should.Equal(1000))
+	t.Run("CancelUpload success", func(t *testing.T) {
+		ctx, gs, srv, expect, _ := setup(t)
+		expect(call{
+			Method:  "DELETE",
+			Path:    "/upload_url",
+			NonJSON: true,
+			Code:    499,
 		})
+		assert.Loosely(t, gs.CancelUpload(ctx, srv.URL+"/upload_url"), should.BeNil)
+	})
 
-		c.Run("Reader with speed limit", func(c *ftt.Test) {
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"generation": {"123"},
-				},
-				Response: map[string]string{
-					"generation": "123",
-					"size":       "1000",
-				},
-			})
-			r, err := gs.Reader(ctx, "/bucket/a/b/c", 123, 100)
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, r, should.NotBeNil)
-
-			buf := make([]byte, 100)
-			expect(call{
-				Method: "GET",
-				Path:   "/b/bucket/o/a/b/c",
-				Query: url.Values{
-					"alt":        {"media"},
-					"generation": {"123"},
-				},
-				Range:    "bytes=899-998",
-				Response: strings.Repeat("A", 100),
-			})
-			n, err := r.ReadAt(buf, 899)
-			assert.NoErr(c, err)
-			assert.That(c, n, should.Equal(100))
+	t.Run("CancelUpload error", func(t *testing.T) {
+		ctx, gs, srv, expect, _ := setup(t)
+		expect(call{
+			Method:  "DELETE",
+			Path:    "/upload_url",
+			NonJSON: true,
+			Code:    400,
 		})
+		assert.Loosely(t, gs.CancelUpload(ctx, srv.URL+"/upload_url"), should.NotBeNil)
+	})
+
+	t.Run("Reader works", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Response: map[string]string{
+				"generation": "123",
+				"size":       "1000",
+			},
+		})
+		r, err := gs.Reader(ctx, "/bucket/a/b/c", 0, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.NotBeNil)
+
+		assert.Loosely(t, r.Generation(), should.Equal(123))
+		assert.Loosely(t, r.Size(), should.Equal(1000))
+
+		// Read from the middle.
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"alt":        {"media"},
+				"generation": {"123"},
+			},
+			Range:    "bytes=100-104",
+			Response: "12345",
+		})
+		buf := make([]byte, 5)
+		n, err := r.ReadAt(buf, 100)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, n, should.Equal(5))
+		assert.Loosely(t, string(buf), should.Equal("12345"))
+
+		// Read close to the end.
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"alt":        {"media"},
+				"generation": {"123"},
+			},
+			Range:    "bytes=998-999",
+			Response: "12",
+		})
+		buf = make([]byte, 5)
+		n, err = r.ReadAt(buf, 998)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, n, should.Equal(2))
+		assert.Loosely(t, string(buf), should.Equal("12\x00\x00\x00"))
+
+		// Read past the end.
+		n, err = r.ReadAt(buf, 1000)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, n, should.BeZero)
+	})
+
+	t.Run("Reader with generation", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"generation": {"123"},
+			},
+			Response: map[string]string{
+				"generation": "123",
+				"size":       "1000",
+			},
+		})
+		r, err := gs.Reader(ctx, "/bucket/a/b/c", 123, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.NotBeNil)
+		assert.Loosely(t, r.Generation(), should.Equal(123))
+		assert.Loosely(t, r.Size(), should.Equal(1000))
+	})
+
+	t.Run("Reader with user project", func(t *testing.T) {
+		ctx, _, _, expect, withProject := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"userProject": {"proj"},
+			},
+			Response: map[string]string{
+				"size": "1000",
+			},
+		})
+		r, err := withProject("proj").Reader(ctx, "/bucket/a/b/c", 0, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.NotBeNil)
+		assert.Loosely(t, r.Size(), should.Equal(1000))
+	})
+
+	t.Run("Reader with speed limit", func(t *testing.T) {
+		ctx, gs, _, expect, _ := setup(t)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"generation": {"123"},
+			},
+			Response: map[string]string{
+				"generation": "123",
+				"size":       "1000",
+			},
+		})
+		r, err := gs.Reader(ctx, "/bucket/a/b/c", 123, 100)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, r, should.NotBeNil)
+
+		buf := make([]byte, 100)
+		expect(call{
+			Method: "GET",
+			Path:   "/b/bucket/o/a/b/c",
+			Query: url.Values{
+				"alt":        {"media"},
+				"generation": {"123"},
+			},
+			Range:    "bytes=899-998",
+			Response: strings.Repeat("A", 100),
+		})
+		n, err := r.ReadAt(buf, 899)
+		assert.NoErr(t, err)
+		assert.That(t, n, should.Equal(100))
 	})
 }
 

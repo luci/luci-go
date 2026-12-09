@@ -17,7 +17,6 @@ package gs
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,39 +24,35 @@ import (
 func TestValidatePath(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePath works", t, func(t *ftt.Test) {
-		good := []string{
-			"/z/z",
-			"/z/z/z/z/z/z/z",
-		}
-		for _, p := range good {
-			assert.Loosely(t, ValidatePath(p), should.BeNil)
-		}
-		bad := []string{
-			"",
-			"z/z/z",
-			"/zzz",
-			"//zz",
-			"/z//z",
-			"/z/z/",
-			"/z/z\n",
-			"/z/🤦",
-		}
-		for _, p := range bad {
-			assert.Loosely(t, ValidatePath(p), should.NotBeNil)
-		}
-	})
+	good := []string{
+		"/z/z",
+		"/z/z/z/z/z/z/z",
+	}
+	for _, p := range good {
+		assert.Loosely(t, ValidatePath(p), should.BeNil)
+	}
+	bad := []string{
+		"",
+		"z/z/z",
+		"/zzz",
+		"//zz",
+		"/z//z",
+		"/z/z/",
+		"/z/z\n",
+		"/z/🤦",
+	}
+	for _, p := range bad {
+		assert.Loosely(t, ValidatePath(p), should.NotBeNil)
+	}
 }
 
 func TestSplitPath(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("SplitPath works", t, func(t *ftt.Test) {
-		bucket, path := SplitPath("/a/b/c/d")
-		assert.Loosely(t, bucket, should.Equal("a"))
-		assert.Loosely(t, path, should.Equal("b/c/d"))
+	bucket, path := SplitPath("/a/b/c/d")
+	assert.Loosely(t, bucket, should.Equal("a"))
+	assert.Loosely(t, path, should.Equal("b/c/d"))
 
-		assert.Loosely(t, func() { SplitPath("") }, should.Panic)
-		assert.Loosely(t, func() { SplitPath("/zzz") }, should.Panic)
-	})
+	assert.Loosely(t, func() { SplitPath("") }, should.Panic)
+	assert.Loosely(t, func() { SplitPath("/zzz") }, should.Panic)
 }
