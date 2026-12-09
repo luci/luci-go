@@ -18,53 +18,48 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestAddLine(t *testing.T) {
-	ftt.Run("Add line or file path", t, func(t *ftt.Test) {
-		signal := &CompileFailureSignal{}
-		signal.AddLine("a/b", 12)
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12}}))
-		signal.AddLine("a/b", 14)
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}}))
-		signal.AddLine("c/d", 8)
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}}))
-		signal.AddLine("a/b", 14)
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}}))
-		signal.AddFilePath("x/y")
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}, "x/y": {}}))
-		signal.AddFilePath("x/y")
-		assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}, "x/y": {}}))
-	})
+	signal := &CompileFailureSignal{}
+	signal.AddLine("a/b", 12)
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12}}))
+	signal.AddLine("a/b", 14)
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}}))
+	signal.AddLine("c/d", 8)
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}}))
+	signal.AddLine("a/b", 14)
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}}))
+	signal.AddFilePath("x/y")
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}, "x/y": {}}))
+	signal.AddFilePath("x/y")
+	assert.Loosely(t, signal.Files, should.Match(map[string][]int{"a/b": {12, 14}, "c/d": {8}, "x/y": {}}))
 }
 
 func TestCalculateDependencyMap(t *testing.T) {
-	ftt.Run("Calculate dependency map", t, func(t *ftt.Test) {
-		signal := &CompileFailureSignal{
-			Edges: []*CompileFailureEdge{
-				{
-					Dependencies: []string{
-						"x/y/a.h",
-						"xx/yy/b.h",
-					},
-				},
-				{
-					Dependencies: []string{
-						"y/z/a.cc",
-						"zz/y/c.yy",
-						"x/y/a.h",
-					},
+	signal := &CompileFailureSignal{
+		Edges: []*CompileFailureEdge{
+			{
+				Dependencies: []string{
+					"x/y/a.h",
+					"xx/yy/b.h",
 				},
 			},
-		}
-		signal.CalculateDependencyMap(context.Background())
-		assert.Loosely(t, signal.DependencyMap, should.Match(map[string][]string{
-			"a": {"x/y/a.h", "y/z/a.cc"},
-			"b": {"xx/yy/b.h"},
-			"c": {"zz/y/c.yy"},
-		}))
-	})
+			{
+				Dependencies: []string{
+					"y/z/a.cc",
+					"zz/y/c.yy",
+					"x/y/a.h",
+				},
+			},
+		},
+	}
+	signal.CalculateDependencyMap(context.Background())
+	assert.Loosely(t, signal.DependencyMap, should.Match(map[string][]string{
+		"a": {"x/y/a.h", "y/z/a.cc"},
+		"b": {"xx/yy/b.h"},
+		"c": {"zz/y/c.yy"},
+	}))
 }

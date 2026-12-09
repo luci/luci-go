@@ -26,7 +26,6 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -45,7 +44,7 @@ func TestCollectGlobalMetrics(t *testing.T) {
 	c := memory.Use(context.Background())
 	c, _ = tsmon.WithDummyInMemory(c)
 
-	ftt.Run("running compile analyses", t, func(t *ftt.Test) {
+	t.Run("running compile analyses", func(t *testing.T) {
 		createRunningAnalysis(c, t, 123, "chromium", model.PlatformLinux)
 		createRunningAnalysis(c, t, 456, "chromeos", model.PlatformLinux)
 		createRunningAnalysis(c, t, 789, "chromium", model.PlatformLinux)
@@ -62,7 +61,7 @@ func TestCollectGlobalMetrics(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("running test analyses", t, func(t *ftt.Test) {
+	t.Run("running test analyses", func(t *testing.T) {
 		testutil.CreateTestFailureAnalysis(c, t, &testutil.TestFailureAnalysisCreationOption{
 			ID:        1000,
 			Project:   "chromium",
@@ -96,7 +95,7 @@ func TestCollectGlobalMetrics(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("For running reruns", t, func(t *ftt.Test) {
+	t.Run("For running reruns", func(t *testing.T) {
 		cl := testclock.New(testclock.TestTimeUTC)
 		c = clock.Set(c, cl)
 		testutil.UpdateIndices(c)
@@ -153,7 +152,7 @@ func TestCollectGlobalMetrics(t *testing.T) {
 		assert.Loosely(t, dist.Count(), should.Equal(1))
 	})
 
-	ftt.Run("running test reruns", t, func(t *ftt.Test) {
+	t.Run("running test reruns", func(t *testing.T) {
 		cl := testclock.New(testclock.TestTimeUTC)
 		c = clock.Set(c, cl)
 		createRerun := func(ID int64, project, OS string, status buildbucketpb.Status) {
@@ -242,7 +241,7 @@ func TestUpdateTreeMetrics(t *testing.T) {
 	c, _ = tsmon.WithDummyInMemory(c)
 	datastore.GetTestable(c).Consistent(true)
 
-	ftt.Run("Tree is open", t, func(t *ftt.Test) {
+	t.Run("Tree is open", func(t *testing.T) {
 		client := &mockTreeStatusClient{
 			getStatusResponse: &tspb.Status{
 				GeneralState: tspb.GeneralState_OPEN,
@@ -255,7 +254,7 @@ func TestUpdateTreeMetrics(t *testing.T) {
 		assert.Loosely(t, treeClosedDuration.Get(c, "chromium", "unknown"), should.Equal(int64(0)))
 	})
 
-	ftt.Run("Tree is closed", t, func(t *ftt.Test) {
+	t.Run("Tree is closed", func(t *testing.T) {
 		ctx := c
 		cl := testclock.New(testclock.TestTimeUTC)
 		ctx = clock.Set(ctx, cl)
@@ -273,7 +272,7 @@ func TestUpdateTreeMetrics(t *testing.T) {
 		assert.Loosely(t, treeClosedDuration.Get(ctx, "chromium", "unknown"), should.Equal(int64(1000)))
 	})
 
-	ftt.Run("Tree is closed with message", t, func(t *ftt.Test) {
+	t.Run("Tree is closed with message", func(t *testing.T) {
 		ctx := c
 		cl := testclock.New(testclock.TestTimeUTC)
 		ctx = clock.Set(ctx, cl)
@@ -292,7 +291,7 @@ func TestUpdateTreeMetrics(t *testing.T) {
 		assert.Loosely(t, treeClosedDuration.Get(ctx, "chromium", "closed for testing"), should.Equal(int64(1500)))
 	})
 
-	ftt.Run("For GenAI vindicated suspects", t, func(t *ftt.Test) {
+	t.Run("For GenAI vindicated suspects", func(t *testing.T) {
 		cl := testclock.New(testclock.TestTimeUTC)
 		c = clock.Set(c, cl)
 		testutil.UpdateIndices(c)

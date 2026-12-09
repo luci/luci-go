@@ -17,7 +17,6 @@ package nthsectionsnapshot
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,7 +27,7 @@ import (
 func TestChunking(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("One chunk", t, func(t *ftt.Test) {
+	t.Run("One chunk", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -40,7 +39,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(2))
 	})
 
-	ftt.Run("One chunk, no divider", t, func(t *ftt.Test) {
+	t.Run("One chunk, no divider", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -52,7 +51,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(10))
 	})
 
-	ftt.Run("One chunk, one divider", t, func(t *ftt.Test) {
+	t.Run("One chunk, one divider", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -64,7 +63,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(5))
 	})
 
-	ftt.Run("One chunk, many dividers", t, func(t *ftt.Test) {
+	t.Run("One chunk, many dividers", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -76,7 +75,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.BeZero)
 	})
 
-	ftt.Run("Two equal chunks", t, func(t *ftt.Test) {
+	t.Run("Two equal chunks", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -92,7 +91,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(10))
 	})
 
-	ftt.Run("Two equal chunks, two dividers", t, func(t *ftt.Test) {
+	t.Run("Two equal chunks, two dividers", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -108,7 +107,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(5))
 	})
 
-	ftt.Run("Two unequal chunks, two dividers", t, func(t *ftt.Test) {
+	t.Run("Two unequal chunks, two dividers", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -124,7 +123,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(3))
 	})
 
-	ftt.Run("Two unequal chunks, many dividers", t, func(t *ftt.Test) {
+	t.Run("Two unequal chunks, many dividers", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -140,7 +139,7 @@ func TestChunking(t *testing.T) {
 		assert.Loosely(t, chunkSize, should.Equal(1))
 	})
 
-	ftt.Run("Three chunks", t, func(t *ftt.Test) {
+	t.Run("Three chunks", func(t *testing.T) {
 		chunks := []*NthSectionSnapshotChunk{
 			{
 				Begin: 0,
@@ -164,7 +163,7 @@ func TestChunking(t *testing.T) {
 func TestGetRegressionRange(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetRegressionRangeNoRun", t, func(t *ftt.Test) {
+	t.Run("GetRegressionRangeNoRun", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -177,7 +176,7 @@ func TestGetRegressionRange(t *testing.T) {
 		assert.Loosely(t, lp, should.Equal(99))
 	})
 
-	ftt.Run("GetRegressionRangeOK", t, func(t *ftt.Test) {
+	t.Run("GetRegressionRangeOK", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -207,7 +206,7 @@ func TestGetRegressionRange(t *testing.T) {
 		assert.Loosely(t, lp, should.Equal(39))
 	})
 
-	ftt.Run("GetRegressionRangeError", t, func(t *ftt.Test) {
+	t.Run("GetRegressionRangeError", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -227,7 +226,7 @@ func TestGetRegressionRange(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("GetRegressionRangeErrorFirstFailedEqualsLastPass", t, func(t *ftt.Test) {
+	t.Run("GetRegressionRangeErrorFirstFailedEqualsLastPass", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -247,7 +246,7 @@ func TestGetRegressionRange(t *testing.T) {
 func TestGetCulprit(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetCulpritOK", t, func(t *ftt.Test) {
+	t.Run("GetCulpritOK", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -268,7 +267,7 @@ func TestGetCulprit(t *testing.T) {
 		assert.Loosely(t, cul, should.Equal(15))
 	})
 
-	ftt.Run("GetCulpritFailed", t, func(t *ftt.Test) {
+	t.Run("GetCulpritFailed", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -279,7 +278,7 @@ func TestGetCulprit(t *testing.T) {
 		assert.Loosely(t, ok, should.BeFalse)
 	})
 
-	ftt.Run("GetCulpritError", t, func(t *ftt.Test) {
+	t.Run("GetCulpritError", func(t *testing.T) {
 		// Create a blamelist with 100 commit
 		blamelist := testutil.CreateBlamelist(100)
 		snapshot := &Snapshot{
@@ -303,84 +302,80 @@ func TestGetCulprit(t *testing.T) {
 func TestFindRegressionChunks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("findRegressionChunks", t, func(t *ftt.Test) {
-		blamelist := testutil.CreateBlamelist(100)
-		snapshot := &Snapshot{
-			BlameList: blamelist,
-			Runs: []*Run{
-				{
-					Index:  15,
-					Status: pb.RerunStatus_RERUN_STATUS_FAILED,
-				},
-				{
-					Index:  19,
-					Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				},
-				{
-					Index:  26,
-					Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				},
-				{
-					Index:  35,
-					Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				},
-				{
-					Index:  39,
-					Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				},
-				{
-					Index:  40,
-					Status: pb.RerunStatus_RERUN_STATUS_PASSED,
-				},
-			},
-		}
-		chunks, err := snapshot.findRegressionChunks()
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, chunks, should.Match([]*NthSectionSnapshotChunk{
+	blamelist := testutil.CreateBlamelist(100)
+	snapshot := &Snapshot{
+		BlameList: blamelist,
+		Runs: []*Run{
 			{
-				Begin: 27,
-				End:   34,
+				Index:  15,
+				Status: pb.RerunStatus_RERUN_STATUS_FAILED,
 			},
 			{
-				Begin: 20,
-				End:   25,
+				Index:  19,
+				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
 			},
 			{
-				Begin: 16,
-				End:   18,
+				Index:  26,
+				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
 			},
 			{
-				Begin: 36,
-				End:   38,
+				Index:  35,
+				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
 			},
-		}))
-	})
+			{
+				Index:  39,
+				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
+			},
+			{
+				Index:  40,
+				Status: pb.RerunStatus_RERUN_STATUS_PASSED,
+			},
+		},
+	}
+	chunks, err := snapshot.findRegressionChunks()
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, chunks, should.Match([]*NthSectionSnapshotChunk{
+		{
+			Begin: 27,
+			End:   34,
+		},
+		{
+			Begin: 20,
+			End:   25,
+		},
+		{
+			Begin: 16,
+			End:   18,
+		},
+		{
+			Begin: 36,
+			End:   38,
+		},
+	}))
 }
 
 func TestBreakIntoSmallerChunks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("break", t, func(t *ftt.Test) {
-		chunk := &NthSectionSnapshotChunk{
-			Begin: 10,
-			End:   19,
-		}
-		assert.Loosely(t, breakToSmallerChunks(chunk, 0), should.Match([]int{}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 1), should.Match([]int{15}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 2), should.Match([]int{13, 16}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 3), should.Match([]int{12, 15, 17}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 4), should.Match([]int{11, 13, 16, 18}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 5), should.Match([]int{11, 13, 15, 16, 18}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 6), should.Match([]int{11, 12, 14, 15, 17, 18}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 10), should.Match([]int{10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
-		assert.Loosely(t, breakToSmallerChunks(chunk, 100), should.Match([]int{10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
-	})
+	chunk := &NthSectionSnapshotChunk{
+		Begin: 10,
+		End:   19,
+	}
+	assert.Loosely(t, breakToSmallerChunks(chunk, 0), should.Match([]int{}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 1), should.Match([]int{15}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 2), should.Match([]int{13, 16}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 3), should.Match([]int{12, 15, 17}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 4), should.Match([]int{11, 13, 16, 18}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 5), should.Match([]int{11, 13, 15, 16, 18}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 6), should.Match([]int{11, 12, 14, 15, 17, 18}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 10), should.Match([]int{10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
+	assert.Loosely(t, breakToSmallerChunks(chunk, 100), should.Match([]int{10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
 }
 
 func TestFindNextIndicesToRun(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("FindNextIndicesToRun", t, func(t *ftt.Test) {
+	t.Run("FindNextIndicesToRun", func(t *testing.T) {
 		blamelist := testutil.CreateBlamelist(10)
 		snapshot := &Snapshot{
 			BlameList: blamelist,
@@ -396,7 +391,7 @@ func TestFindNextIndicesToRun(t *testing.T) {
 		assert.Loosely(t, indices, should.Match([]int{2, 8}))
 	})
 
-	ftt.Run("FindNextIndicesToRun with a single commit should not return anything", t, func(t *ftt.Test) {
+	t.Run("FindNextIndicesToRun with a single commit should not return anything", func(t *testing.T) {
 		blamelist := testutil.CreateBlamelist(1)
 		snapshot := &Snapshot{
 			BlameList: blamelist,
@@ -407,7 +402,7 @@ func TestFindNextIndicesToRun(t *testing.T) {
 		assert.Loosely(t, indices, should.Match([]int{}))
 	})
 
-	ftt.Run("FindNextIndicesToRun already found culprit", t, func(t *ftt.Test) {
+	t.Run("FindNextIndicesToRun already found culprit", func(t *testing.T) {
 		blamelist := testutil.CreateBlamelist(10)
 		snapshot := &Snapshot{
 			BlameList: blamelist,
@@ -427,7 +422,7 @@ func TestFindNextIndicesToRun(t *testing.T) {
 		assert.Loosely(t, indices, should.Match([]int{}))
 	})
 
-	ftt.Run("FindNextIndicesToRunAllRerunsAreRunning", t, func(t *ftt.Test) {
+	t.Run("FindNextIndicesToRunAllRerunsAreRunning", func(t *testing.T) {
 		blamelist := testutil.CreateBlamelist(3)
 		snapshot := &Snapshot{
 			BlameList: blamelist,
@@ -455,31 +450,27 @@ func TestFindNextIndicesToRun(t *testing.T) {
 func TestFindNextCommitsToRun(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("FindNextIndicesToRun", t, func(t *ftt.Test) {
-		blamelist := testutil.CreateBlamelist(10)
-		snapshot := &Snapshot{
-			BlameList: blamelist,
-			Runs: []*Run{
-				{
-					Index:  5,
-					Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
-				},
+	blamelist := testutil.CreateBlamelist(10)
+	snapshot := &Snapshot{
+		BlameList: blamelist,
+		Runs: []*Run{
+			{
+				Index:  5,
+				Status: pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
 			},
-		}
-		indices, err := snapshot.FindNextCommitsToRun(2)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, indices, should.Match([]string{"commit2", "commit8"}))
-	})
+		},
+	}
+	indices, err := snapshot.FindNextCommitsToRun(2)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, indices, should.Match([]string{"commit2", "commit8"}))
 }
 
 func TestCalculateChunkSize(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CalculateChunkSize", t, func(t *ftt.Test) {
-		assert.Loosely(t, calculateChunkSize(5, 10), should.BeZero)
-		assert.Loosely(t, calculateChunkSize(5, 5), should.BeZero)
-		assert.Loosely(t, calculateChunkSize(10, 3), should.Equal(2))
-		assert.Loosely(t, calculateChunkSize(10, 0), should.Equal(10))
-		assert.Loosely(t, calculateChunkSize(3, 1), should.Equal(1))
-	})
+	assert.Loosely(t, calculateChunkSize(5, 10), should.BeZero)
+	assert.Loosely(t, calculateChunkSize(5, 5), should.BeZero)
+	assert.Loosely(t, calculateChunkSize(10, 3), should.Equal(2))
+	assert.Loosely(t, calculateChunkSize(10, 0), should.Equal(10))
+	assert.Loosely(t, calculateChunkSize(3, 1), should.Equal(1))
 }

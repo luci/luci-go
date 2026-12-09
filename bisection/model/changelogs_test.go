@@ -20,13 +20,12 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestChangeLogs(t *testing.T) {
-	ftt.Run("GetReviewUrl", t, func(t *ftt.Test) {
+	t.Run("GetReviewUrl", func(t *testing.T) {
 		cl := &ChangeLog{
 			Message: "",
 		}
@@ -63,7 +62,7 @@ func TestChangeLogs(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("GetReviewTitle", t, func(t *ftt.Test) {
+	t.Run("GetReviewTitle", func(t *testing.T) {
 		cl := &ChangeLog{
 			Message: "",
 		}
@@ -79,7 +78,7 @@ func TestChangeLogs(t *testing.T) {
 		assert.Loosely(t, reviewTitle, should.Equal("Use TestActivationManager for all page activations"))
 	})
 
-	ftt.Run("Get commit time", t, func(t *ftt.Test) {
+	t.Run("Get commit time", func(t *testing.T) {
 		cl := &ChangeLog{
 			Message: "",
 		}

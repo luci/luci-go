@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -56,7 +55,8 @@ func TestBuildBucketPubsub(t *testing.T) {
 	}
 	compilefailuredetection.RegisterTaskClass(mockSrv)
 
-	ftt.Run("Buildbucket Pubsub Handler", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, pubsub.Message) {
+		t.Helper()
 		c := memory.Use(context.Background())
 		// Setup config.
 		projectCfg := config.CreatePlaceholderProjectConfig()
@@ -72,345 +72,370 @@ func TestBuildBucketPubsub(t *testing.T) {
 				"version": "v2",
 			},
 		}
+		return c, message
+	}
 
-		t.Run("Should create new task", func(t *ftt.Test) {
-			c, scheduler := tq.TestingContext(c, nil)
-			largeField, err := largeField("bg")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Should create new task", func(t *testing.T) {
+		c, message := setup(t)
+		c, scheduler := tq.TestingContext(c, nil)
+		largeField, err := largeField("bg")
+		assert.Loosely(t, err, should.BeNil)
 
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Id: 8000,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8000,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
 				},
-				BuildLargeFields: largeField,
-			}
-			err = BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			// Check that a task was created.
-			task := &taskpb.FailedBuildIngestionTask{
-				Bbid: 8000,
-			}
-			expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
-			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+			BuildLargeFields: largeField,
+		}
+		err = BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		// Check that a task was created.
+		task := &taskpb.FailedBuildIngestionTask{
+			Bbid: 8000,
+		}
+		expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
+		assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
+	})
 
-		t.Run("Should create new task for dawn", func(t *ftt.Test) {
-			c, scheduler := tq.TestingContext(c, nil)
-			largeField, err := largeField("bg")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Should create new task for dawn", func(t *testing.T) {
+		c, message := setup(t)
+		c, scheduler := tq.TestingContext(c, nil)
+		largeField, err := largeField("bg")
+		assert.Loosely(t, err, should.BeNil)
 
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Id: 8001,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "dawn",
-						Bucket:  "ci",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8001,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "dawn",
+					Bucket:  "ci",
 				},
-				BuildLargeFields: largeField,
-			}
-			err = BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			// Check that a task was created.
-			task := &taskpb.FailedBuildIngestionTask{
-				Bbid: 8001,
-			}
-			expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
-			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+			BuildLargeFields: largeField,
+		}
+		err = BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		// Check that a task was created.
+		task := &taskpb.FailedBuildIngestionTask{
+			Bbid: 8001,
+		}
+		expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
+		assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
+	})
 
-		t.Run("Should create new task for chrome official", func(t *ftt.Test) {
-			c, scheduler := tq.TestingContext(c, nil)
-			largeField, err := largeField("bg")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Should create new task for chrome official", func(t *testing.T) {
+		c, message := setup(t)
+		c, scheduler := tq.TestingContext(c, nil)
+		largeField, err := largeField("bg")
+		assert.Loosely(t, err, should.BeNil)
 
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Id: 8002,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chrome",
-						Bucket:  "official",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8002,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chrome",
+					Bucket:  "official",
 				},
-				BuildLargeFields: largeField,
-			}
-			err = BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			// Check that a task was created.
-			task := &taskpb.FailedBuildIngestionTask{
-				Bbid: 8002,
-			}
-			expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
-			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+			BuildLargeFields: largeField,
+		}
+		err = BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		// Check that a task was created.
+		task := &taskpb.FailedBuildIngestionTask{
+			Bbid: 8002,
+		}
+		expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
+		assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
+	})
 
-		t.Run("Should create new task for chrome ci", func(t *ftt.Test) {
-			c, scheduler := tq.TestingContext(c, nil)
-			largeField, err := largeField("bg")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("Should create new task for chrome ci", func(t *testing.T) {
+		c, message := setup(t)
+		c, scheduler := tq.TestingContext(c, nil)
+		largeField, err := largeField("bg")
+		assert.Loosely(t, err, should.BeNil)
 
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Id: 8003,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chrome",
-						Bucket:  "ci",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8003,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chrome",
+					Bucket:  "ci",
 				},
-				BuildLargeFields: largeField,
-			}
-			err = BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			// Check that a task was created.
-			task := &taskpb.FailedBuildIngestionTask{
-				Bbid: 8003,
-			}
-			expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
-			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+			BuildLargeFields: largeField,
+		}
+		err = BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		// Check that a task was created.
+		task := &taskpb.FailedBuildIngestionTask{
+			Bbid: 8003,
+		}
+		expected := proto.Clone(task).(*taskpb.FailedBuildIngestionTask)
+		assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(expected))
+	})
 
-		t.Run("Unsupported bucket for chrome", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chrome",
-						Bucket:  "try",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+	t.Run("Unsupported bucket for chrome", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chrome",
+					Bucket:  "try",
 				},
-			}
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, bbCounter.Get(c, "chrome", "unsupported"), should.Equal(1))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+		}
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, bbCounter.Get(c, "chrome", "unsupported"), should.Equal(1))
+	})
 
-		t.Run("Unsupported project", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "v8",
-						Bucket:  "ci",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+	t.Run("Unsupported project", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "v8",
+					Bucket:  "ci",
 				},
-			}
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, bbCounter.Get(c, "v8", "unsupported"), should.Equal(1))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+		}
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, bbCounter.Get(c, "v8", "unsupported"), should.Equal(1))
+	})
 
-		t.Run("Unsupported bucket for dawn", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "dawn",
-						Bucket:  "try",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+	t.Run("Unsupported bucket for dawn", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "dawn",
+					Bucket:  "try",
 				},
-			}
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, bbCounter.Get(c, "dawn", "unsupported"), should.Equal(1))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+		}
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, bbCounter.Get(c, "dawn", "unsupported"), should.Equal(1))
+	})
 
-		t.Run("Excluded builder group", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-			// largeField, err := largeField("chromium.clang")
-			// assert.Loosely(t, err, should.BeNil)
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+	t.Run("Excluded builder group", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+		// largeField, err := largeField("chromium.clang")
+		// assert.Loosely(t, err, should.BeNil)
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
 				},
-				BuildLargeFieldsDropped: true,
-			}
-			ctl := gomock.NewController(t)
-			defer ctl.Finish()
-			mc := buildbucket.NewMockedClient(c, ctl)
-			c = mc.Ctx
-			mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(buildWithInputProperties("chromium.clang"), nil)
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+			BuildLargeFieldsDropped: true,
+		}
+		ctl := gomock.NewController(t)
+		defer ctl.Finish()
+		mc := buildbucket.NewMockedClient(c, ctl)
+		c = mc.Ctx
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(buildWithInputProperties("chromium.clang"), nil)
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
+	})
 
-		t.Run("Excluded builder", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-			projectCfg := config.CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				ExcludedBuilders: []string{"excluded-builder"},
-			}
-			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
-			assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
+	t.Run("Excluded builder", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+		projectCfg := config.CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			ExcludedBuilders: []string{"excluded-builder"},
+		}
+		cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
+		assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
 
-			buildPubsub := &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "ci",
-						Builder: "excluded-builder",
-					},
-					Status: buildbucketpb.Status_FAILURE,
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "ci",
+					Builder: "excluded-builder",
 				},
-			}
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
-		})
+				Status: buildbucketpb.Status_FAILURE,
+			},
+		}
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
+	})
 
-		t.Run("Allowed builders", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
+	t.Run("Allowed builders", func(t *testing.T) {
+		setupAllowed := func(t *testing.T) (context.Context, pubsub.Message) {
+			t.Helper()
+			c, message := setup(t)
+			c, _ = tsmon.WithDummyInMemory(c)
 			projectCfg := config.CreatePlaceholderProjectConfig()
 			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
 				AllowedBuilders: []string{"allowed-builder"},
 			}
 			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
 			assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
+			return c, message
+		}
 
-			t.Run("Matching allowed builder", func(t *ftt.Test) {
-				c, scheduler := tq.TestingContext(c, nil)
-				largeField, err := largeField("bg")
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("Matching allowed builder", func(t *testing.T) {
+			c, message := setupAllowed(t)
+			c, scheduler := tq.TestingContext(c, nil)
+			largeField, err := largeField("bg")
+			assert.Loosely(t, err, should.BeNil)
 
-				buildPubsub := &buildbucketpb.BuildsV2PubSub{
-					Build: &buildbucketpb.Build{
-						Id: 8000,
-						Builder: &buildbucketpb.BuilderID{
-							Project: "chromium",
-							Bucket:  "ci",
-							Builder: "allowed-builder",
-						},
-						Status: buildbucketpb.Status_FAILURE,
+			buildPubsub := &buildbucketpb.BuildsV2PubSub{
+				Build: &buildbucketpb.Build{
+					Id: 8000,
+					Builder: &buildbucketpb.BuilderID{
+						Project: "chromium",
+						Bucket:  "ci",
+						Builder: "allowed-builder",
 					},
-					BuildLargeFields: largeField,
-				}
-				err = BuildbucketPubSubHandler(c, message, buildPubsub)
-				assert.Loosely(t, err, should.BeNil)
-				task := &taskpb.FailedBuildIngestionTask{Bbid: 8000}
-				assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(task))
-			})
-
-			t.Run("Not matching allowed builder", func(t *ftt.Test) {
-				buildPubsub := &buildbucketpb.BuildsV2PubSub{
-					Build: &buildbucketpb.Build{
-						Builder: &buildbucketpb.BuilderID{
-							Project: "chromium",
-							Bucket:  "ci",
-							Builder: "other-builder",
-						},
-						Status: buildbucketpb.Status_FAILURE,
-					},
-				}
-				err := BuildbucketPubSubHandler(c, message, buildPubsub)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
-			})
+					Status: buildbucketpb.Status_FAILURE,
+				},
+				BuildLargeFields: largeField,
+			}
+			err = BuildbucketPubSubHandler(c, message, buildPubsub)
+			assert.Loosely(t, err, should.BeNil)
+			task := &taskpb.FailedBuildIngestionTask{Bbid: 8000}
+			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(task))
 		})
 
-		t.Run("Allowed builder groups", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
+		t.Run("Not matching allowed builder", func(t *testing.T) {
+			c, message := setupAllowed(t)
+			buildPubsub := &buildbucketpb.BuildsV2PubSub{
+				Build: &buildbucketpb.Build{
+					Builder: &buildbucketpb.BuilderID{
+						Project: "chromium",
+						Bucket:  "ci",
+						Builder: "other-builder",
+					},
+					Status: buildbucketpb.Status_FAILURE,
+				},
+			}
+			err := BuildbucketPubSubHandler(c, message, buildPubsub)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
+		})
+	})
+
+	t.Run("Allowed builder groups", func(t *testing.T) {
+		setupAllowed := func(t *testing.T) (context.Context, pubsub.Message) {
+			t.Helper()
+			c, message := setup(t)
+			c, _ = tsmon.WithDummyInMemory(c)
 			projectCfg := config.CreatePlaceholderProjectConfig()
 			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
 				AllowedBuilderGroups: []string{"allowed-bg"},
 			}
 			cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
 			assert.Loosely(t, config.SetTestProjectConfig(c, cfg), should.BeNil)
+			return c, message
+		}
 
-			t.Run("Matching allowed builder group", func(t *ftt.Test) {
-				c, scheduler := tq.TestingContext(c, nil)
-				largeField, err := largeField("allowed-bg")
-				assert.Loosely(t, err, should.BeNil)
+		t.Run("Matching allowed builder group", func(t *testing.T) {
+			c, message := setupAllowed(t)
+			c, scheduler := tq.TestingContext(c, nil)
+			largeField, err := largeField("allowed-bg")
+			assert.Loosely(t, err, should.BeNil)
 
-				buildPubsub := &buildbucketpb.BuildsV2PubSub{
-					Build: &buildbucketpb.Build{
-						Id: 8000,
-						Builder: &buildbucketpb.BuilderID{
-							Project: "chromium",
-							Bucket:  "ci",
-							Builder: "builder",
-						},
-						Status: buildbucketpb.Status_FAILURE,
-					},
-					BuildLargeFields: largeField,
-				}
-				err = BuildbucketPubSubHandler(c, message, buildPubsub)
-				assert.Loosely(t, err, should.BeNil)
-				task := &taskpb.FailedBuildIngestionTask{Bbid: 8000}
-				assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(task))
-			})
-
-			t.Run("Not matching allowed builder group", func(t *ftt.Test) {
-				c, _ := tq.TestingContext(c, nil)
-				largeField, err := largeField("other-bg")
-				assert.Loosely(t, err, should.BeNil)
-
-				buildPubsub := &buildbucketpb.BuildsV2PubSub{
-					Build: &buildbucketpb.Build{
-						Builder: &buildbucketpb.BuilderID{
-							Project: "chromium",
-							Bucket:  "ci",
-							Builder: "builder",
-						},
-						Status: buildbucketpb.Status_FAILURE,
-					},
-					BuildLargeFields: largeField,
-				}
-				err = BuildbucketPubSubHandler(c, message, buildPubsub)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
-			})
-		})
-
-		t.Run("Rerun metrics captured", func(t *ftt.Test) {
-			c, _ := tsmon.WithDummyInMemory(c)
-
-			// Receiving a pubsub message for a terminal status should increase counter.
 			buildPubsub := &buildbucketpb.BuildsV2PubSub{
 				Build: &buildbucketpb.Build{
 					Id: 8000,
 					Builder: &buildbucketpb.BuilderID{
 						Project: "chromium",
-						Bucket:  "findit",
-						Builder: "gofindit-culprit-verification",
+						Bucket:  "ci",
+						Builder: "builder",
 					},
-					Status: buildbucketpb.Status_INFRA_FAILURE,
+					Status: buildbucketpb.Status_FAILURE,
 				},
-			}
-			err := BuildbucketPubSubHandler(c, message, buildPubsub)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerunCounter.Get(c, "chromium", "INFRA_FAILURE", "compile"), should.Equal(1))
-
-			// Receiving a pubsub message for a terminal status should not increase counter.
-			buildPubsub = &buildbucketpb.BuildsV2PubSub{
-				Build: &buildbucketpb.Build{
-					Id: 8001,
-					Builder: &buildbucketpb.BuilderID{
-						Project: "chromium",
-						Bucket:  "findit",
-						Builder: "gofindit-culprit-verification",
-					},
-					Status: buildbucketpb.Status_SCHEDULED,
-				},
+				BuildLargeFields: largeField,
 			}
 			err = BuildbucketPubSubHandler(c, message, buildPubsub)
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rerunCounter.Get(c, "chromium", "SCHEDULED", "compile"), should.BeZero)
+			task := &taskpb.FailedBuildIngestionTask{Bbid: 8000}
+			assert.Loosely(t, scheduler.Tasks().Payloads()[0], should.Match(task))
 		})
+
+		t.Run("Not matching allowed builder group", func(t *testing.T) {
+			c, message := setupAllowed(t)
+			c, _ = tq.TestingContext(c, nil)
+			largeField, err := largeField("other-bg")
+			assert.Loosely(t, err, should.BeNil)
+
+			buildPubsub := &buildbucketpb.BuildsV2PubSub{
+				Build: &buildbucketpb.Build{
+					Builder: &buildbucketpb.BuilderID{
+						Project: "chromium",
+						Bucket:  "ci",
+						Builder: "builder",
+					},
+					Status: buildbucketpb.Status_FAILURE,
+				},
+				BuildLargeFields: largeField,
+			}
+			err = BuildbucketPubSubHandler(c, message, buildPubsub)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, bbCounter.Get(c, "chromium", "unsupported"), should.Equal(1))
+		})
+	})
+
+	t.Run("Rerun metrics captured", func(t *testing.T) {
+		c, message := setup(t)
+		c, _ = tsmon.WithDummyInMemory(c)
+
+		// Receiving a pubsub message for a terminal status should increase counter.
+		buildPubsub := &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8000,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "findit",
+					Builder: "gofindit-culprit-verification",
+				},
+				Status: buildbucketpb.Status_INFRA_FAILURE,
+			},
+		}
+		err := BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerunCounter.Get(c, "chromium", "INFRA_FAILURE", "compile"), should.Equal(1))
+
+		// Receiving a pubsub message for a terminal status should not increase counter.
+		buildPubsub = &buildbucketpb.BuildsV2PubSub{
+			Build: &buildbucketpb.Build{
+				Id: 8001,
+				Builder: &buildbucketpb.BuilderID{
+					Project: "chromium",
+					Bucket:  "findit",
+					Builder: "gofindit-culprit-verification",
+				},
+				Status: buildbucketpb.Status_SCHEDULED,
+			},
+		}
+		err = BuildbucketPubSubHandler(c, message, buildPubsub)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rerunCounter.Get(c, "chromium", "SCHEDULED", "compile"), should.BeZero)
 	})
 }
 

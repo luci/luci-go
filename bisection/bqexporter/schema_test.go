@@ -17,21 +17,18 @@ package bqexporter
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestSchema(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`With Schema`, t, func(t *ftt.Test) {
-		var fieldNames []string
-		for _, field := range tableMetadata.Schema {
-			fieldNames = append(fieldNames, field.Name)
-		}
-		t.Run(`Time partitioning field is defined`, func(t *ftt.Test) {
-			partitioningField := tableMetadata.TimePartitioning.Field
-			assert.Loosely(t, partitioningField, should.BeIn(fieldNames...))
-		})
+	var fieldNames []string
+	for _, field := range tableMetadata.Schema {
+		fieldNames = append(fieldNames, field.Name)
+	}
+	t.Run(`Time partitioning field is defined`, func(t *testing.T) {
+		partitioningField := tableMetadata.TimePartitioning.Field
+		assert.Loosely(t, partitioningField, should.BeIn(fieldNames...))
 	})
 }
