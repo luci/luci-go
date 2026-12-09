@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,7 +25,8 @@ import (
 func TestCancelTasksParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdCancelTasks,
@@ -37,12 +37,12 @@ func TestCancelTasksParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse fails with zero -limit.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-limit", "0"}, "must be positive")
-		expectErr([]string{"-limit", "-1"}, "must be positive")
+	t.Run(`Make sure that Parse fails with zero -limit.`, func(t *testing.T) {
+		expectErr(t, []string{"-limit", "0"}, "must be positive")
+		expectErr(t, []string{"-limit", "-1"}, "must be positive")
 	})
 
-	ftt.Run(`Make sure that tag is specified when limit is greater than default limit.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-limit", "500"}, "cannot be larger than")
+	t.Run(`Make sure that tag is specified when limit is greater than default limit.`, func(t *testing.T) {
+		expectErr(t, []string{"-limit", "500"}, "cannot be larger than")
 	})
 }

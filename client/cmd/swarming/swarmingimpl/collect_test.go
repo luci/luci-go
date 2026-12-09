@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -46,7 +45,8 @@ import (
 func TestCollectParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdCollect,
@@ -57,59 +57,71 @@ func TestCollectParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse handles no task IDs given.`, t, func(t *ftt.Test) {
-		expectErr(nil, "must specify at least one task id")
+	t.Run(`Make sure that Parse handles no task IDs given.`, func(t *testing.T) {
+		expectErr(t, nil, "must specify at least one task id")
 	})
 
-	ftt.Run(`Make sure that Parse handles a malformed task ID.`, t, func(t *ftt.Test) {
-		expectErr([]string{"$$$$$"}, "must be hex")
+	t.Run(`Make sure that Parse handles a malformed task ID.`, func(t *testing.T) {
+		expectErr(t, []string{"$$$$$"}, "must be hex")
 	})
 
-	ftt.Run(`Make sure that Parse handles a dup task ID.`, t, func(t *ftt.Test) {
-		expectErr([]string{"aaaaaaaaa", "aaaaaaaaa"}, "given more than once")
+	t.Run(`Make sure that Parse handles a dup task ID.`, func(t *testing.T) {
+		expectErr(t, []string{"aaaaaaaaa", "aaaaaaaaa"}, "given more than once")
 	})
 
-	ftt.Run(`Make sure that Parse handles a negative timeout.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-timeout", "-30m", "aaaaaaaaa"}, "negative timeout")
+	t.Run(`Make sure that Parse handles a negative timeout.`, func(t *testing.T) {
+		expectErr(t, []string{"-timeout", "-30m", "aaaaaaaaa"}, "negative timeout")
 	})
 }
 
 func TestCollect(t *testing.T) {
 	t.Parallel()
 
-	casOutputDir := t.TempDir()
+	type collectFixture struct {
+		ctx             context.Context
+		casOutputDir    string
+		service         *swarmingtest.Client
+		sleeps          int
+		onSleep         func()
+		mockedState     map[string]swarmingpb.TaskState
+		mockedHasCAS    map[string]bool
+		mockedErr       map[string]codes.Code
+		mockedStdoutErr error
+		mockedCASErr    error
+	}
 
-	ftt.Run(`With mocks`, t, func(t *ftt.Test) {
-		sleeps := 0
-		onSleep := func() {}
+	setup := func(t *testing.T) *collectFixture {
+		t.Helper()
+		f := &collectFixture{
+			casOutputDir: t.TempDir(),
+			onSleep:      func() {},
+			mockedState:  map[string]swarmingpb.TaskState{},
+			mockedHasCAS: map[string]bool{},
+			mockedErr:    map[string]codes.Code{},
+		}
 
 		ctx, clk := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 		clk.SetTimerCallback(func(d time.Duration, t clock.Timer) {
 			clk.Add(d)
-			sleeps += 1
-			onSleep()
+			f.sleeps += 1
+			f.onSleep()
 		})
+		f.ctx = ctx
 
-		mockedState := map[string]swarmingpb.TaskState{}
-		mockedHasCAS := map[string]bool{}
-		mockedErr := map[string]codes.Code{}
-		mockedStdoutErr := error(nil)
-		mockedCASErr := error(nil)
-
-		service := &swarmingtest.Client{
+		f.service = &swarmingtest.Client{
 			TaskResultsMock: func(ctx context.Context, taskIDs []string, fields *swarming.TaskResultFields) ([]swarming.ResultOrErr, error) {
 				out := make([]swarming.ResultOrErr, len(taskIDs))
 				for i, taskID := range taskIDs {
-					if code, ok := mockedErr[taskID]; ok {
+					if code, ok := f.mockedErr[taskID]; ok {
 						out[i] = swarming.ResultOrErr{Err: status.Errorf(code, "some error")}
-					} else if state, ok := mockedState[taskID]; ok {
+					} else if state, ok := f.mockedState[taskID]; ok {
 						out[i] = swarming.ResultOrErr{
 							Result: &swarmingpb.TaskResultResponse{
 								TaskId: taskID,
 								State:  state,
 							},
 						}
-						if mockedHasCAS[taskID] {
+						if f.mockedHasCAS[taskID] {
 							out[i].Result.CasOutputRoot = &swarmingpb.CASReference{
 								CasInstance: "cas-instance",
 								Digest: &swarmingpb.Digest{
@@ -125,8 +137,8 @@ func TestCollect(t *testing.T) {
 			},
 
 			TaskOutputMock: func(ctx context.Context, taskID string, out io.Writer) (swarmingpb.TaskState, error) {
-				if mockedStdoutErr != nil {
-					return 0, mockedStdoutErr
+				if f.mockedStdoutErr != nil {
+					return 0, f.mockedStdoutErr
 				}
 				_, err := fmt.Fprintf(out, "Output of %s", taskID)
 				return swarmingpb.TaskState_COMPLETED, err
@@ -140,41 +152,44 @@ func TestCollect(t *testing.T) {
 					panic("unexpected fake digest")
 				}
 				taskID := casRef.Digest.Hash[len("cas-"):]
-				if want := filepath.Join(casOutputDir, taskID); want != outdir {
+				if want := filepath.Join(f.casOutputDir, taskID); want != outdir {
 					panic(fmt.Sprintf("expecting out dir %q, got %q", want, outdir))
 				}
-				return []string{"out-" + taskID}, mockedCASErr
+				return []string{"out-" + taskID}, f.mockedCASErr
 			},
 		}
+		return f
+	}
 
-		t.Run(`Happy path`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_PENDING
-			mockedHasCAS["a0"] = true
+	t.Run(`Happy path`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_PENDING
+		f.mockedHasCAS["a0"] = true
 
-			mockedState["a1"] = swarmingpb.TaskState_COMPLETED
-			mockedHasCAS["a1"] = true
+		f.mockedState["a1"] = swarmingpb.TaskState_COMPLETED
+		f.mockedHasCAS["a1"] = true
 
-			mockedState["a2"] = swarmingpb.TaskState_COMPLETED
-			mockedHasCAS["a2"] = false
+		f.mockedState["a2"] = swarmingpb.TaskState_COMPLETED
+		f.mockedHasCAS["a2"] = false
 
-			onSleep = func() {
-				mockedState["a0"] = swarmingpb.TaskState_COMPLETED
-			}
+		f.onSleep = func() {
+			f.mockedState["a0"] = swarmingpb.TaskState_COMPLETED
+		}
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"a1", "a0", "a2",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"a1", "a0", "a2",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "output": "Output of a0",
   "outputs": [
@@ -217,33 +232,34 @@ func TestCollect(t *testing.T) {
 }
 `))
 
-			// Check actually created output directories, even for tasks with no
-			// outputs.
-			for _, taskID := range []string{"a0", "a1", "a2"} {
-				s, err := os.Stat(filepath.Join(casOutputDir, taskID))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, s.IsDir(), should.BeTrue)
-			}
-		})
+		// Check actually created output directories, even for tasks with no
+		// outputs.
+		for _, taskID := range []string{"a0", "a1", "a2"} {
+			s, err := os.Stat(filepath.Join(f.casOutputDir, taskID))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, s.IsDir(), should.BeTrue)
+		}
+	})
 
-		t.Run(`Collect error`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_COMPLETED
-			mockedErr["a1"] = codes.PermissionDenied
+	t.Run(`Collect error`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_COMPLETED
+		f.mockedErr["a1"] = codes.PermissionDenied
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"a0", "a1",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"a0", "a1",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "output": "Output of a0",
   "results": {
@@ -256,26 +272,27 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
+	})
 
-		t.Run(`Stdout fetch error`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_COMPLETED
-			mockedStdoutErr = errors.New("boom")
+	t.Run(`Stdout fetch error`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_COMPLETED
+		f.mockedStdoutErr = errors.New("boom")
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"a0",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"a0",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "error": "fetching console output of a0: boom",
   "results": {
@@ -285,27 +302,28 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
+	})
 
-		t.Run(`CAS fetch error`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_COMPLETED
-			mockedHasCAS["a0"] = true
-			mockedCASErr = errors.New("boom")
+	t.Run(`CAS fetch error`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_COMPLETED
+		f.mockedHasCAS["a0"] = true
+		f.mockedCASErr = errors.New("boom")
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"a0",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"a0",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "error": "fetching isolated output of a0: boom",
   "output": "Output of a0",
@@ -322,26 +340,27 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
+	})
 
-		t.Run(`Timeout waiting`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_PENDING
+	t.Run(`Timeout waiting`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_PENDING
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"-timeout", "1h",
-					"a0",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"-timeout", "1h",
+				"a0",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "error": "rpc_timeout",
   "results": {
@@ -351,31 +370,32 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
+	})
 
-		t.Run(`No waiting`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_PENDING
-			mockedState["a1"] = swarmingpb.TaskState_PENDING
+	t.Run(`No waiting`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_PENDING
+		f.mockedState["a1"] = swarmingpb.TaskState_PENDING
 
-			onSleep = func() {
-				panic("must not sleep")
-			}
+		f.onSleep = func() {
+			panic("must not sleep")
+		}
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"-wait=false",
-					"a1", "a0",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"-wait=false",
+				"a1", "a0",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "results": {
    "task_id": "a0",
@@ -390,33 +410,34 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
+	})
 
-		t.Run(`Waiting any`, func(t *ftt.Test) {
-			mockedState["a0"] = swarmingpb.TaskState_PENDING
-			mockedState["a1"] = swarmingpb.TaskState_PENDING
-			mockedState["a2"] = swarmingpb.TaskState_PENDING
+	t.Run(`Waiting any`, func(t *testing.T) {
+		f := setup(t)
+		f.mockedState["a0"] = swarmingpb.TaskState_PENDING
+		f.mockedState["a1"] = swarmingpb.TaskState_PENDING
+		f.mockedState["a2"] = swarmingpb.TaskState_PENDING
 
-			onSleep = func() {
-				mockedState["a1"] = swarmingpb.TaskState_COMPLETED
-				mockedState["a2"] = swarmingpb.TaskState_COMPLETED
-			}
+		f.onSleep = func() {
+			f.mockedState["a1"] = swarmingpb.TaskState_COMPLETED
+			f.mockedState["a2"] = swarmingpb.TaskState_COMPLETED
+		}
 
-			_, code, stdout, _ := SubcommandTest(
-				ctx,
-				CmdCollect,
-				[]string{
-					"-server", "example.com",
-					"-json-output", "-",
-					"-task-output-stdout", "json",
-					"-output-dir", casOutputDir,
-					"-eager",
-					"a1", "a0", "a2",
-				},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, sortJSON(stdout), should.Equal(`{
+		_, code, stdout, _ := SubcommandTest(
+			f.ctx,
+			CmdCollect,
+			[]string{
+				"-server", "example.com",
+				"-json-output", "-",
+				"-task-output-stdout", "json",
+				"-output-dir", f.casOutputDir,
+				"-eager",
+				"a1", "a0", "a2",
+			},
+			nil, f.service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, sortJSON(stdout), should.Equal(`{
  "a0": {
   "results": {
    "task_id": "a0",
@@ -439,130 +460,128 @@ func TestCollect(t *testing.T) {
  }
 }
 `))
-		})
 	})
 }
 
 func TestCollectSummarizeResults(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Generates json.`, t, func(t *ftt.Test) {
-		result1 := &swarmingpb.TaskResultResponse{
-			CurrentTaskSlice: 0,
-			Duration:         1,
-			ExitCode:         0,
-			State:            swarmingpb.TaskState_COMPLETED,
-			PerformanceStats: &swarmingpb.PerformanceStats{
-				BotOverhead: 0.1,
-				CacheTrim:   &swarmingpb.OperationStats{Duration: 0.1},
-				Cleanup:     &swarmingpb.OperationStats{Duration: 0.1},
-				// Stats with 0 value also should be kept.
-				IsolatedDownload: &swarmingpb.CASOperationStats{
-					Duration:            0.1,
-					InitialNumberItems:  0,
-					InitialSize:         0,
-					ItemsCold:           []byte(""),
-					ItemsHot:            []byte("download_hot"),
-					NumItemsCold:        0,
-					NumItemsHot:         1,
-					TotalBytesItemsCold: 0,
-					TotalBytesItemsHot:  1,
-				},
-				IsolatedUpload: &swarmingpb.CASOperationStats{
-					Duration:            0.1,
-					InitialNumberItems:  0,
-					InitialSize:         0,
-					ItemsCold:           []byte(""),
-					ItemsHot:            []byte("upload_hot"),
-					NumItemsCold:        0,
-					NumItemsHot:         1,
-					TotalBytesItemsCold: 0,
-					TotalBytesItemsHot:  1,
-				},
-				NamedCachesInstall:   &swarmingpb.OperationStats{Duration: 0.1},
-				NamedCachesUninstall: &swarmingpb.OperationStats{Duration: 0.1},
-				PackageInstallation:  &swarmingpb.OperationStats{Duration: 0.1},
+	result1 := &swarmingpb.TaskResultResponse{
+		CurrentTaskSlice: 0,
+		Duration:         1,
+		ExitCode:         0,
+		State:            swarmingpb.TaskState_COMPLETED,
+		PerformanceStats: &swarmingpb.PerformanceStats{
+			BotOverhead: 0.1,
+			CacheTrim:   &swarmingpb.OperationStats{Duration: 0.1},
+			Cleanup:     &swarmingpb.OperationStats{Duration: 0.1},
+			// Stats with 0 value also should be kept.
+			IsolatedDownload: &swarmingpb.CASOperationStats{
+				Duration:            0.1,
+				InitialNumberItems:  0,
+				InitialSize:         0,
+				ItemsCold:           []byte(""),
+				ItemsHot:            []byte("download_hot"),
+				NumItemsCold:        0,
+				NumItemsHot:         1,
+				TotalBytesItemsCold: 0,
+				TotalBytesItemsHot:  1,
 			},
-		}
-		result2 := &swarmingpb.TaskResultResponse{
-			CurrentTaskSlice: 1,
-			Duration:         1,
-			ExitCode:         -1,
-			State:            swarmingpb.TaskState_COMPLETED,
-			PerformanceStats: &swarmingpb.PerformanceStats{
-				BotOverhead:          0.1,
-				CacheTrim:            &swarmingpb.OperationStats{},
-				Cleanup:              &swarmingpb.OperationStats{},
-				IsolatedDownload:     &swarmingpb.CASOperationStats{},
-				IsolatedUpload:       &swarmingpb.CASOperationStats{},
-				NamedCachesInstall:   &swarmingpb.OperationStats{},
-				NamedCachesUninstall: &swarmingpb.OperationStats{},
-				PackageInstallation:  &swarmingpb.OperationStats{},
+			IsolatedUpload: &swarmingpb.CASOperationStats{
+				Duration:            0.1,
+				InitialNumberItems:  0,
+				InitialSize:         0,
+				ItemsCold:           []byte(""),
+				ItemsHot:            []byte("upload_hot"),
+				NumItemsCold:        0,
+				NumItemsHot:         1,
+				TotalBytesItemsCold: 0,
+				TotalBytesItemsHot:  1,
 			},
-		}
-		result3 := &swarmingpb.TaskResultResponse{
-			CurrentTaskSlice: 0,
-			Duration:         1,
-			ExitCode:         -1,
-			State:            swarmingpb.TaskState_KILLED,
-			PerformanceStats: &swarmingpb.PerformanceStats{
-				BotOverhead: 0.1,
-				CacheTrim:   &swarmingpb.OperationStats{Duration: 0.1},
-				Cleanup:     &swarmingpb.OperationStats{Duration: 0.1},
-				IsolatedDownload: &swarmingpb.CASOperationStats{
-					Duration:            0.1,
-					InitialNumberItems:  0,
-					InitialSize:         0,
-					ItemsCold:           []byte(""),
-					ItemsHot:            []byte("download_hot"),
-					NumItemsCold:        0,
-					NumItemsHot:         1,
-					TotalBytesItemsCold: 0,
-					TotalBytesItemsHot:  1,
-				},
-				IsolatedUpload:       &swarmingpb.CASOperationStats{},
-				NamedCachesInstall:   &swarmingpb.OperationStats{Duration: 0.1},
-				NamedCachesUninstall: &swarmingpb.OperationStats{},
-				PackageInstallation:  &swarmingpb.OperationStats{Duration: 0.1},
+			NamedCachesInstall:   &swarmingpb.OperationStats{Duration: 0.1},
+			NamedCachesUninstall: &swarmingpb.OperationStats{Duration: 0.1},
+			PackageInstallation:  &swarmingpb.OperationStats{Duration: 0.1},
+		},
+	}
+	result2 := &swarmingpb.TaskResultResponse{
+		CurrentTaskSlice: 1,
+		Duration:         1,
+		ExitCode:         -1,
+		State:            swarmingpb.TaskState_COMPLETED,
+		PerformanceStats: &swarmingpb.PerformanceStats{
+			BotOverhead:          0.1,
+			CacheTrim:            &swarmingpb.OperationStats{},
+			Cleanup:              &swarmingpb.OperationStats{},
+			IsolatedDownload:     &swarmingpb.CASOperationStats{},
+			IsolatedUpload:       &swarmingpb.CASOperationStats{},
+			NamedCachesInstall:   &swarmingpb.OperationStats{},
+			NamedCachesUninstall: &swarmingpb.OperationStats{},
+			PackageInstallation:  &swarmingpb.OperationStats{},
+		},
+	}
+	result3 := &swarmingpb.TaskResultResponse{
+		CurrentTaskSlice: 0,
+		Duration:         1,
+		ExitCode:         -1,
+		State:            swarmingpb.TaskState_KILLED,
+		PerformanceStats: &swarmingpb.PerformanceStats{
+			BotOverhead: 0.1,
+			CacheTrim:   &swarmingpb.OperationStats{Duration: 0.1},
+			Cleanup:     &swarmingpb.OperationStats{Duration: 0.1},
+			IsolatedDownload: &swarmingpb.CASOperationStats{
+				Duration:            0.1,
+				InitialNumberItems:  0,
+				InitialSize:         0,
+				ItemsCold:           []byte(""),
+				ItemsHot:            []byte("download_hot"),
+				NumItemsCold:        0,
+				NumItemsHot:         1,
+				TotalBytesItemsCold: 0,
+				TotalBytesItemsHot:  1,
 			},
-		}
-		result4 := &swarmingpb.TaskResultResponse{
-			CurrentTaskSlice: 0,
-			Duration:         1,
-			State:            swarmingpb.TaskState_RUNNING,
-		}
+			IsolatedUpload:       &swarmingpb.CASOperationStats{},
+			NamedCachesInstall:   &swarmingpb.OperationStats{Duration: 0.1},
+			NamedCachesUninstall: &swarmingpb.OperationStats{},
+			PackageInstallation:  &swarmingpb.OperationStats{Duration: 0.1},
+		},
+	}
+	result4 := &swarmingpb.TaskResultResponse{
+		CurrentTaskSlice: 0,
+		Duration:         1,
+		State:            swarmingpb.TaskState_RUNNING,
+	}
 
-		tmpDir := t.TempDir()
+	tmpDir := t.TempDir()
 
-		emitted := passThroughEmitter(t, func(sink *output.Sink) summaryEmitter {
-			return &defaultSummaryEmitter{
-				sink:           sink,
-				populateStdout: true,
-			}
-		}, []*taskResult{
-			{
-				taskID: "task1",
-				result: result1,
-				output: fakeTextOutput(t, tmpDir, "Output"),
-			},
-			{
-				taskID: "task2",
-				result: result2,
-				output: fakeTextOutput(t, tmpDir, "Output"),
-			},
-			{
-				taskID: "task3",
-				result: result3,
-				output: fakeTextOutput(t, tmpDir, "Output"),
-			},
-			{
-				taskID: "task4",
-				result: result4,
-				output: fakeTextOutput(t, tmpDir, "Output"),
-			},
-		})
+	emitted := passThroughEmitter(t, func(sink *output.Sink) summaryEmitter {
+		return &defaultSummaryEmitter{
+			sink:           sink,
+			populateStdout: true,
+		}
+	}, []*taskResult{
+		{
+			taskID: "task1",
+			result: result1,
+			output: fakeTextOutput(t, tmpDir, "Output"),
+		},
+		{
+			taskID: "task2",
+			result: result2,
+			output: fakeTextOutput(t, tmpDir, "Output"),
+		},
+		{
+			taskID: "task3",
+			result: result3,
+			output: fakeTextOutput(t, tmpDir, "Output"),
+		},
+		{
+			taskID: "task4",
+			result: result4,
+			output: fakeTextOutput(t, tmpDir, "Output"),
+		},
+	})
 
-		assert.Loosely(t, emitted, should.Equal(`{
+	assert.Loosely(t, emitted, should.Equal(`{
  "task1": {
   "output": "Output",
   "results": {
@@ -659,43 +678,41 @@ func TestCollectSummarizeResults(t *testing.T) {
  }
 }
 `))
-	})
 }
 
 func TestCollectSummarizeResultsPython(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Simple json.`, t, func(t *ftt.Test) {
-		tmpDir := t.TempDir()
+	tmpDir := t.TempDir()
 
-		emitted := passThroughEmitter(t, func(sink *output.Sink) summaryEmitter {
-			return &legacySummaryEmitter{
-				sink:           sink,
-				populateStdout: true,
-				taskIDs:        []string{"failed1", "finished", "failed2"},
-				resultByID:     map[string]*taskResult{},
-			}
-		}, []*taskResult{
-			{
-				taskID: "finished",
-				result: &swarmingpb.TaskResultResponse{
-					State:    swarmingpb.TaskState_COMPLETED,
-					Duration: 1,
-					ExitCode: 0,
-				},
-				output: fakeTextOutput(t, tmpDir, "Output"),
+	emitted := passThroughEmitter(t, func(sink *output.Sink) summaryEmitter {
+		return &legacySummaryEmitter{
+			sink:           sink,
+			populateStdout: true,
+			taskIDs:        []string{"failed1", "finished", "failed2"},
+			resultByID:     map[string]*taskResult{},
+		}
+	}, []*taskResult{
+		{
+			taskID: "finished",
+			result: &swarmingpb.TaskResultResponse{
+				State:    swarmingpb.TaskState_COMPLETED,
+				Duration: 1,
+				ExitCode: 0,
 			},
-			{
-				taskID: "failed1",
-				err:    errors.New("boom"),
-			},
-			{
-				taskID: "failed2",
-				err:    errors.New("boom"),
-			},
-		})
+			output: fakeTextOutput(t, tmpDir, "Output"),
+		},
+		{
+			taskID: "failed1",
+			err:    errors.New("boom"),
+		},
+		{
+			taskID: "failed2",
+			err:    errors.New("boom"),
+		},
+	})
 
-		assert.Loosely(t, emitted, should.Equal(`{
+	assert.Loosely(t, emitted, should.Equal(`{
  "shards": [
   null,
   {
@@ -707,7 +724,6 @@ func TestCollectSummarizeResultsPython(t *testing.T) {
  ]
 }
 `))
-	})
 }
 
 func sortJSON(s string) string {

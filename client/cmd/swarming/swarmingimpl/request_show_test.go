@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming/swarmingtest"
@@ -28,7 +27,8 @@ import (
 func TestRequestShowParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdRequestShow,
@@ -39,12 +39,12 @@ func TestRequestShowParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Need an arg`, t, func(t *ftt.Test) {
-		expectErr(nil, "expecting exactly 1 argument")
+	t.Run(`Need an arg`, func(t *testing.T) {
+		expectErr(t, nil, "expecting exactly 1 argument")
 	})
 
-	ftt.Run(`At most one arg`, t, func(t *ftt.Test) {
-		expectErr([]string{"aaaa", "bbbb"}, "expecting exactly 1 argument")
+	t.Run(`At most one arg`, func(t *testing.T) {
+		expectErr(t, []string{"aaaa", "bbbb"}, "expecting exactly 1 argument")
 	})
 }
 
@@ -61,18 +61,16 @@ func TestRequestShow(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Output is correct`, t, func(t *ftt.Test) {
-		_, code, stdout, _ := SubcommandTest(
-			context.Background(),
-			CmdRequestShow,
-			[]string{"-server", "example.com", "aaaa"},
-			nil, service,
-		)
-		assert.Loosely(t, code, should.BeZero)
-		assert.Loosely(t, stdout, should.Equal(`{
+	_, code, stdout, _ := SubcommandTest(
+		context.Background(),
+		CmdRequestShow,
+		[]string{"-server", "example.com", "aaaa"},
+		nil, service,
+	)
+	assert.Loosely(t, code, should.BeZero)
+	assert.Loosely(t, stdout, should.Equal(`{
  "task_id": "aaaa",
  "parent_task_id": "bbbb"
 }
 `))
-	})
 }

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming/swarmingtest"
@@ -28,7 +27,8 @@ import (
 func TestCancelTaskParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdCancelTask,
@@ -39,23 +39,22 @@ func TestCancelTaskParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse handles when no task ID is given.`, t, func(t *ftt.Test) {
-		expectErr(nil, "expecting exactly 1 argument")
+	t.Run(`Make sure that Parse handles when no task ID is given.`, func(t *testing.T) {
+		expectErr(t, nil, "expecting exactly 1 argument")
 	})
 
-	ftt.Run(`Make sure that Parse handles when too many task ID is given.`, t, func(t *ftt.Test) {
-		expectErr([]string{"toomany234", "taskids567"}, "expecting exactly 1 argument")
+	t.Run(`Make sure that Parse handles when too many task ID is given.`, func(t *testing.T) {
+		expectErr(t, []string{"toomany234", "taskids567"}, "expecting exactly 1 argument")
 	})
 }
 
 func TestCancelTask(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Cancel`, t, func(t *ftt.Test) {
+	failTaskID := "failtask"
+	setup := func() (*swarmingtest.Client, *string, *bool) {
 		var givenTaskID string
 		var givenKillRunning bool
-		failTaskID := "failtask"
-
 		service := &swarmingtest.Client{
 			CancelTaskMock: func(ctx context.Context, taskID string, killRunning bool) (*swarmingpb.CancelResponse, error) {
 				givenTaskID = taskID
@@ -71,40 +70,44 @@ func TestCancelTask(t *testing.T) {
 				return res, nil
 			},
 		}
+		return service, &givenTaskID, &givenKillRunning
+	}
 
-		t.Run(`Cancel task`, func(t *ftt.Test) {
-			_, code, _, _ := SubcommandTest(
-				context.Background(),
-				CmdCancelTask,
-				[]string{"-server", "example.com", "task"},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, givenTaskID, should.Equal("task"))
-		})
+	t.Run(`Cancel task`, func(t *testing.T) {
+		service, givenTaskID, _ := setup()
+		_, code, _, _ := SubcommandTest(
+			context.Background(),
+			CmdCancelTask,
+			[]string{"-server", "example.com", "task"},
+			nil, service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, *givenTaskID, should.Equal("task"))
+	})
 
-		t.Run(`Cancel running task `, func(t *ftt.Test) {
-			_, code, _, _ := SubcommandTest(
-				context.Background(),
-				CmdCancelTask,
-				[]string{"-server", "example.com", "-kill-running", "runningtask"},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.BeZero)
-			assert.Loosely(t, givenTaskID, should.Equal("runningtask"))
-			assert.Loosely(t, givenKillRunning, should.Equal(true))
-		})
+	t.Run(`Cancel running task `, func(t *testing.T) {
+		service, givenTaskID, givenKillRunning := setup()
+		_, code, _, _ := SubcommandTest(
+			context.Background(),
+			CmdCancelTask,
+			[]string{"-server", "example.com", "-kill-running", "runningtask"},
+			nil, service,
+		)
+		assert.Loosely(t, code, should.BeZero)
+		assert.Loosely(t, *givenTaskID, should.Equal("runningtask"))
+		assert.Loosely(t, *givenKillRunning, should.Equal(true))
+	})
 
-		t.Run(`Cancel task was not OK`, func(t *ftt.Test) {
-			err, code, _, _ := SubcommandTest(
-				context.Background(),
-				CmdCancelTask,
-				[]string{"-server", "example.com", failTaskID},
-				nil, service,
-			)
-			assert.Loosely(t, code, should.Equal(1))
-			assert.Loosely(t, err, should.ErrLike("failed to cancel task"))
-			assert.Loosely(t, givenTaskID, should.Equal(failTaskID))
-		})
+	t.Run(`Cancel task was not OK`, func(t *testing.T) {
+		service, givenTaskID, _ := setup()
+		err, code, _, _ := SubcommandTest(
+			context.Background(),
+			CmdCancelTask,
+			[]string{"-server", "example.com", failTaskID},
+			nil, service,
+		)
+		assert.Loosely(t, code, should.Equal(1))
+		assert.Loosely(t, err, should.ErrLike("failed to cancel task"))
+		assert.Loosely(t, *givenTaskID, should.Equal(failTaskID))
 	})
 }

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming/swarmingtest"
@@ -39,9 +38,7 @@ func TestBotsParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse fails with -count and -field.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-count", "-field", "myField"}, "-field cannot")
-	})
+	expectErr([]string{"-count", "-field", "myField"}, "-field cannot")
 }
 
 func TestFileOutput(t *testing.T) {
@@ -71,31 +68,33 @@ func TestFileOutput(t *testing.T) {
 		},
 	}
 
-	service := &swarmingtest.Client{
-		CountBotsMock: func(ctx context.Context, dims []*swarmingpb.StringPair) (*swarmingpb.BotsCount, error) {
-			for _, dim := range dims {
-				assert.Loosely(t, expectedDims, should.ContainMatch(dim))
-			}
-			assert.Loosely(t, dims, should.HaveLength(len(expectedDims)))
-			return expectedCount, nil
-		},
-		ListBotsMock: func(ctx context.Context, dims []*swarmingpb.StringPair) ([]*swarmingpb.BotInfo, error) {
-			// Sometimes the argument parser ends up creating these arguments in
-			// different order. These two checks ensure that dims is equal to expected dims.
-			for _, dim := range dims {
-				assert.Loosely(t, expectedDims, should.ContainMatch(dim))
-			}
-			assert.Loosely(t, dims, should.HaveLength(len(expectedDims)))
-			return expectedBots, nil
-		},
+	newService := func(t *testing.T) *swarmingtest.Client {
+		return &swarmingtest.Client{
+			CountBotsMock: func(ctx context.Context, dims []*swarmingpb.StringPair) (*swarmingpb.BotsCount, error) {
+				for _, dim := range dims {
+					assert.Loosely(t, expectedDims, should.ContainMatch(dim))
+				}
+				assert.Loosely(t, dims, should.HaveLength(len(expectedDims)))
+				return expectedCount, nil
+			},
+			ListBotsMock: func(ctx context.Context, dims []*swarmingpb.StringPair) ([]*swarmingpb.BotInfo, error) {
+				// Sometimes the argument parser ends up creating these arguments in
+				// different order. These two checks ensure that dims is equal to expected dims.
+				for _, dim := range dims {
+					assert.Loosely(t, expectedDims, should.ContainMatch(dim))
+				}
+				assert.Loosely(t, dims, should.HaveLength(len(expectedDims)))
+				return expectedBots, nil
+			},
+		}
 	}
 
-	ftt.Run(`Count is correctly written out when -count is specified`, t, func(t *ftt.Test) {
+	t.Run(`Count is correctly written out when -count is specified`, func(t *testing.T) {
 		_, code, stdout, _ := SubcommandTest(
 			context.Background(),
 			CmdBots,
 			[]string{"-server", "example.com", "-count", "-dimension", "a=b", "-dimension", "c=d"},
-			nil, service,
+			nil, newService(t),
 		)
 		assert.Loosely(t, code, should.BeZero)
 		assert.Loosely(t, stdout, should.Equal(`{
@@ -106,12 +105,12 @@ func TestFileOutput(t *testing.T) {
 `))
 	})
 
-	ftt.Run(`List bots is correctly outputted`, t, func(t *ftt.Test) {
+	t.Run(`List bots is correctly outputted`, func(t *testing.T) {
 		_, code, stdout, _ := SubcommandTest(
 			context.Background(),
 			CmdBots,
 			[]string{"-server", "example.com", "-dimension", "a=b", "-dimension", "c=d"},
-			nil, service,
+			nil, newService(t),
 		)
 		assert.Loosely(t, code, should.BeZero)
 		assert.Loosely(t, stdout, should.Equal(`[
@@ -125,12 +124,12 @@ func TestFileOutput(t *testing.T) {
 `))
 	})
 
-	ftt.Run(`List bots is correctly outputted when -bare`, t, func(t *ftt.Test) {
+	t.Run(`List bots is correctly outputted when -bare`, func(t *testing.T) {
 		_, code, stdout, _ := SubcommandTest(
 			context.Background(),
 			CmdBots,
 			[]string{"-server", "example.com", "-dimension", "a=b", "-dimension", "c=d", "-bare"},
-			nil, service,
+			nil, newService(t),
 		)
 		assert.Loosely(t, code, should.BeZero)
 		assert.Loosely(t, stdout, should.Equal("bot1\nbot2\n"))

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/swarming/client/swarming/swarmingtest"
@@ -28,7 +27,8 @@ import (
 func TestBotTasksParse(t *testing.T) {
 	t.Parallel()
 
-	expectErr := func(argv []string, errLike string) {
+	expectErr := func(t *testing.T, argv []string, errLike string) {
+		t.Helper()
 		_, code, _, stderr := SubcommandTest(
 			context.Background(),
 			CmdBotTasks,
@@ -39,16 +39,16 @@ func TestBotTasksParse(t *testing.T) {
 		assert.Loosely(t, stderr, should.ContainSubstring(errLike))
 	}
 
-	ftt.Run(`Make sure that Parse fails with invalid -id.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-id", ""}, "non-empty -id")
+	t.Run(`Make sure that Parse fails with invalid -id.`, func(t *testing.T) {
+		expectErr(t, []string{"-id", ""}, "non-empty -id")
 	})
 
-	ftt.Run(`Make sure that Parse fails with negative -limit.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-id", "device_id", "-limit", "-1"}, "invalid -limit")
+	t.Run(`Make sure that Parse fails with negative -limit.`, func(t *testing.T) {
+		expectErr(t, []string{"-id", "device_id", "-limit", "-1"}, "invalid -limit")
 	})
 
-	ftt.Run(`Make sure that Parse fails with invalid -state.`, t, func(t *ftt.Test) {
-		expectErr([]string{"-id", "device_id", "-state", "invalid_state"}, "Invalid state invalid_state")
+	t.Run(`Make sure that Parse fails with invalid -state.`, func(t *testing.T) {
+		expectErr(t, []string{"-id", "device_id", "-state", "invalid_state"}, "Invalid state invalid_state")
 	})
 }
 
@@ -69,15 +69,14 @@ func TestListBotTasksOutput(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Expected tasks are outputted`, t, func(t *ftt.Test) {
-		_, code, stdout, _ := SubcommandTest(
-			context.Background(),
-			CmdBotTasks,
-			[]string{"-server", "example.com", "-id", botID},
-			nil, service,
-		)
-		assert.Loosely(t, code, should.BeZero)
-		assert.Loosely(t, stdout, should.Equal(`[
+	_, code, stdout, _ := SubcommandTest(
+		context.Background(),
+		CmdBotTasks,
+		[]string{"-server", "example.com", "-id", botID},
+		nil, service,
+	)
+	assert.Loosely(t, code, should.BeZero)
+	assert.Loosely(t, stdout, should.Equal(`[
  {
   "task_id": "task1"
  },
@@ -86,5 +85,4 @@ func TestListBotTasksOutput(t *testing.T) {
  }
 ]
 `))
-	})
 }
