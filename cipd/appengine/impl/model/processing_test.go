@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,7 +35,7 @@ func TestProcessingResult(t *testing.T) {
 		"c": "d",
 	}
 
-	ftt.Run("Read/Write result works", t, func(t *ftt.Test) {
+	t.Run("Read/Write result works", func(t *testing.T) {
 		p := ProcessingResult{}
 
 		assert.Loosely(t, p.WriteResult(res), should.BeNil)
@@ -55,8 +54,8 @@ func TestProcessingResult(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Conversion to proto", t, func(t *ftt.Test) {
-		t.Run("Pending", func(t *ftt.Test) {
+	t.Run("Conversion to proto", func(t *testing.T) {
+		t.Run("Pending", func(t *testing.T) {
 			p, err := (&ProcessingResult{ProcID: "zzz"}).Proto()
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, p, should.Match(&repopb.Processor{
@@ -65,7 +64,7 @@ func TestProcessingResult(t *testing.T) {
 			}))
 		})
 
-		t.Run("Success", func(t *ftt.Test) {
+		t.Run("Success", func(t *testing.T) {
 			proc := &ProcessingResult{
 				ProcID:    "zzz",
 				CreatedTs: testutil.TestTime,
@@ -87,7 +86,7 @@ func TestProcessingResult(t *testing.T) {
 			}))
 		})
 
-		t.Run("Failure", func(t *ftt.Test) {
+		t.Run("Failure", func(t *testing.T) {
 			p, err := (&ProcessingResult{
 				ProcID:    "zzz",
 				CreatedTs: testutil.TestTime,

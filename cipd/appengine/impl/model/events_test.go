@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -33,191 +32,185 @@ import (
 func TestEvents(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		ctx, tc, _ := testutil.TestingContext()
+	ctx, tc, _ := testutil.TestingContext()
 
-		t.Run("Emitting events", func(t *ftt.Test) {
-			// First batch.
-			ev := Events{}
-			ev.Emit(&repopb.Event{
-				Kind:    repopb.EventKind_PACKAGE_CREATED,
-				Package: "a/b/c",
-			})
-			ev.Emit(&repopb.Event{
-				Kind:     repopb.EventKind_INSTANCE_TAG_ATTACHED,
-				Package:  "a/b/c",
-				Instance: "cccc",
-				Tag:      "k:v",
-			})
-			assert.Loosely(t, ev.Flush(ctx), should.BeNil)
-
-			// Second batch a bit later.
-			tc.Add(time.Second)
-			ev.Emit(&repopb.Event{
-				Kind:    repopb.EventKind_INSTANCE_REF_SET,
-				Package: "x/y/z",
-			})
-			ev.Emit(&repopb.Event{
-				Kind:    repopb.EventKind_INSTANCE_TAG_ATTACHED,
-				Package: "x/y/z",
-			})
-			assert.Loosely(t, ev.Flush(ctx), should.BeNil)
-
-			// Stored events have Who and When populated too. Ordered by newest to
-			// oldest, with events in a single batch separated by a fake nanosecond.
-			assert.Loosely(t, GetEvents(ctx), should.Match([]*repopb.Event{
-				{
-					Kind:    repopb.EventKind_INSTANCE_TAG_ATTACHED,
-					Package: "x/y/z",
-					Who:     string(testutil.TestUser),
-					When:    timestamppb.New(testutil.TestTime.Add(time.Second + 1)),
-				},
-				{
-					Kind:    repopb.EventKind_INSTANCE_REF_SET,
-					Package: "x/y/z",
-					Who:     string(testutil.TestUser),
-					When:    timestamppb.New(testutil.TestTime.Add(time.Second)),
-				},
-				{
-					Kind:     repopb.EventKind_INSTANCE_TAG_ATTACHED,
-					Package:  "a/b/c",
-					Instance: "cccc",
-					Tag:      "k:v",
-					Who:      string(testutil.TestUser),
-					When:     timestamppb.New(testutil.TestTime.Add(1)),
-				},
-				{
-					Kind:    repopb.EventKind_PACKAGE_CREATED,
-					Package: "a/b/c",
-					Who:     string(testutil.TestUser),
-					When:    timestamppb.New(testutil.TestTime),
-				},
-			}))
-		})
+	// First batch.
+	ev := Events{}
+	ev.Emit(&repopb.Event{
+		Kind:    repopb.EventKind_PACKAGE_CREATED,
+		Package: "a/b/c",
 	})
+	ev.Emit(&repopb.Event{
+		Kind:     repopb.EventKind_INSTANCE_TAG_ATTACHED,
+		Package:  "a/b/c",
+		Instance: "cccc",
+		Tag:      "k:v",
+	})
+	assert.Loosely(t, ev.Flush(ctx), should.BeNil)
+
+	// Second batch a bit later.
+	tc.Add(time.Second)
+	ev.Emit(&repopb.Event{
+		Kind:    repopb.EventKind_INSTANCE_REF_SET,
+		Package: "x/y/z",
+	})
+	ev.Emit(&repopb.Event{
+		Kind:    repopb.EventKind_INSTANCE_TAG_ATTACHED,
+		Package: "x/y/z",
+	})
+	assert.Loosely(t, ev.Flush(ctx), should.BeNil)
+
+	// Stored events have Who and When populated too. Ordered by newest to
+	// oldest, with events in a single batch separated by a fake nanosecond.
+	assert.Loosely(t, GetEvents(ctx), should.Match([]*repopb.Event{
+		{
+			Kind:    repopb.EventKind_INSTANCE_TAG_ATTACHED,
+			Package: "x/y/z",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime.Add(time.Second + 1)),
+		},
+		{
+			Kind:    repopb.EventKind_INSTANCE_REF_SET,
+			Package: "x/y/z",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime.Add(time.Second)),
+		},
+		{
+			Kind:     repopb.EventKind_INSTANCE_TAG_ATTACHED,
+			Package:  "a/b/c",
+			Instance: "cccc",
+			Tag:      "k:v",
+			Who:      string(testutil.TestUser),
+			When:     timestamppb.New(testutil.TestTime.Add(1)),
+		},
+		{
+			Kind:    repopb.EventKind_PACKAGE_CREATED,
+			Package: "a/b/c",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime),
+		},
+	}))
 }
 
 func TestEmitMetadataEvents(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	diffACLs := func(t *testing.T, before, after []*repopb.PrefixMetadata_ACL) *repopb.Event {
+		t.Helper()
 		ctx, _, _ := testutil.TestingContext()
-
-		diffACLs := func(before, after []*repopb.PrefixMetadata_ACL) *repopb.Event {
-			datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-				assert.Loosely(t, EmitMetadataEvents(ctx,
-					&repopb.PrefixMetadata{Prefix: "pfx", Acls: before},
-					&repopb.PrefixMetadata{Prefix: "pfx", Acls: after},
-				), should.BeNil)
-				return nil
-			}, nil)
-			events := GetEvents(ctx)
-			if len(events) == 0 {
-				return nil
-			}
-			assert.Loosely(t, events, should.HaveLength(1))
-			return events[0]
+		datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+			assert.Loosely(t, EmitMetadataEvents(ctx,
+				&repopb.PrefixMetadata{Prefix: "pfx", Acls: before},
+				&repopb.PrefixMetadata{Prefix: "pfx", Acls: after},
+			), should.BeNil)
+			return nil
+		}, nil)
+		events := GetEvents(ctx)
+		if len(events) == 0 {
+			return nil
 		}
+		assert.Loosely(t, events, should.HaveLength(1))
+		return events[0]
+	}
 
-		t.Run("Empty", func(t *ftt.Test) {
-			assert.Loosely(t, diffACLs(nil, nil), should.BeNil)
+	t.Run("Empty", func(t *testing.T) {
+		assert.Loosely(t, diffACLs(t, nil, nil), should.BeNil)
+	})
+
+	t.Run("Add some", func(t *testing.T) {
+		ev := diffACLs(t, nil, []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"b", "a"},
+			},
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"a"},
+			},
+			{
+				Role: repopb.Role_WRITER,
+			},
 		})
-
-		t.Run("Add some", func(t *ftt.Test) {
-			ev := diffACLs(nil, []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"b", "a"},
-				},
+		assert.Loosely(t, ev, should.Match(&repopb.Event{
+			Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
+			Package: "pfx",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime),
+			GrantedRole: []*repopb.PrefixMetadata_ACL{
 				{
 					Role:       repopb.Role_READER,
 					Principals: []string{"a"},
 				},
 				{
-					Role: repopb.Role_WRITER,
-				},
-			})
-			assert.Loosely(t, ev, should.Match(&repopb.Event{
-				Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
-				Package: "pfx",
-				Who:     string(testutil.TestUser),
-				When:    timestamppb.New(testutil.TestTime),
-				GrantedRole: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_READER,
-						Principals: []string{"a"},
-					},
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"a", "b"}, // sorted here
-					},
-				},
-			}))
-		})
-
-		t.Run("Remove some", func(t *ftt.Test) {
-			ev := diffACLs([]*repopb.PrefixMetadata_ACL{
-				{
 					Role:       repopb.Role_OWNER,
-					Principals: []string{"b", "a"},
+					Principals: []string{"a", "b"}, // sorted here
 				},
+			},
+		}))
+	})
+
+	t.Run("Remove some", func(t *testing.T) {
+		ev := diffACLs(t, []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"b", "a"},
+			},
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"a"},
+			},
+			{
+				Role: repopb.Role_WRITER,
+			},
+		}, nil)
+		assert.Loosely(t, ev, should.Match(&repopb.Event{
+			Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
+			Package: "pfx",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime),
+			RevokedRole: []*repopb.PrefixMetadata_ACL{
 				{
 					Role:       repopb.Role_READER,
 					Principals: []string{"a"},
 				},
 				{
-					Role: repopb.Role_WRITER,
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"a", "b"}, // sorted here
 				},
-			}, nil)
-			assert.Loosely(t, ev, should.Match(&repopb.Event{
-				Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
-				Package: "pfx",
-				Who:     string(testutil.TestUser),
-				When:    timestamppb.New(testutil.TestTime),
-				RevokedRole: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_READER,
-						Principals: []string{"a"},
-					},
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"a", "b"}, // sorted here
-					},
-				},
-			}))
-		})
+			},
+		}))
+	})
 
-		t.Run("Change some", func(t *ftt.Test) {
-			ev := diffACLs([]*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"b", "a", "c"},
-				},
-			}, []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"b", "d", "e"},
-				},
-			})
-			assert.Loosely(t, ev, should.Match(&repopb.Event{
-				Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
-				Package: "pfx",
-				Who:     string(testutil.TestUser),
-				When:    timestamppb.New(testutil.TestTime),
-				GrantedRole: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"d", "e"}, // sorted here
-					},
-				},
-				RevokedRole: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_OWNER,
-						Principals: []string{"a", "c"}, // sorted here
-					},
-				},
-			}))
+	t.Run("Change some", func(t *testing.T) {
+		ev := diffACLs(t, []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"b", "a", "c"},
+			},
+		}, []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"b", "d", "e"},
+			},
 		})
+		assert.Loosely(t, ev, should.Match(&repopb.Event{
+			Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
+			Package: "pfx",
+			Who:     string(testutil.TestUser),
+			When:    timestamppb.New(testutil.TestTime),
+			GrantedRole: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"d", "e"}, // sorted here
+				},
+			},
+			RevokedRole: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_OWNER,
+					Principals: []string{"a", "c"}, // sorted here
+				},
+			},
+		}))
 	})
 }
 
