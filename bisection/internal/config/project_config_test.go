@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -61,7 +60,7 @@ func createProjectConfigForProject(project string) *configpb.ProjectConfig {
 func TestProjectConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("SetTestProjectConfig updates context config", t, func(t *ftt.Test) {
+	t.Run("SetTestProjectConfig updates context config", func(t *testing.T) {
 		projectA := createProjectConfigForProject("a")
 		configs := make(map[string]*configpb.ProjectConfig)
 		configs["a"] = projectA
@@ -76,24 +75,30 @@ func TestProjectConfig(t *testing.T) {
 		assert.Loosely(t, cfg["a"], should.Match(projectA))
 	})
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		projectA := createProjectConfigForProject("a")
-		projectB := createProjectConfigForProject("b")
-		projectB.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-			ExcludedBuckets: []string{"try"},
+	t.Run("With mocks", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, testclock.TestClock, map[config.Set]cfgmem.Files, *configpb.ProjectConfig, *configpb.ProjectConfig) {
+			t.Helper()
+			projectA := createProjectConfigForProject("a")
+			projectB := createProjectConfigForProject("b")
+			projectB.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+				ExcludedBuckets: []string{"try"},
+			}
+
+			configs := map[config.Set]cfgmem.Files{
+				"projects/a": {"${appid}.cfg": textPBMultiline.Format(projectA)},
+				"projects/b": {"${appid}.cfg": textPBMultiline.Format(projectB)},
+			}
+
+			ctx := memory.Use(context.Background())
+			ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
+			ctx = cfgclient.Use(ctx, cfgmem.New(configs))
+			ctx = caching.WithEmptyProcessCache(ctx)
+			return ctx, tc, configs, projectA, projectB
 		}
 
-		configs := map[config.Set]cfgmem.Files{
-			"projects/a": {"${appid}.cfg": textPBMultiline.Format(projectA)},
-			"projects/b": {"${appid}.cfg": textPBMultiline.Format(projectB)},
-		}
+		t.Run("Update works", func(t *testing.T) {
+			ctx, tc, configs, projectA, projectB := setup(t)
 
-		ctx := memory.Use(context.Background())
-		ctx, tc := testclock.UseTime(ctx, testclock.TestTimeUTC)
-		ctx = cfgclient.Use(ctx, cfgmem.New(configs))
-		ctx = caching.WithEmptyProcessCache(ctx)
-
-		t.Run("Update works", func(t *ftt.Test) {
 			// Initial update.
 			err := UpdateProjects(ctx)
 			assert.Loosely(t, err, should.BeNil)
@@ -182,7 +187,9 @@ func TestProjectConfig(t *testing.T) {
 			assert.Loosely(t, projectNames, should.Match([]string{"b", "c"}))
 		})
 
-		t.Run("Validation works", func(t *ftt.Test) {
+		t.Run("Validation works", func(t *testing.T) {
+			ctx, _, configs, projectA, _ := setup(t)
+
 			configs["projects/b"]["${appid}.cfg"] = `bad data`
 			err := UpdateProjects(ctx)
 			datastore.GetTestable(ctx).CatchupIndexes()
@@ -197,7 +204,9 @@ func TestProjectConfig(t *testing.T) {
 			assert.Loosely(t, projects["a"], should.Match(projectA))
 		})
 
-		t.Run("Update retains existing config if new config is invalid", func(t *ftt.Test) {
+		t.Run("Update retains existing config if new config is invalid", func(t *testing.T) {
+			ctx, tc, configs, projectA, projectB := setup(t)
+
 			// Initial update.
 			err := UpdateProjects(ctx)
 			assert.Loosely(t, err, should.BeNil)
@@ -241,7 +250,8 @@ func TestProjectConfig(t *testing.T) {
 func TestProject(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Project", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *configpb.ProjectConfig) {
+		t.Helper()
 		pjChromium := CreatePlaceholderProjectConfig()
 		configs := map[string]*configpb.ProjectConfig{
 			"chromium": pjChromium,
@@ -249,17 +259,20 @@ func TestProject(t *testing.T) {
 
 		ctx := memory.Use(context.Background())
 		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+		return ctx, pjChromium
+	}
 
-		t.Run("success", func(t *ftt.Test) {
-			pj, err := Project(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, pj, should.Match(pjChromium))
-		})
+	t.Run("success", func(t *testing.T) {
+		ctx, pjChromium := setup(t)
+		pj, err := Project(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, pj, should.Match(pjChromium))
+	})
 
-		t.Run("not found", func(t *ftt.Test) {
-			pj, err := Project(ctx, "random")
-			assert.Loosely(t, err, should.ErrLike(ErrNotFoundProjectConfig))
-			assert.Loosely(t, pj, should.BeNil)
-		})
+	t.Run("not found", func(t *testing.T) {
+		ctx, _ := setup(t)
+		pj, err := Project(ctx, "random")
+		assert.Loosely(t, err, should.ErrLike(ErrNotFoundProjectConfig))
+		assert.Loosely(t, pj, should.BeNil)
 	})
 }

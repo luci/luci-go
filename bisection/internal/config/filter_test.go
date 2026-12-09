@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -29,153 +28,156 @@ import (
 func TestFilter(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test filter helper functions", t, func(t *ftt.Test) {
+	t.Run("GetExcludedBuilderGroupsForCompile", func(t *testing.T) {
+		t.Run("No config", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
+			res, err := GetExcludedBuilderGroupsForCompile(ctx, "chromium")
+			assert.Loosely(t, err, should.ErrLike(ErrNotFoundProjectConfig))
+			assert.Loosely(t, res, should.BeNil)
+		})
+
+		t.Run("With config", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
+			projectCfg := CreatePlaceholderProjectConfig()
+			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+				ExcludedBuilderGroups: []string{"group1", "group2"},
+			}
+			configs := map[string]*configpb.ProjectConfig{
+				"chromium": projectCfg,
+			}
+			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+
+			res, err := GetExcludedBuilderGroupsForCompile(ctx, "chromium")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match([]string{"group1", "group2"}))
+		})
+	})
+
+	t.Run("GetExcludedBuildersForCompile", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			ExcludedBuilders: []string{"builder1", "builder2"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-		t.Run("GetExcludedBuilderGroupsForCompile", func(t *ftt.Test) {
-			t.Run("No config", func(t *ftt.Test) {
-				res, err := GetExcludedBuilderGroupsForCompile(ctx, "chromium")
-				assert.Loosely(t, err, should.ErrLike(ErrNotFoundProjectConfig))
-				assert.Loosely(t, res, should.BeNil)
-			})
+		res, err := GetExcludedBuildersForCompile(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"builder1", "builder2"}))
+	})
 
-			t.Run("With config", func(t *ftt.Test) {
-				projectCfg := CreatePlaceholderProjectConfig()
-				projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-					ExcludedBuilderGroups: []string{"group1", "group2"},
-				}
-				configs := map[string]*configpb.ProjectConfig{
-					"chromium": projectCfg,
-				}
-				assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetAllowedBuildersForCompile", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			AllowedBuilders: []string{"builder3"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-				res, err := GetExcludedBuilderGroupsForCompile(ctx, "chromium")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match([]string{"group1", "group2"}))
-			})
-		})
+		res, err := GetAllowedBuildersForCompile(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"builder3"}))
+	})
 
-		t.Run("GetExcludedBuildersForCompile", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				ExcludedBuilders: []string{"builder1", "builder2"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetAllowedBuilderGroupsForCompile", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			AllowedBuilderGroups: []string{"group3"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-			res, err := GetExcludedBuildersForCompile(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"builder1", "builder2"}))
-		})
+		res, err := GetAllowedBuilderGroupsForCompile(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"group3"}))
+	})
 
-		t.Run("GetAllowedBuildersForCompile", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				AllowedBuilders: []string{"builder3"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetExcludedBuilderGroupsForTest", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			ExcludedBuilderGroups: []string{"group3"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-			res, err := GetAllowedBuildersForCompile(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"builder3"}))
-		})
+		res, err := GetExcludedBuilderGroupsForTest(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"group3"}))
+	})
 
-		t.Run("GetAllowedBuilderGroupsForCompile", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.CompileAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				AllowedBuilderGroups: []string{"group3"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetExcludedBuildersForTest", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			ExcludedBuilders: []string{"builder1", "builder2"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-			res, err := GetAllowedBuilderGroupsForCompile(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"group3"}))
-		})
+		res, err := GetExcludedBuildersForTest(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"builder1", "builder2"}))
+	})
 
-		t.Run("GetExcludedBuilderGroupsForTest", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				ExcludedBuilderGroups: []string{"group3"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetAllowedBuildersForTest", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			AllowedBuilders: []string{"builder3"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-			res, err := GetExcludedBuilderGroupsForTest(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"group3"}))
-		})
+		res, err := GetAllowedBuildersForTest(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"builder3"}))
+	})
 
-		t.Run("GetExcludedBuildersForTest", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				ExcludedBuilders: []string{"builder1", "builder2"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
+	t.Run("GetAllowedBuilderGroupsForTest", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
+		projectCfg := CreatePlaceholderProjectConfig()
+		projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
+			AllowedBuilderGroups: []string{"group4"},
+		}
+		configs := map[string]*configpb.ProjectConfig{
+			"chromium": projectCfg,
+		}
+		assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
 
-			res, err := GetExcludedBuildersForTest(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"builder1", "builder2"}))
-		})
-
-		t.Run("GetAllowedBuildersForTest", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				AllowedBuilders: []string{"builder3"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
-
-			res, err := GetAllowedBuildersForTest(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"builder3"}))
-		})
-
-		t.Run("GetAllowedBuilderGroupsForTest", func(t *ftt.Test) {
-			projectCfg := CreatePlaceholderProjectConfig()
-			projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
-				AllowedBuilderGroups: []string{"group4"},
-			}
-			configs := map[string]*configpb.ProjectConfig{
-				"chromium": projectCfg,
-			}
-			assert.Loosely(t, SetTestProjectConfig(ctx, configs), should.BeNil)
-
-			res, err := GetAllowedBuilderGroupsForTest(ctx, "chromium")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"group4"}))
-		})
+		res, err := GetAllowedBuilderGroupsForTest(ctx, "chromium")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"group4"}))
 	})
 }
 
 func TestIsSupportedCompileProjectBucket(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("IsSupportedCompileProjectBucket", t, func(t *ftt.Test) {
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci"), should.BeTrue)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "ci"), should.BeTrue)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "official"), should.BeTrue)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "ci"), should.BeTrue)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci"), should.BeTrue)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "ci"), should.BeTrue)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chrome", "official"), should.BeTrue)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "ci"), should.BeTrue)
 
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try"), should.BeFalse)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci.shadow"), should.BeFalse)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try.shadow"), should.BeFalse)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "official"), should.BeFalse)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "try"), should.BeFalse)
-		assert.Loosely(t, IsSupportedCompileProjectBucket("attacker", "ci"), should.BeFalse)
-	})
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try"), should.BeFalse)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "ci.shadow"), should.BeFalse)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "try.shadow"), should.BeFalse)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "official"), should.BeFalse)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "try"), should.BeFalse)
+	assert.Loosely(t, IsSupportedCompileProjectBucket("attacker", "ci"), should.BeFalse)
 }

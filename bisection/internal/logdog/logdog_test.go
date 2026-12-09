@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,34 +25,35 @@ import (
 func TestGetLogHostValidation(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetLog Host and Scheme Validation", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
+
+	t.Run("Rejects non-https scheme", func(t *testing.T) {
 		client := &LogdogClient{}
+		_, err := client.GetLog(ctx, "http://logs.chromium.org/logs/chrome/test")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("invalid logdog url scheme"))
+	})
 
-		t.Run("Rejects non-https scheme", func(t *ftt.Test) {
-			_, err := client.GetLog(ctx, "http://logs.chromium.org/logs/chrome/test")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid logdog url scheme"))
-		})
+	t.Run("Rejects untrusted external host", func(t *testing.T) {
+		client := &LogdogClient{}
+		_, err := client.GetLog(ctx, "https://attacker.example/logs/chrome/leak")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("untrusted logdog host"))
+	})
 
-		t.Run("Rejects untrusted external host", func(t *ftt.Test) {
-			_, err := client.GetLog(ctx, "https://attacker.example/logs/chrome/leak")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("untrusted logdog host"))
-		})
+	t.Run("Rejects arbitrary appspot host", func(t *testing.T) {
+		client := &LogdogClient{}
+		_, err := client.GetLog(ctx, "https://attacker-app.appspot.com/logs/chrome/leak")
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("untrusted logdog host"))
+	})
 
-		t.Run("Rejects arbitrary appspot host", func(t *ftt.Test) {
-			_, err := client.GetLog(ctx, "https://attacker-app.appspot.com/logs/chrome/leak")
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("untrusted logdog host"))
-		})
-
-		t.Run("Valid logdog url passes scheme and host validation", func(t *ftt.Test) {
-			_, err := client.GetLog(ctx, "https://logs.chromium.org/logs/chrome/test")
-			if err != nil {
-				assert.Loosely(t, err.Error(), should.NotContainSubstring("invalid logdog url scheme"))
-				assert.Loosely(t, err.Error(), should.NotContainSubstring("untrusted logdog host"))
-			}
-		})
+	t.Run("Valid logdog url passes scheme and host validation", func(t *testing.T) {
+		client := &LogdogClient{}
+		_, err := client.GetLog(ctx, "https://logs.chromium.org/logs/chrome/test")
+		if err != nil {
+			assert.Loosely(t, err.Error(), should.NotContainSubstring("invalid logdog url scheme"))
+			assert.Loosely(t, err.Error(), should.NotContainSubstring("untrusted logdog host"))
+		}
 	})
 }

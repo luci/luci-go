@@ -20,7 +20,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -38,7 +37,7 @@ func TestCanCreateRevert(t *testing.T) {
 	cl := testclock.New(testclock.TestTimeUTC)
 	ctx = clock.Set(ctx, cl)
 
-	ftt.Run("Disabling all Gerrit actions should override CanCreateRevert to false", t, func(t *ftt.Test) {
+	t.Run("Disabling all Gerrit actions should override CanCreateRevert to false", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: false,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -57,7 +56,7 @@ func TestCanCreateRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.Equal("all Gerrit actions are disabled"))
 	})
 
-	ftt.Run("CanCreateRevert should be false when create is disabled", t, func(t *ftt.Test) {
+	t.Run("CanCreateRevert should be false when create is disabled", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -76,7 +75,7 @@ func TestCanCreateRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.Equal("LUCI Bisection's revert creation has been disabled"))
 	})
 
-	ftt.Run("CanCreateRevert should be true", t, func(t *ftt.Test) {
+	t.Run("CanCreateRevert should be true", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -95,7 +94,7 @@ func TestCanCreateRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.BeEmpty)
 	})
 
-	ftt.Run("CanCreateRevert should be false when daily limit has been reached", t, func(t *ftt.Test) {
+	t.Run("CanCreateRevert should be false when daily limit has been reached", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -124,7 +123,7 @@ func TestCanSubmitRevert(t *testing.T) {
 	cl := testclock.New(testclock.TestTimeUTC)
 	ctx = clock.Set(ctx, cl)
 
-	ftt.Run("Disabling all Gerrit actions should override CanSubmitRevert to false", t, func(t *ftt.Test) {
+	t.Run("Disabling all Gerrit actions should override CanSubmitRevert to false", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: false,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -143,7 +142,7 @@ func TestCanSubmitRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.Equal("all Gerrit actions are disabled"))
 	})
 
-	ftt.Run("CanSubmitRevert should be false when submit is disabled", t, func(t *ftt.Test) {
+	t.Run("CanSubmitRevert should be false when submit is disabled", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -162,7 +161,7 @@ func TestCanSubmitRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.Equal("LUCI Bisection's revert submission has been disabled"))
 	})
 
-	ftt.Run("CanSubmitRevert should be true", t, func(t *ftt.Test) {
+	t.Run("CanSubmitRevert should be true", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{
@@ -181,7 +180,7 @@ func TestCanSubmitRevert(t *testing.T) {
 		assert.Loosely(t, reason, should.BeEmpty)
 	})
 
-	ftt.Run("CanSubmitRevert should be false when daily limit has been reached", t, func(t *ftt.Test) {
+	t.Run("CanSubmitRevert should be false when daily limit has been reached", func(t *testing.T) {
 		gerritCfg := &configpb.GerritConfig{
 			ActionsEnabled: true,
 			CreateRevertSettings: &configpb.GerritConfig_RevertActionSettings{

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -35,7 +34,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		return ctx.Finalize()
 	}
 
-	ftt.Run("missing test analysis config", t, func(t *ftt.Test) {
+	t.Run("missing test analysis config", func(t *testing.T) {
 		cfg := &configpb.ProjectConfig{CompileAnalysisConfig: &configpb.CompileAnalysisConfig{
 			GerritConfig: createPlaceHolderGerritConfig(),
 			BuildConfig:  createPlaceHolderCompileBuildConfig(),
@@ -43,7 +42,7 @@ func TestValidateProjectConfig(t *testing.T) {
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing test analysis config"))
 	})
 
-	ftt.Run("missing compile analysis config", t, func(t *ftt.Test) {
+	t.Run("missing compile analysis config", func(t *testing.T) {
 		cfg := &configpb.ProjectConfig{TestAnalysisConfig: &configpb.TestAnalysisConfig{
 			GerritConfig: createPlaceHolderGerritConfig(),
 			BuildConfig:  createPlaceHolderTestBuildConfig(),
@@ -51,13 +50,13 @@ func TestValidateProjectConfig(t *testing.T) {
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing compile analysis config"))
 	})
 
-	ftt.Run("unauthorized project cannot enable gerrit actions", t, func(t *ftt.Test) {
+	t.Run("unauthorized project cannot enable gerrit actions", func(t *testing.T) {
 		cfg := CreatePlaceholderProjectConfig()
 		cfg.CompileAnalysisConfig.GerritConfig.ActionsEnabled = true
 		assert.Loosely(t, validate("unauthorized", cfg), should.ErrLike("project \"unauthorized\" is not authorized to enable Gerrit actions"))
 	})
 
-	ftt.Run("authorized project can enable gerrit actions", t, func(t *ftt.Test) {
+	t.Run("authorized project can enable gerrit actions", func(t *testing.T) {
 		cfg := CreatePlaceholderProjectConfig()
 		cfg.CompileAnalysisConfig.GerritConfig.ActionsEnabled = true
 		cfg.TestAnalysisConfig.GerritConfig.ActionsEnabled = true
@@ -74,23 +73,23 @@ func TestValidateBuildConfig(t *testing.T) {
 		return ctx.Finalize()
 	}
 
-	ftt.Run("build config is nil", t, func(t *ftt.Test) {
+	t.Run("build config is nil", func(t *testing.T) {
 		assert.Loosely(t, validate("chromium", nil), should.ErrLike("missing build config"))
 	})
 
-	ftt.Run("missing builder config", t, func(t *ftt.Test) {
+	t.Run("missing builder config", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{}
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing builder config"))
 	})
 
-	ftt.Run("missing project", t, func(t *ftt.Test) {
+	t.Run("missing project", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{},
 		}
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing project"))
 	})
 
-	ftt.Run("missing bucket", t, func(t *ftt.Test) {
+	t.Run("missing bucket", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{
 				Project: "chromium",
@@ -99,7 +98,7 @@ func TestValidateBuildConfig(t *testing.T) {
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing bucket"))
 	})
 
-	ftt.Run("missing builder", t, func(t *ftt.Test) {
+	t.Run("missing builder", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{
 				Project: "chromium",
@@ -109,7 +108,7 @@ func TestValidateBuildConfig(t *testing.T) {
 		assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing builder"))
 	})
 
-	ftt.Run("same project builder is valid", t, func(t *ftt.Test) {
+	t.Run("same project builder is valid", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{
 				Project: "chrome",
@@ -120,7 +119,7 @@ func TestValidateBuildConfig(t *testing.T) {
 		assert.Loosely(t, validate("chrome", cfg), should.BeNil)
 	})
 
-	ftt.Run("dawn targeting chromium rerun builder is valid", t, func(t *ftt.Test) {
+	t.Run("dawn targeting chromium rerun builder is valid", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{
 				Project: "chromium",
@@ -131,7 +130,7 @@ func TestValidateBuildConfig(t *testing.T) {
 		assert.Loosely(t, validate("dawn", cfg), should.BeNil)
 	})
 
-	ftt.Run("unauthorized cross-project builder is invalid", t, func(t *ftt.Test) {
+	t.Run("unauthorized cross-project builder is invalid", func(t *testing.T) {
 		cfg := &configpb.BuildConfig{
 			Builder: &configpb.Builder{
 				Project: "chromium",
@@ -147,18 +146,16 @@ func TestValidateBuildConfig(t *testing.T) {
 func TestIsRerunBuilderProjectAllowed(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("IsRerunBuilderProjectAllowed", t, func(t *ftt.Test) {
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chromium"), should.BeTrue)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("chrome", "chrome"), should.BeTrue)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("turquoise", "turquoise"), should.BeTrue)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chromium"), should.BeTrue)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chromium"), should.BeTrue)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("chrome", "chrome"), should.BeTrue)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("turquoise", "turquoise"), should.BeTrue)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chromium"), should.BeTrue)
 
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("", "chromium"), should.BeFalse)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", ""), should.BeFalse)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("attacker", "chromium"), should.BeFalse)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chrome"), should.BeFalse)
-		assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chrome"), should.BeFalse)
-	})
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("", "chromium"), should.BeFalse)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", ""), should.BeFalse)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("attacker", "chromium"), should.BeFalse)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("dawn", "chrome"), should.BeFalse)
+	assert.Loosely(t, IsRerunBuilderProjectAllowed("chromium", "chrome"), should.BeFalse)
 }
 
 func TestValidateGerritConfig(t *testing.T) {
@@ -170,17 +167,17 @@ func TestValidateGerritConfig(t *testing.T) {
 		return ctx.Finalize()
 	}
 
-	ftt.Run("gerrit config is nil", t, func(t *ftt.Test) {
+	t.Run("gerrit config is nil", func(t *testing.T) {
 		assert.Loosely(t, validate("chromium", nil), should.ErrLike("missing gerrit config"))
 	})
 
-	ftt.Run("Gerrit config structure", t, func(t *ftt.Test) {
-		t.Run("must not be empty", func(t *ftt.Test) {
+	t.Run("Gerrit config structure", func(t *testing.T) {
+		t.Run("must not be empty", func(t *testing.T) {
 			cfg := &configpb.GerritConfig{}
 			assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing config for"))
 		})
 
-		t.Run("missing create revert settings is invalid", func(t *ftt.Test) {
+		t.Run("missing create revert settings is invalid", func(t *testing.T) {
 			cfg := &configpb.GerritConfig{
 				MaxRevertibleCulpritAge: 21600,
 				SubmitRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
@@ -188,7 +185,7 @@ func TestValidateGerritConfig(t *testing.T) {
 			assert.Loosely(t, validate("chromium", cfg), should.ErrLike("missing config for creating reverts"))
 		})
 
-		t.Run("missing submit revert settings is invalid", func(t *ftt.Test) {
+		t.Run("missing submit revert settings is invalid", func(t *testing.T) {
 			cfg := &configpb.GerritConfig{
 				MaxRevertibleCulpritAge: 21600,
 				CreateRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
@@ -197,62 +194,74 @@ func TestValidateGerritConfig(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Gerrit config values", t, func(t *ftt.Test) {
-		cfg := &configpb.GerritConfig{
-			MaxRevertibleCulpritAge: 21600,
-			CreateRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
-			SubmitRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+	t.Run("Gerrit config values", func(t *testing.T) {
+		newCfg := func() *configpb.GerritConfig {
+			return &configpb.GerritConfig{
+				MaxRevertibleCulpritAge: 21600,
+				CreateRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+				SubmitRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+			}
 		}
 
-		t.Run("max revertible culprit age", func(t *ftt.Test) {
-			t.Run("cannot be 0", func(t *ftt.Test) {
+		t.Run("max revertible culprit age", func(t *testing.T) {
+			t.Run("cannot be 0", func(t *testing.T) {
+				cfg := newCfg()
 				cfg.MaxRevertibleCulpritAge = 0
 				assert.Loosely(t, validate("chromium", cfg), should.ErrLike("invalid - must be positive number of seconds"))
 			})
 
-			t.Run("cannot be negative", func(t *ftt.Test) {
+			t.Run("cannot be negative", func(t *testing.T) {
+				cfg := newCfg()
 				cfg.MaxRevertibleCulpritAge = -21600
 				assert.Loosely(t, validate("chromium", cfg), should.ErrLike("invalid - must be positive number of seconds"))
 			})
 
-			t.Run("can be positive", func(t *ftt.Test) {
+			t.Run("can be positive", func(t *testing.T) {
+				cfg := newCfg()
 				cfg.MaxRevertibleCulpritAge = 21600
 				assert.Loosely(t, validate("chromium", cfg), should.BeNil)
 			})
 		})
 	})
 
-	ftt.Run("Gerrit config project authorization", t, func(t *ftt.Test) {
-		cfg := &configpb.GerritConfig{
-			MaxRevertibleCulpritAge: 21600,
-			CreateRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
-			SubmitRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+	t.Run("Gerrit config project authorization", func(t *testing.T) {
+		newCfg := func() *configpb.GerritConfig {
+			return &configpb.GerritConfig{
+				MaxRevertibleCulpritAge: 21600,
+				CreateRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+				SubmitRevertSettings:    &configpb.GerritConfig_RevertActionSettings{},
+			}
 		}
 
-		t.Run("unauthorized project with actions enabled is invalid", func(t *ftt.Test) {
+		t.Run("unauthorized project with actions enabled is invalid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = true
 			assert.Loosely(t, validate("unauthorized", cfg), should.ErrLike("project \"unauthorized\" is not authorized to enable Gerrit actions"))
 		})
 
-		t.Run("unauthorized project with create revert enabled is invalid", func(t *ftt.Test) {
+		t.Run("unauthorized project with create revert enabled is invalid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = false
 			cfg.CreateRevertSettings.Enabled = true
 			assert.Loosely(t, validate("unauthorized", cfg), should.ErrLike("project \"unauthorized\" is not authorized to enable Gerrit actions"))
 		})
 
-		t.Run("unauthorized project with submit revert enabled is invalid", func(t *ftt.Test) {
+		t.Run("unauthorized project with submit revert enabled is invalid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = false
 			cfg.SubmitRevertSettings.Enabled = true
 			assert.Loosely(t, validate("unauthorized", cfg), should.ErrLike("project \"unauthorized\" is not authorized to enable Gerrit actions"))
 		})
 
-		t.Run("unauthorized project with nthsection enabled is invalid", func(t *ftt.Test) {
+		t.Run("unauthorized project with nthsection enabled is invalid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = false
 			cfg.NthsectionSettings = &configpb.GerritConfig_NthSectionSettings{Enabled: true}
 			assert.Loosely(t, validate("unauthorized", cfg), should.ErrLike("project \"unauthorized\" is not authorized to enable Gerrit actions"))
 		})
 
-		t.Run("unauthorized project with all actions disabled is valid", func(t *ftt.Test) {
+		t.Run("unauthorized project with all actions disabled is valid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = false
 			cfg.CreateRevertSettings.Enabled = false
 			cfg.SubmitRevertSettings.Enabled = false
@@ -260,7 +269,8 @@ func TestValidateGerritConfig(t *testing.T) {
 			assert.Loosely(t, validate("unauthorized", cfg), should.BeNil)
 		})
 
-		t.Run("authorized project with actions enabled is valid", func(t *ftt.Test) {
+		t.Run("authorized project with actions enabled is valid", func(t *testing.T) {
+			cfg := newCfg()
 			cfg.ActionsEnabled = true
 			cfg.CreateRevertSettings.Enabled = true
 			cfg.SubmitRevertSettings.Enabled = true
