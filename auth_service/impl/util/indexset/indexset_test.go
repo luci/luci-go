@@ -18,7 +18,6 @@ import (
 	"sort"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,10 +25,9 @@ import (
 func TestSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Test simple element updates", t, func(t *ftt.Test) {
-		s := New(10)
-
-		t.Run("Can add elements", func(t *ftt.Test) {
+	t.Run("Test simple element updates", func(t *testing.T) {
+		t.Run("Can add elements", func(t *testing.T) {
+			s := New(10)
 			assert.Loosely(t, s.Add(1), should.BeTrue)
 			assert.Loosely(t, s.Add(1), should.BeFalse)
 			assert.Loosely(t, s.Add(2), should.BeTrue)
@@ -38,7 +36,7 @@ func TestSet(t *testing.T) {
 			sort.Slice(sl, func(i, j int) bool { return sl[i] < sl[j] })
 			assert.Loosely(t, sl, should.Match([]uint32{1, 2}))
 
-			t.Run("Can remove stuff", func(t *ftt.Test) {
+			t.Run("Can remove stuff", func(t *testing.T) {
 				assert.Loosely(t, s.Remove(3), should.BeFalse)
 				assert.Loosely(t, s.Remove(2), should.BeTrue)
 				assert.Loosely(t, s.Remove(2), should.BeFalse)
@@ -46,82 +44,94 @@ func TestSet(t *testing.T) {
 			})
 		})
 
-		t.Run("Can add many elements at once", func(t *ftt.Test) {
+		t.Run("Can add many elements at once", func(t *testing.T) {
+			s := New(10)
 			s.AddAll([]uint32{2, 1, 3})
 			assert.Loosely(t, s.ToSortedSlice(), should.Match([]uint32{1, 2, 3}))
 
-			t.Run("Can remove many elements at once", func(t *ftt.Test) {
+			t.Run("Can remove many elements at once", func(t *testing.T) {
 				s.RemoveAll([]uint32{0, 2, 1})
 				assert.Loosely(t, s.ToSlice(), should.Match([]uint32{3}))
 			})
 		})
 	})
 
-	ftt.Run("Can create with pre-set values", t, func(t *ftt.Test) {
+	t.Run("Can create with pre-set values", func(t *testing.T) {
 		s := NewFromSlice(2, 1, 3, 0, 1)
 		assert.Loosely(t, s.Len(), should.Equal(4))
 		assert.Loosely(t, s.Has(2), should.BeTrue)
 		assert.Loosely(t, s.HasAll(3, 1, 2, 0), should.BeTrue)
 		assert.Loosely(t, s.HasAll(1, 4), should.BeFalse)
 
-		t.Run("Can sort elements", func(t *ftt.Test) {
+		t.Run("Can sort elements", func(t *testing.T) {
 			assert.Loosely(t, s.ToSortedSlice(), should.Match([]uint32{0, 1, 2, 3}))
 		})
 	})
 
-	ftt.Run("Can do set operations", t, func(t *ftt.Test) {
-		s := NewFromSlice(0, 1, 2, 3, 4, 100)
+	t.Run("Can do set operations", func(t *testing.T) {
+		newBaseSet := func() Set {
+			return NewFromSlice(0, 1, 2, 3, 4, 100)
+		}
 
-		t.Run("Union", func(t *ftt.Test) {
+		t.Run("Union", func(t *testing.T) {
+			s := newBaseSet()
 			sl := s.Union(NewFromSlice(2, 9, 10)).ToSortedSlice()
 			assert.Loosely(t, sl, should.Match([]uint32{0, 1, 2, 3, 4, 9, 10, 100}))
 		})
 
-		t.Run("Intersect", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("Intersect", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Intersect(New(0)).ToSortedSlice()
 				assert.Loosely(t, sl, should.BeEmpty)
 			})
 
-			t.Run("no overlap", func(t *ftt.Test) {
+			t.Run("no overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Intersect(NewFromSlice(5)).ToSortedSlice()
 				assert.Loosely(t, sl, should.BeEmpty)
 			})
 
-			t.Run("some overlap", func(t *ftt.Test) {
+			t.Run("some overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Intersect(NewFromSlice(100, 3, 5, 101)).ToSortedSlice()
 				assert.Loosely(t, sl, should.Match([]uint32{3, 100}))
 			})
 
-			t.Run("total overlap", func(t *ftt.Test) {
+			t.Run("total overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Intersect(NewFromSlice(1, 3, 100, 0, 2, 4)).ToSortedSlice()
 				assert.Loosely(t, sl, should.Match([]uint32{0, 1, 2, 3, 4, 100}))
 			})
 		})
 
-		t.Run("Difference", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("Difference", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Difference(New(0)).ToSortedSlice()
 				assert.Loosely(t, sl, should.Match([]uint32{0, 1, 2, 3, 4, 100}))
 			})
 
-			t.Run("no overlap", func(t *ftt.Test) {
+			t.Run("no overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Difference(NewFromSlice(5, 99)).ToSortedSlice()
 				assert.Loosely(t, sl, should.Match([]uint32{0, 1, 2, 3, 4, 100}))
 			})
 
-			t.Run("some overlap", func(t *ftt.Test) {
+			t.Run("some overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Difference(NewFromSlice(2, 4)).ToSortedSlice()
 				assert.Loosely(t, sl, should.Match([]uint32{0, 1, 3, 100}))
 			})
 
-			t.Run("total overlap", func(t *ftt.Test) {
+			t.Run("total overlap", func(t *testing.T) {
+				s := newBaseSet()
 				sl := s.Difference(NewFromSlice(1, 3, 100, 0, 2, 4)).ToSortedSlice()
 				assert.Loosely(t, sl, should.BeEmpty)
 			})
 		})
 
-		t.Run("Contains", func(t *ftt.Test) {
+		t.Run("Contains", func(t *testing.T) {
 			s1 := NewFromSlice(0, 1, 2)
 			s2 := NewFromSlice(0, 1)
 			assert.Loosely(t, s1.Contains(s2), should.BeTrue)

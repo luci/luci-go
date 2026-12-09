@@ -17,7 +17,6 @@ package zlib
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,18 +24,16 @@ import (
 func TestCodec(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("decompressing compressed data works", t, func(t *ftt.Test) {
-		data := []byte("this is test data")
+	data := []byte("this is test data")
 
-		// Check compressing executes.
-		compressed, err := Compress(data)
-		assert.Loosely(t, err, should.BeNil)
+	// Check compressing executes.
+	compressed, err := Compress(data)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Check decompressing executes.
-		decompressed, err := Decompress(compressed)
-		assert.Loosely(t, err, should.BeNil)
+	// Check decompressing executes.
+	decompressed, err := Decompress(compressed)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Check the decompressed compressed data matches the original.
-		assert.Loosely(t, decompressed, should.Match(data))
-	})
+	// Check the decompressed compressed data matches the original.
+	assert.Loosely(t, decompressed, should.Match(data))
 }
