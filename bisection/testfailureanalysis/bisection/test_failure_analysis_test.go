@@ -28,13 +28,13 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/bisection/hosts"
 	"go.chromium.org/luci/bisection/internal/buildbucket"
@@ -52,18 +52,7 @@ import (
 
 func TestRunBisector(t *testing.T) {
 	t.Parallel()
-	ctx := memory.Use(context.Background())
-	testutil.UpdateIndices(ctx)
-	cl := testclock.New(testclock.TestTimeUTC)
-	cl.Set(time.Unix(10000, 0).UTC())
-	ctx = clock.Set(ctx, cl)
-	ctx, skdr := tq.TestingContext(ctx, nil)
 	luciAnalysisClient := &fakeLUCIAnalysisClient{}
-
-	// Define hosts bots should talk to.
-	ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
-		APIHost: "test-bisection-host",
-	})
 
 	// Mock gitiles response.
 	gitilesResponse := model.ChangeLogResponse{
@@ -122,118 +111,110 @@ func TestRunBisector(t *testing.T) {
 		panic(err.Error())
 	}
 
-	ctx = gitiles.MockedGitilesClientContext(ctx, map[string]string{
-		"https://chromium.googlesource.com/chromium/src/+log/12345^1..23456": string(gitilesResponseStr),
-		"https://chromium.googlesource.com/chromium/src/+log/12346^1..23457": string(gitilesResponseSingleCommitStr),
-	})
-
-	// Setup mock for buildbucket.
-	ctl := gomock.NewController(t)
-	defer ctl.Finish()
-	mc := buildbucket.NewMockedClient(ctx, ctl)
-	ctx = mc.Ctx
-
-	// Setup mock LLM client
-	mockLLMClient := llm.NewMockClient(ctl)
-	// GenAI will fail/return no suspects, allowing nthsection tests to work as before
-	mockLLMClient.EXPECT().GenerateContent(gomock.Any(), gomock.Any()).Return("", nil).AnyTimes()
-
-	// Setup mock ResultDB client
-	mockResultDBClient := resultdb.NewMockClient(ctl)
-
-	bootstrapProperties := &structpb.Struct{
-		Fields: map[string]*structpb.Value{
-			"bs_key_1": structpb.NewStringValue("bs_val_1"),
-		},
+	type testEnv struct {
+		ctx                context.Context
+		skdr               *tqtesting.Scheduler
+		mc                 *buildbucket.MockedClient
+		mockLLMClient      *llm.MockClient
+		mockResultDBClient *resultdb.MockClient
 	}
 
-	getBuildRes := &bbpb.Build{
-		Builder: &bbpb.BuilderID{
-			Project: "chromium",
-			Bucket:  "ci",
-			Builder: "linux-test",
-		},
-		Input: &bbpb.Build_Input{
-			Properties: &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"builder_group":         structpb.NewStringValue("buildergroup1"),
-					"$bootstrap/properties": structpb.NewStructValue(bootstrapProperties),
-					"another_prop":          structpb.NewStringValue("another_val"),
-				},
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
+		ctx := memory.Use(context.Background())
+		testutil.UpdateIndices(ctx)
+		cl := testclock.New(testclock.TestTimeUTC)
+		cl.Set(time.Unix(10000, 0).UTC())
+		ctx = clock.Set(ctx, cl)
+		ctx, skdr := tq.TestingContext(ctx, nil)
+
+		// Define hosts bots should talk to.
+		ctx = hosts.UseHosts(ctx, hosts.ModuleOptions{
+			APIHost: "test-bisection-host",
+		})
+
+		ctx = gitiles.MockedGitilesClientContext(ctx, map[string]string{
+			"https://chromium.googlesource.com/chromium/src/+log/12345^1..23456": string(gitilesResponseStr),
+			"https://chromium.googlesource.com/chromium/src/+log/12346^1..23457": string(gitilesResponseSingleCommitStr),
+		})
+
+		// Setup mock for buildbucket.
+		ctl := gomock.NewController(t)
+		t.Cleanup(ctl.Finish)
+		mc := buildbucket.NewMockedClient(ctx, ctl)
+		ctx = mc.Ctx
+
+		// Setup mock LLM client
+		mockLLMClient := llm.NewMockClient(ctl)
+		// GenAI will fail/return no suspects, allowing nthsection tests to work as before
+		mockLLMClient.EXPECT().GenerateContent(gomock.Any(), gomock.Any()).Return("", nil).AnyTimes()
+
+		// Setup mock ResultDB client
+		mockResultDBClient := resultdb.NewMockClient(ctl)
+
+		bootstrapProperties := &structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"bs_key_1": structpb.NewStringValue("bs_val_1"),
 			},
-		},
-		Infra: &bbpb.BuildInfra{
-			Swarming: &bbpb.BuildInfra_Swarming{
-				TaskDimensions: []*bbpb.RequestedDimension{
-					{
-						Key:   "key",
-						Value: "val",
+		}
+
+		getBuildRes := &bbpb.Build{
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "linux-test",
+			},
+			Input: &bbpb.Build_Input{
+				Properties: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"builder_group":         structpb.NewStringValue("buildergroup1"),
+						"$bootstrap/properties": structpb.NewStructValue(bootstrapProperties),
+						"another_prop":          structpb.NewStringValue("another_val"),
 					},
 				},
 			},
-		},
-	}
-
-	scheduleBuildRes := &bbpb.Build{
-		Id: 8765,
-		Builder: &bbpb.BuilderID{
-			Project: "chromium",
-			Bucket:  "findit",
-			Builder: "test-single-revision",
-		},
-		Number:     10,
-		Status:     bbpb.Status_SCHEDULED,
-		CreateTime: timestamppb.New(time.Unix(1000, 0)),
-		Input: &bbpb.Build_Input{
-			GitilesCommit: &bbpb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "chromium/src",
-				Ref:     "refs/heads/main",
-				Id:      "hash",
+			Infra: &bbpb.BuildInfra{
+				Swarming: &bbpb.BuildInfra_Swarming{
+					TaskDimensions: []*bbpb.RequestedDimension{
+						{
+							Key:   "key",
+							Value: "val",
+						},
+					},
+				},
 			},
-		},
-	}
+		}
 
-	scheduleBuildRes1 := &bbpb.Build{
-		Id: 8766,
-		Builder: &bbpb.BuilderID{
-			Project: "chromium",
-			Bucket:  "findit",
-			Builder: "test-single-revision",
-		},
-		Number:     11,
-		Status:     bbpb.Status_SCHEDULED,
-		CreateTime: timestamppb.New(time.Unix(1001, 0)),
-		Input: &bbpb.Build_Input{
-			GitilesCommit: &bbpb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "chromium/src",
-				Ref:     "refs/heads/main",
-				Id:      "hash1",
+		mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(getBuildRes, nil).AnyTimes()
+		mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
+			Id: getBuildRes.Builder,
+			Config: &bbpb.BuilderConfig{
+				Properties: `{"builder_group":"buildergroup1","$bootstrap/properties":{"bs_key_1":"bs_val_1"},"another_prop":"another_val"}`,
 			},
-		},
+		}, nil).AnyTimes()
+
+		return &testEnv{
+			ctx:                ctx,
+			skdr:               skdr,
+			mc:                 mc,
+			mockLLMClient:      mockLLMClient,
+			mockResultDBClient: mockResultDBClient,
+		}
 	}
 
-	mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(getBuildRes, nil).AnyTimes()
-	mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(&bbpb.BuilderItem{
-		Id: getBuildRes.Builder,
-		Config: &bbpb.BuilderConfig{
-			Properties: `{"builder_group":"buildergroup1","$bootstrap/properties":{"bs_key_1":"bs_val_1"},"another_prop":"another_val"}`,
-		},
-	}, nil).AnyTimes()
-	mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes, nil).Times(1)
-	mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes1, nil).Times(1)
-
-	ftt.Run("No analysis", t, func(t *ftt.Test) {
-		err := Run(ctx, 123, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+	t.Run("No analysis", func(t *testing.T) {
+		env := setup(t)
+		err := Run(env.ctx, 123, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("Bisection is not enabled", t, func(t *ftt.Test) {
+	t.Run("Bisection is not enabled", func(t *testing.T) {
+		env := setup(t)
+		ctx := env.ctx
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, nil)
 		enableBisection(ctx, t, false, tfa.Project)
 
-		err := Run(ctx, 1000, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1000, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.BeNil)
 		err = datastore.Get(ctx, tfa)
 		assert.Loosely(t, err, should.BeNil)
@@ -241,13 +222,15 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 	})
 
-	ftt.Run("No primary failure", t, func(t *ftt.Test) {
+	t.Run("No primary failure", func(t *testing.T) {
+		env := setup(t)
+		ctx := env.ctx
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 			ID: 1001,
 		})
 		enableBisection(ctx, t, true, tfa.Project)
 
-		err := Run(ctx, 1001, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1001, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.NotBeNil)
 		err = datastore.Get(ctx, tfa)
 		assert.Loosely(t, err, should.BeNil)
@@ -255,14 +238,16 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 	})
 
-	ftt.Run("Unsupported project", t, func(t *ftt.Test) {
+	t.Run("Unsupported project", func(t *testing.T) {
+		env := setup(t)
+		ctx := env.ctx
 		tfa := testutil.CreateTestFailureAnalysis(ctx, t, &testutil.TestFailureAnalysisCreationOption{
 			ID:      1002,
 			Project: "chromeos",
 		})
 		enableBisection(ctx, t, true, tfa.Project)
 
-		err := Run(ctx, 1002, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1002, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.BeNil)
 		err = datastore.Get(ctx, tfa)
 		assert.Loosely(t, err, should.BeNil)
@@ -270,7 +255,9 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 	})
 
-	ftt.Run("unmatched number of the commit in the blamelist", t, func(t *ftt.Test) {
+	t.Run("unmatched number of the commit in the blamelist", func(t *testing.T) {
+		env := setup(t)
+		ctx := env.ctx
 		tf := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
 			ID:        101,
 			IsPrimary: true,
@@ -298,7 +285,7 @@ func TestRunBisector(t *testing.T) {
 		})
 		enableBisection(ctx, t, true, tfa.Project)
 
-		err := Run(ctx, 1002, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1002, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.NotBeNil)
 		err = datastore.Get(ctx, tfa)
 		assert.Loosely(t, err, should.BeNil)
@@ -306,7 +293,51 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, tfa.RunStatus, should.Equal(pb.AnalysisRunStatus_ENDED))
 	})
 
-	ftt.Run("Supported project", t, func(t *ftt.Test) {
+	t.Run("Supported project", func(t *testing.T) {
+		env := setup(t)
+		ctx := env.ctx
+		scheduleBuildRes := &bbpb.Build{
+			Id: 8765,
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "test-single-revision",
+			},
+			Number:     10,
+			Status:     bbpb.Status_SCHEDULED,
+			CreateTime: timestamppb.New(time.Unix(1000, 0)),
+			Input: &bbpb.Build_Input{
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Ref:     "refs/heads/main",
+					Id:      "hash",
+				},
+			},
+		}
+
+		scheduleBuildRes1 := &bbpb.Build{
+			Id: 8766,
+			Builder: &bbpb.BuilderID{
+				Project: "chromium",
+				Bucket:  "findit",
+				Builder: "test-single-revision",
+			},
+			Number:     11,
+			Status:     bbpb.Status_SCHEDULED,
+			CreateTime: timestamppb.New(time.Unix(1001, 0)),
+			Input: &bbpb.Build_Input{
+				GitilesCommit: &bbpb.GitilesCommit{
+					Host:    "chromium.googlesource.com",
+					Project: "chromium/src",
+					Ref:     "refs/heads/main",
+					Id:      "hash1",
+				},
+			},
+		}
+		env.mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes, nil).Times(1)
+		env.mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(scheduleBuildRes1, nil).Times(1)
+
 		tf := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
 			ID:        101,
 			IsPrimary: true,
@@ -339,7 +370,7 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, datastore.Put(ctx, tf), should.BeNil)
 		datastore.GetTestable(ctx).CatchupIndexes()
 
-		err := Run(ctx, 1002, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1002, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.BeNil)
 		datastore.GetTestable(ctx).CatchupIndexes()
 		err = datastore.Get(ctx, tfa)
@@ -478,7 +509,9 @@ func TestRunBisector(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Only 1 commit in blame list", t, func(t *ftt.Test) {
+	t.Run("Only 1 commit in blame list", func(t *testing.T) {
+		env := setup(t)
+		ctx, skdr := env.ctx, env.skdr
 		tf := testutil.CreateTestFailure(ctx, t, &testutil.TestFailureCreationOption{
 			ID:        103,
 			IsPrimary: true,
@@ -511,7 +544,7 @@ func TestRunBisector(t *testing.T) {
 		assert.Loosely(t, datastore.Put(ctx, tf), should.BeNil)
 		datastore.GetTestable(ctx).CatchupIndexes()
 
-		err := Run(ctx, 1003, luciAnalysisClient, mockLLMClient, mockResultDBClient)
+		err := Run(ctx, 1003, luciAnalysisClient, env.mockLLMClient, env.mockResultDBClient)
 		assert.Loosely(t, err, should.BeNil)
 		datastore.GetTestable(ctx).CatchupIndexes()
 		err = datastore.Get(ctx, tfa)

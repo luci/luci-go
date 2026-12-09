@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -49,10 +48,9 @@ import (
 func TestRedundancyScore(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Same test variant exist", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-
-		t.Run("no overlap regression range", func(t *ftt.Test) {
+	t.Run("Same test variant exist", func(t *testing.T) {
+		t.Run("no overlap regression range", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			// Existing test failure.
 			failureInDB := fakeTestFailure(102, "testID", "testvarianthash")
 			failureInDB.RegressionStartPosition = 101
@@ -68,7 +66,8 @@ func TestRedundancyScore(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, score, should.BeZero)
 		})
-		t.Run("overlap regression range", func(t *ftt.Test) {
+		t.Run("overlap regression range", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			// Existing test failure.
 			failureInDB := fakeTestFailure(102, "testID", "testvarianthash")
 			failureInDB.RegressionStartPosition = 100
@@ -86,9 +85,9 @@ func TestRedundancyScore(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Same test exist, same test variant not exist", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		t.Run("no overlap regression range", func(t *ftt.Test) {
+	t.Run("Same test exist, same test variant not exist", func(t *testing.T) {
+		t.Run("no overlap regression range", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			// Existing test failure.
 			failureInDB := fakeTestFailure(102, "testID", "othervarianthash")
 			failureInDB.RegressionStartPosition = 101
@@ -104,7 +103,8 @@ func TestRedundancyScore(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, score, should.BeZero)
 		})
-		t.Run("overlap regression range", func(t *ftt.Test) {
+		t.Run("overlap regression range", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			// Existing test failure.
 			failureInDB := fakeTestFailure(102, "testID", "othervarianthash")
 			failureInDB.RegressionStartPosition = 100
@@ -122,7 +122,7 @@ func TestRedundancyScore(t *testing.T) {
 		})
 	})
 
-	ftt.Run("No test failure with same test or test variant exists", t, func(t *ftt.Test) {
+	t.Run("No test failure with same test or test variant exists", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		// Existing test failure.
 		failureInDB := fakeTestFailure(102, "othertestID", "varianthash")
@@ -144,83 +144,90 @@ func TestRedundancyScore(t *testing.T) {
 func TestFailureDetection(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Have bisection task to send", t, func(t *ftt.Test) {
-		ctx, skdr := setupTestingContext(t)
-		analysisClient := &fakeLUCIAnalysisClient{
-			testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
-			buildInfoByProject: map[string]lucianalysis.BuildInfo{
-				"testProject": {
-					BuildID:         1,
-					StartCommitHash: "startCommitHash",
-					EndCommitHash:   "endCommitHash",
-				},
-			},
-			failureByProject: map[string]map[lucianalysis.TestVerdictKey]*lucianalysis.TestFailure{
-				"testProject": {
-					// Failure info for primary test variant (testID, varianthash3)
-					{TestID: "testID", VariantHash: "varianthash3", RefHash: "testRefHash"}: {
-						TestID:              bqString("testID"),
-						VariantHash:         bqString("varianthash3"),
-						SummaryHTML:         bqString("<p>Test failed</p>"),
-						FailureKind:         bqString("ORDINARY"),
-						PrimaryErrorMessage: bqString("assertion failed: expected true"),
-						FirstErrorTrace:     bqString("at test.go:42\nat main.go:10"),
+	t.Run("Have bisection task to send", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *fakeLUCIAnalysisClient, func(*lucianalysis.BuilderRegressionGroup, float64)) {
+			t.Helper()
+			ctx, skdr := setupTestingContext(t)
+			analysisClient := &fakeLUCIAnalysisClient{
+				testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
+				buildInfoByProject: map[string]lucianalysis.BuildInfo{
+					"testProject": {
+						BuildID:         1,
+						StartCommitHash: "startCommitHash",
+						EndCommitHash:   "endCommitHash",
 					},
 				},
-			},
-		}
-		task := &tpb.TestFailureDetectionTask{
-			Project: "testProject",
-		}
-		verify := func(selectedGroup *lucianalysis.BuilderRegressionGroup, redundancyScore float64) {
-			err := Run(ctx, analysisClient, task)
-			assert.Loosely(t, err, should.BeNil)
-			datastore.GetTestable(ctx).CatchupIndexes()
-			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(1))
-			resultsTask := skdr.Tasks().Payloads()[0].(*tpb.TestFailureBisectionTask)
-			analysisID := resultsTask.AnalysisId
-			// Verify TestFailures are saved.
-			var primaryFailureKey *datastore.Key
-			for i, tv := range selectedGroup.TestVariants {
-				testFailureDB, err := datastoreutil.GetTestFailures(ctx, "testProject", tv.TestID.String(), selectedGroup.RefHash.String(), tv.VariantHash.String())
+				failureByProject: map[string]map[lucianalysis.TestVerdictKey]*lucianalysis.TestFailure{
+					"testProject": {
+						// Failure info for primary test variant (testID, varianthash3)
+						{TestID: "testID", VariantHash: "varianthash3", RefHash: "testRefHash"}: {
+							TestID:              bqString("testID"),
+							VariantHash:         bqString("varianthash3"),
+							SummaryHTML:         bqString("<p>Test failed</p>"),
+							FailureKind:         bqString("ORDINARY"),
+							PrimaryErrorMessage: bqString("assertion failed: expected true"),
+							FirstErrorTrace:     bqString("at test.go:42\nat main.go:10"),
+						},
+					},
+				},
+			}
+			task := &tpb.TestFailureDetectionTask{
+				Project: "testProject",
+			}
+			verify := func(selectedGroup *lucianalysis.BuilderRegressionGroup, redundancyScore float64) {
+				t.Helper()
+				err := Run(ctx, analysisClient, task)
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, testFailureDB, should.HaveLength(1))
-				if i == 0 {
-					primaryFailureKey = datastore.KeyForObj(ctx, testFailureDB[0])
-					assert.Loosely(t, testFailureDB[0].IsPrimary, should.Equal(true))
-					assert.Loosely(t, testFailureDB[0].RedundancyScore, should.Equal(redundancyScore))
-					// Verify failure info is populated for the primary test variant.
-					assert.Loosely(t, testFailureDB[0].SummaryHTML, should.Equal("<p>Test failed</p>"))
-					assert.Loosely(t, testFailureDB[0].FailureKind, should.Equal("ORDINARY"))
-					assert.Loosely(t, testFailureDB[0].PrimaryErrorMessage, should.Equal("assertion failed: expected true"))
-					assert.Loosely(t, testFailureDB[0].FirstErrorTrace, should.Equal("at test.go:42\nat main.go:10"))
-				} else {
-					assert.Loosely(t, testFailureDB[0].IsPrimary, should.Equal(false))
+				datastore.GetTestable(ctx).CatchupIndexes()
+				assert.Loosely(t, len(skdr.Tasks().Payloads()), should.Equal(1))
+				resultsTask := skdr.Tasks().Payloads()[0].(*tpb.TestFailureBisectionTask)
+				analysisID := resultsTask.AnalysisId
+				// Verify TestFailures are saved.
+				var primaryFailureKey *datastore.Key
+				for i, tv := range selectedGroup.TestVariants {
+					testFailureDB, err := datastoreutil.GetTestFailures(ctx, "testProject", tv.TestID.String(), selectedGroup.RefHash.String(), tv.VariantHash.String())
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, testFailureDB, should.HaveLength(1))
+					if i == 0 {
+						primaryFailureKey = datastore.KeyForObj(ctx, testFailureDB[0])
+						assert.Loosely(t, testFailureDB[0].IsPrimary, should.Equal(true))
+						assert.Loosely(t, testFailureDB[0].RedundancyScore, should.Equal(redundancyScore))
+						// Verify failure info is populated for the primary test variant.
+						assert.Loosely(t, testFailureDB[0].SummaryHTML, should.Equal("<p>Test failed</p>"))
+						assert.Loosely(t, testFailureDB[0].FailureKind, should.Equal("ORDINARY"))
+						assert.Loosely(t, testFailureDB[0].PrimaryErrorMessage, should.Equal("assertion failed: expected true"))
+						assert.Loosely(t, testFailureDB[0].FirstErrorTrace, should.Equal("at test.go:42\nat main.go:10"))
+					} else {
+						assert.Loosely(t, testFailureDB[0].IsPrimary, should.Equal(false))
+					}
+					assert.Loosely(t, testFailureDB[0].RegressionStartPosition, should.Equal(selectedGroup.RegressionStartPosition.Int64))
+					assert.Loosely(t, testFailureDB[0].RegressionEndPosition, should.Equal(selectedGroup.RegressionEndPosition.Int64))
+					assert.Loosely(t, testFailureDB[0].AnalysisKey, should.Match(datastore.NewKey(ctx, "TestFailureAnalysis", "", analysisID, nil)))
 				}
-				assert.Loosely(t, testFailureDB[0].RegressionStartPosition, should.Equal(selectedGroup.RegressionStartPosition.Int64))
-				assert.Loosely(t, testFailureDB[0].RegressionEndPosition, should.Equal(selectedGroup.RegressionEndPosition.Int64))
-				assert.Loosely(t, testFailureDB[0].AnalysisKey, should.Match(datastore.NewKey(ctx, "TestFailureAnalysis", "", analysisID, nil)))
+				// Verify TestFailureAnalysis is saved.
+				analysis, err := datastoreutil.GetTestFailureAnalysis(ctx, resultsTask.AnalysisId)
+				assert.Loosely(t, err, should.BeNil)
+				expected := &model.TestFailureAnalysis{
+					ID:               resultsTask.AnalysisId,
+					Project:          "testProject",
+					Bucket:           "bucket",
+					Builder:          "builder",
+					TestFailure:      primaryFailureKey,
+					CreateTime:       clock.Now(ctx),
+					Status:           pb.AnalysisStatus_CREATED,
+					Priority:         rerun.PriorityTestFailure,
+					StartCommitHash:  "startCommitHash",
+					EndCommitHash:    "endCommitHash",
+					FailedBuildID:    1,
+					SheriffRotations: []string{"chromium"},
+				}
+				assert.Loosely(t, analysis, should.Match(expected))
 			}
-			// Verify TestFailureAnalysis is saved.
-			analysis, err := datastoreutil.GetTestFailureAnalysis(ctx, resultsTask.AnalysisId)
-			assert.Loosely(t, err, should.BeNil)
-			expected := &model.TestFailureAnalysis{
-				ID:               resultsTask.AnalysisId,
-				Project:          "testProject",
-				Bucket:           "bucket",
-				Builder:          "builder",
-				TestFailure:      primaryFailureKey,
-				CreateTime:       clock.Now(ctx),
-				Status:           pb.AnalysisStatus_CREATED,
-				Priority:         rerun.PriorityTestFailure,
-				StartCommitHash:  "startCommitHash",
-				EndCommitHash:    "endCommitHash",
-				FailedBuildID:    1,
-				SheriffRotations: []string{"chromium"},
-			}
-			assert.Loosely(t, analysis, should.Match(expected))
+			return ctx, analysisClient, verify
 		}
-		t.Run("send the most recent test failure", func(t *ftt.Test) {
+
+		t.Run("send the most recent test failure", func(t *testing.T) {
+			ctx, analysisClient, verify := setup(t)
 			selectedGroup := fakeBuilderRegressionGroup("testID", "varianthash3", 200, 201, time.Unix(3600*24*100, 0))
 			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 100, 101, time.Unix(3600*24*99, 0)),
@@ -237,7 +244,8 @@ func TestFailureDetection(t *testing.T) {
 			verify(selectedGroup, 0.25)
 		})
 
-		t.Run("send the least redundant test failure when recency is the same", func(t *ftt.Test) {
+		t.Run("send the least redundant test failure when recency is the same", func(t *testing.T) {
+			ctx, analysisClient, verify := setup(t)
 			selectedGroup := fakeBuilderRegressionGroup("testID", "varianthash3", 200, 201, time.Unix(3600*24*100, 0))
 			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 100, 101, time.Unix(3600*24*100, 0)),
@@ -255,28 +263,35 @@ func TestFailureDetection(t *testing.T) {
 		})
 	})
 
-	ftt.Run("No bisection task to send", t, func(t *ftt.Test) {
-		ctx, skdr := setupTestingContext(t)
-		analysisClient := &fakeLUCIAnalysisClient{
-			testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
-			buildInfoByProject: map[string]lucianalysis.BuildInfo{
-				"testProject": {
-					BuildID:         1,
-					StartCommitHash: "startCommitHash",
-					EndCommitHash:   "endCommitHash",
+	t.Run("No bisection task to send", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *fakeLUCIAnalysisClient, *tpb.TestFailureDetectionTask) {
+			t.Helper()
+			ctx, skdr := setupTestingContext(t)
+			analysisClient := &fakeLUCIAnalysisClient{
+				testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
+				buildInfoByProject: map[string]lucianalysis.BuildInfo{
+					"testProject": {
+						BuildID:         1,
+						StartCommitHash: "startCommitHash",
+						EndCommitHash:   "endCommitHash",
+					},
 				},
-			},
+			}
+			task := &tpb.TestFailureDetectionTask{
+				Project: "testProject",
+			}
+			return ctx, skdr, analysisClient, task
 		}
-		task := &tpb.TestFailureDetectionTask{
-			Project: "testProject",
-		}
-		t.Run("no builder regression group", func(t *ftt.Test) {
+
+		t.Run("no builder regression group", func(t *testing.T) {
+			ctx, skdr, analysisClient, task := setup(t)
 			err := Run(ctx, analysisClient, task)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.BeZero)
 		})
 
-		t.Run("all groups are redundant", func(t *ftt.Test) {
+		t.Run("all groups are redundant", func(t *testing.T) {
+			ctx, skdr, analysisClient, task := setup(t)
 			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 99, 100, time.Unix(0, 0)),
 			}
@@ -292,7 +307,8 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.BeZero)
 		})
 
-		t.Run("insufficient data", func(t *ftt.Test) {
+		t.Run("insufficient data", func(t *testing.T) {
+			ctx, skdr, analysisClient, task := setup(t)
 			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup(insufficientDataTestID, "varianthash", 99, 100, time.Unix(1689343797, 0)),
 			}

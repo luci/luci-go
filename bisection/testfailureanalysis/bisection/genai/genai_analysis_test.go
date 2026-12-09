@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -119,32 +118,30 @@ var mockGitilesData = map[string]string{
 func TestConstructPrompt(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Constructs prompt correctly", t, func(t *ftt.Test) {
-		testID := "test.example.TestName"
-		failureSummary := "Failure Kind: CRASH\n\nPrimary Error Message:\nSegmentation fault"
-		blamelist := "Commits in regression range (newest to oldest):\n\nCL 1:\n  Commit ID: abc123\n  Message: Fix bug"
+	testID := "test.example.TestName"
+	failureSummary := "Failure Kind: CRASH\n\nPrimary Error Message:\nSegmentation fault"
+	blamelist := "Commits in regression range (newest to oldest):\n\nCL 1:\n  Commit ID: abc123\n  Message: Fix bug"
 
-		prompt, err := constructPrompt(testID, failureSummary, blamelist)
-		assert.Loosely(t, err, should.BeNil)
+	prompt, err := constructPrompt(testID, failureSummary, blamelist)
+	assert.Loosely(t, err, should.BeNil)
 
-		// Verify the prompt contains all the input components
-		assert.Loosely(t, prompt, should.ContainSubstring(testID))
-		assert.Loosely(t, prompt, should.ContainSubstring(failureSummary))
-		assert.Loosely(t, prompt, should.ContainSubstring(blamelist))
+	// Verify the prompt contains all the input components
+	assert.Loosely(t, prompt, should.ContainSubstring(testID))
+	assert.Loosely(t, prompt, should.ContainSubstring(failureSummary))
+	assert.Loosely(t, prompt, should.ContainSubstring(blamelist))
 
-		// Verify the prompt contains key instructions
-		assert.Loosely(t, prompt, should.ContainSubstring("You are an experienced software engineer"))
-		assert.Loosely(t, prompt, should.ContainSubstring("Test failure information:"))
-		assert.Loosely(t, prompt, should.ContainSubstring("Blamelist:"))
-		assert.Loosely(t, prompt, should.ContainSubstring("TOP 3 most likely culprit commits"))
-		assert.Loosely(t, prompt, should.ContainSubstring("confidence score"))
-	})
+	// Verify the prompt contains key instructions
+	assert.Loosely(t, prompt, should.ContainSubstring("You are an experienced software engineer"))
+	assert.Loosely(t, prompt, should.ContainSubstring("Test failure information:"))
+	assert.Loosely(t, prompt, should.ContainSubstring("Blamelist:"))
+	assert.Loosely(t, prompt, should.ContainSubstring("TOP 3 most likely culprit commits"))
+	assert.Loosely(t, prompt, should.ContainSubstring("confidence score"))
 }
 
 func TestPrepareBlamelist(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Valid changelogs", t, func(t *ftt.Test) {
+	t.Run("Valid changelogs", func(t *testing.T) {
 		changelogs := []*model.ChangeLog{
 			{
 				Commit:  "commit1",
@@ -177,7 +174,7 @@ CL 1:
 		assert.Loosely(t, blamelist, should.Equal(expectedBlamelist))
 	})
 
-	ftt.Run("Empty changelogs", t, func(t *ftt.Test) {
+	t.Run("Empty changelogs", func(t *testing.T) {
 		changelogs := []*model.ChangeLog{}
 
 		blamelist, err := prepareBlamelist(changelogs)
@@ -190,7 +187,7 @@ CL 1:
 func TestAnalyze(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Analyze succeeds with 3 suspects", t, func(t *ftt.Test) {
+	t.Run("Analyze succeeds with 3 suspects", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -321,7 +318,7 @@ func TestAnalyze(t *testing.T) {
 		assert.Loosely(t, taskCount, should.Equal(3))
 	})
 
-	ftt.Run("Analyze truncates suspects to 3 when LLM returns more", t, func(t *ftt.Test) {
+	t.Run("Analyze truncates suspects to 3 when LLM returns more", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -431,7 +428,7 @@ func TestAnalyze(t *testing.T) {
 		assert.Loosely(t, taskCount, should.Equal(3))
 	})
 
-	ftt.Run("Analyze fails with LLM error", t, func(t *ftt.Test) {
+	t.Run("Analyze fails with LLM error", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -494,7 +491,7 @@ func TestAnalyze(t *testing.T) {
 		assert.Loosely(t, len(suspects), should.BeZero)
 	})
 
-	ftt.Run("Analyze filters out suspects not in blamelist and saves valid suspects", t, func(t *ftt.Test) {
+	t.Run("Analyze filters out suspects not in blamelist and saves valid suspects", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
 		cl := testclock.New(testclock.TestTimeUTC)
@@ -584,7 +581,7 @@ func TestAnalyze(t *testing.T) {
 		assert.Loosely(t, taskCount, should.Equal(2))
 	})
 
-	ftt.Run("Analyze returns error when no suspects exist in blamelist", t, func(t *ftt.Test) {
+	t.Run("Analyze returns error when no suspects exist in blamelist", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		testutil.UpdateIndices(ctx)
 		cl := testclock.New(testclock.TestTimeUTC)
