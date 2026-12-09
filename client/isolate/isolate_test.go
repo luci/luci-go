@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/system/filesystem"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -35,30 +34,28 @@ func init() {
 
 func TestReplaceVars(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`Variables replacement should be supported in isolate files.`, t, func(t *ftt.Test) {
-		opts := &ArchiveOptions{PathVariables: map[string]string{"VAR": "wonderful"}}
+	opts := &ArchiveOptions{PathVariables: map[string]string{"VAR": "wonderful"}}
 
-		// Single replacement.
-		r, err := ReplaceVariables("hello <(VAR) world", opts)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, r, should.Match("hello wonderful world"))
+	// Single replacement.
+	r, err := ReplaceVariables("hello <(VAR) world", opts)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, r, should.Match("hello wonderful world"))
 
-		// Multiple replacement.
-		r, err = ReplaceVariables("hello <(VAR) <(VAR) world", opts)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, r, should.Match("hello wonderful wonderful world"))
+	// Multiple replacement.
+	r, err = ReplaceVariables("hello <(VAR) <(VAR) world", opts)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, r, should.Match("hello wonderful wonderful world"))
 
-		// Replacement of missing variable.
-		r, err = ReplaceVariables("hello <(MISSING) world", opts)
-		assert.Loosely(t, err.Error(), should.Match("no value for variable 'MISSING'"))
-		assert.That(t, r, should.Match("hello <(MISSING) world"))
-	})
+	// Replacement of missing variable.
+	r, err = ReplaceVariables("hello <(MISSING) world", opts)
+	assert.Loosely(t, err.Error(), should.Match("no value for variable 'MISSING'"))
+	assert.That(t, r, should.Match("hello <(MISSING) world"))
 }
 
 func TestIgnoredPathsRegexp(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Ignored file extensions`, t, func(t *ftt.Test) {
+	t.Run(`Ignored file extensions`, func(t *testing.T) {
 		regexStr := genExtensionsRegex("pyc", "swp")
 		re, err := regexp.Compile(regexStr)
 		assert.Loosely(t, err, should.BeNil)
@@ -71,7 +68,7 @@ func TestIgnoredPathsRegexp(t *testing.T) {
 		assert.Loosely(t, re.MatchString("b.swppp"), should.BeFalse)
 	})
 
-	ftt.Run(`Ignored directories`, t, func(t *ftt.Test) {
+	t.Run(`Ignored directories`, func(t *testing.T) {
 		regexStr := genDirectoriesRegex("\\.git", "\\.hg", "\\.svn")
 		re, err := regexp.Compile(regexStr)
 		assert.Loosely(t, err, should.BeNil)
@@ -92,7 +89,7 @@ func TestIgnoredPathsRegexp(t *testing.T) {
 func TestProcessIsolateFile(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Directory deps should end with osPathSeparator`, t, func(t *ftt.Test) {
+	t.Run(`Directory deps should end with osPathSeparator`, func(t *testing.T) {
 		tmpDir := t.TempDir()
 		baseDir := filepath.Join(tmpDir, "baseDir")
 		secondDir := filepath.Join(tmpDir, "secondDir")
@@ -128,7 +125,7 @@ func TestProcessIsolateFile(t *testing.T) {
 		}
 	})
 
-	ftt.Run(`Allow missing files and dirs`, t, func(t *ftt.Test) {
+	t.Run(`Allow missing files and dirs`, func(t *testing.T) {
 		tmpDir := t.TempDir()
 		dir1 := filepath.Join(tmpDir, "dir1")
 		assert.Loosely(t, os.Mkdir(dir1, 0700), should.BeNil)

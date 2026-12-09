@@ -20,49 +20,44 @@ import (
 	"os"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestUniqueMergeSortedStrings(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`Tests the unique merge of sorted of strings.`, t, func(t *ftt.Test) {
-		SS := func(s string) []string {
-			out := make([]string, 0, len(s))
-			for _, c := range s {
-				out = append(out, string(c))
-			}
-			return out
+	SS := func(s string) []string {
+		out := make([]string, 0, len(s))
+		for _, c := range s {
+			out = append(out, string(c))
 		}
-		assert.Loosely(t, uniqueMergeSortedStrings(SS("acde"), SS("abe")), should.Match(SS("abcde")))
-		assert.Loosely(t, uniqueMergeSortedStrings(SS("abc"), SS("")), should.Match(SS("abc")))
-		assert.Loosely(t, uniqueMergeSortedStrings(
-			[]string{"bar", "foo", "test"},
-			[]string{"foo", "toss", "xyz"}),
-			should.Match([]string{"bar", "foo", "test", "toss", "xyz"}))
+		return out
+	}
+	assert.Loosely(t, uniqueMergeSortedStrings(SS("acde"), SS("abe")), should.Match(SS("abcde")))
+	assert.Loosely(t, uniqueMergeSortedStrings(SS("abc"), SS("")), should.Match(SS("abc")))
+	assert.Loosely(t, uniqueMergeSortedStrings(
+		[]string{"bar", "foo", "test"},
+		[]string{"foo", "toss", "xyz"}),
+		should.Match([]string{"bar", "foo", "test", "toss", "xyz"}))
 
-		// Test degenerate cases (empty and single-element lists)
-		assert.Loosely(t, uniqueMergeSortedStrings(SS(""), SS("")), should.Match(SS("")))
-		assert.Loosely(t, uniqueMergeSortedStrings(SS("x"), SS("")), should.Match(SS("x")))
-		assert.Loosely(t, uniqueMergeSortedStrings(SS(""), SS("x")), should.Match(SS("x")))
-	})
+	// Test degenerate cases (empty and single-element lists)
+	assert.Loosely(t, uniqueMergeSortedStrings(SS(""), SS("")), should.Match(SS("")))
+	assert.Loosely(t, uniqueMergeSortedStrings(SS("x"), SS("")), should.Match(SS("x")))
+	assert.Loosely(t, uniqueMergeSortedStrings(SS(""), SS("x")), should.Match(SS("x")))
 }
 
 func TestMust(t *testing.T) {
-	ftt.Run(`Helper function for test assertion.`, t, func(t *ftt.Test) {
-		log.SetOutput(io.Discard)
-		defer log.SetOutput(os.Stderr)
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
 
-		wasPanic := func(f func()) (yes bool) {
-			defer func() {
-				yes = nil != recover()
-			}()
-			f()
-			return
-		}
-		assert.Loosely(t, wasPanic(func() { must(false) }), should.BeTrue)
-		assert.Loosely(t, wasPanic(func() { must(false, "format") }), should.BeTrue)
-		assert.Loosely(t, wasPanic(func() { must(false, "format") }), should.BeTrue)
-	})
+	wasPanic := func(f func()) (yes bool) {
+		defer func() {
+			yes = nil != recover()
+		}()
+		f()
+		return
+	}
+	assert.Loosely(t, wasPanic(func() { must(false) }), should.BeTrue)
+	assert.Loosely(t, wasPanic(func() { must(false, "format") }), should.BeTrue)
+	assert.Loosely(t, wasPanic(func() { must(false, "format") }), should.BeTrue)
 }
