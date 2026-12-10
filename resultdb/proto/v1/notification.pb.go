@@ -210,8 +210,9 @@ func (x *RootInvocationFinalizedNotification) GetResultdbHost() string {
 // export root `root_invocation`, are now immutable and ready for consumption
 // by downstream systems.
 //
-// If a given invocation is included by multiple export roots, a message will
-// be sent for each such root.
+// If a given invocation is included by multiple export roots (without crossing
+// a nested export root), a message will be sent for each such root. Nested
+// export roots are exported only under themselves, not under enclosing roots.
 //
 // When sent over v1.invocation_ready_for_export Cloud Pub/Sub, an attribute
 // "luci_project" will be attached to the message, which will contain the
@@ -255,6 +256,17 @@ type InvocationReadyForExportNotification struct {
 	// a project uses testing task deduplication, and the different sources
 	// deduplicate to the same testing task as they compile to
 	// byte-for-byte-identical testing artifacts.
+	//
+	// If `invocation` is in a different LUCI project than `root_invocation`, its
+	// own `source_spec` (whether concrete or unset) is ignored. Instead, it
+	// inherits sources from the nearest ancestor in `root_invocation`'s LUCI
+	// project that sets concrete sources (or from `root_invocation` itself).
+	//
+	// Example:
+	//
+	//	Root (projA:try, sources=S1) -> Mid (projA:try, sources=S2) -> Leaf (projB:ci, sources=S3)
+	//	Here Leaf is in projB != projA, so S3 is ignored and Leaf receives S2
+	//	(or S1 if Mid inherits/is absent).
 	Sources *Sources `protobuf:"bytes,5,opt,name=sources,proto3" json:"sources,omitempty"`
 }
 

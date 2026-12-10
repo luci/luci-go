@@ -372,6 +372,187 @@ func TestReachable(t *testing.T) {
 			}
 			ShouldBeReachable(t, mustRead("a"), expectedInvs)
 		})
+
+		t.Run(`Cross-project descendants inherit root sources and nested export roots return nil`, func(t *ftt.Test) {
+			testutil.MustApply(ctx, t, testutil.CombineMutations(
+				node("root", newExtraValueBuilder().withRealm("proja:try").withIsExportRoot().withSources(1).Build(),
+					"same_proj", "other_proj_inherit", "other_proj_concrete", "nested_root", "nested_root_concrete"),
+				node("same_proj", newExtraValueBuilder().withRealm("proja:ci").withInheritSources().Build()),
+				node("other_proj_inherit", newExtraValueBuilder().withRealm("projb:ci").withInheritSources().Build()),
+				node("other_proj_concrete", newExtraValueBuilder().withRealm("projb:ci").withSources(2).Build(), "other_proj_concrete_child"),
+				node("other_proj_concrete_child", newExtraValueBuilder().withRealm("proja:ci").withInheritSources().Build()),
+				node("nested_root", newExtraValueBuilder().withRealm("proja:ci").withIsExportRoot().withInheritSources().Build(), "nested_root_child"),
+				node("nested_root_child", newExtraValueBuilder().withRealm("proja:ci").withInheritSources().Build()),
+				node("nested_root_concrete", newExtraValueBuilder().withRealm("projb:ci").withIsExportRoot().withSources(3).Build(), "nested_root_concrete_child"),
+				node("nested_root_concrete_child", newExtraValueBuilder().withRealm("projb:ci").withInheritSources().Build()),
+			)...)
+
+			expected := ReachableInvocations{
+				Invocations: map[invocations.ID]ReachableInvocation{
+					"root": {
+						Realm:                 "proja:try",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{"nested_root", "nested_root_concrete", "other_proj_concrete", "other_proj_inherit", "same_proj"},
+					},
+					"same_proj": {
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"other_proj_inherit": {
+						// Cross-project non-export-root child inherits root's sources.
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"other_proj_concrete": {
+						// Cross-project non-export-root child cannot override root's sources.
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{"other_proj_concrete_child"},
+					},
+					"other_proj_concrete_child": {
+						// Grandchild through cross-project concrete child inherits root's sources, not sources(2).
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"nested_root": {
+						// Nested export root does not inherit sources from enclosing root.
+						Realm:                 "proja:ci",
+						IncludedInvocationIDs: []invocations.ID{"nested_root_child"},
+					},
+					"nested_root_child": {
+						// Child of nested export root does not inherit sources past nested_root.
+						Realm:                 "proja:ci",
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"nested_root_concrete": {
+						// Nested export root does not supply its own concrete sources under enclosing root.
+						Realm:                 "projb:ci",
+						IncludedInvocationIDs: []invocations.ID{"nested_root_concrete_child"},
+					},
+					"nested_root_concrete_child": {
+						// Child of nested export root has no resolved sources under enclosing root.
+						Realm:                 "projb:ci",
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+				},
+				Sources: map[SourceHash]*pb.Sources{
+					HashSources(sources(1)): sources(1),
+				},
+			}
+
+			ShouldBeReachable(t, mustRead("root"), expected)
+
+			// When queried directly as its own root, nested_root_concrete keeps its own sources.
+			expectedDirect := ReachableInvocations{
+				Invocations: map[invocations.ID]ReachableInvocation{
+					"nested_root_concrete": {
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(3)),
+						IncludedInvocationIDs: []invocations.ID{"nested_root_concrete_child"},
+					},
+					"nested_root_concrete_child": {
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(3)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+				},
+				Sources: map[SourceHash]*pb.Sources{
+					HashSources(sources(3)): sources(3),
+				},
+			}
+			ShouldBeReachable(t, mustRead("nested_root_concrete"), expectedDirect)
+		})
+
+		t.Run(`Diamond graph resolves sources via non-nested path and handles edge cases`, func(t *ftt.Test) {
+			testutil.MustApply(ctx, t, testutil.CombineMutations(
+				// "a_nested" is lexicographically smaller than "b_normal" so a
+				// naive BFS that walks through nested export roots would pick
+				// "a_nested" as "leaf"'s parent and drop its sources.
+				node("d_root", newExtraValueBuilder().withRealm("proja:try").withIsExportRoot().withSources(1).Build(),
+					"a_nested", "b_normal", "same_concrete", "other_bounce"),
+				node("a_nested", newExtraValueBuilder().withRealm("proja:ci").withIsExportRoot().withSources(2).Build(), "leaf"),
+				node("b_normal", newExtraValueBuilder().withRealm("proja:ci").withInheritSources().Build(), "leaf"),
+				node("leaf", newExtraValueBuilder().withRealm("proja:ci").withInheritSources().Build()),
+				node("same_concrete", newExtraValueBuilder().withRealm("proja:ci").withSources(3).Build(), "same_concrete_other_child"),
+				node("same_concrete_other_child", newExtraValueBuilder().withRealm("projb:ci").withSources(4).Build()),
+				node("other_bounce", newExtraValueBuilder().withRealm("projb:ci").withSources(5).Build(), "other_bounce_same_concrete"),
+				node("other_bounce_same_concrete", newExtraValueBuilder().withRealm("proja:ci").withSources(6).Build()),
+				// Root with nil sources and a cross-project concrete child.
+				node("nil_root", newExtraValueBuilder().withRealm("proja:try").withIsExportRoot().Build(), "nil_root_other_concrete"),
+				node("nil_root_other_concrete", newExtraValueBuilder().withRealm("projb:ci").withSources(7).Build()),
+			)...)
+
+			expectedDiamond := ReachableInvocations{
+				Invocations: map[invocations.ID]ReachableInvocation{
+					"d_root": {
+						Realm:                 "proja:try",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{"a_nested", "b_normal", "other_bounce", "same_concrete"},
+					},
+					"a_nested": {
+						Realm:                 "proja:ci",
+						IncludedInvocationIDs: []invocations.ID{"leaf"},
+					},
+					"b_normal": {
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{"leaf"},
+					},
+					"leaf": {
+						// Resolved through b_normal despite a_nested also including leaf.
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"same_concrete": {
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(3)),
+						IncludedInvocationIDs: []invocations.ID{"same_concrete_other_child"},
+					},
+					"same_concrete_other_child": {
+						// Cross-project child inherits nearest same-project concrete ancestor (sources(3)).
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(3)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+					"other_bounce": {
+						Realm:                 "projb:ci",
+						SourceHash:            HashSources(sources(1)),
+						IncludedInvocationIDs: []invocations.ID{"other_bounce_same_concrete"},
+					},
+					"other_bounce_same_concrete": {
+						// Same-project descendant may supply concrete sources.
+						Realm:                 "proja:ci",
+						SourceHash:            HashSources(sources(6)),
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+				},
+				Sources: map[SourceHash]*pb.Sources{
+					HashSources(sources(1)): sources(1),
+					HashSources(sources(3)): sources(3),
+					HashSources(sources(6)): sources(6),
+				},
+			}
+			ShouldBeReachable(t, mustRead("d_root"), expectedDiamond)
+
+			expectedNilRoot := ReachableInvocations{
+				Invocations: map[invocations.ID]ReachableInvocation{
+					"nil_root": {
+						Realm:                 "proja:try",
+						IncludedInvocationIDs: []invocations.ID{"nil_root_other_concrete"},
+					},
+					"nil_root_other_concrete": {
+						Realm:                 "projb:ci",
+						IncludedInvocationIDs: []invocations.ID{},
+					},
+				},
+				Sources: map[SourceHash]*pb.Sources{},
+			}
+			ShouldBeReachable(t, mustRead("nil_root"), expectedNilRoot)
+		})
 	})
 }
 
@@ -519,7 +700,7 @@ func TestReachCache(t *testing.T) {
 			assert.Loosely(c, err, should.BeNil)
 			assert.Loosely(c, actual, should.Match(invs))
 			assert.Loosely(c, conn.received, should.Match([][]any{
-				{"GET", "reach5:inv"},
+				{"GET", "reach6:inv"},
 			}))
 		})
 
@@ -534,8 +715,8 @@ func TestReachCache(t *testing.T) {
 			assert.Loosely(c, err, should.BeNil)
 
 			assert.Loosely(c, conn.received, should.Match([][]any{
-				{"SET", "reach5:inv", conn.received[0][2]},
-				{"EXPIRE", "reach5:inv", 2592000},
+				{"SET", "reach6:inv", conn.received[0][2]},
+				{"EXPIRE", "reach6:inv", 2592000},
 			}))
 			actual, err := unmarshalReachableInvocations(conn.received[0][2].([]byte))
 			assert.Loosely(c, err, should.BeNil)
@@ -575,6 +756,16 @@ func newExtraValueBuilder() *ExtraValueBuilder {
 	return &ExtraValueBuilder{
 		values: map[string]any{},
 	}
+}
+
+func (b *ExtraValueBuilder) withRealm(realm string) *ExtraValueBuilder {
+	b.values["Realm"] = realm
+	return b
+}
+
+func (b *ExtraValueBuilder) withIsExportRoot() *ExtraValueBuilder {
+	b.values["IsExportRoot"] = true
+	return b
 }
 
 func (b *ExtraValueBuilder) withInheritSources() *ExtraValueBuilder {

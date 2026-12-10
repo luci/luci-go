@@ -455,6 +455,8 @@ type ExportInfo struct {
 	IsInvocationFinal bool
 	// The realm of the invocation.
 	Realm string
+	// Whether the invocation is an export root.
+	IsExportRoot bool
 	// IsSourcesSpecFinalEffective whether the source information is immutable.
 	// This is true if either IsSourceSpecFinal is set on the invocation, or
 	// the invocation is in FINALIZING or FINALIZED state.
@@ -473,6 +475,7 @@ func ReadExportInfo(ctx context.Context, invID ID) (info ExportInfo, err error) 
 
 	var state pb.Invocation_State
 	var realm string
+	var isExportRoot spanner.NullBool
 	var inheritingSources spanner.NullBool
 	var isSourceSpecFinal spanner.NullBool
 	var sourceCmp spanutil.Compressed
@@ -481,6 +484,7 @@ func ReadExportInfo(ctx context.Context, invID ID) (info ExportInfo, err error) 
 	err = ReadColumns(ctx, invID, map[string]any{
 		"State":             &state,
 		"Realm":             &realm,
+		"IsExportRoot":      &isExportRoot,
 		"InheritSources":    &inheritingSources,
 		"Sources":           &sourceCmp,
 		"IsSourceSpecFinal": &isSourceSpecFinal,
@@ -492,6 +496,7 @@ func ReadExportInfo(ctx context.Context, invID ID) (info ExportInfo, err error) 
 	var result ExportInfo
 	result.IsInvocationFinal = state == pb.Invocation_FINALIZING || state == pb.Invocation_FINALIZED
 	result.Realm = realm
+	result.IsExportRoot = isExportRoot.Valid && isExportRoot.Bool
 	if result.IsInvocationFinal || (isSourceSpecFinal.Valid && isSourceSpecFinal.Bool) {
 		result.IsSourceSpecFinalEffective = true
 	}
@@ -584,4 +589,48 @@ func ReadFinalizedNotificationInfo(ctx context.Context, invID ID) (result Finali
 	}
 	info.IsExportRoot = isExportRoot.Valid && isExportRoot.Bool
 	return info, nil
+}
+
+// PropagationInfo captures immutable invocation metadata used when propagating
+// export roots and dispatching ready-for-export notifications.
+type PropagationInfo struct {
+	// The realm of the invocation.
+	Realm string
+	// Whether this invocation is an export root.
+	IsExportRoot bool
+	// When the invocation was created.
+	CreateTime *timestamppb.Timestamp
+}
+
+// ReadPropagationInfoBatch reads immutable metadata for multiple invocations.
+// Missing invocations are omitted from the returned map.
+func ReadPropagationInfoBatch(ctx context.Context, ids IDSet) (res map[ID]PropagationInfo, err error) {
+	ctx, ts := tracing.Start(ctx, "go.chromium.org/luci/resultdb/internal/invocations.ReadPropagationInfoBatch")
+	defer func() { tracing.End(ts, err) }()
+
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	res = make(map[ID]PropagationInfo, len(ids))
+	var b spanutil.Buffer
+	columns := []string{"InvocationId", "Realm", "IsExportRoot", "CreateTime"}
+	err = span.Read(ctx, "Invocations", ids.Keys(), columns).Do(func(r *spanner.Row) error {
+		var id ID
+		var realm spanner.NullString
+		var isExportRoot spanner.NullBool
+		var createTime *timestamppb.Timestamp
+		if err := b.FromSpanner(r, &id, &realm, &isExportRoot, &createTime); err != nil {
+			return err
+		}
+		res[id] = PropagationInfo{
+			Realm:        realm.StringVal,
+			IsExportRoot: isExportRoot.Valid && isExportRoot.Bool,
+			CreateTime:   createTime,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }

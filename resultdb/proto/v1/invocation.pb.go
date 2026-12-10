@@ -183,13 +183,23 @@ type Invocation struct {
 	// around export roots.
 	// The export roots typically represent a top-level buildbucket build, like a
 	// postsubmit build or presubmit tryjob. Test results are only exported if
-	// they are included from a root. They may be exported multiple times of they
+	// they are included from a root. They may be exported multiple times if they
 	// are included by multiple roots (e.g. in case of re-used test results).
 	// Re-used test results can be identified because the parent invocation of the
 	// test result will be the same even though the export root will be different.
 	//
-	// N.B. Export roots do not affect legacy BigQuery exports configured by the
-	// BigQueryExports field.
+	// Nested export roots define their own export boundary: enclosing export
+	// roots do not propagate into, or resolve sources across, a nested export
+	// root.
+	//
+	// Example:
+	//
+	//	Root1 (is_export_root=true) -> Root2 (is_export_root=true) -> Child
+	//	Root2 and Child are exported only under Root2, not under Root1.
+	//
+	// N.B. Legacy BigQuery exports configured by the BigQueryExports field still
+	// export test results from included nested export roots, but source
+	// resolution does not cross nested export-root boundaries.
 	IsExportRoot bool `protobuf:"varint,21,opt,name=is_export_root,json=isExportRoot,proto3" json:"is_export_root,omitempty"`
 	// The module this invocation is reporting results for.
 	//
@@ -244,8 +254,16 @@ type Invocation struct {
 	// test results, so if there is inconsistency between included invocations,
 	// the position of the verdict becomes not well defined.
 	//
-	// Note that the sources specified here are shared with included invocations
-	// regardless of the realm of those included invocations.
+	// Note that the sources specified here are shared with included non-export-root
+	// invocations regardless of their realm. Included non-export-root invocations
+	// in a different LUCI project always inherit sources from the enclosing export
+	// root's project rather than overriding them with their own concrete sources,
+	// and nested export roots do not inherit sources from an enclosing root.
+	//
+	// Example:
+	//
+	//	Root (projA:try, sources=S1) -> Child (projB:ci, sources=S2)
+	//	Under Root, Child's S2 is ignored and Child uses S1.
 	//
 	// Attempting to update this field to a value other than its current value
 	// after is_source_spec_final is set will generate an error.

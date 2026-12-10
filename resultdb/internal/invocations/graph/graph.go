@@ -29,6 +29,7 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/errors/errtag"
 	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/server/auth/realms"
 	"go.chromium.org/luci/server/redisconn"
 	"go.chromium.org/luci/server/span"
 
@@ -154,16 +155,6 @@ func reachableUncached(ctx context.Context, roots invocations.IDSet) (ri Reachab
 	reachableInvocations := invocations.NewIDSet()
 	reachableInvocations.Union(roots)
 
-	// Stores a mapping from reachable invocations to the invocation
-	// they were included by. Roots are not captured.
-	// If the same invocation is included by two or more invocations,
-	// only one of them is recorded as the parent. The exact
-	// parent invocation selected (if multiple are possible) is not
-	// defined, but it is guaranteed that following parents will
-	// eventually lead to a root (i.e. there are no cycles in the
-	// parent graph).
-	reachableInvocationToParent := make(map[invocations.ID]invocations.ID)
-
 	// Map back from parent to child invocations.
 	includedMap := map[invocations.ID][]invocations.ID{}
 
@@ -177,7 +168,7 @@ func reachableUncached(ctx context.Context, roots invocations.IDSet) (ri Reachab
 		}
 
 		nextLevel = invocations.NewIDSet()
-		for inv, invParent := range includedInvs {
+		for inv := range includedInvs {
 			// Avoid duplicate lookups and cycles.
 			if _, ok := reachableInvocations[inv]; ok {
 				continue
@@ -185,7 +176,6 @@ func reachableUncached(ctx context.Context, roots invocations.IDSet) (ri Reachab
 
 			nextLevel.Add(inv)
 			reachableInvocations.Add(inv)
-			reachableInvocationToParent[inv] = invParent
 		}
 	}
 
@@ -232,6 +222,7 @@ func reachableUncached(ctx context.Context, roots invocations.IDSet) (ri Reachab
 	}
 
 	sortIncludedMap(includedMap)
+	resolvedSources := resolveAllSources(roots, includedMap, invDetails)
 
 	// Limit the returned reachable invocations to those that exist in the
 	// Invocations table; they will have a realm.
@@ -251,8 +242,7 @@ func reachableUncached(ctx context.Context, roots invocations.IDSet) (ri Reachab
 			IncludedInvocationIDs: includedIds,
 		}
 
-		sources := resolveSources(id, reachableInvocationToParent, invDetails)
-		if sources != nil {
+		if sources := resolvedSources[id]; sources != nil {
 			sourceHash := HashSources(sources)
 			distinctSources[sourceHash] = sources
 			inv.SourceHash = sourceHash
@@ -276,35 +266,95 @@ func sortIncludedMap(includedMap map[invocations.ID][]invocations.ID) {
 	}
 }
 
-// resolveSources resolves the sources tested by the given invocation.
-func resolveSources(id invocations.ID, invToParent map[invocations.ID]invocations.ID, invToDetails map[invocations.ID]invocationDetails) *pb.Sources {
-	// If the invocation specifies that it inherits sources,
-	// walk the invocation graph back towards the root to
-	// resolve the sources.
-	invID := id
-	details := invToDetails[invID]
-	for details.InheritSources {
-		var ok bool
-		invID, ok = invToParent[invID]
+// resolveAllSources resolves the sources tested by each reachable invocation
+// in a single deterministic top-down BFS pass from roots.
+//
+// Resolution boundaries:
+//   - Nested export roots define their own export boundary: non-root
+//     IsExportRoot invocations are not traversed, so invocations reachable only
+//     through a nested export root resolve to nil sources, while diamond-shared
+//     invocations with a non-nested path still resolve sources.
+//   - Same-project non-inheriting invocations supply their own concrete
+//     sources (which may be nil); cross-project descendants and inheriting
+//     invocations inherit their BFS parent's resolved sources.
+func resolveAllSources(roots invocations.IDSet, includedMap map[invocations.ID][]invocations.ID, invDetails map[invocations.ID]invocationDetails) map[invocations.ID]*pb.Sources {
+	type nodeState struct {
+		id          invocations.ID
+		rootProject string
+		sources     *pb.Sources
+	}
+
+	resolved := make(map[invocations.ID]*pb.Sources, len(invDetails))
+	visited := invocations.NewIDSet()
+
+	sortedRoots := make([]invocations.ID, 0, len(roots))
+	for id := range roots {
+		sortedRoots = append(sortedRoots, id)
+	}
+	sort.Slice(sortedRoots, func(i, j int) bool {
+		return sortedRoots[i] < sortedRoots[j]
+	})
+
+	currentLevel := make([]nodeState, 0, len(sortedRoots))
+	for _, rootID := range sortedRoots {
+		visited.Add(rootID)
+		details, ok := invDetails[rootID]
 		if !ok {
-			// We have walked all the way back to the root,
-			// and even the root indicates it is inheriting sources.
-			// The actual sources cannot be resolved.
-			return nil
+			continue
 		}
-		details = invToDetails[invID]
+		rootProject, _ := realms.Split(details.Realm)
+		var sources *pb.Sources
+		if !details.InheritSources {
+			sources = details.Sources
+		}
+		resolved[rootID] = sources
+		currentLevel = append(currentLevel, nodeState{
+			id:          rootID,
+			rootProject: rootProject,
+			sources:     sources,
+		})
 	}
-	if details.Sources != nil {
-		// Sources found.
-		return details.Sources
+
+	for len(currentLevel) > 0 {
+		var nextLevel []nodeState
+		for _, cur := range currentLevel {
+			for _, childID := range includedMap[cur.id] {
+				if visited.Has(childID) {
+					continue
+				}
+				details, ok := invDetails[childID]
+				if !ok || details.IsExportRoot {
+					// Skip missing invocations and nested export roots; a nested
+					// export root defines its own export boundary and does not
+					// inherit or forward sources under an enclosing root.
+					continue
+				}
+				visited.Add(childID)
+
+				childProject, _ := realms.Split(details.Realm)
+				sources := cur.sources
+				if !details.InheritSources && childProject == cur.rootProject {
+					sources = details.Sources
+				}
+				resolved[childID] = sources
+				nextLevel = append(nextLevel, nodeState{
+					id:          childID,
+					rootProject: cur.rootProject,
+					sources:     sources,
+				})
+			}
+		}
+		sort.Slice(nextLevel, func(i, j int) bool {
+			return nextLevel[i].id < nextLevel[j].id
+		})
+		currentLevel = nextLevel
 	}
-	// The invocation we inheriting sources from
-	// has no sources.
-	return nil
+	return resolved
 }
 
 type invocationDetails struct {
 	Realm          string
+	IsExportRoot   bool
 	InheritSources bool
 	Sources        *pb.Sources
 	// Instructions will have its content set to empty string.
@@ -318,6 +368,7 @@ func queryInvocationDetails(ctx context.Context, ids invocations.IDSet) (map[inv
 		SELECT
 			i.InvocationId,
 			i.Realm,
+			i.IsExportRoot,
 			i.InheritSources,
 			i.Sources,
 			i.Instructions,
@@ -332,10 +383,11 @@ func queryInvocationDetails(ctx context.Context, ids invocations.IDSet) (map[inv
 	err := spanutil.Query(ctx, st, func(r *spanner.Row) error {
 		var invocationID invocations.ID
 		var realm spanner.NullString
+		var isExportRoot spanner.NullBool
 		var inheritSources spanner.NullBool
 		var sources spanutil.Compressed
 		var instructions spanutil.Compressed
-		if err := b.FromSpanner(r, &invocationID, &realm, &inheritSources, &sources, &instructions); err != nil {
+		if err := b.FromSpanner(r, &invocationID, &realm, &isExportRoot, &inheritSources, &sources, &instructions); err != nil {
 			return err
 		}
 		var sourcesProto *pb.Sources
@@ -360,6 +412,7 @@ func queryInvocationDetails(ctx context.Context, ids invocations.IDSet) (map[inv
 		}
 		results[invocationID] = invocationDetails{
 			Realm:          realm.StringVal,
+			IsExportRoot:   isExportRoot.Valid && isExportRoot.Bool,
 			InheritSources: inheritSources.Valid && inheritSources.Bool,
 			Sources:        sourcesProto,
 			Instructions:   instructionsProto,
@@ -372,17 +425,9 @@ func queryInvocationDetails(ctx context.Context, ids invocations.IDSet) (map[inv
 	return results, nil
 }
 
-// queryIncludedInvocations returns the set of invocations
-// included from invocations `ids`, as well as the invocation
-// they were included from.
-//
-// The returned map has a key for each included invocation.
-// The value corresponding to the key is the parent invocation.
-//
-// The same invocation can be included from multiple invocations,
-// i.e. there are multiple parents, then the parent in the map
-// is selected arbitrarily.
-func queryIncludedInvocations(ctx context.Context, ids invocations.IDSet, includedMap map[invocations.ID][]invocations.ID) (map[invocations.ID]invocations.ID, error) {
+// queryIncludedInvocations returns the set of invocations included from
+// invocations `ids` and records parent->child edges in includedMap.
+func queryIncludedInvocations(ctx context.Context, ids invocations.IDSet, includedMap map[invocations.ID][]invocations.ID) (invocations.IDSet, error) {
 	st := spanner.NewStatement(`
 	SELECT
 		ii.InvocationID,
@@ -390,10 +435,10 @@ func queryIncludedInvocations(ctx context.Context, ids invocations.IDSet, includ
 	FROM
 		UNNEST(@invocations) inv
 		JOIN IncludedInvocations ii ON inv = ii.InvocationID`)
-	st.Params = spanutil.ToSpannerMap(spanutil.ToSpannerMap(map[string]any{
+	st.Params = spanutil.ToSpannerMap(map[string]any{
 		"invocations": ids,
-	}))
-	results := make(map[invocations.ID]invocations.ID)
+	})
+	results := invocations.NewIDSet()
 
 	b := &spanutil.Buffer{}
 	err := span.Query(ctx, st).Do(func(r *spanner.Row) error {
@@ -404,17 +449,7 @@ func queryIncludedInvocations(ctx context.Context, ids invocations.IDSet, includ
 		}
 
 		includedMap[invocationID] = append(includedMap[invocationID], includedInvocationID)
-
-		if includingInvocationID, ok := results[includedInvocationID]; ok {
-			// If this invocation was included via multiple paths,
-			// keep just the one with the lexicographically first
-			// invocation ID.
-			if invocationID < includingInvocationID {
-				results[includedInvocationID] = invocationID
-			}
-		} else {
-			results[includedInvocationID] = invocationID
-		}
+		results.Add(includedInvocationID)
 		return nil
 	})
 	if err != nil {
@@ -454,7 +489,7 @@ type reachCache invocations.ID
 
 // key returns the Redis key.
 func (c reachCache) key() string {
-	return fmt.Sprintf("reach5:%s", c)
+	return fmt.Sprintf("reach6:%s", c)
 }
 
 // Write writes the new value.

@@ -21,6 +21,7 @@ import (
 	"cloud.google.com/go/spanner"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/testing/ftt"
@@ -377,6 +378,49 @@ func TestReadSubmitted(t *testing.T) {
 
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, submitted, should.BeFalse)
+		})
+	})
+}
+
+func TestReadPropagationInfoBatch(t *testing.T) {
+	ftt.Run(`TestReadPropagationInfoBatch`, t, func(t *ftt.Test) {
+		ctx := testutil.SpannerTestContext(t)
+		createTime0 := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+		createTime1 := time.Date(2025, time.January, 2, 0, 0, 0, 0, time.UTC)
+
+		testutil.MustApply(ctx, t,
+			insertInvocation("inv0", map[string]any{
+				"Realm":        "projA:ci",
+				"IsExportRoot": true,
+				"CreateTime":   createTime0,
+			}),
+			insertInvocation("inv1", map[string]any{
+				"Realm":      "projB:try",
+				"CreateTime": createTime1,
+			}),
+		)
+
+		t.Run(`Empty set`, func(t *ftt.Test) {
+			got, err := ReadPropagationInfoBatch(span.Single(ctx), NewIDSet())
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, got, should.BeEmpty)
+		})
+
+		t.Run(`Reads existing and omits missing`, func(t *ftt.Test) {
+			got, err := ReadPropagationInfoBatch(span.Single(ctx), NewIDSet("inv0", "inv1", "missing"))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, got, should.Match(map[ID]PropagationInfo{
+				"inv0": {
+					Realm:        "projA:ci",
+					IsExportRoot: true,
+					CreateTime:   timestamppb.New(createTime0),
+				},
+				"inv1": {
+					Realm:        "projB:try",
+					IsExportRoot: false,
+					CreateTime:   timestamppb.New(createTime1),
+				},
+			}))
 		})
 	})
 }

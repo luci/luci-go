@@ -15,27 +15,30 @@
 // Package exportnotifier is responsible for dispatching
 // "invocation ready for export" notifications, used to trigger low-latency
 // exports from ResultDB. Notifications are dispatched when all of the
-// following criteria is met:
-//   - The invocation is included by an export root, AND
+// following criteria are met:
+//   - The invocation is included by an export root without crossing a nested
+//     export root, AND
 //   - The invocation is locally immutable - signified by the
 //     invocation being in FINALIZING (or FINALIZED) state, AND
-//   - The sources the invocation are final. This could be because
-//     the sources were specified concretely and invocation is final
-//     (see above) or the invocation is inheriting sources, and those
-//     sources are available and final.
+//   - The sources for the invocation are final. Invocations in the same LUCI
+//     project as the export root may specify concrete sources or inherit
+//     sources; invocations in a different LUCI project always inherit sources
+//     from the enclosing export root's project.
 package exportnotifier
 
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"cloud.google.com/go/spanner"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/server"
+	"go.chromium.org/luci/server/auth/realms"
 	"go.chromium.org/luci/server/span"
 	"go.chromium.org/luci/server/tq"
 
@@ -132,6 +135,32 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 		return errors.Fmt("read sources: %w", err)
 	}
 
+	invProject, _ := realms.Split(inv.Realm)
+
+	// Cache immutable root invocation metadata (Realm, IsExportRoot, CreateTime)
+	// across ReadWriteTransaction retries and between Step 1 and Step 2, reading
+	// via span.Single on the outer context to avoid acquiring shared RW locks on
+	// active root Invocations rows.
+	outerCtx := ctx
+	rootInfos := make(map[invocations.ID]invocations.PropagationInfo)
+	ensureRootInfos := func(rootIDs invocations.IDSet) error {
+		missing := invocations.NewIDSet()
+		for id := range rootIDs {
+			if _, ok := rootInfos[id]; !ok {
+				missing.Add(id)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		fetched, err := invocations.ReadPropagationInfoBatch(span.Single(outerCtx), missing)
+		if err != nil {
+			return err
+		}
+		maps.Copy(rootInfos, fetched)
+		return nil
+	}
+
 	var roots []exportroots.ExportRoot
 	_, err = span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
 		var err error
@@ -143,6 +172,18 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 			return err
 		}
 
+		if inv.IsExportRoot {
+			// Defense-in-depth filter: an export root only exports and propagates
+			// itself, never an enclosing export root. Once rollout finishes, no new
+			// (inv, root) rows with root != inv should be created for export roots
+			// (since propagation below skips childInfo.IsExportRoot), so this is not
+			// expected to be hit in steady state, only for pre-existing / in-flight
+			// rows during rollout.
+			roots = slices.DeleteFunc(roots, func(root exportroots.ExportRoot) bool {
+				return root.RootInvocation != invID
+			})
+		}
+
 		// Consider whether we need to send any notifications
 		// for the current invocation.
 
@@ -150,24 +191,52 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 			// Invocation is not yet ready for export.
 			return nil
 		}
+
+		// Batch-read root metadata outside the RW transaction for roots that
+		// may be ready to notify.
+		rootsToFetch := invocations.NewIDSet()
 		for _, root := range roots {
-			if inv.IsInheritingSources && !root.IsInheritedSourcesSet {
-				// Wait for inherited sources to be set.
+			if root.IsNotified {
 				continue
 			}
+			if inv.IsInheritingSources && !root.IsInheritedSourcesSet {
+				// Fast path: wait for inherited sources before reading root metadata.
+				continue
+			}
+			rootsToFetch.Add(root.RootInvocation)
+		}
+		if err := ensureRootInfos(rootsToFetch); err != nil {
+			return errors.Fmt("read root invocation info: %w", err)
+		}
+
+		for _, root := range roots {
 			if root.IsNotified {
 				// We previously notified for this root.
 				continue
 			}
+			if inv.IsInheritingSources && !root.IsInheritedSourcesSet {
+				// Wait for inherited sources to be set.
+				continue
+			}
 
-			var rootRealm string
-			var rootCreateTime *timestamppb.Timestamp
-			if err := invocations.ReadColumns(ctx, root.RootInvocation, map[string]any{"Realm": &rootRealm, "CreateTime": &rootCreateTime}); err != nil {
-				return errors.Fmt("read root invocation: %w", err)
+			rootInfo, ok := rootInfos[root.RootInvocation]
+			if !ok {
+				return errors.Fmt("read root invocation: %s not found", root.RootInvocation.Name())
+			}
+			rootProject, _ := realms.Split(rootInfo.Realm)
+			sameProject := invProject == rootProject
+
+			// Cross-project descendants always use the sources inherited from
+			// the enclosing export root's project rather than their own
+			// concrete sources.
+			useInheritedSources := inv.IsInheritingSources || (root.RootInvocation != invID && !sameProject)
+			if useInheritedSources && !root.IsInheritedSourcesSet {
+				// Wait for inherited sources to be set.
+				continue
 			}
 
 			var sources *pb.Sources
-			if inv.IsInheritingSources {
+			if useInheritedSources {
 				sources = root.InheritedSources
 			} else {
 				sources = inv.Sources
@@ -192,8 +261,8 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 					// N.B. this is old terminology, this refers to an "export root" invocation,
 					// not a root invocation.
 					RootInvocation:      root.RootInvocation.Name(),
-					RootInvocationRealm: rootRealm,
-					RootCreateTime:      rootCreateTime,
+					RootInvocationRealm: rootInfo.Realm,
+					RootCreateTime:      rootInfo.CreateTime,
 					Invocation:          root.Invocation.Name(),
 					InvocationRealm:     inv.Realm,
 					Sources:             sources,
@@ -228,6 +297,16 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 		return nil
 	}
 
+	rootsToRead := invocations.NewIDSet()
+	for _, root := range roots {
+		rootsToRead.Add(root.RootInvocation)
+	}
+	// Ensure root invocation metadata is loaded (reusing anything already cached
+	// in Step 1).
+	if err := ensureRootInfos(rootsToRead); err != nil {
+		return errors.Fmt("read root propagation info: %w", err)
+	}
+
 	// Compute the batch size in number of included invocations to process at
 	// a time.
 	batchSizeInInvocations := BatchSizeInExportRootRows / len(roots)
@@ -239,31 +318,61 @@ func propagate(ctx context.Context, task *taskspb.RunExportNotifications, opts O
 	// Batch updates to remain within Spanner transaction mutation limits.
 	batches := included.Batch(batchSizeInInvocations)
 	for _, includedInvocationIDs := range batches {
-		_, err := span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
-			rootsToRead := invocations.NewIDSet()
-			for _, root := range roots {
-				rootsToRead.Add(root.RootInvocation)
+		// Read included invocation metadata outside the read-write transaction
+		// to avoid acquiring shared locks on active Invocations rows.
+		// IsExportRoot is immutable.
+		childInfos, err := invocations.ReadPropagationInfoBatch(span.Single(ctx), includedInvocationIDs)
+		if err != nil {
+			return errors.Fmt("read included propagation info: %w", err)
+		}
+		nonExportRootChildren := invocations.NewIDSet()
+		for id := range includedInvocationIDs {
+			// Do not propagate export roots into missing invocations or into
+			// nested export roots; a nested export root defines its own export
+			// boundary.
+			if childInfo, ok := childInfos[id]; ok && !childInfo.IsExportRoot {
+				nonExportRootChildren.Add(id)
 			}
+		}
+		if len(nonExportRootChildren) == 0 {
+			continue
+		}
 
-			childRoots, err := exportroots.ReadForInvocations(ctx, includedInvocationIDs, rootsToRead)
+		_, err = span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
+			childRoots, err := exportroots.ReadForInvocations(ctx, nonExportRootChildren, rootsToRead)
 			if err != nil {
 				return errors.Fmt("read roots for included invocations: %w", err)
 			}
 
-			// For each included invocation.
-			for _, includedInvocationID := range includedInvocationIDs.SortByRowID() {
+			// For each non-export-root included invocation.
+			for _, includedInvocationID := range nonExportRootChildren.SortByRowID() {
 				rootsUpdated := invocations.NewIDSet()
 
 				// For each export root in the current invocation to propagate.
 				for _, root := range roots {
+					rootInfo, ok := rootInfos[root.RootInvocation]
+					if !ok {
+						continue
+					}
+					rootProject, _ := realms.Split(rootInfo.Realm)
+					sameProject := invProject == rootProject
+
 					// Identify the sources that included invocations are eligible
 					// to inherit from this invocation for this export root.
 					sourcesKnown := false
 					var sources *pb.Sources
 
-					// The sources spec on this invocation must final before we
-					// can tell included invocations which sources they are inheriting.
-					if inv.IsSourceSpecFinalEffective {
+					// Cross-project descendants always forward the inherited
+					// sources from the enclosing export root's project rather
+					// than their own concrete sources.
+					if root.RootInvocation != invID && !sameProject {
+						if root.IsInheritedSourcesSet {
+							sources = root.InheritedSources
+							sourcesKnown = true
+						}
+					} else if inv.IsSourceSpecFinalEffective {
+						// The sources spec on this invocation must be final before we
+						// can tell included invocations which sources they are inheriting.
 						if inv.IsInheritingSources && root.IsInheritedSourcesSet {
 							// This invocation is inheriting sources, and the sources
 							// assigned to this invocation for this export root are known.
