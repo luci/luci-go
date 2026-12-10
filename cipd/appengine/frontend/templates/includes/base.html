@@ -62,16 +62,60 @@ that can be found in the LICENSE file. -->
       text-decoration: none!important;
     }
     .perm-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
       padding: 0.2rem 0.55rem;
       font-size: 0.8rem;
       line-height: 1.3;
+    }
+    .perm-chip-chevron {
+      display: inline-block;
+      font-size: 0.7rem;
+      line-height: 1;
+      transition: transform 0.14s ease;
+    }
+    .perm-chip[aria-expanded="true"] .perm-chip-chevron {
+      transform: rotate(90deg);
+    }
+    .perm-chip.success,
+    .perm-card.success {
+      --perm-accent: var(--bs-success);
+    }
+    .perm-chip.primary,
+    .perm-card.primary {
+      --perm-accent: var(--bs-primary);
+    }
+    .perm-chip.secondary,
+    .perm-card.secondary {
+      --perm-accent: var(--bs-secondary);
+    }
+    .perm-chip.btn[aria-expanded="true"] {
+      box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px var(--perm-accent);
+    }
+    .perm-chip.btn-outline-secondary[aria-expanded="true"] {
+      background-color: var(--perm-accent);
+      color: #ffffff;
     }
     .perm-chip-count {
       opacity: 0.85;
       font-size: 0.75rem;
     }
-    .perm-name {
-      cursor: help;
+    .perm-card {
+      border-left: 4px solid var(--perm-accent);
+    }
+    .perm-dot {
+      display: inline-block;
+      width: 0.5rem;
+      height: 0.5rem;
+      border-radius: 50%;
+      background-color: var(--perm-accent);
+    }
+    .perm-card-close {
+      font-size: 0.65rem;
+    }
+    .perm-name,
+    .help-tip {
       text-decoration: underline dotted;
       text-underline-offset: 2px;
     }

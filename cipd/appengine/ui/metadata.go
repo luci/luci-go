@@ -89,6 +89,7 @@ type permissionGroupBlock struct {
 	ID          string            // DOM-safe collapse target id, e.g. "perm-group-acl-viewer"
 	Label       string            // display label, e.g. "ACL Viewer", "Reader"
 	ChipClass   string            // Bootstrap class: btn-success (all), btn-primary (some), btn-secondary (none)
+	Accent      string            // Bootstrap color token: "success" (all), "primary" (some), "secondary" (none)
 	Granted     int               // count of granted permissions in this group
 	Total       int               // total number of permissions in this group
 	Permissions []*permissionItem // sorted by name
@@ -251,17 +252,18 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 		if grantedCount == 0 && !hasDiagnoseACL {
 			continue
 		}
-		chipClass := "btn-secondary"
+		chipClass, accent := "btn-secondary", "secondary"
 		switch {
 		case grantedCount == len(gPerms) && len(gPerms) > 0:
-			chipClass = "btn-success"
+			chipClass, accent = "btn-success", "success"
 		case grantedCount > 0:
-			chipClass = "btn-primary"
+			chipClass, accent = "btn-primary", "primary"
 		}
 		permGroups = append(permGroups, &permissionGroupBlock{
 			ID:          "perm-group-" + strings.ReplaceAll(strings.ToLower(g.Label()), " ", "-"),
 			Label:       g.Label(),
 			ChipClass:   chipClass,
+			Accent:      accent,
 			Granted:     grantedCount,
 			Total:       len(gPerms),
 			Permissions: items,

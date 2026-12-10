@@ -72,43 +72,51 @@
           </td>
         </tr>
         {{end}}
-        {{if .Metadata.LegacyACLsDisabled}}
-        <tr>
-          <td class="info-table-key"><b>Legacy ACLs</b></td>
-          <td>Disabled</td>
-        </tr>
-        {{end}}
       </table>
       {{end}}
 
       {{if or .Metadata.HasAnyPermissions (not .IsAnonymous)}}
       <h6 class="mb-2"><b>Your permissions</b></h6>
       {{if or .Metadata.PermissionGroups .Metadata.CallerLegacyRole}}
-      <div class="d-flex flex-wrap gap-1 mb-2">
+      <div class="d-flex flex-wrap gap-2 mb-2">
         {{range $grp := .Metadata.PermissionGroups}}
         <button type="button"
-                class="btn btn-sm rounded-pill perm-chip {{$grp.ChipClass}}"
+                class="btn btn-sm rounded-pill perm-chip {{$grp.ChipClass}} {{$grp.Accent}}"
                 data-bs-toggle="collapse"
                 data-bs-target="#{{$grp.ID}}"
                 aria-expanded="false"
                 aria-controls="{{$grp.ID}}">
-          {{$grp.Label}} <span class="perm-chip-count ms-1">{{$grp.Granted}}/{{$grp.Total}}</span>
+          <span class="perm-chip-chevron" aria-hidden="true">&#9656;</span>
+          {{$grp.Label}} <span class="perm-chip-count">{{$grp.Granted}}/{{$grp.Total}}</span>
         </button>
         {{end}}
         {{with .Metadata.CallerLegacyRole}}
         <button type="button"
-                class="btn btn-sm rounded-pill perm-chip btn-outline-secondary"
+                class="btn btn-sm rounded-pill perm-chip btn-outline-secondary secondary"
                 data-bs-toggle="collapse"
                 data-bs-target="#perm-group-legacy"
                 aria-expanded="false"
-                aria-controls="perm-group-legacy">{{.Label}}</button>
+                aria-controls="perm-group-legacy">
+          <span class="perm-chip-chevron" aria-hidden="true">&#9656;</span>
+          <span>{{.Label}}</span>
+        </button>
         {{end}}
       </div>
       <div class="mb-3">
         {{range $grp := .Metadata.PermissionGroups}}
         <div class="collapse mb-2" id="{{$grp.ID}}">
-          <div class="card card-body p-2">
-            <div class="small fw-bold mb-1">{{$grp.Label}} ({{$grp.Granted}}/{{$grp.Total}})</div>
+          <div class="card card-body p-2 perm-card {{$grp.Accent}}">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+              <div class="d-flex align-items-center gap-1 small fw-bold">
+                <span class="perm-dot" aria-hidden="true"></span>
+                <span>{{$grp.Label}} ({{$grp.Granted}}/{{$grp.Total}})</span>
+              </div>
+              <button type="button"
+                      class="btn-close perm-card-close"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#{{$grp.ID}}"
+                      aria-label="Collapse {{$grp.Label}}"></button>
+            </div>
             <table class="table table-sm mb-0">
               {{range $perm := $grp.Permissions}}
               <tr{{if not $perm.Granted}} class="text-muted"{{end}}>
@@ -127,7 +135,18 @@
         {{end}}
         {{with .Metadata.CallerLegacyRole}}
         <div class="collapse mb-2" id="perm-group-legacy">
-          <div class="card card-body p-2">
+          <div class="card card-body p-2 perm-card secondary">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+              <div class="d-flex align-items-center gap-1 small fw-bold">
+                <span class="perm-dot" aria-hidden="true"></span>
+                <span>{{.Label}}</span>
+              </div>
+              <button type="button"
+                      class="btn-close perm-card-close"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#perm-group-legacy"
+                      aria-label="Collapse {{.Label}}"></button>
+            </div>
             <table class="table table-sm mb-0">
               {{range $role := .Roles}}
               <tr>
@@ -147,7 +166,7 @@
       {{end}}
 
       {{if .Metadata.CanViewLegacyACLs}}
-        <h6 class="mb-2"><b>Legacy ACLs</b>{{if .Metadata.LegacyACLsDisabled}} <span class="text-muted fw-normal">(disabled)</span>{{end}}</h6>
+        <h6 class="mb-2"><b>Legacy roles</b>{{if .Metadata.LegacyACLsDisabled}} <span class="text-muted fw-normal help-tip" data-bs-toggle="tooltip" title="Legacy roles are disabled for this prefix, but may still apply to nested prefixes where legacy fallback is enabled.">(inactive)</span>{{end}}</h6>
         {{if .Metadata.ACLs}}
         <table class="table table-striped table-sm{{if .Metadata.LegacyACLsDisabled}} opacity-75{{end}}">
         {{range $acl := .Metadata.ACLs}}
