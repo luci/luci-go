@@ -14,11 +14,13 @@
 
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CheckIcon from '@mui/icons-material/Check';
+import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
 import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
 import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -27,7 +29,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { actionRowSx, tonalPanelSx } from '@/fleet/theme/recipes';
 import {
@@ -48,34 +50,46 @@ import {
   buildJetskiPrefilledPromptUrl,
 } from './catalog_edit_validation';
 import {
-  CatalogBulkDropboxFooter,
   CatalogPhotoGalleryEditor,
+  CatalogPhotoGalleryEditorProps,
 } from './catalog_photo_gallery_editor';
 
-export interface CatalogPhotoEditDialogProps {
+const NOWRAP_ROW_SX = { ...actionRowSx, flexWrap: 'nowrap', gap: 1 } as const;
+const DIVIDER_LINE_SX = { flex: 1, borderTop: borders.divider } as const;
+const CONTROL_ICON_SX = { fontSize: iconSizes.control };
+const HANDOFF_LINK_PROPS = {
+  target: '_blank',
+  rel: 'noopener noreferrer',
+  sx: { fontWeight: 600 },
+} as const;
+
+const renderErrorCaption = (msg?: string, testId?: string) =>
+  msg && (
+    <Typography
+      variant="caption"
+      data-testid={testId}
+      sx={{ color: statusTones.error.fg }}
+    >
+      {msg}
+    </Typography>
+  );
+
+export interface CatalogPhotoEditDialogProps
+  extends Omit<CatalogPhotoGalleryEditorProps, 'selectedIdx' | 'onSelectIdx'> {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onCopyPrompt: () => void;
   readonly copiedPrompt?: boolean;
   readonly prompt?: string;
-  readonly productCatalogId: string;
-  readonly productName?: string;
-  readonly resolvedProductType: string;
-  readonly originalPhotos: readonly string[];
-  readonly stagedPhotos: readonly string[];
+  readonly isUploadingPhoto?: boolean;
   readonly photoUrlDraft: string;
   readonly photoInputError?: string;
-  readonly photoDimensionErrors: Readonly<Record<string, string>>;
+  readonly photoUploadError?: string;
   readonly onPhotoUrlDraftChange: (value: string) => void;
   readonly onStagePhotoUrl: () => boolean;
-  readonly onRemoveStagedPhoto: (index: number) => void;
-  readonly onSetPrimaryPhoto: (index: number) => void;
+  readonly onUploadPhotoFile?: (file: File) => Promise<boolean>;
+  readonly onRetryBlockedUpload?: () => Promise<boolean>;
   readonly onResetPhotos: () => void;
-  readonly onPhotoDimensionsEvaluated: (
-    uri: string,
-    width: number,
-    height: number,
-  ) => void;
 }
 
 export const CatalogPhotoEditDialog = ({
@@ -84,36 +98,41 @@ export const CatalogPhotoEditDialog = ({
   onCopyPrompt,
   copiedPrompt = false,
   prompt = '',
-  productCatalogId,
-  productName,
-  resolvedProductType,
-  originalPhotos,
-  stagedPhotos,
+  isUploadingPhoto = false,
   photoUrlDraft,
   photoInputError,
-  photoDimensionErrors,
+  photoUploadError,
   onPhotoUrlDraftChange,
   onStagePhotoUrl,
-  onRemoveStagedPhoto,
-  onSetPrimaryPhoto,
+  onUploadPhotoFile,
+  onRetryBlockedUpload,
   onResetPhotos,
-  onPhotoDimensionsEvaluated,
+  ...galleryProps
 }: CatalogPhotoEditDialogProps) => {
+  const { originalPhotos, stagedPhotos } = galleryProps;
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasPhotoChanges = !arePhotoListsEqual(originalPhotos, stagedPhotos);
+  const canUploadMorePhotos =
+    !isUploadingPhoto && stagedPhotos.length < MAX_PHOTOS_PER_ENTRY;
+  const hasDimErrors = stagedPhotos.some(
+    (u) => galleryProps.photoDimensionErrors[u] && !originalPhotos.includes(u),
+  );
+  const canSavePrompt = hasPhotoChanges && !hasDimErrors && !isUploadingPhoto;
+  const SaveIcon = copiedPrompt ? CheckIcon : AutoAwesomeIcon;
+  const uploadIcon = isUploadingPhoto ? (
+    <CircularProgress size={iconSizes.control} color="inherit" />
+  ) : (
+    <CloudUploadOutlinedIcon sx={CONTROL_ICON_SX} />
+  );
 
-  const activeDimErrors = stagedPhotos
-    .filter(
-      (uri) =>
-        Boolean(photoDimensionErrors[uri]) && !originalPhotos.includes(uri),
-    )
-    .map((uri) => photoDimensionErrors[uri]);
-
-  const handleStageUrlAndSelect = () => {
-    const nextIdx = stagedPhotos.length;
-    if (onStagePhotoUrl() && nextIdx < MAX_PHOTOS_PER_ENTRY) {
-      setSelectedIdx(nextIdx);
-    }
+  const selectIfStaged = (ok: boolean) => {
+    const next = stagedPhotos.length;
+    if (ok && next < MAX_PHOTOS_PER_ENTRY) setSelectedIdx(next);
+  };
+  const runUpload = async (run: () => Promise<boolean>) => {
+    if (canUploadMorePhotos) selectIfStaged(await run());
   };
 
   return (
@@ -127,15 +146,7 @@ export const CatalogPhotoEditDialog = ({
         paper: { sx: { borderRadius: radii.md, border: borders.default } },
       }}
     >
-      <DialogTitle
-        sx={{
-          py: 1.5,
-          px: 2.5,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 1,
-        }}
-      >
+      <DialogTitle sx={{ ...actionRowSx, py: 1.5, px: 2.5, gap: 1 }}>
         <PhotoLibraryOutlinedIcon
           sx={{ color: fleetColors.primary, fontSize: iconSizes.logo }}
         />
@@ -149,58 +160,44 @@ export const CatalogPhotoEditDialog = ({
             color: fleetColors.textPrimary,
           }}
         >
-          Edit reference photos for {productCatalogId}
+          Edit reference photos for {galleryProps.productCatalogId}
         </Typography>
       </DialogTitle>
-
-      <DialogContent
-        dividers
-        sx={{
-          py: 2,
-          px: 2.5,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 2,
-        }}
-      >
+      <DialogContent dividers sx={{ py: 2, px: 2.5, display: 'grid', gap: 2 }}>
         {copiedPrompt && (
           <Alert severity="success" data-testid="handoff-guidance">
             <Typography variant="body2" sx={{ fontSize: fontSizes.label }}>
-              <strong>Copied prompt for {productCatalogId}!</strong> Paste into{' '}
+              <strong>
+                Copied prompt for {galleryProps.productCatalogId}!
+              </strong>{' '}
+              Paste into{' '}
               <Link
                 href={CAPTAIN_FIN_CHAT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
                 data-testid="open-captain-fin-btn"
-                sx={{ fontWeight: 600 }}
+                {...HANDOFF_LINK_PROPS}
               >
                 @Captain Fin
               </Link>{' '}
               or{' '}
               <Link
                 href={buildJetskiPrefilledPromptUrl(prompt)}
-                target="_blank"
-                rel="noopener noreferrer"
                 data-testid="open-in-jetski-btn"
-                sx={{ fontWeight: 600 }}
+                {...HANDOFF_LINK_PROPS}
               >
                 Jetski
               </Link>{' '}
               to create the CL.
             </Typography>
+            {prompt && (
+              <pre
+                data-testid="generated-catalog-prompt"
+                style={{ display: 'none' }}
+              >
+                {prompt}
+              </pre>
+            )}
           </Alert>
         )}
-
-        {copiedPrompt && prompt && (
-          <Box
-            component="pre"
-            data-testid="generated-catalog-prompt"
-            sx={{ display: 'none' }}
-          >
-            {prompt}
-          </Box>
-        )}
-
         <Box
           sx={{
             display: 'grid',
@@ -210,43 +207,114 @@ export const CatalogPhotoEditDialog = ({
           }}
         >
           <CatalogPhotoGalleryEditor
-            productCatalogId={productCatalogId}
-            productName={productName}
-            resolvedProductType={resolvedProductType}
-            originalPhotos={originalPhotos}
-            stagedPhotos={stagedPhotos}
+            {...galleryProps}
             selectedIdx={selectedIdx}
             onSelectIdx={setSelectedIdx}
-            photoDimensionErrors={photoDimensionErrors}
-            onRemoveStagedPhoto={onRemoveStagedPhoto}
-            onSetPrimaryPhoto={onSetPrimaryPhoto}
-            onPhotoDimensionsEvaluated={onPhotoDimensionsEvaluated}
           />
-
-          <Box
-            sx={{
-              ...tonalPanelSx,
-              p: 2,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 1.5,
-            }}
-          >
+          <Box sx={{ ...tonalPanelSx, p: 2, display: 'grid', gap: 1.5 }}>
             <Typography
               variant="subtitle2"
-              sx={{
-                fontSize: fontSizes.label,
-                fontWeight: 600,
-                color: fleetColors.textPrimary,
-              }}
+              sx={{ fontSize: fontSizes.label, fontWeight: 600 }}
             >
               Add photo
             </Typography>
-
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            {onUploadPhotoFile && (
+              <>
+                <Box
+                  data-testid="upload-photo-dropzone"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (canUploadMorePhotos) setIsDraggingOver(true);
+                    else if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+                  }}
+                  onDragLeave={(e) => {
+                    const t = e.relatedTarget;
+                    if (!(t instanceof Node) || !e.currentTarget.contains(t)) {
+                      setIsDraggingOver(false);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingOver(false);
+                    const f = e.dataTransfer?.files?.[0];
+                    if (f) void runUpload(() => onUploadPhotoFile(f));
+                  }}
+                  sx={{
+                    border: isDraggingOver
+                      ? `2px dashed ${fleetColors.primary}`
+                      : `1px dashed ${fleetColors.borderEmphasis}`,
+                    borderRadius: radii.md,
+                    p: 2,
+                    backgroundColor: isDraggingOver
+                      ? fleetColors.primaryContainer
+                      : fleetColors.surface,
+                    textAlign: 'center',
+                    display: 'grid',
+                    justifyItems: 'center',
+                    gap: 0.75,
+                  }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void runUpload(() => onUploadPhotoFile(f));
+                      e.target.value = '';
+                    }}
+                    data-testid="upload-photo-file-input"
+                    style={{ display: 'none' }}
+                  />
+                  <Button
+                    variant="contained"
+                    size="small"
+                    disabled={!canUploadMorePhotos}
+                    onClick={() => fileInputRef.current?.click()}
+                    startIcon={uploadIcon}
+                    data-testid="upload-photo-file-btn"
+                  >
+                    {isUploadingPhoto ? 'Uploading photo...' : 'Upload photo'}
+                  </Button>
+                  <Typography variant="caption" color="text.secondary">
+                    or drag and drop PNG, JPG, or WebP (min 220×140 px, max 5
+                    MB)
+                  </Typography>
+                </Box>
+                {photoUploadError && (
+                  <Box sx={{ ...actionRowSx, gap: 1 }}>
+                    {renderErrorCaption(photoUploadError, 'photo-upload-error')}
+                    {onRetryBlockedUpload && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        disabled={!canUploadMorePhotos}
+                        onClick={() => void runUpload(onRetryBlockedUpload)}
+                        data-testid="retry-blocked-upload-btn"
+                        sx={{ minWidth: 0, px: 0.75, py: 0, flexShrink: 0 }}
+                      >
+                        Sign in &amp; retry
+                      </Button>
+                    )}
+                  </Box>
+                )}
+                <Box sx={NOWRAP_ROW_SX}>
+                  <Box sx={DIVIDER_LINE_SX} aria-hidden="true" />
+                  <Typography
+                    variant="caption"
+                    sx={{ color: fleetColors.textTertiary }}
+                  >
+                    or paste an image link
+                  </Typography>
+                  <Box sx={DIVIDER_LINE_SX} aria-hidden="true" />
+                </Box>
+              </>
+            )}
+            <Box sx={NOWRAP_ROW_SX}>
               <TextField
                 size="small"
                 fullWidth
+                disabled={isUploadingPhoto}
                 placeholder="Paste image URL (http://screen/... or https://...)"
                 value={photoUrlDraft}
                 error={Boolean(photoInputError)}
@@ -254,7 +322,7 @@ export const CatalogPhotoEditDialog = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleStageUrlAndSelect();
+                    selectIfStaged(onStagePhotoUrl());
                   }
                 }}
                 sx={{ backgroundColor: fleetColors.surface }}
@@ -263,46 +331,33 @@ export const CatalogPhotoEditDialog = ({
               <Button
                 variant="outlined"
                 size="small"
-                onClick={handleStageUrlAndSelect}
+                disabled={isUploadingPhoto}
+                onClick={() => selectIfStaged(onStagePhotoUrl())}
                 data-testid="add-photo-url-btn"
                 sx={{ height: controlHeights.input, px: 2, flexShrink: 0 }}
               >
                 Add
               </Button>
             </Box>
-
-            {photoInputError && (
-              <Typography
-                variant="caption"
-                sx={{
-                  fontSize: fontSizes.caption,
-                  color: statusTones.error.fg,
-                }}
-              >
-                {photoInputError}
-              </Typography>
-            )}
-
-            <CatalogBulkDropboxFooter productCatalogId={productCatalogId} />
+            {renderErrorCaption(photoInputError)}
           </Box>
         </Box>
       </DialogContent>
-
       <DialogActions
         sx={{
+          ...actionRowSx,
           px: 2.5,
           py: 1.5,
           justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 1,
         }}
       >
-        <Box>
+        <Box sx={{ ...actionRowSx, gap: 1.5 }}>
           {hasPhotoChanges && (
             <Button
               variant="text"
               size="small"
               color="inherit"
+              disabled={isUploadingPhoto}
               onClick={() => {
                 onResetPhotos();
                 setSelectedIdx(0);
@@ -312,8 +367,10 @@ export const CatalogPhotoEditDialog = ({
               Reset photos
             </Button>
           )}
+          <Typography variant="caption" color="text.secondary">
+            Copy a prompt for @Captain Fin or Jetski to save.
+          </Typography>
         </Box>
-
         <Box sx={actionRowSx}>
           <Button
             variant="outlined"
@@ -327,15 +384,9 @@ export const CatalogPhotoEditDialog = ({
             variant="contained"
             size="small"
             color={copiedPrompt ? 'success' : 'primary'}
-            disabled={activeDimErrors.length > 0 || !hasPhotoChanges}
+            disabled={!canSavePrompt}
             onClick={onCopyPrompt}
-            startIcon={
-              copiedPrompt ? (
-                <CheckIcon sx={{ fontSize: iconSizes.control }} />
-              ) : (
-                <AutoAwesomeIcon sx={{ fontSize: iconSizes.control }} />
-              )
-            }
+            startIcon={<SaveIcon sx={CONTROL_ICON_SX} />}
             data-testid="save-photos-by-prompt-btn"
           >
             {copiedPrompt ? 'Copied prompt!' : 'Copy prompt to save'}

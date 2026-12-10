@@ -26,6 +26,7 @@ import {
   generateCatalogDetailsURL,
 } from '@/fleet/constants/paths';
 import { useProductCatalogRevamp } from '@/fleet/features';
+import { useIsGoogler } from '@/fleet/hooks/use_is_googler';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
 import { iconButtonSx, surfaceCardClippedSx } from '@/fleet/theme/recipes';
 import {
@@ -35,6 +36,10 @@ import {
   iconSizes,
 } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
+import {
+  preloadGoogleGisScript,
+  resolveFleetGoogleOAuthClientId,
+} from '@/fleet/utils/google_oauth';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 
 import { resolveProductType } from './catalog_details_helpers';
@@ -134,6 +139,9 @@ export const ProductCatalogDetailsPage = () => {
         ?.navigatedFromLink,
   );
   const isRevampEnabled = useProductCatalogRevamp();
+  const isGoogler = useIsGoogler();
+  const canUploadCatalogPhoto =
+    isGoogler && Boolean(resolveFleetGoogleOAuthClientId());
 
   const navigateToCatalogIfChanged = (newId: string) => {
     if (id !== newId) {
@@ -149,6 +157,15 @@ export const ProductCatalogDetailsPage = () => {
 
   const { error, isError, isLoading, entry } = useProductCatalogDetailsData(id);
   const editState = useCatalogEditState(id, entry);
+
+  const handleOpenPhotoEditor = () => {
+    editState.handleOpenPhotoEditor();
+    if (canUploadCatalogPhoto) {
+      void preloadGoogleGisScript().catch(() => {
+        // Preload failures are surfaced only if the user starts an upload.
+      });
+    }
+  };
 
   if (isError) {
     return (
@@ -234,7 +251,7 @@ export const ProductCatalogDetailsPage = () => {
             key={activeHeroEntry.productCatalogId}
             entry={activeHeroEntry}
             stagedPhotos={editState.stagedPhotos}
-            onOpenPhotoEditor={editState.handleOpenPhotoEditor}
+            onOpenPhotoEditor={handleOpenPhotoEditor}
             onPhotoDimensionsEvaluated={
               editState.handlePhotoDimensionsEvaluated
             }
@@ -288,11 +305,23 @@ export const ProductCatalogDetailsPage = () => {
             )}
             originalPhotos={editState.originalPhotos}
             stagedPhotos={editState.stagedPhotos}
+            isUploadingPhoto={editState.isUploadingPhoto}
             photoUrlDraft={editState.photoUrlDraft}
             photoInputError={editState.photoInputError}
+            photoUploadError={editState.photoUploadError}
             photoDimensionErrors={editState.photoDimensionErrors}
             onPhotoUrlDraftChange={editState.handlePhotoUrlDraftChange}
             onStagePhotoUrl={editState.handleStagePhotoUrl}
+            onUploadPhotoFile={
+              canUploadCatalogPhoto
+                ? editState.handleUploadPhotoFile
+                : undefined
+            }
+            onRetryBlockedUpload={
+              canUploadCatalogPhoto && editState.canRetryBlockedUpload
+                ? editState.handleRetryBlockedUpload
+                : undefined
+            }
             onRemoveStagedPhoto={editState.handleRemoveStagedPhoto}
             onSetPrimaryPhoto={editState.handleSetPrimaryPhoto}
             onResetPhotos={editState.handleResetPhotos}

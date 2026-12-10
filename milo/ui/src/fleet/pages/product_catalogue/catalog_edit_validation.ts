@@ -25,11 +25,6 @@ export const MIN_PHOTO_HEIGHT = 140;
 export const MAX_PHOTO_ASPECT_RATIO = 3.0;
 export const MAX_PHOTOS_PER_ENTRY = 4;
 
-export const BULK_PHOTO_DROPBOX_URL =
-  'http://goto.google.com/fcon-catalog-dropbox';
-export const COSMETIC_DROPBOX_GO_LINK = ['go', 'fcon-catalog-dropbox'].join(
-  '/',
-);
 export const PRODUCT_CATALOG_DOCS_URL =
   'http://goto.google.com/fcon-user-guide#product-catalog';
 export const CAPTAIN_FIN_CHAT_URL = 'http://goto.google.com/captain-fin';
@@ -380,17 +375,6 @@ export function arePhotoListsEqual(
  */
 export function buildJetskiPrefilledPromptUrl(prompt: string): string {
   return `${JETSKI_WEB_BASE_URL}?q=${encodeURIComponent(prompt)}`;
-}
-
-/**
- * Builds a prompt for syncing bulk photos uploaded to the Google Drive Drop-Box.
- */
-export function buildBulkDropboxSyncPrompt(productCatalogId: string): string {
-  return (
-    `I uploaded new hardware photos into ${BULK_PHOTO_DROPBOX_URL} (including ${productCatalogId}). ` +
-    'Please use the fcon-product-catalog skill to sync the drop-box photos, convert them to .webp, ' +
-    'run lucicfg, and upload a Gerrit CL for review.'
-  );
 }
 
 /**

@@ -12,21 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import CheckIcon from '@mui/icons-material/Check';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
-import {
-  Alert,
-  Box,
-  Button,
-  IconButton,
-  Link,
-  Tooltip,
-  Typography,
-} from '@mui/material';
-import { SyntheticEvent, useEffect, useState } from 'react';
+import { Alert, Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { SyntheticEvent, useState } from 'react';
 
 import {
   borders,
@@ -38,11 +28,8 @@ import {
   statusTones,
 } from '@/fleet/theme/tokens';
 
-import { copyTextToClipboard } from './catalog_details_helpers';
 import {
-  BULK_PHOTO_DROPBOX_URL,
-  COSMETIC_DROPBOX_GO_LINK,
-  buildBulkDropboxSyncPrompt,
+  MAX_PHOTOS_PER_ENTRY,
   resolvePhotoPreviewSrc,
 } from './catalog_edit_validation';
 import { CategoryIllustration } from './category_illustration';
@@ -111,68 +98,6 @@ const getThumbBtnSx = (isRight: boolean, isPrimary = false) => ({
     color: fleetColors.primary,
   },
 });
-
-export const CatalogBulkDropboxFooter = ({
-  productCatalogId,
-}: {
-  readonly productCatalogId: string;
-}) => {
-  const [copiedBulkPrompt, setCopiedBulkPrompt] = useState(false);
-  useEffect(() => {
-    if (!copiedBulkPrompt) return undefined;
-    const t = setTimeout(() => setCopiedBulkPrompt(false), 2500);
-    return () => clearTimeout(t);
-  }, [copiedBulkPrompt]);
-  return (
-    <Box
-      sx={{ pt: 1.5, borderTop: borders.divider, display: 'grid', gap: 0.75 }}
-    >
-      <Typography
-        variant="caption"
-        data-testid="bulk-photo-dropbox-note"
-        sx={{ fontSize: fontSizes.caption, color: fleetColors.textSecondary }}
-      >
-        {'For bulk uploads, drop files named '}
-        <code>{`${productCatalogId}.jpg`}</code>
-        {' into '}
-        <Link
-          href={BULK_PHOTO_DROPBOX_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          sx={{ fontWeight: 600 }}
-        >
-          {COSMETIC_DROPBOX_GO_LINK}
-        </Link>
-        {'.'}
-      </Typography>
-      <Box>
-        <Button
-          variant="text"
-          size="small"
-          onClick={async () =>
-            setCopiedBulkPrompt(
-              await copyTextToClipboard(
-                buildBulkDropboxSyncPrompt(productCatalogId),
-              ),
-            )
-          }
-          startIcon={
-            copiedBulkPrompt ? (
-              <CheckIcon sx={{ fontSize: iconSizes.control }} />
-            ) : (
-              <ContentCopyIcon sx={{ fontSize: iconSizes.control }} />
-            )
-          }
-          data-testid="copy-bulk-dropbox-prompt-btn"
-        >
-          {copiedBulkPrompt
-            ? 'Copied drop-box sync prompt!'
-            : 'Copy drop-box sync prompt'}
-        </Button>
-      </Box>
-    </Box>
-  );
-};
 
 export const CatalogPhotoGalleryEditor = ({
   productCatalogId,
@@ -279,7 +204,7 @@ export const CatalogPhotoGalleryEditor = ({
 
       <Box>
         <Typography variant="caption" sx={{ ...SECTION_LABEL_SX, mb: 0.75 }}>
-          Staged photos
+          Staged photos ({stagedPhotos.length}/{MAX_PHOTOS_PER_ENTRY})
         </Typography>
         {stagedPhotos.length > 0 ? (
           <Box
@@ -388,7 +313,8 @@ export const CatalogPhotoGalleryEditor = ({
               color: fleetColors.textTertiary,
             }}
           >
-            No reference photos staged.
+            No photos staged yet. The first photo becomes the primary card
+            image.
           </Typography>
         )}
       </Box>

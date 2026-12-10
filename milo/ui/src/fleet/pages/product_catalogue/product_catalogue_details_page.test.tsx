@@ -12,18 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useLocation } from 'react-router';
 
+import { ANONYMOUS_IDENTITY } from '@/common/api/auth_state';
 import { AvailableFlags } from '@/common/layouts/app_bar/available_flags/available_flags';
 import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
 import { FleetConsoleMockAPI } from '@/fleet/testing_tools/mock_api';
+import * as googleOAuth from '@/fleet/utils/google_oauth';
+import { FakeAuthStateProvider } from '@/testing_tools/fakes/fake_auth_state_provider';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
+import { createMockAuthState } from '@/testing_tools/mocks/authstate_mock';
 
+import * as catalogDriveUpload from './catalog_drive_upload';
 import {
   buildCatalogPhotoEditPrompt,
-  COSMETIC_DROPBOX_GO_LINK,
   normalizePhotoUrlInput,
   validatePhotoDimensions,
   validatePhotoUrlInput,
@@ -34,22 +38,36 @@ jest.mock('@/generic_libs/components/google_analytics', () => ({
   useGoogleAnalytics: () => ({ trackEvent: jest.fn() }),
 }));
 
-const renderDetailsPage = (catalogId: string) =>
+const renderDetailsPage = (
+  catalogId: string,
+  email = 'test@google.com',
+  identity = `user:${email}`,
+) =>
   render(
     <FakeContextProvider
       mountedPath="/ui/fleet/catalog/:id"
       routerOptions={{ initialEntries: [`/ui/fleet/catalog/${catalogId}`] }}
     >
-      <SettingsProvider>
-        <ShortcutProvider>
-          <ProductCatalogDetailsPage />
-        </ShortcutProvider>
-      </SettingsProvider>
+      <FakeAuthStateProvider
+        value={{ ...createMockAuthState(), identity, email }}
+      >
+        <SettingsProvider>
+          <ShortcutProvider>
+            <ProductCatalogDetailsPage />
+          </ShortcutProvider>
+        </SettingsProvider>
+      </FakeAuthStateProvider>
     </FakeContextProvider>,
   );
 
 describe('ProductCatalogDetailsPage', () => {
   beforeEach(() => {
+    jest
+      .spyOn(googleOAuth, 'preloadGoogleGisScript')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(googleOAuth, 'resolveFleetGoogleOAuthClientId')
+      .mockReturnValue('test-client-id.apps.googleusercontent.com');
     Object.assign(navigator, {
       clipboard: {
         writeText: jest.fn().mockResolvedValue(undefined),
@@ -517,12 +535,10 @@ describe('ProductCatalogDetailsPage', () => {
     expect(
       screen.getByTestId('catalog-photo-editor-panel'),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId('upload-photo-file-btn'),
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId('bulk-photo-dropbox-note')).toHaveTextContent(
-      COSMETIC_DROPBOX_GO_LINK,
+    expect(screen.getByTestId('upload-photo-file-btn')).toHaveTextContent(
+      'Upload photo',
     );
+    expect(screen.getByTestId('upload-photo-dropzone')).toBeInTheDocument();
 
     // Reject invalid photo URL
     const urlInput = screen.getByTestId('photo-url-input');
@@ -743,5 +759,314 @@ describe('ProductCatalogDetailsPage', () => {
     expect(
       screen.queryByTestId('unsaved-changes-toast'),
     ).not.toBeInTheDocument();
+  });
+
+  it('hides Drive photo upload controls for non-Googler accounts', async () => {
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-000',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: ['data:image/webp;base64,mock-hero-photo-1'],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-000', 'external@example.com');
+
+    const editBtn = await screen.findByTestId('toggle-photo-editor-btn');
+    fireEvent.click(editBtn);
+
+    expect(
+      screen.getByTestId('catalog-photo-editor-panel'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('upload-photo-file-btn'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('hides Drive photo upload controls for anonymous identity even if email is set', async () => {
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-000',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: ['data:image/webp;base64,mock-hero-photo-1'],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-000', 'test@google.com', ANONYMOUS_IDENTITY);
+
+    const editBtn = await screen.findByTestId('toggle-photo-editor-btn');
+    fireEvent.click(editBtn);
+
+    expect(
+      screen.getByTestId('catalog-photo-editor-panel'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('upload-photo-file-btn'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('hides Drive photo upload controls when OAuth client ID is not configured', async () => {
+    jest
+      .spyOn(googleOAuth, 'resolveFleetGoogleOAuthClientId')
+      .mockReturnValue('');
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-000',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: ['data:image/webp;base64,mock-hero-photo-1'],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-000', 'test@google.com');
+
+    const editBtn = await screen.findByTestId('toggle-photo-editor-btn');
+    fireEvent.click(editBtn);
+
+    expect(
+      screen.getByTestId('catalog-photo-editor-panel'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('upload-photo-file-btn'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('uploads a dropped image file when dragging and dropping onto upload-photo-dropzone', async () => {
+    const uploadSpy = jest
+      .spyOn(catalogDriveUpload, 'uploadCatalogPhotoToDropbox')
+      .mockResolvedValue(
+        'https://drive.google.com/file/d/1DroppedPhotoId/view',
+      );
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-006',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: [],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-006');
+
+    const editBtn = await screen.findByTestId('toggle-photo-editor-btn');
+    fireEvent.click(editBtn);
+
+    const dropzone = screen.getByTestId('upload-photo-dropzone');
+    const droppedFile = new File(['image-bytes'], 'atb006.png', {
+      type: 'image/png',
+    });
+    fireEvent.dragOver(dropzone);
+    fireEvent.drop(dropzone, {
+      dataTransfer: { files: [droppedFile] },
+    });
+
+    expect(
+      await screen.findByTestId('staged-photo-item-0'),
+    ).toBeInTheDocument();
+    expect(uploadSpy).toHaveBeenCalledWith(droppedFile, 'ATB-006');
+  });
+
+  it('prevents default browser drop navigation on dragOver even at the 4-photo limit', async () => {
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-006',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: [
+            'data:image/webp;base64,p1',
+            'data:image/webp;base64,p2',
+            'data:image/webp;base64,p3',
+            'data:image/webp;base64,p4',
+          ],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-006');
+    fireEvent.click(await screen.findByTestId('toggle-photo-editor-btn'));
+
+    const dropzone = screen.getByTestId('upload-photo-dropzone');
+    const dragOverEvent = new Event('dragover', {
+      bubbles: true,
+      cancelable: true,
+    });
+    const dataTransfer = { dropEffect: 'copy' };
+    Object.defineProperty(dragOverEvent, 'dataTransfer', {
+      value: dataTransfer,
+    });
+    dropzone.dispatchEvent(dragOverEvent);
+    expect(dragOverEvent.defaultPrevented).toBe(true);
+    expect(dataTransfer.dropEffect).toBe('none');
+  });
+
+  it('preloads GIS on open, uploads via file input with disabled state, and separates upload vs URL errors', async () => {
+    const preloadSpy = jest
+      .spyOn(googleOAuth, 'preloadGoogleGisScript')
+      .mockResolvedValue(undefined);
+    let resolveUpload!: (url: string) => void;
+    const uploadSpy = jest
+      .spyOn(catalogDriveUpload, 'uploadCatalogPhotoToDropbox')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveUpload = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('Drive upload failed.'))
+      .mockRejectedValueOnce(new googleOAuth.GoogleOAuthPopupBlockedError())
+      .mockResolvedValueOnce(
+        'https://drive.google.com/file/d/1RetriedPhoto/view',
+      );
+
+    FleetConsoleMockAPI.setFixture('ListProductCatalogEntries', {
+      entries: [
+        {
+          productCatalogId: 'ATB-006',
+          productName: 'Android OmniLab Enclosure',
+          gpn: '1055297-01',
+          descriptiveName: 'Standard 16-slot testbed enclosure',
+          resourceType: 'TESTBED',
+          fleetPlmStatus: 'GA',
+          r11n: ['r11n-atb'],
+          numberOfDevicesPerRack: 4,
+          unitCost: '26645',
+          productType: 'android-testbed',
+          photoDataUris: [],
+        },
+      ],
+    });
+    FleetConsoleMockAPI.setFixture('ListGceProductCatalogEntries', {
+      entries: [],
+    });
+
+    renderDetailsPage('ATB-006');
+    expect(preloadSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByTestId('toggle-photo-editor-btn'));
+    expect(preloadSpy).toHaveBeenCalledTimes(1);
+
+    // Empty Add marks the URL TextField invalid.
+    const urlInput = screen.getByTestId('photo-url-input');
+    fireEvent.click(screen.getByTestId('add-photo-url-btn'));
+    expect(urlInput).toHaveAttribute('aria-invalid', 'true');
+
+    // Stage one photo first so Reset photos is visible when upload starts.
+    fireEvent.change(urlInput, {
+      target: { value: 'https://example.com/initial.png' },
+    });
+    fireEvent.click(screen.getByTestId('add-photo-url-btn'));
+    expect(urlInput).toHaveAttribute('aria-invalid', 'false');
+
+    // Selecting a file via upload-photo-file-input disables controls while uploading.
+    const fileInput = screen.getByTestId('upload-photo-file-input');
+    const selectedFile = new File(['image-bytes'], 'selected.png', {
+      type: 'image/png',
+    });
+    fireEvent.change(fileInput, { target: { files: [selectedFile] } });
+
+    expect(screen.getByTestId('upload-photo-file-btn')).toHaveTextContent(
+      'Uploading photo...',
+    );
+    expect(screen.getByTestId('upload-photo-file-btn')).toBeDisabled();
+    expect(urlInput).toBeDisabled();
+    expect(screen.getByTestId('add-photo-url-btn')).toBeDisabled();
+    expect(screen.getByTestId('reset-staged-photos-btn')).toBeDisabled();
+    expect(screen.getByTestId('save-photos-by-prompt-btn')).toBeDisabled();
+
+    await act(async () => {
+      resolveUpload('https://drive.google.com/file/d/1SelectedPhoto/view');
+    });
+
+    expect(
+      await screen.findByTestId('staged-photo-item-1'),
+    ).toBeInTheDocument();
+    expect(uploadSpy).toHaveBeenCalledWith(selectedFile, 'ATB-006');
+    expect(screen.getByTestId('upload-photo-file-btn')).not.toBeDisabled();
+
+    // A Drive upload error displays under the dropzone without marking URL draft invalid.
+    fireEvent.change(urlInput, {
+      target: { value: 'https://example.com/draft.png' },
+    });
+    fireEvent.change(fileInput, { target: { files: [selectedFile] } });
+
+    expect(await screen.findByTestId('photo-upload-error')).toHaveTextContent(
+      'Drive upload failed.',
+    );
+    expect(urlInput).toHaveAttribute('aria-invalid', 'false');
+    expect(
+      screen.queryByTestId('retry-blocked-upload-btn'),
+    ).not.toBeInTheDocument();
+
+    // A blocked sign-in pop-up offers an inline click-to-retry button.
+    fireEvent.change(fileInput, { target: { files: [selectedFile] } });
+    expect(await screen.findByTestId('photo-upload-error')).toHaveTextContent(
+      'Sign-in pop-up was blocked.',
+    );
+    fireEvent.click(screen.getByTestId('retry-blocked-upload-btn'));
+    expect(
+      await screen.findByTestId('staged-photo-item-2'),
+    ).toBeInTheDocument();
+    expect(uploadSpy).toHaveBeenLastCalledWith(selectedFile, 'ATB-006');
   });
 });
