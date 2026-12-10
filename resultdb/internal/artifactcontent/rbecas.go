@@ -62,6 +62,32 @@ func RBEConnWithProject(ctx context.Context, project string) (*grpc.ClientConn, 
 	return rbeConn(ctx, creds)
 }
 
+// rbeRetryPolicy configures bounded gRPC retries for idempotent RBE-CAS RPCs.
+// ByteStream/Write is excluded because retrying a client-streaming write
+// requires generating a fresh upload UUID per attempt.
+const rbeRetryPolicy = `{
+  "methodConfig": [{
+    "name": [
+      {"service": "build.bazel.remote.execution.v2.ContentAddressableStorage", "method": "BatchReadBlobs"},
+      {"service": "build.bazel.remote.execution.v2.ContentAddressableStorage", "method": "BatchUpdateBlobs"},
+      {"service": "google.bytestream.ByteStream", "method": "Read"}
+    ],
+    "retryPolicy": {
+      "maxAttempts": 4,
+      "initialBackoff": "0.1s",
+      "maxBackoff": "1s",
+      "backoffMultiplier": 2,
+      "retryableStatusCodes": [
+        "UNAVAILABLE"
+      ]
+    }
+  }],
+  "retryThrottling": {
+    "maxTokens": 100,
+    "tokenRatio": 0.1
+  }
+}`
+
 func rbeConn(ctx context.Context, creds credentials.PerRPCCredentials) (*grpc.ClientConn, error) {
 	return grpc.NewClient(
 		"remotebuildexecution.googleapis.com:443",
@@ -69,6 +95,7 @@ func rbeConn(ctx context.Context, creds credentials.PerRPCCredentials) (*grpc.Cl
 		grpc.WithPerRPCCredentials(creds),
 		grpc.WithStatsHandler(&grpcmon.ClientRPCStatsMonitor{}),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		grpc.WithDefaultServiceConfig(rbeRetryPolicy),
 	)
 }
 
