@@ -142,6 +142,11 @@ func drainVMsAsync(c context.Context) error {
 	//TODO(anushruth): Delete VMs based on uptime instead of ID.
 	var taskList []*tq.Task
 	for id, vm := range vmMap {
+		if vm.Drained {
+			// Skip already-drained VMs to avoid queueing redundant drain-vm
+			// tasks every minute.
+			continue
+		}
 		if vm.DUT != "" {
 			// DUT is still present in config. Index is not available for VM
 			// mapped to DUT due to different sequences of creation.

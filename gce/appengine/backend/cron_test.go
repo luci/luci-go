@@ -264,6 +264,35 @@ func TestCron(t *testing.T) {
 				assert.Loosely(t, sched.Tasks(), should.HaveLength(2))
 			})
 		})
+
+		t.Run("drained", func(t *testing.T) {
+			c, sched, _ := setup(t)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:      "id-0",
+				Config:  "deleted-cfg",
+				Drained: true,
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:      "dut-0",
+				Config:  "deleted-cfg",
+				DUT:     "dut-host",
+				Drained: true,
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(c, &model.VM{
+				ID:     "id-1",
+				Config: "deleted-cfg",
+				URL:    "url",
+			}), should.BeNil)
+
+			// Only undrained id-1 should be scheduled; running drainVMQueueHandler marks it drained.
+			assert.Loosely(t, drainVMsAsync(c), should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, drainVMQueueHandler(c, sched.Tasks().Payloads()[0]), should.BeNil)
+
+			// Subsequent drainVMsAsync ticks must not schedule another task for id-1.
+			assert.Loosely(t, drainVMsAsync(c), should.BeNil)
+			assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		})
 	})
 
 	t.Run("payloadFactory", func(t *testing.T) {
