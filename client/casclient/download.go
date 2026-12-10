@@ -83,39 +83,42 @@ func Download(ctx context.Context, cl *client.Client, d digest.Digest, outDir st
 	}
 
 	if opts == nil || !opts.UnrestrictedSymlinks {
-		trimDangerousSymlinks(ctx, outDir, outputs)
+		trimDangerousSymlinks(ctx, outputs)
 	}
 
 	_, err = cl.DownloadOutputs(ctx, outputs, outDir, filemetadata.NewNoopCache())
 	return outputs, err
 }
 
-// trimDangerousSymlinks drops symlinks in TreeOutput that point to targets
-// outside of the CAS tree root.
+// trimDangerousSymlinks drops symlinks in TreeOutput that may resolve to
+// targets outside of the CAS tree root, either directly or via symlink chains.
 //
 // Modifies `out` in-place. Logs entries it threw away.
 //
 // Note that client.Client.DownloadOutputs already makes sure that fetched
-// symlinks aren't used as path components (only as leafs), so we can safely
-// use `Join(SymlinkPath, SymlinkTarget)` to get the destination without
-// worrying about relative symlink chains. Likewise it verifies that all files
-// (symlink or not) are under the root to begin with.
-func trimDangerousSymlinks(ctx context.Context, root string, out map[string]*client.TreeOutput) {
-	// True if `p` is under `root` or is `root` itself.
-	isUnderRoot := func(p string) bool {
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return false
-		}
-		if rel == ".." {
-			return false
-		}
-		if strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return false
-		}
-		return true
-	}
-
+// symlinks aren't used as path components of other outputs (only as leafs),
+// and that all output paths are under the root. However, a symlink's target
+// itself can still traverse through another symlink in the tree and then use
+// ".." to escape the root (e.g. `a/b/s1 -> ../..` and `a/b/s2 -> s1/../out`).
+//
+// To prevent escaping the root even via arbitrary symlink chains, we require
+// every symlink target to be a relative path of the form `(../)*(<normal>/)*`
+// (ignoring "." and empty segments), with at most as many leading ".." segments
+// as the depth of the symlink's parent directory relative to the root.
+//
+// Why this is sufficient (by induction on OS path resolution steps starting
+// from any real directory under the root with a relative path containing no
+// ".."):
+//   - All ancestor directories of any symlink in the tree are real directories
+//     (symlinks are leaves), so walking up via ".." never hits a symlink.
+//   - Whenever resolution follows a symlink at real directory depth D >= 0,
+//     its target's K <= D leading ".." segments are processed immediately,
+//     moving up to a real directory at depth D - K >= 0 (never leaving the
+//     root).
+//   - Because no ".." is allowed after any non-".." component, the remaining
+//     path queue after those K steps still contains no ".." segments. Thus
+//     leading ".." segments from chained symlinks can never accumulate.
+func trimDangerousSymlinks(ctx context.Context, out map[string]*client.TreeOutput) {
 	// Returns a reason why `t` is a dangerous symlink that must be dropped.
 	dangerous := func(t *client.TreeOutput) string {
 		// Note RBE-CAS protocol mandates symlink targets to use "/" path separator,
@@ -126,15 +129,51 @@ func trimDangerousSymlinks(ctx context.Context, root string, out map[string]*cli
 		if t.SymlinkTarget == "" {
 			return ""
 		}
-		if strings.HasPrefix(t.SymlinkTarget, "/") || strings.HasPrefix(t.SymlinkTarget, "\\") {
+		if strings.Contains(t.SymlinkTarget, "\\") {
+			return fmt.Sprintf("the symlink target %q contains a backslash", t.SymlinkTarget)
+		}
+		if strings.HasPrefix(t.SymlinkTarget, "/") {
 			return fmt.Sprintf("the symlink target %q is absolute", t.SymlinkTarget)
 		}
 		target := filepath.FromSlash(t.SymlinkTarget)
 		if filepath.IsAbs(target) || filepath.VolumeName(target) != "" {
 			return fmt.Sprintf("the symlink target %q is absolute", t.SymlinkTarget)
 		}
-		path := filepath.Join(root, filepath.FromSlash(t.Path))
-		if !isUnderRoot(filepath.Join(filepath.Dir(path), target)) {
+
+		// Compute the depth of the symlink's parent directory relative to the root.
+		// E.g. "a" has depth 0, "a/b" has depth 1, "a/b/c" has depth 2.
+		if strings.HasPrefix(t.Path, "/") || strings.HasPrefix(t.Path, "\\") {
+			return fmt.Sprintf("the symlink path %q is not under the root directory", t.Path)
+		}
+		relPath := filepath.Clean(filepath.FromSlash(t.Path))
+		if filepath.IsAbs(relPath) || filepath.VolumeName(relPath) != "" ||
+			relPath == "." || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+			return fmt.Sprintf("the symlink path %q is not under the root directory", t.Path)
+		}
+		dir := filepath.Dir(relPath)
+		depth := 0
+		if dir != "." {
+			depth = strings.Count(dir, string(filepath.Separator)) + 1
+		}
+
+		// Forbid ".." after any normal path component to prevent symlink chains
+		// from combining ".." segments and escaping the root.
+		leadingUp := 0
+		seenComponent := false
+		for _, seg := range strings.Split(t.SymlinkTarget, "/") {
+			switch seg {
+			case "", ".":
+				// Empty segments and "." stay in the same directory and cannot be symlinks.
+			case "..":
+				if seenComponent {
+					return fmt.Sprintf("the symlink target %q has \"..\" after a path component", t.SymlinkTarget)
+				}
+				leadingUp++
+			default:
+				seenComponent = true
+			}
+		}
+		if leadingUp > depth {
 			return fmt.Sprintf("the symlink target %q is not under the root directory", t.SymlinkTarget)
 		}
 		return ""
