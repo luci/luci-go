@@ -23,9 +23,11 @@ import (
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/api/option"
 
+	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
+	"go.chromium.org/luci/gae/filter/featureBreaker"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
@@ -66,16 +68,27 @@ func TestCreate(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("ID is required"))
 		})
 
+		t.Run("datastore error", func(t *testing.T) {
+			c, _ := setup(t)
+			c, fb := featureBreaker.FilterRDS(c, nil)
+			fb.BreakFeatures(errors.New("datastore unavailable"), "GetMulti")
+			err := createInstance(c, &tasks.CreateInstance{
+				Id: "id",
+			})
+			assert.Loosely(t, err, should.ErrLike("failed to fetch VM"))
+			assert.Loosely(t, err, should.ErrLike("datastore unavailable"))
+		})
+	})
+
+	t.Run("valid", func(t *testing.T) {
 		t.Run("missing", func(t *testing.T) {
 			c, _ := setup(t)
 			err := createInstance(c, &tasks.CreateInstance{
 				Id: "id",
 			})
-			assert.Loosely(t, err, should.ErrLike("failed to fetch VM"))
+			assert.Loosely(t, err, should.BeNil)
 		})
-	})
 
-	t.Run("valid", func(t *testing.T) {
 		t.Run("exists", func(t *testing.T) {
 			c, _ := setup(t)
 			datastore.Put(c, &model.VM{

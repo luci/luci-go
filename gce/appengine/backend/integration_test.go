@@ -522,6 +522,9 @@ func gceErrorHTTPResponse(status int, reason, message string) *http.Response {
 //  6. Permanent non-stockout GCE operation errors (such as QUOTA_EXCEEDED),
 //     verifying that gce-provider deletes the unassigned VM entity without
 //     rotating across fallback zones and recreates it on the next expand cycle.
+//  7. Stale create-instance tasks queued before a stockout deleteVM removes
+//     the pending VM entity, verifying createInstance returns nil without
+//     calling GCE.
 func TestVMCreationIntegration(t *testing.T) {
 	t.Parallel()
 
@@ -531,6 +534,7 @@ func TestVMCreationIntegration(t *testing.T) {
 		fakeGCE                *fakeGCEServer
 		receiveConfig          func(*config.Config)
 		runExpandAndCreateVMs  func()
+		enqueueCreateInstances func() []*tasks.CreateInstance
 		runCreateInstancesTick func() map[string]error
 		runCountVMs            func()
 	}
@@ -613,18 +617,28 @@ func TestVMCreationIntegration(t *testing.T) {
 			}
 		}
 
-		// runCreateInstancesTick runs one tick of the create-instances cron and
-		// executes each scheduled CreateInstance task once.
-		e.runCreateInstancesTick = func() map[string]error {
+		// enqueueCreateInstances runs create-instances cron and returns scheduled CreateInstance payloads.
+		e.enqueueCreateInstances = func() []*tasks.CreateInstance {
 			resetScheduler()
 			assert.Loosely(t, createInstancesAsync(e.c), should.BeNil)
 			pending := e.sched.Tasks().Payloads()
 			resetScheduler()
-			errs := make(map[string]error, len(pending))
+			var out []*tasks.CreateInstance
 			for _, payload := range pending {
 				if tk, ok := payload.(*tasks.CreateInstance); ok {
-					errs[tk.GetId()] = createInstance(e.c, tk)
+					out = append(out, tk)
 				}
+			}
+			return out
+		}
+
+		// runCreateInstancesTick runs one tick of the create-instances cron and
+		// executes each scheduled CreateInstance task once.
+		e.runCreateInstancesTick = func() map[string]error {
+			pending := e.enqueueCreateInstances()
+			errs := make(map[string]error, len(pending))
+			for _, tk := range pending {
+				errs[tk.GetId()] = createInstance(e.c, tk)
 			}
 			return errs
 		}
@@ -1081,6 +1095,43 @@ func TestVMCreationIntegration(t *testing.T) {
 		assert.Loosely(t, vm.Attributes.GetZone(), should.Equal("us-central1-c"))
 		assert.Loosely(t, vm.FallbackZoneRotations, should.Equal(int64(0)))
 		assert.Loosely(t, vm.URL, should.ContainSubstring("/zones/us-central1-c/instances/"+vm.Hostname))
+	})
+
+	// Scenario 7: Stale create-instance task after deleteVM removes the VM entity.
+	// Reproduces b/595206619: when overlapping create-instances cron ticks queue
+	// a CreateInstance task before an in-flight task fails with
+	// ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS and deletes the Datastore VM
+	// entity via deleteVM, the later stale task must treat
+	// datastore.ErrNoSuchEntity as a benign no-op instead of returning an error.
+	t.Run("stale create-instance task after stockout deleteVM returns nil", func(t *testing.T) {
+		e := setup(t)
+		e.fakeGCE.scriptZone("us-west2-c",
+			gceRunning(),
+			gceOpError(errCodeZoneResourcePoolExhaustedWithDetails, "The zone 'projects/test-project/zones/us-west2-c' does not have enough resources available to fulfill the request."),
+		)
+
+		e.receiveConfig(makeFallbackConfig("pigweed-us-west2-c", "us-west2-c", nil, 1))
+		e.runExpandAndCreateVMs()
+
+		// Tick 1: InsertInstance starts an async RUNNING operation; VM stays pending (url == "").
+		errs := e.runCreateInstancesTick()
+		assert.Loosely(t, errs["pigweed-us-west2-c-0"], should.BeNil)
+
+		// Overlapping create-instances cron ticks both enqueue CreateInstance while VM exists.
+		inFlight := e.enqueueCreateInstances()
+		stale := e.enqueueCreateInstances()
+		assert.Loosely(t, inFlight, should.HaveLength(1))
+		assert.Loosely(t, stale, should.HaveLength(1))
+
+		// First task hits single-zone stockout and deletes the VM entity from Datastore.
+		err := createInstance(e.c, inFlight[0])
+		assert.Loosely(t, err, should.ErrLike("failed to create instance"))
+		assert.Loosely(t, datastore.Get(e.c, &model.VM{ID: "pigweed-us-west2-c-0"}), should.Equal(datastore.ErrNoSuchEntity))
+
+		// Stale queued task runs after deleteVM and must return nil without calling GCE.
+		gceCallsBefore := len(e.fakeGCE.calls)
+		assert.Loosely(t, createInstance(e.c, stale[0]), should.BeNil)
+		assert.Loosely(t, len(e.fakeGCE.calls), should.Equal(gceCallsBefore))
 	})
 }
 

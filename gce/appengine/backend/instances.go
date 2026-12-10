@@ -147,6 +147,11 @@ func createInstance(ctx context.Context, payload proto.Message) error {
 		ID: task.Id,
 	}
 	switch err := datastore.Get(ctx, vm); {
+	case errors.Is(err, datastore.ErrNoSuchEntity):
+		// Skip stale queued tasks whose VM entity was deleted before
+		// execution (e.g. stockout or quota errors).
+		logging.Debugf(ctx, "Create instance: VM %q does not exist", task.GetId())
+		return nil
 	case err != nil:
 		return errors.Fmt("Create instance: failed to fetch VM with id: %q: %w", task.GetId(), err)
 	case vm.URL != "":
