@@ -34,15 +34,18 @@ export const REPAIR_DEEP_TASK_NAME = 'deep_recovery';
 
 /**
  * Canonical ChromeOS UFS / PARIS targeted repair actions (`ufslab.DutState_RepairRequest`
- * in `infra/unifiedfleet/api/v1/models/chromeos/lab/dut_state.proto`) currently
- * supported by Fleet Console autorepair.
+ * in `infra/unifiedfleet/api/v1/models/chromeos/lab/dut_state.proto`) exposed
+ * in the Fleet Console autorepair UI.
  */
 export type RepairRequestAction =
   | 'PROVISION'
   | 'UPDATE_USBKEY_IMAGE'
   | 'REIMAGE_BY_USBKEY'
+  | 'REFLASH_FW'
   | 'AUDIT_STORAGE'
-  | 'AUDIT_USBKEY';
+  | 'AUDIT_USBKEY'
+  | 'AUDIT_RPM'
+  | 'POWER_CYCLE_SERVO_BY_HUB';
 
 export interface RepairRequestOption {
   readonly value: RepairRequestAction;
@@ -63,12 +66,24 @@ export const REPAIR_REQUEST_OPTIONS: readonly RepairRequestOption[] = [
     label: 'Re-image from USB',
   },
   {
+    value: 'REFLASH_FW',
+    label: 'Reflash firmware',
+  },
+  {
     value: 'AUDIT_STORAGE',
     label: 'Audit internal storage',
   },
   {
     value: 'AUDIT_USBKEY',
     label: 'Audit USB drive',
+  },
+  {
+    value: 'AUDIT_RPM',
+    label: 'Audit RPM config',
+  },
+  {
+    value: 'POWER_CYCLE_SERVO_BY_HUB',
+    label: 'Power cycle servo hub',
   },
 ];
 

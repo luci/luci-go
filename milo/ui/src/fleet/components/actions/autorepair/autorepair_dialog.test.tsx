@@ -393,6 +393,46 @@ describe('<AutorepairDialog />', () => {
       'AUDIT_STORAGE',
     ]);
 
+    for (const [labelText, action] of [
+      ['Reflash firmware', 'REFLASH_FW'],
+      ['Audit RPM config', 'AUDIT_RPM'],
+      ['Power cycle servo hub', 'POWER_CYCLE_SERVO_BY_HUB'],
+    ] as const) {
+      expect(
+        screen.getByRole('checkbox', { name: `${labelText} (${action})` }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(labelText)).toBeVisible();
+    }
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Reflash firmware (REFLASH_FW)' }),
+    );
+    expect(handleRepairRequestsChange).toHaveBeenLastCalledWith([
+      'REIMAGE_BY_USBKEY',
+      'REFLASH_FW',
+      'AUDIT_STORAGE',
+    ]);
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Audit RPM config (AUDIT_RPM)' }),
+    );
+    expect(handleRepairRequestsChange).toHaveBeenLastCalledWith([
+      'REIMAGE_BY_USBKEY',
+      'AUDIT_STORAGE',
+      'AUDIT_RPM',
+    ]);
+
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Power cycle servo hub (POWER_CYCLE_SERVO_BY_HUB)',
+      }),
+    );
+    expect(handleRepairRequestsChange).toHaveBeenLastCalledWith([
+      'REIMAGE_BY_USBKEY',
+      'AUDIT_STORAGE',
+      'POWER_CYCLE_SERVO_BY_HUB',
+    ]);
+
     const resetButton = screen.getByRole('button', { name: 'Reset' });
     fireEvent.click(resetButton);
     expect(handleRepairRequestsChange).toHaveBeenLastCalledWith([]);

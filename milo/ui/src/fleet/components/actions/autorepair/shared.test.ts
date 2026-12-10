@@ -189,15 +189,23 @@ describe('autorepairRequestsFromDuts', () => {
   });
 
   it('formats shivas update dut-state before shivas repair when repairRequests are selected', () => {
+    const expectedReqs =
+      'REIMAGE_BY_USBKEY,REFLASH_FW,AUDIT_STORAGE,AUDIT_RPM,POWER_CYCLE_SERVO_BY_HUB';
     expect(
       formatShivasRepairCommand(['dut-1', 'dut-2'], {
-        repairRequests: ['REIMAGE_BY_USBKEY', 'AUDIT_STORAGE'],
+        repairRequests: [
+          'REIMAGE_BY_USBKEY',
+          'REFLASH_FW',
+          'AUDIT_STORAGE',
+          'AUDIT_RPM',
+          'POWER_CYCLE_SERVO_BY_HUB',
+        ],
         latestRepair: true,
       }),
     ).toBe(
       [
-        'shivas update dut-state -dut-name dut-1 -repair-request REIMAGE_BY_USBKEY,AUDIT_STORAGE',
-        'shivas update dut-state -dut-name dut-2 -repair-request REIMAGE_BY_USBKEY,AUDIT_STORAGE',
+        `shivas update dut-state -dut-name dut-1 -repair-request ${expectedReqs}`,
+        `shivas update dut-state -dut-name dut-2 -repair-request ${expectedReqs}`,
         'shivas repair -latest dut-1 dut-2',
       ].join('\n'),
     );
@@ -207,18 +215,36 @@ describe('autorepairRequestsFromDuts', () => {
     const req = createScheduleAutorepairRequest(
       ['dut-1'],
       [ScheduleAutorepairRequest_AutorepairFlag.LATEST],
-      ['REIMAGE_BY_USBKEY', 'AUDIT_STORAGE'],
+      [
+        'REIMAGE_BY_USBKEY',
+        'REFLASH_FW',
+        'AUDIT_STORAGE',
+        'AUDIT_RPM',
+        'POWER_CYCLE_SERVO_BY_HUB',
+      ],
     );
 
     expect(req).toEqual({
       unitNames: ['dut-1'],
       flags: [ScheduleAutorepairRequest_AutorepairFlag.LATEST],
-      repairRequests: ['REIMAGE_BY_USBKEY', 'AUDIT_STORAGE'],
+      repairRequests: [
+        'REIMAGE_BY_USBKEY',
+        'REFLASH_FW',
+        'AUDIT_STORAGE',
+        'AUDIT_RPM',
+        'POWER_CYCLE_SERVO_BY_HUB',
+      ],
     });
     expect(ScheduleAutorepairRequest.toJSON(req)).toEqual({
       unitNames: ['dut-1'],
       flags: ['LATEST'],
-      repairRequests: ['REIMAGE_BY_USBKEY', 'AUDIT_STORAGE'],
+      repairRequests: [
+        'REIMAGE_BY_USBKEY',
+        'REFLASH_FW',
+        'AUDIT_STORAGE',
+        'AUDIT_RPM',
+        'POWER_CYCLE_SERVO_BY_HUB',
+      ],
     });
   });
 });
