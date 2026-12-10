@@ -26,8 +26,14 @@ import (
 	"go.chromium.org/luci/cv/internal/run"
 )
 
-// V0APIAllowGroup is a CRIA group with users that may make requests to v0 API.
-const V0APIAllowGroup = "service-luci-change-verifier-v0-api-users"
+const (
+	// V0APIAllowGroup is a CRIA group with users that may make requests to v0 API.
+	V0APIAllowGroup = "service-luci-change-verifier-v0-api-users"
+
+	// InternalReadersGroup is a tightly restricted CRIA group of trusted internal
+	// LUCI services allowed to read Runs across all LUCI projects.
+	InternalReadersGroup = "cv-internal-readers"
+)
 
 // checkRunRead verifies that the calling user has read access to the Run.
 //
@@ -41,7 +47,7 @@ func checkRunRead(ctx context.Context, r *run.Run) (bool, error) {
 		return true, nil
 	}
 
-	switch yes, err := auth.IsMember(ctx, V0APIAllowGroup); {
+	switch yes, err := auth.IsMember(ctx, InternalReadersGroup); {
 	case err != nil:
 		return false, err
 	case yes:

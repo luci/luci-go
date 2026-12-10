@@ -29,6 +29,7 @@ import (
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/grpc/grpcutil"
+	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
 
@@ -249,5 +250,56 @@ func TestGetRun(t *testing.T) {
 				}))
 			})
 		})
+	})
+}
+
+func TestGetRunACL(t *testing.T) {
+	t.Parallel()
+
+	ct := cvtesting.Test{}
+	ctx := ct.SetUp(t)
+
+	rs := RunsServer{}
+
+	const privateProject = "secret-prj"
+	prjcfgtest.Create(ctx, privateProject, &cfgpb.Config{
+		// Empty CqStatusHost means private project.
+		ConfigGroups: []*cfgpb.ConfigGroup{{Name: "first"}},
+	})
+	rid := common.MakeRunID(privateProject, ct.Clock.Now(), 1, []byte("deadbeef"))
+	assert.NoErr(t, datastore.Put(ctx, &run.Run{
+		ID:            rid,
+		Status:        run.Status_SUCCEEDED,
+		ConfigGroupID: prjcfgtest.MustExist(ctx, privateProject).ConfigGroupIDs[0],
+	}))
+
+	t.Run("v0 API user only cannot read private project run", func(t *testing.T) {
+		testCtx := auth.WithState(ctx, &authtest.FakeState{
+			Identity:       "user:v0-user@example.com",
+			IdentityGroups: []string{acls.V0APIAllowGroup},
+		})
+		_, err := rs.GetRun(testCtx, &apiv0pb.GetRunRequest{Id: rid.PublicID()})
+		assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.ErrIsLike(t, err, "Run not found")
+	})
+
+	t.Run("internal reader in v0 API group can read private project run", func(t *testing.T) {
+		testCtx := auth.WithState(ctx, &authtest.FakeState{
+			Identity:       "user:luci-analysis@example.com",
+			IdentityGroups: []string{acls.V0APIAllowGroup, acls.InternalReadersGroup},
+		})
+		resp, err := rs.GetRun(testCtx, &apiv0pb.GetRunRequest{Id: rid.PublicID()})
+		assert.NoErr(t, err)
+		assert.That(t, resp.GetId(), should.Equal(rid.PublicID()))
+	})
+
+	t.Run("internal reader not in v0 API group is denied by checkCanUseAPI", func(t *testing.T) {
+		testCtx := auth.WithState(ctx, &authtest.FakeState{
+			Identity:       "user:luci-analysis@example.com",
+			IdentityGroups: []string{acls.InternalReadersGroup},
+		})
+		_, err := rs.GetRun(testCtx, &apiv0pb.GetRunRequest{Id: rid.PublicID()})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, acls.V0APIAllowGroup)
 	})
 }
