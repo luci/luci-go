@@ -341,3 +341,66 @@ func TestValidateListArtifactPredicate(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateTestMetadataPredicate(t *testing.T) {
+	t.Parallel()
+	ftt.Run(`ValidateTestMetadataPredicate`, t, func(t *ftt.Test) {
+		t.Run(`Nil`, func(t *ftt.Test) {
+			assert.Loosely(t, ValidateTestMetadataPredicate(nil), should.BeNil)
+		})
+		t.Run(`Valid`, func(t *ftt.Test) {
+			p := &pb.TestMetadataPredicate{
+				TestIds:   []string{"test1"},
+				SubRealms: []string{"ci", "postsubmit", "@project", "@root", "@legacy"},
+			}
+			assert.Loosely(t, ValidateTestMetadataPredicate(p), should.BeNil)
+		})
+		t.Run(`Empty sub_realms slice`, func(t *ftt.Test) {
+			p := &pb.TestMetadataPredicate{
+				SubRealms: []string{},
+			}
+			assert.Loosely(t, ValidateTestMetadataPredicate(p), should.BeNil)
+		})
+		t.Run(`Max sub_realms allowed`, func(t *ftt.Test) {
+			subRealms := make([]string, maxTestMetadataPredicateSubRealms)
+			for i := range subRealms {
+				subRealms[i] = "ci"
+			}
+			p := &pb.TestMetadataPredicate{SubRealms: subRealms}
+			assert.Loosely(t, ValidateTestMetadataPredicate(p), should.BeNil)
+		})
+		t.Run(`Both test_ids and previous_test_ids`, func(t *ftt.Test) {
+			p := &pb.TestMetadataPredicate{
+				TestIds:         []string{"test1"},
+				PreviousTestIds: []string{"prev1"},
+			}
+			assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("either test_ids or previous_test_ids may be specified; not both"))
+		})
+		t.Run(`Invalid sub_realms`, func(t *ftt.Test) {
+			t.Run(`Empty`, func(t *ftt.Test) {
+				p := &pb.TestMetadataPredicate{SubRealms: []string{""}}
+				assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("sub_realms[0]: bad project-scoped realm name"))
+			})
+			t.Run(`Global realm`, func(t *ftt.Test) {
+				p := &pb.TestMetadataPredicate{SubRealms: []string{"project:ci"}}
+				assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("sub_realms[0]: bad project-scoped realm name"))
+			})
+			t.Run(`Invalid special realm`, func(t *ftt.Test) {
+				p := &pb.TestMetadataPredicate{SubRealms: []string{"@internal"}}
+				assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("sub_realms[0]: bad project-scoped realm name"))
+			})
+			t.Run(`Invalid characters`, func(t *ftt.Test) {
+				p := &pb.TestMetadataPredicate{SubRealms: []string{"ci", "BAD_REALM"}}
+				assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("sub_realms[1]: bad project-scoped realm name"))
+			})
+			t.Run(`Exceeds max length`, func(t *ftt.Test) {
+				subRealms := make([]string, maxTestMetadataPredicateSubRealms+1)
+				for i := range subRealms {
+					subRealms[i] = "ci"
+				}
+				p := &pb.TestMetadataPredicate{SubRealms: subRealms}
+				assert.Loosely(t, ValidateTestMetadataPredicate(p), should.ErrLike("sub_realms: length exceeds 1000"))
+			})
+		})
+	})
+}

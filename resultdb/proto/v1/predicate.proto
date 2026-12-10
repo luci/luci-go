@@ -177,6 +177,19 @@ message TestMetadataPredicate {
   // Use to find newer tests corresponding to a given old test ID.
   // May not be used in conjunction with test_ids.
   repeated string previous_test_ids = 2;
+
+  // Optional. Filters to test metadata in these project-scoped realms
+  // (i.e. realms without the "<project>:" prefix, such as "ci").
+  // At most 1000 entries may be specified; duplicates are ignored.
+  //
+  // If omitted, all realms in the project that the caller has permission to
+  // list test metadata in are queried. If specified, results are restricted
+  // to the intersection of the requested sub-realms and the realms the caller
+  // has permission to list test metadata in. If the caller has permission in
+  // at least one realm of the project but the intersection is empty, an empty
+  // response is returned (not PERMISSION_DENIED); callers with permission in
+  // no realms of the project still receive PERMISSION_DENIED.
+  repeated string sub_realms = 3;
 }
 
 // Represents a function WorkUnit -> bool.

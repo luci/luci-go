@@ -23,6 +23,7 @@ import (
 	"cloud.google.com/go/spanner"
 	"google.golang.org/protobuf/proto"
 
+	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
 
 	"go.chromium.org/luci/resultdb/internal/pagination"
@@ -34,7 +35,10 @@ import (
 // Query a set of TestMetadataRow for a list of tests
 // which have the same same subRealm and sourceRef in a LUCI project.
 type Query struct {
-	Project   string
+	Project string
+	// SubRealms is the set of authorized project-scoped sub-realms to query.
+	// If Predicate.SubRealms is also specified, the query is further restricted
+	// to the intersection of SubRealms and Predicate.SubRealms.
 	SubRealms []string
 	Predicate *pb.TestMetadataPredicate
 
@@ -64,19 +68,51 @@ func (q *Query) Fetch(ctx context.Context) (tmr []*pb.TestMetadataDetail, nextPa
 	return tmr, nextPageToken, err
 }
 
-func parseQueryPageToken(pageToken string) (afterTestID, afterRefHash string, err error) {
+func parseQueryPageToken(pageToken string) (afterTestID string, afterRefHash []byte, err error) {
 	tokens, err := pagination.ParseToken(pageToken)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if len(tokens) != 2 {
-		return "", "", pagination.InvalidToken(errors.Fmt("expected 2 components, got %d", len(tokens)))
+		return "", nil, pagination.InvalidToken(errors.Fmt("expected 2 components, got %d", len(tokens)))
 	}
-	return tokens[0], tokens[1], nil
+	refHash, err := hex.DecodeString(tokens[1])
+	if err != nil {
+		return "", nil, pagination.InvalidToken(err)
+	}
+	return tokens[0], refHash, nil
 }
 
 // Run the query and call f for each test metadata detail returned from the query.
 func (q *Query) run(ctx context.Context, f func(tmd *pb.TestMetadataDetail) error) error {
+	var afterTestID string
+	var afterRefHash []byte
+	if q.PageToken != "" {
+		var err error
+		afterTestID, afterRefHash, err = parseQueryPageToken(q.PageToken)
+		if err != nil {
+			return err
+		}
+	}
+
+	subRealms := q.SubRealms
+	if requested := q.Predicate.GetSubRealms(); len(requested) > 0 {
+		allowed := stringset.NewFromSlice(subRealms...)
+		filtered := stringset.New(min(len(requested), len(subRealms)))
+		for _, sr := range requested {
+			if allowed.Has(sr) {
+				filtered.Add(sr)
+			}
+		}
+		if filtered.Len() == 0 {
+			return nil
+		}
+		subRealms = filtered.ToSortedSlice()
+	}
+	if len(subRealms) == 0 {
+		return nil
+	}
+
 	st, err := spanutil.GenerateStatement(queryTmpl, map[string]any{
 		"pagination":           len(q.PageToken) > 0,
 		"hasLimit":             q.PageSize > 0,
@@ -90,20 +126,13 @@ func (q *Query) run(ctx context.Context, f func(tmd *pb.TestMetadataDetail) erro
 		"project":         q.Project,
 		"testIDs":         q.Predicate.GetTestIds(),
 		"previousTestIDs": q.Predicate.GetPreviousTestIds(),
-		"subRealms":       q.SubRealms,
+		"subRealms":       subRealms,
 		"limit":           q.PageSize,
 	}
 
 	if q.PageToken != "" {
-		afterTestID, afterRefHash, err := parseQueryPageToken(q.PageToken)
-		if err != nil {
-			return err
-		}
 		params["afterTestID"] = afterTestID
-		params["afterRefHash"], err = hex.DecodeString(afterRefHash)
-		if err != nil {
-			return pagination.InvalidToken(err)
-		}
+		params["afterRefHash"] = afterRefHash
 	}
 	st.Params = spanutil.ToSpannerMap(params)
 
@@ -118,7 +147,8 @@ func (q *Query) run(ctx context.Context, f func(tmd *pb.TestMetadataDetail) erro
 			&tmd.TestId,
 			&refHash,
 			&compressedSourceRef,
-			&compressedTestMetadata); err != nil {
+			&compressedTestMetadata,
+			&tmd.SubRealm); err != nil {
 			return err
 		}
 		tmd.Name = pbutil.TestMetadataName(tmd.Project, tmd.TestId, refHash)
@@ -141,7 +171,8 @@ var queryTmpl = template.Must(template.New("").Parse(`
 			tm.TestId,
 			tm.RefHash,
 			ANY_VALUE(tm.SourceRef) AS SourceRef,
-			ANY_VALUE(tm.TestMetadata HAVING MIN tm.SubRealm) AS TestMetadata
+			ANY_VALUE(tm.TestMetadata HAVING MIN tm.SubRealm) AS TestMetadata,
+			MIN(tm.SubRealm) AS SubRealm
 		FROM TestMetadata
 			{{if .filterPreviousTestID}}
 			@{FORCE_INDEX=TestMetadataByPreviousTestId, spanner_emulator.disable_query_null_filtered_index_check=true}

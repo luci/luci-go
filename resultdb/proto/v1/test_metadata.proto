@@ -52,6 +52,13 @@ message TestMetadataDetail {
 
   // Test metadata content.
   TestMetadata testMetadata = 5;
+
+  // The project-scoped realm (i.e. realm without the "<project>:" prefix,
+  // such as "ci") from which `testMetadata` was selected.
+  // When test metadata exists in multiple matching sub-realms for the same
+  // (project, test_id, ref_hash), the lexicographically smallest sub-realm is
+  // selected.
+  string sub_realm = 6;
 }
 
 // Information about a test.

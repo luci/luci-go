@@ -63,6 +63,20 @@ func TestQueryTestMetadata(t *testing.T) {
 			actual, token := mustFetch(q)
 			assert.Loosely(t, token, should.BeEmpty)
 			assert.Loosely(t, actual, should.Match(toTestMetadataDetails([]*TestMetadataRow{expectedRow1, expectedRow2})))
+
+			t.Run(`Filters by Predicate.SubRealms intersection`, func(t *ftt.Test) {
+				q.Predicate.SubRealms = []string{"testrealm2", "testrealm3"}
+				actual, token := mustFetch(q)
+				assert.Loosely(t, token, should.BeEmpty)
+				assert.Loosely(t, actual, should.Match(toTestMetadataDetails([]*TestMetadataRow{expectedRow2})))
+			})
+
+			t.Run(`Empty Predicate.SubRealms intersection returns empty`, func(t *ftt.Test) {
+				q.Predicate.SubRealms = []string{"testrealm3"}
+				actual, token := mustFetch(q)
+				assert.Loosely(t, token, should.BeEmpty)
+				assert.Loosely(t, actual, should.BeEmpty)
+			})
 		})
 
 		t.Run(`Paging`, func(t *ftt.Test) {
@@ -144,6 +158,7 @@ func toTestMetadataDetails(rows []*TestMetadataRow) (tmds []*pb.TestMetadataDeta
 			RefHash:      hex.EncodeToString(row.RefHash),
 			SourceRef:    row.SourceRef,
 			TestMetadata: row.TestMetadata,
+			SubRealm:     row.SubRealm,
 		})
 	}
 	return tmds

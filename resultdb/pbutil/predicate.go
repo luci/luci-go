@@ -17,6 +17,7 @@ package pbutil
 import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/validate"
+	"go.chromium.org/luci/server/auth/realms"
 
 	pb "go.chromium.org/luci/resultdb/proto/v1"
 )
@@ -176,6 +177,10 @@ func ValidateListArtifactPredicate(p *pb.ArtifactPredicate) error {
 	return nil
 }
 
+// maxTestMetadataPredicateSubRealms is the maximum number of sub_realms allowed
+// in a TestMetadataPredicate.
+const maxTestMetadataPredicateSubRealms = 1000
+
 // ValidateTestMetadataPredicate returns a non-nil error if p is determined to be
 // invalid.
 func ValidateTestMetadataPredicate(p *pb.TestMetadataPredicate) error {
@@ -192,6 +197,14 @@ func ValidateTestMetadataPredicate(p *pb.TestMetadataPredicate) error {
 
 	if len(p.GetTestIds()) > 0 && len(p.GetPreviousTestIds()) > 0 {
 		return errors.New("either test_ids or previous_test_ids may be specified; not both")
+	}
+	if len(p.GetSubRealms()) > maxTestMetadataPredicateSubRealms {
+		return errors.Fmt("sub_realms: length exceeds %d", maxTestMetadataPredicateSubRealms)
+	}
+	for i, subRealm := range p.GetSubRealms() {
+		if err := realms.ValidateRealmName(subRealm, realms.ProjectScope); err != nil {
+			return errors.Fmt("sub_realms[%v]: %w", i, err)
+		}
 	}
 	return nil
 }

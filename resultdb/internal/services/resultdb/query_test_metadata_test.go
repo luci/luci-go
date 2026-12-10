@@ -74,6 +74,17 @@ func TestQueryTestMetadata(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			assert.Loosely(t, err, should.ErrLike("caller does not have permission resultdb.testMetadata.list in any realm in project \"x\""))
 			assert.Loosely(t, res, should.BeNil)
+
+			// Auth check runs before predicate validation even when sub_realms is
+			// specified (valid or invalid).
+			res, err = srv.QueryTestMetadata(ctx, &pb.QueryTestMetadataRequest{
+				Project: "x",
+				Predicate: &pb.TestMetadataPredicate{
+					SubRealms: []string{"x:invalid"},
+				},
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, res, should.BeNil)
 		})
 
 		t.Run(`Invalid request`, func(t *ftt.Test) {
@@ -118,6 +129,12 @@ func TestQueryTestMetadata(t *testing.T) {
 					_, err := srv.QueryTestMetadata(ctx, request)
 					assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 					assert.Loosely(t, err, should.ErrLike(`predicate: either test_ids or previous_test_ids may be specified; not both`))
+				})
+				t.Run("Invalid sub_realms", func(t *ftt.Test) {
+					request.Predicate.SubRealms = []string{"testproject:testrealm1"}
+					_, err := srv.QueryTestMetadata(ctx, request)
+					assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+					assert.Loosely(t, err, should.ErrLike(`predicate: sub_realms[0]: bad project-scoped realm name`))
 				})
 			})
 		})
@@ -169,6 +186,100 @@ func TestQueryTestMetadata(t *testing.T) {
 					assert.Loosely(t, res.TestMetadata, should.Match(toTestMetadataDetails(expectedT1Rows[1:])))
 				})
 			})
+			t.Run(`Filter on sub_realms`, func(t *ftt.Test) {
+				// Seed a test with distinct metadata in testrealm1 vs testrealm2 at the
+				// same RefHash so we verify sub_realms overrides MIN(SubRealm) tie-breaking.
+				rowRealm1 := insert.MakeTestMetadataRow("testproject", "test_tiebreak", "testrealm1", []byte("hash1"))
+				rowRealm1.TestMetadata.PreviousTestId = "from_realm1"
+				rowRealm2 := insert.MakeTestMetadataRow("testproject", "test_tiebreak", "testrealm2", []byte("hash1"))
+				rowRealm2.TestMetadata.PreviousTestId = "from_realm2"
+				rowRealm3 := insert.MakeTestMetadataRow("testproject", "test_tiebreak", "testrealm3", []byte("hash3"))
+				rowRealm3.TestMetadata.PreviousTestId = "from_realm3"
+				testutil.MustApply(ctx, t, insert.TestMetadataRows([]*testmetadata.TestMetadataRow{rowRealm1, rowRealm2, rowRealm3})...)
+
+				t.Run(`Unfiltered returns lexicographically smallest sub-realm`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						TestIds: []string{"test_tiebreak"},
+					}
+					res, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+					assert.Loosely(t, res.TestMetadata, should.Match(toTestMetadataDetails([]*testmetadata.TestMetadataRow{rowRealm1})))
+				})
+				t.Run(`Restricts to higher sub-realm on same RefHash`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						TestIds:   []string{"test_tiebreak"},
+						SubRealms: []string{"testrealm2"},
+					}
+					res, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+					assert.Loosely(t, res.TestMetadata, should.Match(toTestMetadataDetails([]*testmetadata.TestMetadataRow{rowRealm2})))
+				})
+				t.Run(`Intersects with authorized sub-realms and deduplicates`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						TestIds:   []string{"test_tiebreak"},
+						SubRealms: []string{"testrealm2", "testrealm2", "testrealm3"},
+					}
+					res, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+					assert.Loosely(t, res.TestMetadata, should.Match(toTestMetadataDetails([]*testmetadata.TestMetadataRow{rowRealm2})))
+				})
+				t.Run(`Empty response when caller lacks permission in all requested sub-realms`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						TestIds:   []string{"test_tiebreak"},
+						SubRealms: []string{"testrealm3"},
+					}
+					res, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+					assert.Loosely(t, res.TestMetadata, should.BeEmpty)
+				})
+				t.Run(`Malformed page_token rejected even when sub_realms intersection is empty`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						TestIds:   []string{"test_tiebreak"},
+						SubRealms: []string{"testrealm3"},
+					}
+					req.PageToken = "%%%"
+					_, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+					assert.Loosely(t, err, should.ErrLike("invalid page_token"))
+				})
+				t.Run(`Combines with previous_test_ids`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						PreviousTestIds: []string{"from_realm2"},
+						SubRealms:       []string{"testrealm2"},
+					}
+					res, err := srv.QueryTestMetadata(ctx, req)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+					assert.Loosely(t, res.TestMetadata, should.Match(toTestMetadataDetails([]*testmetadata.TestMetadataRow{rowRealm2})))
+				})
+				t.Run(`Paginates across multiple rows without test_ids filter`, func(t *ftt.Test) {
+					req.Predicate = &pb.TestMetadataPredicate{
+						SubRealms: []string{"testrealm2"},
+					}
+					req.PageSize = 1
+					var got []*pb.TestMetadataDetail
+					for {
+						res, err := srv.QueryTestMetadata(ctx, req)
+						assert.Loosely(t, err, should.BeNil)
+						got = append(got, res.TestMetadata...)
+						if res.NextPageToken == "" {
+							break
+						}
+						req.PageToken = res.NextPageToken
+					}
+					expected := toTestMetadataDetails([]*testmetadata.TestMetadataRow{
+						otherRows[0],      // test1, hash1, testrealm2
+						expectedT1Rows[1], // test1, hash2, testrealm2
+						rowRealm2,         // test_tiebreak, hash1, testrealm2
+					})
+					sortMetadata(expected)
+					assert.Loosely(t, got, should.Match(expected))
+				})
+			})
 		})
 	})
 }
@@ -182,6 +293,7 @@ func toTestMetadataDetails(rows []*testmetadata.TestMetadataRow) (tmds []*pb.Tes
 			RefHash:      hex.EncodeToString(row.RefHash),
 			SourceRef:    row.SourceRef,
 			TestMetadata: row.TestMetadata,
+			SubRealm:     row.SubRealm,
 		})
 	}
 	return tmds
