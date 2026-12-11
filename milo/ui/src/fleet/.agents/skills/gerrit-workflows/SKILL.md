@@ -13,21 +13,13 @@ This skill guides the agent in managing Gerrit CL stacks, preserving review vote
 > **At the start of a task involving Gerrit CLs**, you MUST copy the progress checklist below into your very next response to the user, and check off the steps sequentially as you complete them.
 
 Progress:
-- [ ] Step 1: Request persistent git command permissions
-- [ ] Step 2: Configure branch upstream tracking and issue mapping
-- [ ] Step 3: Fetch and rebase parent and child branches correctly
-- [ ] Step 4: Verify changes do not modify files not already present in the CL's diff (if addressing comments on a +1 CL to preserve votes)
-- [ ] Step 5: Upload parent CL from parent branch
-- [ ] Step 6: Upload downstream CL from child branch
+- [ ] Step 1: Configure branch upstream tracking and issue mapping
+- [ ] Step 2: Fetch and rebase parent and child branches correctly
+- [ ] Step 3: Verify changes do not modify files not already present in the CL's diff (if addressing comments on a +1 CL to preserve votes)
+- [ ] Step 4: Upload parent CL from parent branch
+- [ ] Step 5: Upload downstream CL from child branch
 
-## 1. Preserving Review Votes (Gerrit +1)
-
-> [!IMPORTANT]
-> Uploading **any** new patchset to a CL will reset its Gerrit `Code-Review` votes.
-> - If a reviewer has already granted `Code-Review+1` and requests non-trivial changes, do not upload a new patchset to that CL unless you want to discard the +1 vote.
-> - Instead, address the feedback in a new downstream CL parented on the original CL to maintain review velocity.
-
-## 0. Creating Independent Branches & Commit Message Hygiene
+## 1. Creating Independent Branches & Commit Message Hygiene
 
 > [!CAUTION]
 > **Avoid Unintended Stacked CLs**: Running `git checkout -b <branch>` without specifying `origin/main` automatically branches off `HEAD` (the current branch). If the current branch has unmerged commits, your new branch will inherit those commits and upload unrelated changes to Gerrit.
@@ -39,12 +31,17 @@ Progress:
 > ```
 
 > [!TIP]
-> **Commit Message Line Length Guidelines (80-Char Hard Limit)**:
-> Standard presubmits enforce a **max 80-character line length limit**.
+> **Commit Message Line Length Guidelines**:
 > - **Subject Line**: Keep under 70–72 characters for clear scanning in Gerrit and Git log titles: `[fleet] Short action summary`
-> - **Body Paragraphs**: Wrap text lines at 72–78 characters (strictly under 80 characters). Wrapping around 72 characters ensures text fits comfortably when `git log` indents lines by 4 spaces (`4 spaces + 72 chars = 76 columns`).
+> - **Body Paragraphs**: Wrap text lines at 72–78 characters (under 80 characters) so text fits comfortably when `git log` indents lines by 4 spaces.
 
-## 2. Managing & Uploading CL Stacks
+## 2. Preserving Review Votes (Gerrit +1)
+
+> [!IMPORTANT]
+> Uploading a non-trivial new patchset to a CL resets its Gerrit `Code-Review` votes (trivial rebases and commit-message-only edits preserve votes under Gerrit's `copyCondition`).
+> - If a reviewer has already granted `Code-Review+1` and requests non-trivial follow-up changes, consider addressing the feedback in a new downstream CL parented on the original CL to maintain review velocity.
+
+## 3. Managing & Uploading CL Stacks
 
 * When working with stacked CLs (e.g., CL B depends on CL A), configure git upstream branch tracking:
   ```bash
@@ -111,17 +108,19 @@ Progress:
      ```
   This guarantees the branch contains exactly one commit on top of `origin/main` with no unrelated tracking files.
 
-## 3. Preserving Git Rename Tracking & License Header Hygiene
+## 4. Preserving Git Rename Tracking & License Header Hygiene
 
 * **Preserve Rename Tracking (`R` vs `A`)**: When moving or renaming source or test files, keep the file's inner content as close to the original as possible (aim for >90% similarity index) in the renaming commit. This ensures Git's rename detection tracks the history correctly as a Rename (`R`) rather than an Addition (`A`) and Deletion (`D`), which simplifies code reviews and prevents `PRESUBMIT.py` (`CheckLicense`) from enforcing new-file rules.
 * **Separate Renames from Refactoring**: Avoid introducing heavy structural refactoring in the same commit as the file move. Perform renames in a dedicated commit first, then apply clean refactoring in subsequent commits.
 * **Tiered Copyright Header / Presubmit Governance (`CheckLicense`)**:
   When touching or renaming existing/legacy code files (`*_OLD.tsx`, `*_deprecated.go`), if `PRESUBMIT.py` (`CheckLicense`) fails on older copyright dates or header formatting, follow this strict tiered hierarchy:
   1. **Tier 1 (Git Rename Tracking)**: Ensure the commit cleanly tracks the rename (`R`). If Git recognizes the rename or simple modification (`M`), standard Chromium/LUCI presubmits accept any historical year from 2011 to the current year (`2026`).
-  2. **Tier 2 (Update Copyright Header / Year)**: If a first-party file is flagged by `CheckLicense` (e.g., due to strict new-file checks on renames or malformed header syntax), **update the copyright header or bump the year to `2026`** (`// Copyright 2026 The Chromium Authors`). Bringing first-party code headers into compliance is standard, best-practice engineering hygiene.
+  2. **Tier 2 (Update Copyright Header / Year)**: If a first-party file is flagged by `CheckLicense` (e.g., due to strict new-file checks on renames or malformed header syntax), **update the copyright header to match the repository's required license**:
+     - In **`luci-go` (`milo/ui`)**: `// Copyright 2026 The LUCI Authors.` followed by the standard Apache 2.0 header (missing headers are auto-fixable with `npx eslint --fix <file>` via `local-rules/copyright-header`). Do **not** use `The Chromium Authors` in `luci-go` — `luci-go/PRESUBMIT.py` rejects it.
+     - In **`infra/infra` (`go/src/infra/fleetconsole`)**: `// Copyright 2026 The Chromium Authors` followed by the standard BSD-style header.
   3. **Tier 3 (Last Resort — `Bypass-Check-License`)**: Only append `Bypass-Check-License: <reason>` to the commit description footer if working with external third-party vendor code or imported files where modifying copyright statements is strictly restricted by licensing terms. Never use `Bypass-Check-License` as a default or shortcut on first-party Chromium/LUCI files.
 
-## 4. Querying Gerrit API (CLI Efficiency)
+## 5. Querying Gerrit API (CLI Efficiency)
 
 Do not use browser sessions or browser subagents to fetch Gerrit metadata. Instead, use the authenticated Gerrit REST API with `curl` using the `--netrc` flag (to load credentials from `~/.netrc`) and the `/a/` prefix.
 
@@ -142,13 +141,6 @@ Do not use browser sessions or browser subagents to fetch Gerrit metadata. Inste
 
 > [!WARNING]
 > If a `curl` call returns a `401 Unauthorized` or redirect page, verify that `~/.netrc` contains valid credentials for `chromium-review.googlesource.com`. If missing or expired, ask the user to regenerate their password at https://chromium-review.googlesource.com/new-password.
-
-## 5. Requesting Git Permissions
-
-At the start of any session involving git operations, request persistent prefix permission for the `git` command using the `ask_permission` tool:
-* **Action**: `command`
-* **Target**: `git`
-This allows stack management and uploads to run without repeatedly prompting the user.
 
 ## 6. Change-Id Lifecycle & Superproject Submodule Safety
 

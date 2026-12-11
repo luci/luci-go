@@ -36,7 +36,7 @@ Progress:
 Invoke a subagent targeting the `infra/fleetconsole` repository to create a dedicated protobuf and path constants CL. Keep handlers out of this CL to avoid bloating the change. Instruct the subagent to:
 1.  **Proto Naming Convention & Struct Flattening Rule**: Use simple, homogeneous, developer-friendly field names (`host`, `outlet`, `type`, `port`, `serial`) for composite structs (`RPMConfigEdits`, `ServoConfigEdits`) rather than verbose database column names like `powerunit_name` or `powerunit_outlet`. Ensure all editable sibling fields of a struct are added together.
 2.  **Proto Definition**: Add the field (or composite struct) to `message DeviceConfigEdits` in `api/fleetconsolerpc/chromeos.proto`.
-3.  **Proto Generation**: Run `PATH=$PATH:$HOME/projects/infra/infra/cipd/bin:$HOME/projects/infra/infra/go/bin go generate ./api/fleetconsolerpc/...` to regenerate bindings (absolute paths are required by Go 1.22+ to prevent `exec: cannot run executable found relative to current directory` errors).
+3.  **Proto Generation**: From `go/src/infra/fleetconsole/`, run `make gen` (which invokes `../../../env.py go generate ./...` with `cproto` on `PATH`) or `../../../env.py go generate ./api/fleetconsolerpc/...`.
 4.  **Path Constants**: Define allowed path constants in `api/fleetconsolerpc/paths.go` (e.g., `PathHive = "hive"`, `PathRPMHost = "rpm.host"`).
 5.  **CL Preparation**: Ask the user for the Buganizer ticket for adding the field, format the commit footer as `Bug: b/<ticket_id>` per the Gerrit template, and upload using [prepare-cl](../prepare-cl/SKILL.md).
 
@@ -45,20 +45,20 @@ Invoke a subagent targeting the `infra/fleetconsole` repository to create a dedi
 Invoke a second subagent targeting the `infra/fleetconsole` repository to implement the handler and validation logic in a separate CL. Instruct the subagent to:
 1.  **Validation**: Update `ValidateUpdateMask` and `ValidateConfigEdits` in `internal/core/chromeos/validate.go`.
 2.  **UFS Mapping**: Update `MapUpdateMachineLSERequest` (`mapUpdateDUT` / `mapUpdateLabstation`) in `internal/infra/ext/ufs/map_update_machinelse.go` to map the Fleet Console edit to the verified UFS mask path.
-3.  **Unit Tests**: Add new unit tests if necessary in `validate_test.go` and `map_update_machinelse_test.go` (`go test ./...`).
-4.  **Integration Tests**: Run backend integration tests using the `integration-testing-backend` skill (e.g., `make test PKG=./test/integration/...`).
+3.  **Unit Tests**: Add new unit tests if necessary in `validate_test.go` and `map_update_machinelse_test.go` (`make test PKG=./internal/core/chromeos/...`).
+4.  **Integration Tests**: Run backend integration tests using `go/src/infra/fleetconsole/.agents/skills/integration-testing-backend/SKILL.md` (e.g., `make test PKG=./test/integration/...` from `go/src/infra/fleetconsole/`).
 5.  **CL Preparation**: Format commit message footer with `Bug: b/<ticket_id>` and upload using [prepare-cl](../prepare-cl/SKILL.md).
 
 ## Step 4: CL 3 — Milo UI Frontend Card & Engine Integration (`go.chromium.org/luci/milo/ui/src/fleet`)
 
 Invoke a subagent targeting the `go.chromium.org/luci/milo/ui/src/fleet` repository to implement the UI card inputs and Shivas command preview. Instruct the subagent to:
-1.  **Prerequisite Proto Generation**: Frontend TypeScript compilation and type-checking requires local generated proto bindings from CL 1. Ensure that from the monorepo UI root (`go.chromium.org/luci/milo/ui/`), `PATH=$PATH:$HOME/projects/infra/infra/cipd/bin bash src/fleet/gen_ts_proto.sh` is executed after CL 1 proto changes are present in the workspace.
+1.  **Prerequisite Proto Generation**: Frontend TypeScript compilation and type-checking requires local generated proto bindings from CL 1. From `milo/ui/src/fleet/`, run `make gen` (or from `milo/ui/`, run `bash src/fleet/gen_ts_proto.sh`, using `eval "$(../../../../../env.py)"` first in a full `infra` superproject checkout if `protoc` is not already on `PATH`).
 2.  **Editing Engine Modification (`inventory_editing_utils.ts`)**: Modify the four active imperative integration points in `pages/device_details_page/chromeos/utils/inventory_editing_utils.ts`:
     *   **Path Constants**: Define explicit property dictionaries (e.g., `export const <FIELD>_PATHS = { ... }`) for DUTs and Labstations.
     *   **`getEditableFields(isLabstation)`**: Push `FieldConfig` entries (`label`, `path`, `editPath`, `type`, `requiresRedeploy`). **CRITICAL DEPLOY RULE**: Only set `requiresRedeploy: true` if `ufs-field-researcher` determined in `Field Technical Context` that updating this field triggers a Shivas hardware deploy task (`Requires Redeploy: true`, per `partialUpdateDeployPaths`). Otherwise, omit or set `false`.
     *   **`translateDiffToEdits(original, updated)`**: Map UI form diffs into the Fleet Console RPC `DeviceConfigEdits` payload and mask paths, handling zero-clearing or multi-field dependency resets.
     *   **`generateShivasCommands(...)`**: Append Shivas CLI flags for changed fields, checking `update_dut.go` for irregular flag names (e.g., `-rpm` for host instead of `-rpm-host`).
-3.  **UI Card Integration**: In `pages/device_details_page/chromeos/components/cards/<CardName>.tsx`, wrap layout in `<CardForm cardId="..." title="...">` and select the input component matching your Archetype from the Pattern Catalog below (`FormTextField` or `FormAutocompleteField`). For cards that support both read-only display and form-based editing (e.g., `RPMCard.tsx`), use `const form = useOptionalInventoryForm();` so the component renders read-only outside form contexts.
+3.  **UI Card Integration**: In `pages/device_details_page/chromeos/components/cards/<CardName>.tsx`, wrap layout in `<CardForm cardId="..." title="..." isEmpty={...} emptyMessage="...">` and select the input component matching your Archetype from the Pattern Catalog below (`FormTextField` or `FormAutocompleteField`). For cards that support both read-only display and form-based editing (e.g., `RPMCard.tsx`), use `const form = useOptionalInventoryForm();` so the component renders read-only outside form contexts.
     *   **Mandatory Autocomplete Prompt Guardrail**: When dispatching the CL 3 subagent for a field where `Use Autocomplete: true` in the `Field Technical Context`, the orchestrator prompt MUST explicitly instruct the subagent to use `<FormAutocompleteField multiple={false}>` and explicitly BAN `<FormTextField>` for that field.
 4.  **Parent Call-Site Compatibility (`chromeos_inventory_data.tsx`)**: When a card uses `useOptionalInventoryForm()`, preserve existing call-sites in `chromeos_inventory_data.tsx` (e.g., `<CardName prop={...} editable={false} />`) so fallback read-only compatibility is maintained outside `<InventoryFormProvider>`.
 5.  **Testing**: Add unit tests in `inventory_editing_utils.test.ts` and `<CardName>.test.tsx` and verify with `npm test`, `npm run lint`, and `npm run type-check`.
@@ -72,9 +72,9 @@ Invoke a subagent targeting the `go.chromium.org/luci/milo/ui/src/fleet` reposit
 
 | Layer / CL | Failure Modes | Verification Command / Tool | Pass Criteria |
 | :--- | :--- | :--- | :--- |
-| **CL 1: Proto & Paths (`infra/fleetconsole`)** | • Missing field tags<br>• Mismatched field names between `.proto` and `paths.go`<br>• Uncommitted `.pb.go` drift | `PATH=$PATH:$HOME/projects/infra/infra/cipd/bin:$HOME/projects/infra/infra/go/bin go generate ./api/fleetconsolerpc/...`<br>`go vet ./api/fleetconsolerpc/...`<br>`git status --short` | Zero compilation errors; zero untracked or modified generated files after generation. |
-| **CL 2: Backend Handler & Mapper (`infra/fleetconsole`)** | • UFS Mask Path mismatch (mapped path != UFS controller)<br>• Uncaught validation regressions<br>• AlloyDB schema/SQL errors | `go test ./internal/core/chromeos/...`<br>`go test ./internal/infra/ext/ufs/...`<br>`git grep -n '"<ufs_mask_path>"'` (in UFS repo)<br>`PATH=$PATH:$HOME/projects/depot_tools:$HOME/depot_tools make test PKG=./test/integration/...` | `map_update_machinelse_test.go` asserts `UpdateMask.Paths` matches literal `UFS Mask Path` from `Field Technical Context` and verified in UFS controller; integration tests pass. |
-| **CL 3: Milo UI Frontend (`go.chromium.org/luci/milo/ui/src/fleet`)** | • RPC mask path mismatch (`editPath` != constant in `paths.go`)<br>• Broken diff translation (`translateDiffToEdits`)<br>• Wrong deploy task warning (`requiresRedeploy`)<br>• Wrong form component used (`FormTextField` used when `Use Autocomplete: true`)<br>• TypeScript/lint errors | `PATH=$PATH:$HOME/projects/depot_tools ../../../../../../../env.py npm test -- .../inventory_editing_utils.test.ts`<br>`PATH=$PATH:$HOME/projects/depot_tools ../../../../../../../env.py npm test -- .../<CardName>.test.tsx`<br>`git grep -n '"<editPath>"'` (in `paths.go`)<br>`git diff \| grep -E '<FormAutocompleteField\|<FormTextField'`<br>`PATH=$PATH:$HOME/projects/depot_tools ../../../../../../../env.py npm run type-check`<br>`PATH=$PATH:$HOME/projects/depot_tools ../../../../../../../env.py npm run lint` | `inventory_editing_utils.test.ts` asserts `translateDiffToEdits` outputs `editPath` matching exact literal string from `paths.go`; when `Use Autocomplete: true`, `git diff` confirms `<FormAutocompleteField` is present and `<FormTextField` is absent; 100% pass on component rendering, zero TS/lint errors. |
+| **CL 1: Proto & Paths (`infra/fleetconsole`)** | • Missing field tags<br>• Mismatched field names between `.proto` and `paths.go`<br>• Uncommitted `.pb.go` drift | From `go/src/infra/fleetconsole/`:<br>`make gen`<br>`make test PKG=./api/fleetconsolerpc/...`<br>`git status --short` | Zero compilation errors; generated `.pb.go` files match `.proto` changes. |
+| **CL 2: Backend Handler & Mapper (`infra/fleetconsole`)** | • UFS Mask Path mismatch (mapped path != UFS controller)<br>• Uncaught validation regressions<br>• AlloyDB schema/SQL errors | From `go/src/infra/fleetconsole/`:<br>`make test PKG=./internal/core/chromeos/...`<br>`make test PKG=./internal/infra/ext/ufs/...`<br>`git grep -n '"<ufs_mask_path>"'` (in `infra/unifiedfleet`)<br>`make test PKG=./test/integration/...` | `map_update_machinelse_test.go` asserts `UpdateMask.Paths` matches literal `UFS Mask Path` from `Field Technical Context` and verified in UFS controller; integration tests pass. |
+| **CL 3: Milo UI Frontend (`milo/ui`)** | • RPC mask path mismatch (`editPath` != constant in `paths.go`)<br>• Broken diff translation (`translateDiffToEdits`)<br>• Wrong deploy task warning (`requiresRedeploy`)<br>• Wrong form component used (`FormTextField` used when `Use Autocomplete: true`)<br>• TypeScript/lint errors | From `milo/ui/` (prefix with `../../../../../env.py` in a full `infra` checkout if needed):<br>`npm test -- src/fleet/pages/device_details_page/chromeos/utils/inventory_editing_utils.test.ts`<br>`npm test -- src/fleet/pages/device_details_page/chromeos/components/cards/<CardName>.test.tsx`<br>`git grep -n '"<editPath>"'` (in `paths.go`)<br>`git diff \| grep -E '<FormAutocompleteField\|<FormTextField'`<br>`npm run type-check`<br>`npm run lint` | `inventory_editing_utils.test.ts` asserts `translateDiffToEdits` outputs `editPath` matching exact literal string from `paths.go`; when `Use Autocomplete: true`, `git diff` confirms `<FormAutocompleteField` is present and `<FormTextField` is absent; 100% pass on component rendering, zero TS/lint errors. |
 | **Pre-CL Upload Gate (All CLs)** | • Submodule leakage<br>• Missing Buganizer ticket formatting | [preventing-workspace-leakage](../preventing-workspace-leakage/SKILL.md)<br>`git cl issue` | Clean root git status; commit footer formatted as `Bug: b/...`. |
 
 ### Contract Invariant Verification (Cross-CL Gates)
@@ -92,7 +92,7 @@ Use the table below to select the exact frontend implementation pattern for your
 | :--- | :--- | :--- | :--- | :--- |
 | **Archetype A: Unconstrained Scalar** | `string` or `number` with `Use Autocomplete: false` (e.g., `hive`, `serial`, `port`) | `<FormTextField>` | Define `<FIELD>_PATHS`, push simple scalar to `getEditableFields`, map in `translateDiffToEdits` | See **Pattern A** |
 | **Archetype B: Dimension Autocomplete** | `string` with `Use Autocomplete: true` (e.g., `zone`, `pool`, `hostname`) | `<FormAutocompleteField>` + `useDeviceDimensions` | Define `<FIELD>_PATHS`, push string to `getEditableFields`, map in `translateDiffToEdits` | See **Pattern B** |
-| **Archetype C: Protobuf Enum** | `enum (<EnumName>)` (e.g., `rpm.type`, `power_state`) | `<FormAutocompleteField>` + token normalization | Convert numeric enum integer (0, 1, 2) to string token for display; map string token back to enum integer in `translateDiffToEdits` | See **Pattern C** |
+| **Archetype C: Protobuf Enum** | `enum (<EnumName>)` (e.g., `rpm.type`, `power_state`) | `<FormAutocompleteField>` + `valueMapping` | Map numeric enum values in `draftLse` ↔ display strings via `valueMapping` in the card; convert enum integer to normalized RPC payload value in `translateDiffToEdits` | See **Pattern C** |
 | **Archetype D: Composite Struct** | Message with multiple sibling fields (e.g., `rpm`, `servo`, `dolos`) | Multiple card inputs grouped under `<CardForm>` | Export struct path constants, register sibling fields in `getEditableFields`, construct struct in `translateDiffToEdits` | See **Pattern D** |
 
 ### Pattern A: Unconstrained Scalar (`Hive` example)
@@ -113,8 +113,13 @@ if (!isLabstation) {
   });
 }
 
-// 2. In HiveCard.tsx:
-<CardForm cardId="hive" title="Hive">
+// 2. In a card component (hypothetical Hive card):
+<CardForm
+  cardId="hive"
+  title="Hive"
+  isEmpty={!hasHiveData}
+  emptyMessage="No hive metadata recorded."
+>
   <Grid container spacing={2}>
     <FormTextField
       label="Hive"
@@ -128,10 +133,19 @@ if (!isLabstation) {
 ### Pattern B: Dimension-Validated Autocomplete (`Zone` example)
 ```tsx
 // 1. In PhysicalLocationCard.tsx:
-const dimensionsQuery = useDeviceDimensions({ platform: Platform.CHROMEOS });
-const zoneOptions = dimensionsQuery.data?.labels?.['label-zone']?.values || [];
+const form = useOptionalInventoryForm();
+const dimensionsQuery = useDeviceDimensions({
+  platform: Platform.CHROMEOS,
+  enabled: Boolean(form),
+});
+const zoneOptions = dimensionsQuery.data?.labels?.['ufs_zone']?.values || [];
 
-<CardForm cardId="location" title="Location">
+<CardForm
+  cardId="location"
+  title="Physical Location & Infrastructure"
+  isEmpty={!hasData}
+  emptyMessage="No physical location metadata recorded."
+>
   <Grid container spacing={2}>
     <FormAutocompleteField
       label="Zone"
@@ -146,32 +160,51 @@ const zoneOptions = dimensionsQuery.data?.labels?.['label-zone']?.values || [];
 
 ### Pattern C: Protobuf Enum (`RPM Type` example)
 ```tsx
-// 1. In inventory_editing_utils.ts — Simple string-backed enums/types:
-// For string-backed enum fields like 'RPM Type', production code maps strings directly without numeric integer conversion.
-// If converting numeric enum integers (0, 1, 2), convert UI string token back to integer in translateDiffToEdits:
-if (label === 'RPM Type' && typeof updatedVal === 'string') {
-  const enumVal = oSRPM_TypeFromJSON(`TYPE_${updatedVal}`);
-  edits.rpm = { ...edits.rpm, powerunitType: enumVal };
-  paths.push('rpm.type');
+// 1. In inventory_editing_utils.ts — Inside translateDiffToEdits fields.forEach(({ path, editPath, type }) => ...):
+// draftLse stores the UFS protobuf enum integer (OSRPM_Type), while DeviceConfigEdits.rpm.type expects a lowercase string.
+if (editPath === 'rpm.type') {
+  const rawStr = oSRPM_TypeToJSON(val as number);
+  val = rawStr.replace('TYPE_', '').toLowerCase();
+  if (val === 'unknown') {
+    val = '';
+  }
 }
+mutateNestedValue(edits, editPath, val);
+paths.push(editPath);
 
-// 2. In RPMCard.tsx — Strip enum prefix for autocomplete tokens and specify multiple={false}:
+// 2. In RPMCard.tsx — Strip enum prefix, filter UNRECOGNIZED, and bridge stored enum int <-> display string via valueMapping:
 const rpmTypeOptions = useMemo(
   () =>
     Object.keys(OSRPM_Type)
-      .filter((key) => isNaN(Number(key)) && key !== 'TYPE_UNKNOWN')
+      .filter(
+        (key) =>
+          isNaN(Number(key)) &&
+          key !== 'TYPE_UNKNOWN' &&
+          key !== 'UNRECOGNIZED',
+      )
       .map((key) => key.replace('TYPE_', '')),
+  [],
+);
+
+const rpmTypeValueMapping = useMemo(
+  () => ({
+    toDisplay: (val: unknown) =>
+      val ? formatEnum(val as number, oSRPM_TypeToJSON, 'TYPE_') : '',
+    toStored: (val: string) => (val ? oSRPM_TypeFromJSON(`TYPE_${val}`) : 0),
+  }),
   [],
 );
 
 const paths = isLabstation ? RPM_PATHS.labstation : RPM_PATHS.dut;
 
 <FormAutocompleteField
-  label="RPM Type"
+  label="Type"
   path={paths.type}
   options={rpmTypeOptions}
+  valueMapping={rpmTypeValueMapping}
   multiple={false} // CRITICAL: defaults to true; required for single-valued selection
-  gridSm={6}
+  freeSolo={false}
+  gridSm={3}
 />
 ```
 
@@ -214,7 +247,12 @@ fields.push(
 const form = useOptionalInventoryForm();
 const paths = isLabstation ? RPM_PATHS.labstation : RPM_PATHS.dut;
 
-<CardForm cardId="rpm" title="RPM">
+<CardForm
+  cardId="rpm"
+  title="RPM"
+  isEmpty={!hasDutRpm}
+  emptyMessage="No RPM configuration recorded."
+>
   <Grid container spacing={2}>
     <FormTextField
       label="RPM Hostname"
@@ -239,9 +277,16 @@ const paths = isLabstation ? RPM_PATHS.labstation : RPM_PATHS.dut;
 // CRITICAL: Cards using unconditional useInventoryForm() (e.g., ServoHardwareCard) throw outside <InventoryFormProvider>.
 // For those cards, wrap ALL test render calls in <InventoryFormProvider>:
 render(
-  <InventoryFormProvider originalLse={mockLse} draftLse={mockLse} editable={true}>
+  <InventoryFormProvider
+    originalLse={mockLse}
+    draftLse={mockLse}
+    updateDraftFields={jest.fn()}
+    activeEditingCardId={null}
+    setActiveEditingCardId={jest.fn()}
+    editable={true}
+  >
     <TargetCard />
-  </InventoryFormProvider>
+  </InventoryFormProvider>,
 );
 
 // Note: Cards using useOptionalInventoryForm() (e.g., RPMCard.tsx) can be tested in read-only mode without wrapping.
