@@ -56,6 +56,16 @@ var FinalizeWorkUnitsTask = tq.RegisterTaskClass(tq.TaskClass{
 	RoutingPrefix: "/internal/tasks/finalizer", // for routing to "finalizer" service
 })
 
+// RootInvocationCreatedPublisher describes how to publish a notification that a
+// root invocation has been created.
+var RootInvocationCreatedPublisher = tq.RegisterTaskClass(tq.TaskClass{
+	ID:            "publish-root-invocation-created",
+	Prototype:     &taskspb.PublishRootInvocationCreatedTask{},
+	Queue:         "rootinvocationcreatedpublisher",
+	Kind:          tq.Transactional,
+	RoutingPrefix: "/internal/tasks/pubsub", // for routing to "pubsub" service
+})
+
 // RootInvocationPublisher describes how to publish a root invocation.
 var RootInvocationPublisher = tq.RegisterTaskClass(tq.TaskClass{
 	ID:            "publish-root-invocation",
@@ -186,5 +196,16 @@ func EnqueuePublishWorkUnitsCatchUp(ctx context.Context, rootInvID rootinvocatio
 			RootInvocationId: string(rootInvID),
 		},
 		Title: fmt.Sprintf("wu-catch-up-%s", rootInvID),
+	})
+}
+
+// EnqueuePublishRootInvocationCreated transactionally enqueues a
+// PublishRootInvocationCreatedTask.
+func EnqueuePublishRootInvocationCreated(ctx context.Context, rootInvID rootinvocations.ID) {
+	tq.MustAddTask(ctx, &tq.Task{
+		Payload: &taskspb.PublishRootInvocationCreatedTask{
+			RootInvocationId: string(rootInvID),
+		},
+		Title: fmt.Sprintf("root-inv-created-pubsub-%s", rootInvID),
 	})
 }

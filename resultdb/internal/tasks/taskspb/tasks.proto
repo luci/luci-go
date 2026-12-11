@@ -43,6 +43,18 @@ message NotifyInvocationFinalized {
   luci.resultdb.v1.InvocationFinalizedNotification message = 1;
 }
 
+message NotifyRootInvocationCreated {
+  // The message to publish to Cloud Pub/Sub.
+  luci.resultdb.v1.RootInvocationCreatedNotification message = 1;
+}
+
+// PublishRootInvocationCreatedTask defines a task to publish a notification
+// that a root invocation has been created.
+// Next id: 2
+message PublishRootInvocationCreatedTask {
+  string root_invocation_id = 1;
+}
+
 message NotifyRootInvocationFinalized {
   // The message to publish to Cloud Pub/Sub.
   luci.resultdb.v1.RootInvocationFinalizedNotification message = 1;

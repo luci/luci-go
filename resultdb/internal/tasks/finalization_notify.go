@@ -34,16 +34,19 @@ import (
 const (
 	v1NotifyFinalizedTaskClass           = "v1-publish-invocation-finalized"
 	v1NotifyFinalizedTopic               = "v1.invocation_finalized"
+	v1NotifyRootInvocationCreatedTopic   = "v1.root_invocation_created"
 	v1NotifyRootInvocationFinalizedTopic = "v1.root_invocation_finalized"
 	V1NotifyTestResultsTopic             = "v1.test_results"
 	V1NotifyTestAggregationsTopic        = "v1.test_aggregations"
 
 	// Pubsub message attributes
-	androidBranchFilter = "primary_build_android_branch"
-	androidTargetFilter = "primary_build_android_target"
-	luciProjectFilter   = "luci_project"
-	runnerFilter        = "tags_runner"
-	stateFilter         = "state"
+	androidBranchFilter       = "primary_build_android_branch"
+	androidTargetFilter       = "primary_build_android_target"
+	definitionClusterIDFilter = "definition_cluster_id"
+	definitionNameFilter      = "definition_name"
+	luciProjectFilter         = "luci_project"
+	runnerFilter              = "tags_runner"
+	stateFilter               = "state"
 )
 
 // NotifyFinalizedPublisher describes how to publish to cloud pub/sub
@@ -76,6 +79,37 @@ var NotifyFinalizedPublisher = tq.RegisterTaskClass(tq.TaskClass{
 
 		return &tq.CustomPayload{
 			Meta: attrs,
+			Body: blob,
+		}, nil
+	},
+})
+
+// NotifyRootInvocationCreatedPublisher describes how to publish to cloud
+// pub/sub notifications that a root invocation has been created.
+var NotifyRootInvocationCreatedPublisher = tq.RegisterTaskClass(tq.TaskClass{
+	ID:        "notify-root-invocation-created",
+	Topic:     v1NotifyRootInvocationCreatedTopic,
+	Prototype: &taskspb.NotifyRootInvocationCreated{},
+	Kind:      tq.NonTransactional,
+	Custom: func(ctx context.Context, m proto.Message) (*tq.CustomPayload, error) {
+		// Custom serialisation handler needed to control how the message is
+		// sent, as the backend is Cloud Pub/Sub and not Cloud Tasks.
+		t := m.(*taskspb.NotifyRootInvocationCreated)
+		notification := t.GetMessage()
+		blob, err := proto.Marshal(notification)
+		if err != nil {
+			return nil, err
+		}
+
+		// Prepare attributes, which can be used by subscribers to filter
+		// the messages they receive.
+		rootInvocation := notification.GetRootInvocation()
+		if err := realms.ValidateRealmName(rootInvocation.GetRealm(), realms.GlobalScope); err != nil {
+			return nil, err
+		}
+
+		return &tq.CustomPayload{
+			Meta: attributes(rootInvocation),
 			Body: blob,
 		}, nil
 	},
@@ -203,6 +237,17 @@ func attributes(rootInvocation *pb.RootInvocation) map[string]string {
 		}
 	}
 
+	if def := rootInvocation.GetDefinition(); def != nil {
+		if def.Name != "" {
+			attrs[definitionNameFilter] = def.Name
+		}
+		// TODO(b/595793477): Avoid promoting arbitrary properties to Pub/Sub
+		// attributes; promote cluster_id or similar to a proper proto field.
+		if clusterID := def.GetProperties().GetDef()["cluster_id"]; clusterID != "" {
+			attrs[definitionClusterIDFilter] = clusterID
+		}
+	}
+
 	properties := rootInvocation.GetProperties()
 	if properties != nil {
 		if runner := properties.GetFields()["runner"]; runner != nil {
@@ -217,6 +262,14 @@ func attributes(rootInvocation *pb.RootInvocation) map[string]string {
 func NotifyInvocationFinalized(ctx context.Context, message *pb.InvocationFinalizedNotification) {
 	tq.MustAddTask(ctx, &tq.Task{
 		Payload: &taskspb.NotifyInvocationFinalized{Message: message},
+	})
+}
+
+// NotifyRootInvocationCreated enqueues a task to publish that the given root
+// invocation has been created.
+func NotifyRootInvocationCreated(ctx context.Context, message *pb.RootInvocationCreatedNotification) error {
+	return tq.AddTask(ctx, &tq.Task{
+		Payload: &taskspb.NotifyRootInvocationCreated{Message: message},
 	})
 }
 

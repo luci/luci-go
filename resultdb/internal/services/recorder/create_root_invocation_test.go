@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -41,11 +42,13 @@ import (
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/caching"
 	"go.chromium.org/luci/server/span"
+	"go.chromium.org/luci/server/tq"
 
 	"go.chromium.org/luci/resultdb/internal/config"
 	"go.chromium.org/luci/resultdb/internal/instructionutil"
 	"go.chromium.org/luci/resultdb/internal/invocations"
 	"go.chromium.org/luci/resultdb/internal/rootinvocations"
+	"go.chromium.org/luci/resultdb/internal/tasks/taskspb"
 	"go.chromium.org/luci/resultdb/internal/testutil"
 	"go.chromium.org/luci/resultdb/internal/testutil/insert"
 	"go.chromium.org/luci/resultdb/internal/workunits"
@@ -1045,6 +1048,7 @@ func TestCreateRootInvocation(t *testing.T) {
 		ctx := testutil.SpannerTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx) // For config in-process cache.
 		ctx = memory.Use(ctx)                    // For config datastore cache.
+		ctx, sched := tq.TestingContext(ctx, nil)
 		err := config.SetServiceConfigForTesting(ctx, config.CreatePlaceholderServiceConfig())
 		assert.NoErr(t, err)
 
@@ -1154,6 +1158,7 @@ func TestCreateRootInvocation(t *testing.T) {
 			_, err := recorder.CreateRootInvocation(ctx, req)
 			assert.That(t, err, grpccode.ShouldBe(codes.AlreadyExists))
 			assert.That(t, err, should.ErrLike("rootInvocations/u-already-exists already exists"))
+			assert.Loosely(t, sched.Tasks(), should.BeEmpty)
 		})
 
 		t.Run("create is idempotent", func(t *ftt.Test) {
@@ -1164,6 +1169,13 @@ func TestCreateRootInvocation(t *testing.T) {
 			res2, err := recorder.CreateRootInvocation(ctx, req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.That(t, res2, should.Match(res1))
+
+			// Creation notification task should only be enqueued once.
+			assert.That(t, sched.Tasks().Payloads(), should.Match([]protoreflect.ProtoMessage{
+				&taskspb.PublishRootInvocationCreatedTask{
+					RootInvocationId: "root-inv-id",
+				},
+			}))
 		})
 
 		t.Run("end to end success", func(t *ftt.Test) {
@@ -1442,6 +1454,13 @@ func TestCreateRootInvocation(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, includedIDs, should.HaveLength(1))
 			assert.That(t, includedIDs.Has(wuID.LegacyInvocationID()), should.BeTrue)
+
+			// Check that a creation notification task was enqueued.
+			assert.That(t, sched.Tasks().Payloads(), should.Match([]protoreflect.ProtoMessage{
+				&taskspb.PublishRootInvocationCreatedTask{
+					RootInvocationId: "u-e2e-success",
+				},
+			}))
 		})
 	})
 }

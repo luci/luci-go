@@ -63,12 +63,53 @@ message InvocationFinalizedNotification {
     google.protobuf.Timestamp create_time = 5;
 }
 
+// A message notifying that a root invocation has been created.
+//
+// The message is sent over the `v1.root_invocation_created` Cloud Pub/Sub
+// topic in binary-serialized form.
+//
+// The following Cloud Pub/Sub message attributes are attached (shared with
+// `v1.root_invocation_finalized`) for subscription filtering:
+//   - "luci_project": The LUCI project from `root_invocation.realm`.
+//   - "state": The `root_invocation.state` enum name.
+//   - "primary_build_android_branch" (optional):
+//     `root_invocation.primary_build.android_build.branch`, if set.
+//   - "primary_build_android_target" (optional):
+//     `root_invocation.primary_build.android_build.build_target`, if set.
+//   - "definition_name" (optional): `root_invocation.definition.name`, if
+//     non-empty.
+//   - "definition_cluster_id" (optional):
+//     `root_invocation.definition.properties.def["cluster_id"]`, if non-empty.
+//   - "tags_runner" (optional): string value of
+//     `root_invocation.properties["runner"]`, if present.
+//
+// Note: `definition_name` and `definition_cluster_id` are caller-supplied, so
+// subscribers that care about provenance should combine them with
+// `luci_project`.
+//
+// Next id: 3
+message RootInvocationCreatedNotification {
+    // The root invocation that was created.
+    // Note: Because this notification is published asynchronously after
+    // creation, fields on the root invocation may reflect subsequent updates
+    // made shortly after creation.
+    luci.resultdb.v1.RootInvocation root_invocation = 1;
+
+    // The hostname of the luci.resultdb.v1.ResultDB service which
+    // can be used to query more information about the root invocation
+    // notified in this message.
+    string resultdb_host = 2;
+}
+
 // A message notifying that a root invocation has been finalized,
 // i.e. that a root invocation's test results are now immutable and are
 // safe to be exported.
 //
 // The message is sent over the `v1.root_invocation_finalized` Cloud Pub/Sub
 // topic in binary-serialized form.
+//
+// Shares the same Cloud Pub/Sub message attributes as
+// `RootInvocationCreatedNotification`.
 //
 // Next id: 3
 message RootInvocationFinalizedNotification {

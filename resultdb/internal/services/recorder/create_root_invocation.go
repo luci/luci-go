@@ -37,6 +37,7 @@ import (
 	"go.chromium.org/luci/resultdb/internal/permissions"
 	"go.chromium.org/luci/resultdb/internal/rootinvocations"
 	"go.chromium.org/luci/resultdb/internal/spanutil"
+	"go.chromium.org/luci/resultdb/internal/tasks"
 	"go.chromium.org/luci/resultdb/internal/workunits"
 	"go.chromium.org/luci/resultdb/pbutil"
 	pb "go.chromium.org/luci/resultdb/proto/v1"
@@ -214,6 +215,7 @@ func createIdempotentRootInvocation(
 			ExpectedTestResultsExpirationTime: now.Add(uninterestingTestVerdictsExpirationTime),
 		}
 		span.BufferWrite(ctx, workunits.Create(wuRow, legacyCreateOpts)...)
+		tasks.EnqueuePublishRootInvocationCreated(ctx, rootInvocationID)
 		return nil
 	})
 	if err != nil {

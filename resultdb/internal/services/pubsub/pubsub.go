@@ -34,6 +34,14 @@ type Options struct {
 
 // InitServer initializes a exportnotifier server.
 func InitServer(srv *server.Server, opts Options) {
+	tasks.RootInvocationCreatedPublisher.AttachHandler(func(ctx context.Context, msg proto.Message) error {
+		p := &rootInvocationCreatedPublisher{
+			resultDBHostname: opts.ResultDBHostname,
+			task:             msg.(*taskspb.PublishRootInvocationCreatedTask),
+		}
+		return p.handleRootInvocationCreatedPublisher(ctx)
+	})
+
 	tasks.RootInvocationPublisher.AttachHandler(func(ctx context.Context, msg proto.Message) error {
 		p := &rootInvocationPublisher{
 			resultDBHostname: opts.ResultDBHostname,
