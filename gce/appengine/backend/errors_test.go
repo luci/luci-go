@@ -122,6 +122,30 @@ func TestErrors(t *testing.T) {
 		})
 	})
 
+	t.Run("rateLimitExceeded", func(t *testing.T) {
+		t.Run("nil_error", func(t *testing.T) {
+			assert.Loosely(t, rateLimitExceeded(nil), should.BeFalse)
+		})
+
+		t.Run("user_rate_limit_exceeded", func(t *testing.T) {
+			gerr := &googleapi.Error{
+				Code: http.StatusForbidden,
+				Errors: []googleapi.ErrorItem{
+					{Reason: errReasonUserRateLimitExceeded},
+				},
+			}
+			assert.Loosely(t, rateLimitExceeded(gerr), should.BeTrue)
+		})
+
+		t.Run("top_level_message", func(t *testing.T) {
+			gerr := &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: errMsgRateLimitExceeded,
+			}
+			assert.Loosely(t, rateLimitExceeded(gerr), should.BeTrue)
+		})
+	})
+
 	t.Run("isStockoutOperationErrors", func(t *testing.T) {
 		t.Run("ZONE_RESOURCE_POOL_EXHAUSTED code", func(t *testing.T) {
 			stockout, reason := isStockoutOperationErrors([]CommonOpError{

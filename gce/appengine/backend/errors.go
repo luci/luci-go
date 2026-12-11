@@ -30,13 +30,14 @@ const (
 	// Note that errCodeResourceExhausted ("RESOURCE_EXHAUSTED") alone does not
 	// match "RESOURCE_POOL_EXHAUSTED" because "_POOL_" separates "RESOURCE_" and
 	// "EXHAUSTED".
-	errCodeResourcePoolExhausted = "RESOURCE_POOL_EXHAUSTED"
-	errCodeResourceExhausted     = "RESOURCE_EXHAUSTED"
-	errCodeQuotaExceeded         = "QUOTA_EXCEEDED"
-	errReasonRateLimitExceeded   = "rateLimitExceeded"
-	errReasonHTTPError           = "HTTP_ERROR"
-	errReasonOperationError      = "OPERATION_ERROR"
-	errReasonNotFound            = "NOT_FOUND"
+	errCodeResourcePoolExhausted   = "RESOURCE_POOL_EXHAUSTED"
+	errCodeResourceExhausted       = "RESOURCE_EXHAUSTED"
+	errCodeQuotaExceeded           = "QUOTA_EXCEEDED"
+	errReasonRateLimitExceeded     = "rateLimitExceeded"
+	errReasonUserRateLimitExceeded = "userRateLimitExceeded"
+	errReasonHTTPError             = "HTTP_ERROR"
+	errReasonOperationError        = "OPERATION_ERROR"
+	errReasonNotFound              = "NOT_FOUND"
 )
 
 // Substrings matched against GCP Compute API error messages when classifying
@@ -47,22 +48,30 @@ const (
 	errMsgQueriesPerUserPer100Seconds = "Queries per user per 100 seconds"
 )
 
+// isRateLimitMessage reports whether s contains a GCE rate-limit phrase.
+func isRateLimitMessage(s string) bool {
+	return strings.Contains(s, errMsgQueriesPerUserPer100Seconds) ||
+		strings.Contains(s, errMsgRateLimitExceeded) ||
+		strings.Contains(s, errReasonRateLimitExceeded)
+}
+
 // rateLimitExceeded returns whether the given *googleapi.Error contains a rate
 // limit error.
 func rateLimitExceeded(err *googleapi.Error) bool {
+	if err == nil {
+		return false
+	}
 	for _, e := range err.Errors {
 		switch {
-		case strings.Contains(e.Message, errMsgQueriesPerUserPer100Seconds):
+		case isRateLimitMessage(e.Message):
 			return true
-		case strings.Contains(e.Message, errMsgRateLimitExceeded):
-			return true
-		case strings.Contains(e.Message, errReasonRateLimitExceeded):
+		case e.Reason == errReasonUserRateLimitExceeded:
 			return true
 		case strings.Contains(e.Reason, errReasonRateLimitExceeded):
 			return true
 		}
 	}
-	return false
+	return isRateLimitMessage(err.Message)
 }
 
 // isStockoutCode returns whether the given error code or reason string
