@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"google.golang.org/api/compute/v1"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 
 	"go.chromium.org/luci/common/errors"
@@ -420,6 +421,28 @@ func TestDestroyInstance(t *testing.T) {
 		})
 
 		t.Run("error", func(t *testing.T) {
+			t.Run("forbidden", func(t *testing.T) {
+				c, sched, rt := setup(t)
+				rt.Handler = func(req any) (int, any) {
+					return forbiddenJSONResponse(errReasonForbidden, "Required 'compute.instances.delete' permission")
+				}
+				assert.Loosely(t, datastore.Put(c, &model.VM{
+					ID:       "id",
+					Config:   "missing-cfg",
+					URL:      "url",
+					Hostname: "name",
+				}), should.BeNil)
+				err := destroyInstance(c, &tasks.DestroyInstance{
+					Id:  "id",
+					Url: "url",
+				})
+				assert.Loosely(t, err, should.ErrLike("403"))
+				v := &model.VM{ID: "id"}
+				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+				assert.Loosely(t, v.URL, should.Equal("url"))
+				assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+			})
+
 			t.Run("http", func(t *testing.T) {
 				c, sched, rt := setup(t)
 				rt.Handler = func(req any) (int, any) {
@@ -530,6 +553,138 @@ func TestDestroyInstance(t *testing.T) {
 			})
 		})
 	})
+}
+
+func forbiddenJSONResponse(reason, msg string) (int, any) {
+	return http.StatusForbidden, map[string]any{
+		"error": googleapi.Error{
+			Code:   http.StatusForbidden,
+			Errors: []googleapi.ErrorItem{{Reason: reason, Message: msg}},
+		},
+	}
+}
+
+func TestIsOrphanedForbidden(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		gerr         *googleapi.Error
+		configID     string
+		createConfig bool
+		wantOrphaned bool
+		wantActive   bool
+	}{
+		{
+			name:     "nil_error",
+			configID: "missing-cfg",
+		},
+		{
+			name:     "non_403_error",
+			gerr:     &googleapi.Error{Code: http.StatusNotFound, Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "empty_errors_slice",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "empty_config",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}}},
+			configID: "",
+		},
+		{
+			name:     "rate_limit_exceeded",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonRateLimitExceeded}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "user_rate_limit_exceeded",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonUserRateLimitExceeded}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "quota_exceeded",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: "quotaExceeded"}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "daily_limit_exceeded",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: "dailyLimitExceeded"}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:     "mixed_forbidden_and_quota",
+			gerr:     &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}, {Reason: "quotaExceeded"}}},
+			configID: "missing-cfg",
+		},
+		{
+			name:         "active_config",
+			gerr:         &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}}},
+			configID:     "active-cfg",
+			createConfig: true,
+			wantActive:   true,
+		},
+		{
+			name:         "missing_config_forbidden",
+			gerr:         &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}}},
+			configID:     "missing-cfg",
+			wantOrphaned: true,
+		},
+		{
+			name:         "missing_config_access_not_configured",
+			gerr:         &googleapi.Error{Code: http.StatusForbidden, Errors: []googleapi.ErrorItem{{Reason: errReasonAccessNotConfigured}}},
+			configID:     "missing-cfg",
+			wantOrphaned: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := memory.Use(t.Context())
+			if tc.createConfig {
+				assert.Loosely(t, datastore.Put(c, &model.Config{ID: tc.configID}), should.BeNil)
+			}
+			gotOrphaned, gotActive := isOrphanedForbidden(c, tc.gerr, tc.configID)
+			assert.Loosely(t, gotOrphaned, should.Equal(tc.wantOrphaned))
+			assert.Loosely(t, gotActive, should.Equal(tc.wantActive))
+		})
+	}
+
+	t.Run("datastore_get_error", func(t *testing.T) {
+		c, fb := featureBreaker.FilterRDS(memory.Use(t.Context()), nil)
+		fb.BreakFeatures(errors.New("datastore unavailable"), "GetMulti")
+		gerr := &googleapi.Error{
+			Code:   http.StatusForbidden,
+			Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}},
+		}
+		gotOrphaned, gotActive := isOrphanedForbidden(c, gerr, "cfg-1")
+		assert.Loosely(t, gotOrphaned, should.BeFalse)
+		assert.Loosely(t, gotActive, should.BeFalse)
+	})
+}
+
+func TestCheckInstanceMissingConfig403PreservesVM(t *testing.T) {
+	t.Parallel()
+
+	rt := &roundtripper.JSONRoundTripper{
+		Handler: func(req any) (int, any) {
+			return forbiddenJSONResponse(errReasonForbidden, "Required 'compute.instances.get' permission")
+		},
+	}
+	gce, err := compute.New(&http.Client{Transport: rt})
+	assert.Loosely(t, err, should.BeNil)
+	c, _ := tsmon.WithDummyInMemory(memory.Use(t.Context()))
+	c = withCompute(c, ComputeService{Stable: gce})
+	vm := &model.VM{
+		ID:       "id",
+		Config:   "missing-cfg",
+		Hostname: "name",
+	}
+	assert.Loosely(t, datastore.Put(c, vm), should.BeNil)
+	assert.Loosely(t, checkInstance(c, vm), should.ErrLike("403"))
+	assert.Loosely(t, datastore.Get(c, &model.VM{ID: "id"}), should.BeNil)
 }
 
 func TestAuditInstanceInZone(t *testing.T) {

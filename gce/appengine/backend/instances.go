@@ -98,6 +98,58 @@ func logErrors(c context.Context, actionSource, hostname string, err *googleapi.
 	logging.Errorf(c, "%s %q: failed with HTTP: %d, errors: %s", actionSource, hostname, err.Code, strings.Join(errMsgs, ","))
 }
 
+// isPermanentForbiddenReason reports whether every structured error item in
+// gerr carries an explicit permanent IAM/API-access denial reason ("forbidden"
+// or "accessNotConfigured"). Empty Errors slices or any quota/rate-limit/other
+// reason return false so transient or ambiguous 403s are preserved for retry.
+func isPermanentForbiddenReason(gerr *googleapi.Error) bool {
+	if gerr == nil || len(gerr.Errors) == 0 {
+		return false
+	}
+	for _, e := range gerr.Errors {
+		switch e.Reason {
+		case errReasonForbidden, errReasonAccessNotConfigured:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isOrphanedForbidden reports whether GCE rejected an operation with an
+// explicit permanent IAM/access-denied HTTP 403 ("forbidden" or
+// "accessNotConfigured") and whether the VM's parent Config is missing
+// (orphaned) or actively present (activeConfig) in Datastore. Callers must
+// preserve the VM when orphaned is false so active configs, GCE rate
+// limits/quotas, bare 403s, and Datastore errors are not dropped.
+func isOrphanedForbidden(c context.Context, gerr *googleapi.Error, configID string) (orphaned, activeConfig bool) {
+	switch {
+	case gerr == nil || gerr.Code != http.StatusForbidden:
+		// Only inspect HTTP 403 permission failures; other status codes retry normally.
+		return false, false
+	case rateLimitExceeded(gerr):
+		// GCE reports API rate limits as HTTP 403; keep the VM for normal retries.
+		return false, false
+	case !isPermanentForbiddenReason(gerr):
+		// Require explicit permanent access-denied reasons; preserve bare,
+		// quota, and unknown 403s for retry.
+		return false, false
+	case configID == "":
+		// Preserve VMs without a parent Config ID to avoid unintended deletion.
+		return false, false
+	}
+	// Delete only when Config is definitively absent (ErrNoSuchEntity); preserve
+	// the VM on active configs or transient Datastore read failures.
+	switch err := datastore.Get(c, &model.Config{ID: configID}); {
+	case err == nil:
+		return false, true
+	case errors.Is(err, datastore.ErrNoSuchEntity):
+		return true, false
+	default:
+		return false, false
+	}
+}
+
 // checkInstance fetches the GCE instance and either sets its creation details
 // or deletes the VM if the instance doesn't exist.
 func checkInstance(c context.Context, vm *model.VM) error {
@@ -106,7 +158,8 @@ func checkInstance(c context.Context, vm *model.VM) error {
 	call := srv.Get(vm.Attributes.GetProject(), vm.Attributes.GetZone(), vm.Hostname)
 	inst, err := call.Context(c).Do()
 	if err != nil {
-		if gerr, ok := err.(*googleapi.Error); ok {
+		var gerr *googleapi.Error
+		if errors.As(err, &gerr) {
 			if gerr.Code == http.StatusNotFound {
 				logging.Debugf(c, "Check created instance %q: instance not found in %q project", vm.Hostname, vm.Attributes.GetProject())
 				metrics.UpdateFailures(c, gerr.Code, errReasonNotFound, vm)
@@ -229,11 +282,17 @@ func destroyInstance(c context.Context, payload proto.Message) error {
 	op, err := call.RequestId(rID.String()).Context(c).Do()
 	metrics.DestroyInstanceUnchecked.Add(c, 1, vm.Config, vm.Attributes.GetProject(), vm.Attributes.GetZone(), vm.Hostname)
 	if err != nil {
-		if gerr, ok := err.(*googleapi.Error); ok {
-			if gerr.Code == http.StatusNotFound {
+		var gerr *googleapi.Error
+		if errors.As(err, &gerr) {
+			switch {
+			case gerr.Code == http.StatusNotFound:
 				// Instance is already destroyed.
 				logging.Debugf(c, "Distroy instance %q: does not exist: %s", vm.Hostname, vm.URL)
 				return deleteBotAsync(c, task.Id, vm.Hostname)
+			case gerr.Code == http.StatusForbidden:
+				if orphaned, _ := isOrphanedForbidden(c, gerr, vm.Config); orphaned {
+					logging.Warningf(c, "Destroy instance %q: HTTP 403 with missing config %q", vm.Hostname, vm.Config)
+				}
 			}
 			logErrors(c, "Destroy instance", vm.Hostname, gerr)
 		}

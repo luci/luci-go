@@ -35,6 +35,8 @@ const (
 	errCodeQuotaExceeded           = "QUOTA_EXCEEDED"
 	errReasonRateLimitExceeded     = "rateLimitExceeded"
 	errReasonUserRateLimitExceeded = "userRateLimitExceeded"
+	errReasonForbidden             = "forbidden"
+	errReasonAccessNotConfigured   = "accessNotConfigured"
 	errReasonHTTPError             = "HTTP_ERROR"
 	errReasonOperationError        = "OPERATION_ERROR"
 	errReasonNotFound              = "NOT_FOUND"
