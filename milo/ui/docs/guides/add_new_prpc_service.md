@@ -18,11 +18,11 @@ You can find the generated proto files in `ui/src/proto`.
 
 > [!NOTE]
 > **Fleet Console Specific Protos**:
-> For the LUCI Fleet Console subproject (`src/fleet`), do not use the global `npm run gen-proto` for routine updates. Instead, use the FCon-specific script:
+> `npm run gen-proto` (`scripts/gen_proto.sh`) skips Fleet Console protos under `src/proto/go.chromium.org/infra/fleetconsole/`. Update them independently from `milo/ui/` using:
 > ```sh
 > bash src/fleet/gen_ts_proto.sh
 > ```
-> This will only compile the fleetconsole service proto files, keeping your workspace clean from unrelated upstream proto changes.
+> This regenerates only Fleet Console bindings without modifying shared protos.
 
 ## Trouble shooting
 

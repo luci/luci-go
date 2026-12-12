@@ -34,14 +34,15 @@ for arg in "$@"; do
   esac
 done
 
-# Only delete generated bindings. Leave other files (e.g. OWNERS) in place.
-if [[ "${GENERATE_TURBOCI}" == "1" ]]; then
-  find ../src/proto -name "*.pb.ts" -type f -delete
-  find ../src/proto -mindepth 1 -type d -empty -delete
-else
-  find ../src/proto -name "*.pb.ts" -type f | grep -v 'src/proto/turboci' | xargs -r rm -f
-  find ../src/proto -mindepth 1 -type d -empty -delete
+# Only delete generated bindings owned by this script. Leave other files
+# (e.g. OWNERS) and independently generated subproject protos in place.
+# Fleet Console generates its own bindings via src/fleet/gen_ts_proto.sh.
+DELETE_FILTERS=(! -path '../src/proto/go.chromium.org/infra/fleetconsole/*')
+if [[ "${GENERATE_TURBOCI}" != "1" ]]; then
+  DELETE_FILTERS+=(! -path '../src/proto/turboci/*')
 fi
+find ../src/proto -name "*.pb.ts" -type f "${DELETE_FILTERS[@]}" -delete
+find ../src/proto -mindepth 1 -type d -empty -delete
 
 cd ../../../../..
 [ -d ./go.chromium.org ] || die 'no chromium.org directory'
@@ -154,6 +155,3 @@ protoc \
   ./go.chromium.org/infra/appengine/sheriff-o-matic/proto/v1/alerts.proto \
   ./go.chromium.org/infra/unifiedfleet/api/v1/rpc/fleet.proto \
   ${TURBOCI_PROTOS} || die 'Failed to generate global LUCI TS protos.'
-
-# Generate Fleet Console TS protos using the subproject's specific script.
-bash ./go.chromium.org/luci/milo/ui/src/fleet/gen_ts_proto.sh || die 'Failed to generate Fleet Console TS protos.'
