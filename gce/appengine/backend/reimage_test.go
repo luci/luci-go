@@ -557,6 +557,7 @@ func TestCheckAndFinishReimage(t *testing.T) {
 	t.Run("DONE operation advances Created to EndTime, refreshes IPs, emits metrics, and drops late old-lifetime tasks", func(t *testing.T) {
 		f := setup(t)
 		f.tc.Add(60 * time.Second)
+		f.vm.ForbiddenSince = f.start.Unix()
 		oldTask := reimageTaskForVM(f.vm)
 		assert.Loosely(t, datastore.Put(f.c, f.vm), should.BeNil)
 
@@ -570,6 +571,7 @@ func TestCheckAndFinishReimage(t *testing.T) {
 		assert.Loosely(t, stored.Created, should.Equal(wantCreated))
 		assert.Loosely(t, stored.ConfigExpanded, should.Equal(wantCreated))
 		assert.Loosely(t, stored.Connected, should.Equal(int64(0)))
+		assert.Loosely(t, stored.ForbiddenSince, should.Equal(int64(0)))
 		assert.Loosely(t, stored.Reimaging, should.Equal(int64(0)))
 		assert.Loosely(t, stored.ReimageOp, should.BeEmpty)
 		assert.Loosely(t, stored.NetworkInterfaces[0].ExternalIP, should.Equal("34.100.0.99"))

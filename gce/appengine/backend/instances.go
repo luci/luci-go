@@ -27,6 +27,7 @@ import (
 	"google.golang.org/api/googleapi"
 	"google.golang.org/protobuf/proto"
 
+	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -148,6 +149,92 @@ func isOrphanedForbidden(c context.Context, gerr *googleapi.Error, configID stri
 	default:
 		return false, false
 	}
+}
+
+// mutateVMForbiddenSince records (setNow=true) or clears (setNow=false)
+// ForbiddenSince on vm inside a Datastore transaction guarded by vm.URL and
+// vm.Created. When setNow=true and ForbiddenSince is already non-zero in
+// Datastore (e.g. concurrent worker or stale dscache), it returns the stored
+// timestamp without writing. gone is true if the VM entity was deleted or
+// replaced.
+func mutateVMForbiddenSince(c context.Context, vm *model.VM, setNow bool) (forbiddenSince int64, gone bool, err error) {
+	now := clock.Now(c).Unix()
+	err = datastore.RunInTransaction(c, func(c context.Context) error {
+		forbiddenSince = 0
+		gone = false
+		cur := &model.VM{ID: vm.ID}
+		switch gErr := datastore.Get(c, cur); {
+		case errors.Is(gErr, datastore.ErrNoSuchEntity):
+			gone = true
+			return nil
+		case gErr != nil:
+			return errors.Fmt("failed to fetch VM %q: %w", vm.ID, gErr)
+		case cur.URL != vm.URL || cur.Created != vm.Created:
+			gone = true
+			return nil
+		}
+		if setNow {
+			if cur.ForbiddenSince > 0 {
+				forbiddenSince = cur.ForbiddenSince
+				return nil
+			}
+			cur.ForbiddenSince = now
+		} else {
+			if cur.ForbiddenSince == 0 {
+				return nil
+			}
+			cur.ForbiddenSince = 0
+		}
+		if pErr := datastore.Put(c, cur); pErr != nil {
+			return errors.Fmt("failed to update VM %q ForbiddenSince: %w", vm.ID, pErr)
+		}
+		forbiddenSince = cur.ForbiddenSince
+		return nil
+	}, nil)
+	if err == nil && !gone {
+		vm.ForbiddenSince = forbiddenSince
+	}
+	return forbiddenSince, gone, err
+}
+
+// handleDestroyForbidden tracks and enforces the per-VM HTTP 403 grace period
+// when destroyInstance fails with a permanent 403 and missing Config. Returns
+// handled=true when the caller should return retErr directly (grace expired or
+// VM already deleted/replaced), or handled=false when the caller should log the
+// error and retry.
+func handleDestroyForbidden(c context.Context, vm *model.VM, gerr *googleapi.Error) (handled bool, retErr error) {
+	orphaned, activeConfig := isOrphanedForbidden(c, gerr, vm.Config)
+	if !orphaned {
+		// If a deleted Config was restored while ForbiddenSince was set, clear the
+		// timestamp so any future Config deletion receives a full grace period.
+		if activeConfig && vm.ForbiddenSince != 0 {
+			if _, _, err := mutateVMForbiddenSince(c, vm, false); err != nil {
+				logging.Warningf(c, "Destroy instance %q: failed to clear ForbiddenSince: %s", vm.Hostname, err)
+			}
+		}
+		return false, nil
+	}
+	forbiddenSince := vm.ForbiddenSince
+	if forbiddenSince == 0 {
+		var gone bool
+		var err error
+		forbiddenSince, gone, err = mutateVMForbiddenSince(c, vm, true)
+		if err != nil {
+			logging.Warningf(c, "Destroy instance %q: failed to record ForbiddenSince: %s", vm.Hostname, err)
+			return false, nil
+		}
+		if gone {
+			return true, nil
+		}
+	}
+	const orphanGracePeriod = time.Hour
+	elapsed := time.Unix(clock.Now(c).Unix(), 0).Sub(time.Unix(forbiddenSince, 0))
+	if elapsed >= orphanGracePeriod {
+		logging.Warningf(c, "Destroy instance %q: HTTP 403 with missing config %q persisted for %s (grace %s); deleting VM entity", vm.Hostname, vm.Config, elapsed, orphanGracePeriod)
+		return true, deleteBotAsync(c, vm.ID, vm.Hostname)
+	}
+	logging.Warningf(c, "Destroy instance %q: HTTP 403 with missing config %q; waiting %s grace period before deleting VM entity (%s elapsed)", vm.Hostname, vm.Config, orphanGracePeriod, elapsed)
+	return false, nil
 }
 
 // checkInstance fetches the GCE instance and either sets its creation details
@@ -290,8 +377,8 @@ func destroyInstance(c context.Context, payload proto.Message) error {
 				logging.Debugf(c, "Distroy instance %q: does not exist: %s", vm.Hostname, vm.URL)
 				return deleteBotAsync(c, task.Id, vm.Hostname)
 			case gerr.Code == http.StatusForbidden:
-				if orphaned, _ := isOrphanedForbidden(c, gerr, vm.Config); orphaned {
-					logging.Warningf(c, "Destroy instance %q: HTTP 403 with missing config %q", vm.Hostname, vm.Config)
+				if handled, retErr := handleDestroyForbidden(c, vm, gerr); handled {
+					return retErr
 				}
 			}
 			logErrors(c, "Destroy instance", vm.Hostname, gerr)
@@ -309,6 +396,13 @@ func destroyInstance(c context.Context, payload proto.Message) error {
 	if op.Status == "DONE" {
 		logging.Debugf(c, "Destroy instance %q: done", op.TargetLink)
 		return deleteBotAsync(c, task.Id, vm.Hostname)
+	}
+	// If a previous permanent 403 recorded ForbiddenSince and Delete now
+	// succeeded asynchronously, clear ForbiddenSince so retries stay clean.
+	if vm.ForbiddenSince != 0 {
+		if _, _, clearErr := mutateVMForbiddenSince(c, vm, false); clearErr != nil {
+			logging.Warningf(c, "Destroy instance %q: failed to clear ForbiddenSince: %s", vm.Hostname, clearErr)
+		}
 	}
 	logging.Debugf(c, "Destroy instance %q: instance not destroyed yet, waiting, will check with next attempt.", vm.Hostname)
 	// Instance destruction is pending.

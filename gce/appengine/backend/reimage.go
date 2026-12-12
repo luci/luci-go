@@ -396,6 +396,7 @@ func finishReimage(c context.Context, vm *model.VM, endTime string, inst *comput
 		cur.ConfigExpanded = createdUnix
 		cur.Created = createdUnix
 		cur.Connected = 0
+		cur.ForbiddenSince = 0
 		cur.Reimaging = 0
 		cur.ReimageOp = ""
 	})

@@ -118,6 +118,11 @@ type VM struct {
 	// DUT is the name of the matched lab DUT.
 	// Optional if the VM is not linked to a DUT.
 	DUT string `gae:"dut"`
+	// ForbiddenSince is the Unix timestamp when destroyInstance first observed
+	// a permanent HTTP 403 error while the VM's parent Config was missing, or 0
+	// if none has been recorded. Used to enforce a grace period before deleting
+	// the VM entity and reset when the Config is restored or reimaging finishes.
+	ForbiddenSince int64 `gae:"forbidden_since,noindex"`
 	// Hostname is the short hostname of the GCE instance to create.
 	Hostname string `gae:"hostname"`
 	// Image is the source image for the boot disk of the GCE instance.

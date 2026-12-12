@@ -19,11 +19,13 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 
+	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -422,25 +424,182 @@ func TestDestroyInstance(t *testing.T) {
 
 		t.Run("error", func(t *testing.T) {
 			t.Run("forbidden", func(t *testing.T) {
-				c, sched, rt := setup(t)
-				rt.Handler = func(req any) (int, any) {
-					return forbiddenJSONResponse(errReasonForbidden, "Required 'compute.instances.delete' permission")
-				}
-				assert.Loosely(t, datastore.Put(c, &model.VM{
-					ID:       "id",
-					Config:   "missing-cfg",
-					URL:      "url",
-					Hostname: "name",
-				}), should.BeNil)
-				err := destroyInstance(c, &tasks.DestroyInstance{
-					Id:  "id",
-					Url: "url",
+				t.Run("missing_config_grace_period", func(t *testing.T) {
+					c, sched, rt := setup(t)
+					t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+					c, tc := testclock.UseTime(c, t0)
+					rt.Handler = func(req any) (int, any) {
+						return forbiddenJSONResponse("forbidden", "Required 'compute.instances.delete' permission")
+					}
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:       "id",
+						Config:   "missing-cfg",
+						URL:      "url",
+						Hostname: "name",
+						Created:  100,
+					}), should.BeNil)
+					task := &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					}
+					// First attempt records ForbiddenSince and preserves the VM.
+					err := destroyInstance(c, task)
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					v := &model.VM{ID: "id"}
+					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+					assert.Loosely(t, v.ForbiddenSince, should.Equal(t0.Unix()))
+
+					// Within default 1h grace period, retries preserve the VM without resetting ForbiddenSince.
+					tc.Add(30 * time.Minute)
+					err = destroyInstance(c, task)
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					v = &model.VM{ID: "id"}
+					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+					assert.Loosely(t, v.ForbiddenSince, should.Equal(t0.Unix()))
+
+					// Once default 1h grace period elapses, destroyInstance schedules deleteBot.
+					tc.Add(30 * time.Minute)
+					err = destroyInstance(c, task)
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 				})
-				assert.Loosely(t, err, should.ErrLike("403"))
-				v := &model.VM{ID: "id"}
-				assert.Loosely(t, datastore.Get(c, v), should.BeNil)
-				assert.Loosely(t, v.URL, should.Equal("url"))
-				assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+
+				t.Run("missing_config_access_not_configured", func(t *testing.T) {
+					c, sched, rt := setup(t)
+					t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+					c, tc := testclock.UseTime(c, t0)
+					rt.Handler = func(req any) (int, any) {
+						return forbiddenJSONResponse("accessNotConfigured", "Compute Engine API has not been used")
+					}
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:       "id",
+						Config:   "missing-cfg",
+						URL:      "url",
+						Hostname: "name",
+						Created:  100,
+					}), should.BeNil)
+					task := &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					}
+					assert.Loosely(t, destroyInstance(c, task), should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+
+					tc.Add(59 * time.Minute)
+					assert.Loosely(t, destroyInstance(c, task), should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+
+					tc.Add(time.Minute)
+					assert.Loosely(t, destroyInstance(c, task), should.BeNil)
+					assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+				})
+
+				t.Run("restored_config_clears_forbidden_since", func(t *testing.T) {
+					c, sched, rt := setup(t)
+					t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+					c, _ = testclock.UseTime(c, t0)
+					rt.Handler = func(req any) (int, any) {
+						return forbiddenJSONResponse("forbidden", "Required 'compute.instances.delete' permission")
+					}
+					assert.Loosely(t, datastore.Put(c, &model.Config{ID: "restored-cfg"}), should.BeNil)
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:             "id",
+						Config:         "restored-cfg",
+						URL:            "url",
+						Hostname:       "name",
+						Created:        100,
+						ForbiddenSince: t0.Add(-2 * time.Hour).Unix(),
+					}), should.BeNil)
+					err := destroyInstance(c, &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					})
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					v := &model.VM{ID: "id"}
+					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+					assert.Loosely(t, v.ForbiddenSince, should.BeZero)
+				})
+
+				t.Run("active_config", func(t *testing.T) {
+					c, sched, rt := setup(t)
+					calls := 0
+					rt.Handler = func(req any) (int, any) {
+						calls++
+						return forbiddenJSONResponse("forbidden", "Required 'compute.instances.delete' permission")
+					}
+					assert.Loosely(t, datastore.Put(c, &model.Config{ID: "active-cfg"}), should.BeNil)
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:       "id",
+						Config:   "active-cfg",
+						URL:      "url",
+						Hostname: "name",
+						Created:  100,
+					}), should.BeNil)
+					err := destroyInstance(c, &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					})
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, calls, should.Equal(1))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					v := &model.VM{ID: "id"}
+					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+					assert.Loosely(t, v.ForbiddenSince, should.BeZero)
+
+					// Subsequent retry still attempts GCE Delete instead of silently suppressing.
+					err = destroyInstance(c, &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					})
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, calls, should.Equal(2))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					assert.Loosely(t, datastore.Get(c, &model.VM{ID: "id"}), should.BeNil)
+				})
+
+				t.Run("rate_limit_exceeded", func(t *testing.T) {
+					c, sched, rt := setup(t)
+					calls := 0
+					rt.Handler = func(req any) (int, any) {
+						calls++
+						return forbiddenJSONResponse(errReasonRateLimitExceeded, errMsgRateLimitExceeded)
+					}
+					assert.Loosely(t, datastore.Put(c, &model.VM{
+						ID:             "id",
+						Config:         "missing-cfg",
+						URL:            "url",
+						Hostname:       "name",
+						Created:        100,
+						ForbiddenSince: 50,
+					}), should.BeNil)
+					err := destroyInstance(c, &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					})
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+					v := &model.VM{ID: "id"}
+					assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+					assert.Loosely(t, v.ForbiddenSince, should.Equal(int64(50)))
+
+					// Rate-limited 403 must still retry on the next attempt.
+					err = destroyInstance(c, &tasks.DestroyInstance{
+						Id:      "id",
+						Url:     "url",
+						Created: 100,
+					})
+					assert.Loosely(t, err, should.ErrLike("403"))
+					assert.Loosely(t, calls, should.Equal(2))
+				})
 			})
 
 			t.Run("http", func(t *testing.T) {
@@ -503,10 +662,11 @@ func TestDestroyInstance(t *testing.T) {
 					return http.StatusOK, &compute.Operation{}
 				}
 				datastore.Put(c, &model.VM{
-					ID:       "id",
-					Created:  1,
-					Hostname: "name",
-					URL:      "url",
+					ID:             "id",
+					Created:        1,
+					ForbiddenSince: 1234,
+					Hostname:       "name",
+					URL:            "url",
 				})
 				err := destroyInstance(c, &tasks.DestroyInstance{
 					Id:  "id",
@@ -518,6 +678,7 @@ func TestDestroyInstance(t *testing.T) {
 				}
 				datastore.Get(c, v)
 				assert.Loosely(t, v.Created, should.Equal(1))
+				assert.Loosely(t, v.ForbiddenSince, should.Equal(int64(0)))
 				assert.Loosely(t, v.Hostname, should.Equal("name"))
 				assert.Loosely(t, v.URL, should.Equal("url"))
 				assert.Loosely(t, sched.Tasks(), should.BeEmpty)
@@ -562,6 +723,90 @@ func forbiddenJSONResponse(reason, msg string) (int, any) {
 			Errors: []googleapi.ErrorItem{{Reason: reason, Message: msg}},
 		},
 	}
+}
+
+func TestMutateVMForbiddenSince(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reuses_existing_forbidden_since", func(t *testing.T) {
+		c, tc := testclock.UseTime(memory.Use(t.Context()), testclock.TestTimeUTC)
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:             "vm-1",
+			URL:            "url-1",
+			Created:        10,
+			ForbiddenSince: 100,
+		}), should.BeNil)
+		stale := &model.VM{
+			ID:      "vm-1",
+			URL:     "url-1",
+			Created: 10,
+		}
+		got, gone, err := mutateVMForbiddenSince(c, stale, true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gone, should.BeFalse)
+		assert.Loosely(t, got, should.Equal(int64(100)))
+		assert.Loosely(t, tc.Now().Unix(), should.NotEqual(int64(100)))
+		assert.Loosely(t, stale.ForbiddenSince, should.Equal(int64(100)))
+	})
+
+	t.Run("missing_entity_returns_gone", func(t *testing.T) {
+		c := memory.Use(t.Context())
+		vm := &model.VM{
+			ID:      "missing-vm",
+			Config:  "missing-cfg",
+			URL:     "url-1",
+			Created: 10,
+		}
+		got, gone, err := mutateVMForbiddenSince(c, vm, true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gone, should.BeTrue)
+		assert.Loosely(t, got, should.Equal(int64(0)))
+
+		gerr := &googleapi.Error{
+			Code:   http.StatusForbidden,
+			Errors: []googleapi.ErrorItem{{Reason: errReasonForbidden}},
+		}
+		handled, retErr := handleDestroyForbidden(c, vm, gerr)
+		assert.Loosely(t, handled, should.BeTrue)
+		assert.Loosely(t, retErr, should.BeNil)
+	})
+
+	t.Run("replaced_vm_returns_gone", func(t *testing.T) {
+		c := memory.Use(t.Context())
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:      "vm-1",
+			URL:     "url-2",
+			Created: 20,
+		}), should.BeNil)
+		old := &model.VM{
+			ID:      "vm-1",
+			URL:     "url-1",
+			Created: 10,
+		}
+		got, gone, err := mutateVMForbiddenSince(c, old, true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gone, should.BeTrue)
+		assert.Loosely(t, got, should.Equal(int64(0)))
+	})
+
+	t.Run("clear_noop_when_already_zero", func(t *testing.T) {
+		c := memory.Use(t.Context())
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:      "vm-1",
+			URL:     "url-1",
+			Created: 10,
+		}), should.BeNil)
+		vm := &model.VM{
+			ID:             "vm-1",
+			URL:            "url-1",
+			Created:        10,
+			ForbiddenSince: 100,
+		}
+		got, gone, err := mutateVMForbiddenSince(c, vm, false)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, gone, should.BeFalse)
+		assert.Loosely(t, got, should.Equal(int64(0)))
+	})
 }
 
 func TestIsOrphanedForbidden(t *testing.T) {

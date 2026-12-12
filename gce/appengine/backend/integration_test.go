@@ -134,13 +134,14 @@ type storedGCEInstance struct {
 // 409 alreadyExists when a different requestId attempts to insert an existing
 // instance name in the same zone), and replays scripted per-zone responses.
 type fakeGCEServer struct {
-	mu          sync.Mutex
-	calls       []gceCall
-	zoneScripts map[string][]gceInsertOutcome
-	instances   map[string]map[string]*storedGCEInstance
-	operations  map[string]map[string]*compute.Operation
-	opSeq       int
-	nowFunc     func() time.Time
+	mu            sync.Mutex
+	calls         []gceCall
+	zoneScripts   map[string][]gceInsertOutcome
+	deleteOutcome *gceInsertOutcome
+	instances     map[string]map[string]*storedGCEInstance
+	operations    map[string]map[string]*compute.Operation
+	opSeq         int
+	nowFunc       func() time.Time
 }
 
 // newFakeGCEServer creates an initialized fakeGCEServer.
@@ -453,6 +454,9 @@ func (f *fakeGCEServer) RoundTrip(req *http.Request) (*http.Response, error) {
 			Name:      instanceName,
 			RequestID: reqID,
 		})
+		if f.deleteOutcome != nil && f.deleteOutcome.httpStatus != http.StatusOK {
+			return gceErrorHTTPResponse(f.deleteOutcome.httpStatus, f.deleteOutcome.errReason, f.deleteOutcome.errMessage), nil
+		}
 		if f.instances[zone] != nil {
 			delete(f.instances[zone], instanceName)
 		}
@@ -1424,5 +1428,135 @@ func TestVMReimageIntegration(t *testing.T) {
 		}
 		assert.Loosely(t, putCalls, should.Equal(0))
 		assert.Loosely(t, deleteCalls, should.Equal(1))
+	})
+}
+
+// TestOrphanedVM403CleanupIntegration verifies b/587526188 HTTP 403 handling:
+//   - If GCE returns permanent HTTP 403 in destroyInstance while Config no
+//     longer exists, ForbiddenSince is recorded and the VM is preserved during
+//     the grace period (allowing transient IAM blips to recover and delete the
+//     real GCE instance), then cleaned up via deleteBotAsync once the 1h grace
+//     period expires.
+func TestOrphanedVM403CleanupIntegration(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, *tqtesting.Scheduler, *fakeGCEServer, *mockSwarmingBotsClient, func(context.Context) (context.Context, *tqtesting.Scheduler)) {
+		t.Helper()
+		dsp := &tq.Dispatcher{}
+		registerTasks(dsp)
+		fakeGCE := newFakeGCEServer()
+		gceSrv, err := compute.New(&http.Client{Transport: fakeGCE})
+		assert.Loosely(t, err, should.BeNil)
+		c, tc := testclock.UseTime(memory.Use(t.Context()), time.Date(2026, 12, 9, 19, 0, 0, 0, time.UTC))
+		c = mathrand.Set(c, rand.New(rand.NewSource(1)))
+		c, _ = tsmon.WithDummyInMemory(c)
+		swr := &mockSwarmingBotsClient{}
+		resetScheduler := func(ctx context.Context) (context.Context, *tqtesting.Scheduler) {
+			ctx, s := tq.TestingContext(ctx, dsp)
+			ctx = withSwarming(withCompute(withDispatcher(ctx, dsp), ComputeService{Stable: gceSrv}), func(context.Context, string) swarminggrpcpb.BotsClient { return swr })
+			return ctx, s
+		}
+		c, sched := resetScheduler(c)
+		datastore.GetTestable(c).AutoIndex(true)
+		datastore.GetTestable(c).Consistent(true)
+		return c, tc, sched, fakeGCE, swr, resetScheduler
+	}
+
+	t.Run("missing_config_403_cleans_up_orphan_vm_after_grace_period", func(t *testing.T) {
+		c, tc, sched, fakeGCE, swr, resetScheduler := setup(t)
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:       "orphan-0",
+			Config:   "orphan-cfg",
+			Hostname: "orphan-0-5oql",
+			Prefix:   "orphan",
+			Swarming: "https://chromium-swarm-dev.appspot.com",
+			URL:      "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-a/instances/orphan-0-5oql",
+			Created:  tc.Now().Add(-time.Hour).Unix(),
+			Lifetime: 1800,
+			Drained:  true,
+			Attributes: config.VM{
+				Project: "test-project",
+				Zone:    "us-central1-a",
+			},
+		}), should.BeNil)
+
+		// Simulate Swarming NotFound + GCE HTTP 403 forbidden on Instances.Delete.
+		swr.err = status.Errorf(codes.NotFound, "no such bot")
+		fakeGCE.deleteOutcome = &gceInsertOutcome{
+			httpStatus: http.StatusForbidden,
+			errReason:  "forbidden",
+			errMessage: "Required 'compute.instances.delete' permission",
+		}
+		assert.Loosely(t, manageBot(c, &tasks.ManageBot{Id: "orphan-0"}), should.BeNil)
+		assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		destroyTask := sched.Tasks().Payloads()[0].(*tasks.DestroyInstance)
+
+		// First attempt records ForbiddenSince and preserves the VM during the 1h grace period.
+		c, sched = resetScheduler(c)
+		assert.Loosely(t, destroyInstance(c, destroyTask), should.ErrLike("403"))
+		assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+		v := &model.VM{ID: "orphan-0"}
+		assert.Loosely(t, datastore.Get(c, v), should.BeNil)
+		assert.Loosely(t, v.ForbiddenSince, should.Equal(tc.Now().Unix()))
+
+		// Still preserved before the 1h default grace period elapses.
+		tc.Add(30 * time.Minute)
+		c, sched = resetScheduler(c)
+		assert.Loosely(t, destroyInstance(c, destroyTask), should.ErrLike("403"))
+		assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+
+		// Once 1h elapses, destroyInstance schedules deleteBot and removes the VM entity.
+		tc.Add(30 * time.Minute)
+		c, sched = resetScheduler(c)
+		assert.Loosely(t, destroyInstance(c, destroyTask), should.BeNil)
+		assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		assert.Loosely(t, deleteBot(c, sched.Tasks().Payloads()[0]), should.BeNil)
+		assert.Loosely(t, datastore.Get(c, &model.VM{ID: "orphan-0"}), should.Equal(datastore.ErrNoSuchEntity))
+	})
+
+	t.Run("transient_iam_recovery_during_grace_period_deletes_gce_instance", func(t *testing.T) {
+		c, tc, sched, fakeGCE, swr, resetScheduler := setup(t)
+		swr.deleteBotResponse = &swarmingpb.DeleteResponse{Deleted: true}
+		fakeGCE.instances["us-central1-a"] = map[string]*storedGCEInstance{
+			"orphan-rec-0-abcd": {instance: &compute.Instance{Name: "orphan-rec-0-abcd"}},
+		}
+		assert.Loosely(t, datastore.Put(c, &model.VM{
+			ID:       "orphan-rec-0",
+			Config:   "orphan-cfg",
+			Hostname: "orphan-rec-0-abcd",
+			Prefix:   "orphan-rec",
+			Swarming: "https://chromium-swarm-dev.appspot.com",
+			URL:      "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-a/instances/orphan-rec-0-abcd",
+			Created:  tc.Now().Add(-time.Hour).Unix(),
+			Lifetime: 1800,
+			Drained:  true,
+			Attributes: config.VM{
+				Project: "test-project",
+				Zone:    "us-central1-a",
+			},
+		}), should.BeNil)
+
+		task := &tasks.DestroyInstance{
+			Id:      "orphan-rec-0",
+			Url:     "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-a/instances/orphan-rec-0-abcd",
+			Created: tc.Now().Add(-time.Hour).Unix(),
+		}
+		fakeGCE.deleteOutcome = &gceInsertOutcome{
+			httpStatus: http.StatusForbidden,
+			errReason:  "forbidden",
+			errMessage: "Required 'compute.instances.delete' permission",
+		}
+		assert.Loosely(t, destroyInstance(c, task), should.ErrLike("403"))
+		assert.Loosely(t, fakeGCE.instances["us-central1-a"], should.HaveLength(1))
+
+		// IAM recovers within 20m; next tick deletes the real GCE instance and VM entity.
+		tc.Add(20 * time.Minute)
+		fakeGCE.deleteOutcome = nil
+		c, sched = resetScheduler(c)
+		assert.Loosely(t, destroyInstance(c, task), should.BeNil)
+		assert.Loosely(t, fakeGCE.instances["us-central1-a"], should.BeEmpty)
+		assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
+		assert.Loosely(t, deleteBot(c, sched.Tasks().Payloads()[0]), should.BeNil)
+		assert.Loosely(t, datastore.Get(c, &model.VM{ID: "orphan-rec-0"}), should.Equal(datastore.ErrNoSuchEntity))
 	})
 }
