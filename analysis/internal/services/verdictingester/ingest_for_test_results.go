@@ -215,9 +215,11 @@ func batchTestResults(ingestion *IngestionContext, testVariants []*rdbpb.TestVar
 					tr.Sources = sources
 				} else {
 					// Fall back to populating changelists from buildbucket build.
+					// Mark sources dirty because ResultDB did not provide verified sources.
 					// TODO(meiring): Delete once ChromeOS switched to exoneration v2.
 					tr.Sources = testresults.Sources{
 						Changelists: ingestion.Changelists,
+						IsDirty:     true,
 					}
 				}
 

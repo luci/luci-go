@@ -358,6 +358,12 @@ func (o *orchestrator) run(ctx context.Context, payload *taskspb.IngestTestVerdi
 		err = errors.Fmt("populate changelist owner kinds: %w", err)
 		return transient.Tag.Apply(err)
 	}
+	if inv != nil {
+		if err := reconcileLegacyInvocationSources(ctx, inv.Name, payload, sources); err != nil {
+			err = errors.Fmt("reconcile legacy invocation sources: %w", err)
+			return transient.Tag.Apply(err)
+		}
+	}
 
 	// Schedule a task to deal with the next page of verdicts (if needed).
 	// Do this immediately, so that task can commence while we are still
@@ -390,6 +396,104 @@ func (o *orchestrator) run(ctx context.Context, payload *taskspb.IngestTestVerdi
 		taskCounter.Add(ctx, 1, payload.Project, "success")
 	}
 	return nil
+}
+
+// reconcileLegacyInvocationSources reconciles ResultDB sources on legacy
+// invocations with Buildbucket and LUCI CV metadata from payload.
+//
+// If Buildbucket reports input changelists or LUCI CV reports a presubmit
+// run, any non-dirty ResultDB Sources entry with empty changelists is marked
+// dirty and populated with Buildbucket's changelists so presubmit or CL runs
+// are not recorded as clean submitted sources. Already-dirty sources are left
+// untouched.
+func reconcileLegacyInvocationSources(ctx context.Context, invName string, payload *taskspb.IngestTestVerdicts, sources map[string]*pb.Sources) error {
+	buildCLs := payload.Build.GetChangelists()
+	isPresubmit := payload.PresubmitRun != nil
+	if !isPresubmit && len(buildCLs) == 0 {
+		return nil
+	}
+
+	needsReconcile := false
+	for _, src := range sources {
+		if src != nil && !src.IsDirty && len(src.Changelists) == 0 {
+			needsReconcile = true
+			break
+		}
+	}
+	if !needsReconcile {
+		return nil
+	}
+
+	gerritChanges, err := buildChangelistsToGerritChanges(ctx, payload.Project, buildCLs)
+	if err != nil {
+		return err
+	}
+
+	loggedDiscrepancy := false
+	for _, src := range sources {
+		if src == nil || src.IsDirty || len(src.Changelists) > 0 {
+			continue
+		}
+		if !loggedDiscrepancy {
+			logging.Warningf(ctx, "Legacy invocation %s for project %s reported non-dirty sources without changelists despite build/presubmit context; marking sources dirty.",
+				invName, payload.Project)
+			loggedDiscrepancy = true
+		}
+		src.IsDirty = true
+		if len(gerritChanges) > 0 {
+			clones := make([]*pb.GerritChange, len(gerritChanges))
+			for i, cl := range gerritChanges {
+				clones[i] = proto.Clone(cl).(*pb.GerritChange)
+			}
+			src.Changelists = clones
+		}
+	}
+	return nil
+}
+
+func buildChangelistsToGerritChanges(ctx context.Context, project string, buildCLs []*pb.Changelist) ([]*pb.GerritChange, error) {
+	if len(buildCLs) == 0 {
+		return nil, nil
+	}
+	reqs := make(map[gerritchangelists.Key]gerritchangelists.LookupRequest)
+	for _, cl := range buildCLs {
+		if cl.OwnerKind == pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED {
+			key := gerritchangelists.Key{
+				Project: project,
+				Host:    cl.Host,
+				Change:  cl.Change,
+			}
+			reqs[key] = gerritchangelists.LookupRequest{}
+		}
+	}
+	var ownerKinds map[gerritchangelists.Key]pb.ChangelistOwnerKind
+	if len(reqs) > 0 {
+		var err error
+		ownerKinds, err = gerritchangelists.FetchOwnerKinds(ctx, reqs)
+		if err != nil {
+			return nil, errors.Fmt("fetch build changelist owner kinds: %w", err)
+		}
+	}
+
+	result := make([]*pb.GerritChange, 0, len(buildCLs))
+	for _, cl := range buildCLs {
+		ownerKind := cl.OwnerKind
+		if ownerKind == pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED {
+			key := gerritchangelists.Key{
+				Project: project,
+				Host:    cl.Host,
+				Change:  cl.Change,
+			}
+			ownerKind = ownerKinds[key]
+		}
+		result = append(result, &pb.GerritChange{
+			Host:      cl.Host,
+			Change:    cl.Change,
+			Patchset:  int64(cl.Patchset),
+			OwnerKind: ownerKind,
+		})
+	}
+	return result, nil
 }
 
 // filterToTestVariantsWithUnexpectedFailures filters the given list of

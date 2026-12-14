@@ -24,6 +24,7 @@ import (
 
 	"cloud.google.com/go/spanner"
 	"go.opentelemetry.io/otel/attribute"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.chromium.org/luci/common/errors"
@@ -1089,6 +1090,109 @@ func ReadVariants(ctx context.Context, opts ReadVariantsOptions) (variants []*pb
 	}
 	return variants, nextPageToken, nil
 }
+
+// HasCleanSubmittedTestResultOptions specifies options for
+// HasCleanSubmittedTestResult.
+type HasCleanSubmittedTestResultOptions struct {
+	Project  string
+	TestID   string
+	SubRealm string
+	// RefHash is the 8-byte SourceRefHash to verify.
+	RefHash []byte
+}
+
+const (
+	// cleanSubmittedTestResultTimeout caps how long the TestResults existence
+	// check may run before failing closed.
+	cleanSubmittedTestResultTimeout = 3 * time.Second
+	// cleanSubmittedTestResultMinParentRemaining is the minimum remaining parent
+	// deadline reserved for the caller's main query.
+	cleanSubmittedTestResultMinParentRemaining = 2 * time.Second
+)
+
+// HasCleanSubmittedTestResult reports whether TestResults contains at least one
+// clean submitted row (no changelists and HasDirtySources IS NULL) within the
+// 90-day retention window for (opts.Project, opts.TestID, opts.SubRealm,
+// opts.RefHash).
+//
+// If the bounded query timeout expires while the parent context is still alive
+// (or if insufficient parent deadline remains), it fails closed by returning
+// (false, nil).
+//
+// Must be called with a single-use Spanner read-only context (span.Single),
+// because the internal sub-timeout would close a shared ReadOnlyTransaction if
+// it expired.
+func HasCleanSubmittedTestResult(ctx context.Context, opts HasCleanSubmittedTestResultOptions, now time.Time) (found bool, err error) {
+	timedOut := false
+	ctx, s := tracing.Start(ctx, "go.chromium.org/luci/analysis/internal/testresults.HasCleanSubmittedTestResult",
+		attribute.String("project", opts.Project),
+		attribute.String("test_id", opts.TestID),
+	)
+	defer func() {
+		tracing.End(s, err,
+			attribute.Bool("found", found),
+			attribute.Bool("timed_out", timedOut),
+		)
+	}()
+
+	if opts.SubRealm == "" || len(opts.RefHash) != 8 {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	budget := cleanSubmittedTestResultTimeout
+	if parentDeadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(parentDeadline)
+		if remaining <= cleanSubmittedTestResultMinParentRemaining {
+			return false, nil
+		}
+		if available := remaining - cleanSubmittedTestResultMinParentRemaining; available < budget {
+			budget = available
+		}
+	}
+	qCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	stmt := spanner.NewStatement(hasCleanSubmittedTestResultSQL)
+	stmt.Params = map[string]any{
+		"project":      opts.Project,
+		"testId":       opts.TestID,
+		"subRealm":     opts.SubRealm,
+		"refHash":      opts.RefHash,
+		"earliestTime": now.UTC().Add(-90 * 24 * time.Hour),
+	}
+
+	err = span.Query(qCtx, stmt).Do(func(row *spanner.Row) error {
+		found = true
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || spanner.ErrCode(err) == codes.DeadlineExceeded || qCtx.Err() == context.DeadlineExceeded) {
+			timedOut = true
+			logging.Warningf(ctx, "Clean submitted test result check timed out for project %s test %s; failing closed", opts.Project, opts.TestID)
+			return false, nil
+		}
+		return false, err
+	}
+	return found, nil
+}
+
+const hasCleanSubmittedTestResultSQL = `
+	SELECT 1
+	FROM TestResults
+	WHERE
+		Project = @project
+		AND TestId = @testId
+		AND PartitionTime >= @earliestTime
+		AND SubRealm = @subRealm
+		AND SourceRefHash = @refHash
+		AND ARRAY_LENGTH(ChangelistHosts) = 0
+		AND HasDirtySources IS NULL
+	ORDER BY PartitionTime DESC
+	LIMIT 1
+`
 
 var testHistoryQueryTmpl = template.Must(template.New("").Parse(`
 	{{define "tvStatus"}}

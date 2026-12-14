@@ -229,8 +229,29 @@ func (b *buildBuilder) BuildProto() *bbpb.Build {
 
 func (b *buildBuilder) ExpectedResult() *controlpb.BuildResult {
 	var resultdbHost string
+	var changelists []*pb.Changelist
 	if b.hasInvocation {
 		resultdbHost = rdbHost
+		changelists = []*pb.Changelist{
+			{
+				Host:      "do.not.query.untrusted.gerrit.instance",
+				Change:    92929292,
+				Patchset:  5656,
+				OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+			},
+			{
+				Host:      "myproject-review.googlesource.com",
+				Change:    81818181,
+				Patchset:  9292,
+				OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+			},
+			{
+				Host:      "otherproject-review.googlesource.com",
+				Change:    71717171,
+				Patchset:  1212,
+				OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+			},
+		}
 	}
 
 	return &controlpb.BuildResult{
@@ -241,6 +262,7 @@ func (b *buildBuilder) ExpectedResult() *controlpb.BuildResult {
 		Bucket:       "bucket",
 		Builder:      "builder",
 		Status:       pb.BuildStatus_BUILD_STATUS_SUCCESS,
+		Changelists:  changelists,
 		Commit: &bbpb.GitilesCommit{
 			Host:     "coolproject-review.googlesource.com",
 			Project:  "coolproject/src",

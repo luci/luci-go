@@ -133,6 +133,45 @@ func TestExportTestResults(t *testing.T) {
 			assert.NoErr(t, err)
 			verifyTestResults(ctx, t, partitionTime, true)
 		})
+		t.Run("with build and unspecified fallback changelist owner kinds makes no Gerrit RPCs", func(t *ftt.Test) {
+			payload.Build.Changelists[1].OwnerKind = pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED
+
+			// No fake Gerrit client is installed; any Gerrit RPC would fail.
+			err := ingester.Ingest(ctx, input)
+			assert.NoErr(t, err)
+
+			var actualTRs []*testresults.TestResult
+			err = testresults.ReadTestResults(span.Single(ctx), spanner.AllKeys(), func(tr *testresults.TestResult) error {
+				actualTRs = append(actualTRs, tr)
+				return nil
+			})
+			assert.NoErr(t, err)
+			// Verify fallback row is marked dirty with the build changelists
+			// preserved as-is.
+			var fallback *testresults.TestResult
+			for _, tr := range actualTRs {
+				if tr.TestID == ":module!junit:package:class#test_filtering_event" {
+					fallback = tr
+					break
+				}
+			}
+			assert.Loosely(t, fallback, should.NotBeNil)
+			assert.Loosely(t, fallback.Sources.IsDirty, should.BeTrue)
+			assert.Loosely(t, fallback.Sources.Changelists, should.Match([]testresults.Changelist{
+				{
+					Host:      "anothergerrit.gerrit.instance",
+					Change:    77788,
+					Patchset:  19,
+					OwnerKind: pb.ChangelistOwnerKind_HUMAN,
+				},
+				{
+					Host:      "mygerrit-review.googlesource.com",
+					Change:    12345,
+					Patchset:  5,
+					OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+				},
+			}))
+		})
 	})
 }
 
@@ -142,7 +181,7 @@ func verifyTestResults(ctx context.Context, t testing.TB, expectedPartitionTime 
 		WithPartitionTime(expectedPartitionTime.In(time.UTC)).
 		WithIngestedInvocationID("build-87654321").
 		WithSubRealm("ci").
-		WithSources(testresults.Sources{})
+		WithSources(testresults.Sources{IsDirty: true})
 
 	if withBuildSource {
 		trBuilder = trBuilder.
@@ -161,6 +200,7 @@ func verifyTestResults(ctx context.Context, t testing.TB, expectedPartitionTime 
 						OwnerKind: pb.ChangelistOwnerKind_AUTOMATION,
 					},
 				},
+				IsDirty: true,
 			})
 	}
 

@@ -491,6 +491,125 @@ func TestIngestTestVerdicts(t *testing.T) {
 					verifyCheckpoints(ctx, t, expectedCheckpoints)
 				})
 
+				t.Run(`Reconciles missing changelists on legacy build with build changelists`, func(t *ftt.Test) {
+					// Simulate a legacy invocation whose ResultDB sources omit
+					// changelists while Buildbucket has input changelists with
+					// unspecified owner kinds.
+					payload.PresubmitRun = nil
+					payload.Build.Changelists = []*pb.Changelist{
+						{
+							Host:      "project-review.googlesource.com",
+							Change:    9991,
+							Patchset:  82,
+							OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+						},
+					}
+					setupGetInvocationMock()
+					setupQueryTestVariantsMock(func(rsp *rdbpb.QueryTestVariantsResponse) {
+						rsp.NextPageToken = ""
+						rsp.Sources["sources1"].Changelists = nil
+						rsp.Sources["sources1"].IsDirty = false
+					})
+					setupConfig(ctx, cfg)
+
+					err := o.run(ctx, payload)
+					assert.Loosely(t, err, should.BeNil)
+					assert.That(t, testIngestor.called, should.BeTrue)
+					reconciled := testIngestor.gotInputs.SourcesByID["sources1"]
+					assert.Loosely(t, reconciled.IsDirty, should.BeTrue)
+					assert.Loosely(t, reconciled.Changelists, should.Match([]*pb.GerritChange{
+						{
+							Host:      "project-review.googlesource.com",
+							Change:    9991,
+							Patchset:  82,
+							OwnerKind: pb.ChangelistOwnerKind_HUMAN,
+						},
+					}))
+					// Already-dirty sources2 must remain untouched.
+					assert.Loosely(t, testIngestor.gotInputs.SourcesByID["sources2"], should.Match(&pb.Sources{
+						IsDirty: true,
+					}))
+				})
+
+				t.Run(`Leaves already-dirty sources untouched without Gerrit lookups`, func(t *ftt.Test) {
+					payload.Build.Changelists = []*pb.Changelist{
+						{
+							Host:      "unknown-review.googlesource.com",
+							Change:    44444,
+							Patchset:  1,
+							OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+						},
+					}
+					setupGetInvocationMock()
+					setupQueryTestVariantsMock(func(rsp *rdbpb.QueryTestVariantsResponse) {
+						rsp.NextPageToken = ""
+					})
+					setupConfig(ctx, cfg)
+
+					err := o.run(ctx, payload)
+					assert.Loosely(t, err, should.BeNil)
+					assert.That(t, testIngestor.called, should.BeTrue)
+					assert.Loosely(t, testIngestor.gotInputs.SourcesByID["sources2"], should.Match(&pb.Sources{
+						IsDirty: true,
+					}))
+				})
+
+				t.Run(`Marks presubmit sources dirty even without build changelists`, func(t *ftt.Test) {
+					payload.Build.Changelists = nil
+					setupGetInvocationMock()
+					setupQueryTestVariantsMock(func(rsp *rdbpb.QueryTestVariantsResponse) {
+						rsp.NextPageToken = ""
+						rsp.Sources["sources1"].Changelists = nil
+						rsp.Sources["sources1"].IsDirty = false
+					})
+					setupConfig(ctx, cfg)
+
+					err := o.run(ctx, payload)
+					assert.Loosely(t, err, should.BeNil)
+					assert.That(t, testIngestor.called, should.BeTrue)
+					reconciled := testIngestor.gotInputs.SourcesByID["sources1"]
+					assert.Loosely(t, reconciled.IsDirty, should.BeTrue)
+					assert.Loosely(t, reconciled.Changelists, should.BeEmpty)
+				})
+
+				t.Run(`Leaves clean postsubmit build sources untouched`, func(t *ftt.Test) {
+					payload.PresubmitRun = nil
+					payload.Build.Changelists = nil
+					setupGetInvocationMock()
+					setupQueryTestVariantsMock(func(rsp *rdbpb.QueryTestVariantsResponse) {
+						rsp.NextPageToken = ""
+						rsp.Sources["sources1"].Changelists = nil
+						rsp.Sources["sources1"].IsDirty = false
+					})
+					setupConfig(ctx, cfg)
+
+					err := o.run(ctx, payload)
+					assert.Loosely(t, err, should.BeNil)
+					assert.That(t, testIngestor.called, should.BeTrue)
+					ciSources := testIngestor.gotInputs.SourcesByID["sources1"]
+					assert.Loosely(t, ciSources.IsDirty, should.BeFalse)
+					assert.Loosely(t, ciSources.Changelists, should.BeEmpty)
+				})
+
+				t.Run(`Leaves sources untouched when build and presubmit are nil`, func(t *ftt.Test) {
+					payload.PresubmitRun = nil
+					payload.Build = nil
+					setupGetInvocationMock()
+					setupQueryTestVariantsMock(func(rsp *rdbpb.QueryTestVariantsResponse) {
+						rsp.NextPageToken = ""
+						rsp.Sources["sources1"].Changelists = nil
+						rsp.Sources["sources1"].IsDirty = false
+					})
+					setupConfig(ctx, cfg)
+
+					err := o.run(ctx, payload)
+					assert.Loosely(t, err, should.BeNil)
+					assert.That(t, testIngestor.called, should.BeTrue)
+					srcs := testIngestor.gotInputs.SourcesByID["sources1"]
+					assert.Loosely(t, srcs.IsDirty, should.BeFalse)
+					assert.Loosely(t, srcs.Changelists, should.BeEmpty)
+				})
+
 				t.Run(`Invocation is not an export root`, func(t *ftt.Test) {
 					setupGetInvocationMock(func(i *rdbpb.Invocation) {
 						i.IsExportRoot = false

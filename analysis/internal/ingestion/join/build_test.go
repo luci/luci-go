@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -166,6 +167,90 @@ func TestHandleBuild(t *testing.T) {
 				assert.Loosely(t, rdbInvocationsInputCounter.Get(ctx, "buildproject", hasBuildBucketBuild), should.Equal(1))
 				assert.Loosely(t, rdbInvocationsOutputCounter.Get(ctx, "buildproject", hasBuildBucketBuild), should.Equal(1))
 			})
+		})
+	})
+}
+
+func TestExtractChangelists(t *testing.T) {
+	t.Parallel()
+	ftt.Run(`TestExtractChangelists`, t, func(t *ftt.Test) {
+		t.Run(`Empty`, func(t *ftt.Test) {
+			cls, err := extractChangelists(nil)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, cls, should.BeNil)
+		})
+		t.Run(`Sorts and truncates to maximumCLs without owner kind`, func(t *ftt.Test) {
+			var input []*bbpb.GerritChange
+			for i := 15; i >= 1; i-- {
+				input = append(input, &bbpb.GerritChange{
+					Host:     "chromium-review.googlesource.com",
+					Project:  "chromium/src",
+					Change:   int64(i),
+					Patchset: 2,
+				})
+			}
+			cls, err := extractChangelists(input)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(cls), should.Equal(maximumCLs))
+			for i := range maximumCLs {
+				assert.Loosely(t, cls[i], should.Match(&pb.Changelist{
+					Host:      "chromium-review.googlesource.com",
+					Change:    int64(i + 1),
+					Patchset:  2,
+					OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+				}))
+			}
+		})
+		t.Run(`Normalizes dotless hostnames before sorting`, func(t *ftt.Test) {
+			input := []*bbpb.GerritChange{
+				{
+					Host:     "googleplex-android",
+					Change:   200,
+					Patchset: 3,
+				},
+				{
+					Host:     "chromium-review.googlesource.com",
+					Change:   100,
+					Patchset: 1,
+				},
+			}
+			cls, err := extractChangelists(input)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, cls, should.Match([]*pb.Changelist{
+				{
+					Host:      "chromium-review.googlesource.com",
+					Change:    100,
+					Patchset:  1,
+					OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+				},
+				{
+					Host:      "googleplex-android-review.googlesource.com",
+					Change:    200,
+					Patchset:  3,
+					OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+				},
+			}))
+			// Ensure input slice element was not mutated.
+			assert.Loosely(t, input[0].Host, should.Equal("googleplex-android"))
+		})
+		t.Run(`Invalid hostname`, func(t *ftt.Test) {
+			_, err := extractChangelists([]*bbpb.GerritChange{
+				{
+					Host:     "BAD_HOST",
+					Change:   1,
+					Patchset: 1,
+				},
+			})
+			assert.Loosely(t, err, should.ErrLike("does not match expected pattern"))
+
+			_, err = extractChangelists([]*bbpb.GerritChange{
+				{
+					Host:     "sub.proj-review.googlesource.com",
+					Change:   1,
+					Patchset: 1,
+				},
+			})
+			assert.Loosely(t, err, should.ErrLike("bad hostname ending with -review.googlesource.com"))
 		})
 	})
 }

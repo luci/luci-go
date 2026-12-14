@@ -1359,3 +1359,235 @@ func TestNextPartitionDays(t *testing.T) {
 		})
 	})
 }
+
+func TestHasCleanSubmittedTestResult(t *testing.T) {
+	ftt.Run("HasCleanSubmittedTestResult", t, func(t *ftt.Test) {
+		ctx := testutil.SpannerTestContext(t)
+		now := time.Date(2025, time.February, 12, 0, 0, 0, 0, time.UTC)
+		day := 24 * time.Hour
+
+		refMain := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+		refBranch := []byte{0x02, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+		refOther := []byte{0x03, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+		refMidOld := []byte{0x04, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+		refOld := []byte{0x05, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+		refVeryOld := []byte{0x06, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+
+		insertRow := func(ctx context.Context, testID, subRealm, invID string, partitionTime time.Time, srcs Sources) {
+			tr := NewTestResult().
+				WithProject("project").
+				WithTestID(testID).
+				WithVariantHash("vhash").
+				WithPartitionTime(partitionTime).
+				WithIngestedInvocationID(invID).
+				WithSubRealm(subRealm).
+				WithStatus(pb.TestResultStatus_PASS).
+				WithStatusV2(pb.TestResult_PASSED).
+				WithSources(srcs).
+				Build()
+			span.BufferWrite(ctx, tr.SaveUnverified())
+		}
+
+		_, err := span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
+			// Clean submitted rows on refMain in postsubmit.
+			insertRow(ctx, "test_id", "postsubmit", "inv-clean-1", now.Add(-1*day), Sources{
+				RefHash:  refMain,
+				Position: 100,
+			})
+			insertRow(ctx, "test_id", "postsubmit", "inv-clean-2", now.Add(-2*day), Sources{
+				RefHash:  refMain,
+				Position: 101,
+			})
+			// Unsubmitted CL-tagged row on refMain in presubmit: must be excluded.
+			insertRow(ctx, "test_id", "presubmit", "inv-cl", now.Add(-1*day), Sources{
+				RefHash:  refMain,
+				Position: 100,
+				Changelists: []Changelist{
+					{
+						Host:      "mygerrit-review.googlesource.com",
+						Change:    12345,
+						Patchset:  1,
+						OwnerKind: pb.ChangelistOwnerKind_HUMAN,
+					},
+				},
+			})
+			// Dirty row without changelists on refMain in presubmit: must be excluded.
+			insertRow(ctx, "test_id", "presubmit", "inv-dirty", now.Add(-1*day), Sources{
+				RefHash:  refMain,
+				Position: 100,
+				IsDirty:  true,
+			})
+			// Clean submitted row on refBranch in postsubmit-alt.
+			insertRow(ctx, "test_id", "postsubmit-alt", "inv-branch", now.Add(-5*day), Sources{
+				RefHash:  refBranch,
+				Position: 200,
+			})
+			// Clean submitted row for a different test on refOther: must be excluded.
+			insertRow(ctx, "other_test_id", "postsubmit", "inv-other-test", now.Add(-1*day), Sources{
+				RefHash:  refOther,
+				Position: 300,
+			})
+			// Clean submitted row with no SourceRefHash: must be excluded.
+			insertRow(ctx, "test_id", "postsubmit", "inv-no-ref", now.Add(-1*day), Sources{})
+			// Older clean submitted rows within 90-day retention.
+			insertRow(ctx, "test_id", "postsubmit", "inv-mid-old", now.Add(-30*day), Sources{
+				RefHash:  refMidOld,
+				Position: 60,
+			})
+			insertRow(ctx, "test_id", "postsubmit", "inv-old", now.Add(-60*day), Sources{
+				RefHash:  refOld,
+				Position: 50,
+			})
+			// Row older than 90-day retention window: must be excluded.
+			insertRow(ctx, "test_id", "postsubmit", "inv-very-old", now.Add(-95*day), Sources{
+				RefHash:  refVeryOld,
+				Position: 10,
+			})
+			return nil
+		})
+		assert.NoErr(t, err)
+
+		check := func(ctx context.Context, opts HasCleanSubmittedTestResultOptions) (bool, error) {
+			return HasCleanSubmittedTestResult(span.Single(ctx), opts, now)
+		}
+
+		t.Run("empty sub-realm or invalid ref hash returns false", func(t *ftt.Test) {
+			ok, err := check(ctx, HasCleanSubmittedTestResultOptions{
+				Project: "project",
+				TestID:  "test_id",
+				RefHash: refMain,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+
+			ok, err = check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+
+			ok, err = check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  []byte{0x01, 0x02},
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+		})
+
+		t.Run("returns true for matching clean submitted row", func(t *ftt.Test) {
+			ok, err := check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refMain,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeTrue)
+
+			ok, err = check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit-alt",
+				RefHash:  refBranch,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeTrue)
+		})
+
+		t.Run("excludes CL-tagged, dirty, mismatched sub-realm, and other-test rows", func(t *ftt.Test) {
+			// presubmit only has CL-tagged and dirty rows on refMain.
+			ok, err := check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "presubmit",
+				RefHash:  refMain,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+
+			// refBranch only has a clean row in postsubmit-alt, not postsubmit.
+			ok, err = check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refBranch,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+
+			// refOther only has a clean row for other_test_id.
+			ok, err = check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refOther,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+		})
+
+		t.Run("finds older clean rows within 90-day retention window", func(t *ftt.Test) {
+			parentCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			ok, err := check(parentCtx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refMidOld,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeTrue)
+
+			ok, err = check(parentCtx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refOld,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeTrue)
+		})
+
+		t.Run("excludes rows older than 90 days", func(t *ftt.Test) {
+			ok, err := check(ctx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refVeryOld,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+		})
+
+		t.Run("fails closed when remaining parent budget is too small", func(t *ftt.Test) {
+			shortCtx, cancel := context.WithTimeout(ctx, cleanSubmittedTestResultMinParentRemaining-500*time.Millisecond)
+			defer cancel()
+			ok, err := check(shortCtx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refMain,
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, ok, should.BeFalse)
+		})
+
+		t.Run("propagates error when parent context is already canceled", func(t *ftt.Test) {
+			canceledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			ok, err := check(canceledCtx, HasCleanSubmittedTestResultOptions{
+				Project:  "project",
+				TestID:   "test_id",
+				SubRealm: "postsubmit",
+				RefHash:  refMain,
+			})
+			assert.Loosely(t, err, should.ErrLike(context.Canceled))
+			assert.Loosely(t, ok, should.BeFalse)
+		})
+	})
+}

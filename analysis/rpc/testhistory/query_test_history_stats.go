@@ -41,9 +41,11 @@ func (s *testHistoryServer) QueryStats(ctx context.Context, req *pb.QueryTestHis
 	if err != nil {
 		return nil, err
 	}
+
+	now := clock.Now(ctx)
 	var previousTestID string
 	if req.FollowTestIdRenaming {
-		previousTestID, err = queryPreviousTestIDFromResultDB(ctx, req.Project, req.TestId)
+		previousTestID, err = queryPreviousTestIDFromResultDB(ctx, req.Project, req.TestId, req.Predicate.SubRealm, subRealms, now)
 		if err != nil {
 			return nil, err
 		}
@@ -63,10 +65,8 @@ func (s *testHistoryServer) QueryStats(ctx context.Context, req *pb.QueryTestHis
 		PageToken:               req.PageToken,
 	}
 
-	now := clock.Now(ctx)
 	readTxn, cancel := span.ReadOnlyTransaction(ctx)
 	defer cancel()
-
 	groups, nextPageToken, err := testresults.ReadTestHistoryStats(readTxn, opts, now)
 	if err != nil {
 		return nil, err

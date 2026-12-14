@@ -17,6 +17,7 @@ package testhistory
 import (
 	"context"
 
+	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	rdbpbutil "go.chromium.org/luci/resultdb/pbutil"
 	"go.chromium.org/luci/resultdb/rdbperms"
@@ -42,9 +43,10 @@ func (*testHistoryServer) QueryVariants(ctx context.Context, req *pb.QueryVarian
 	if err != nil {
 		return nil, err
 	}
+
 	var previousTestID string
 	if req.FollowTestIdRenaming {
-		previousTestID, err = queryPreviousTestIDFromResultDB(ctx, req.Project, req.TestId)
+		previousTestID, err = queryPreviousTestIDFromResultDB(ctx, req.Project, req.TestId, req.SubRealm, subRealms, clock.Now(ctx))
 		if err != nil {
 			return nil, err
 		}

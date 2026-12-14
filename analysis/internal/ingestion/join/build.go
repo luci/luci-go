@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	structpb "github.com/golang/protobuf/ptypes/struct"
 	"google.golang.org/genproto/protobuf/field_mask"
@@ -140,6 +141,15 @@ func JoinBuild(ctx context.Context, bbHost, project string, buildID int64) (proc
 		if err != nil {
 			return false, errors.Fmt("prepare changelists: %w", err)
 		}
+	} else if hasInvocation {
+		// Preserve Buildbucket input changelists (without making Gerrit RPCs)
+		// so verdict ingestion can reconcile legacy invocation sources against
+		// Buildbucket metadata.
+		gerritChanges := build.GetInput().GetGerritChanges()
+		changelists, err = extractChangelists(gerritChanges)
+		if err != nil {
+			return false, errors.Fmt("extract changelists: %w", err)
+		}
 	}
 
 	commit := build.Output.GetGitilesCommit()
@@ -171,9 +181,10 @@ func JoinBuild(ctx context.Context, bbHost, project string, buildID int64) (proc
 }
 
 func prepareChangelists(ctx context.Context, project string, gerritChanges []*bbpb.GerritChange) ([]*pb.Changelist, error) {
-	// Capture the tested changelists in sorted order. This ensures that for
-	// the same combination of CLs tested, the arrays are identical.
-	gerritChanges = sortChangelists(gerritChanges)
+	// Normalize dotless hostnames and capture the tested changelists in sorted
+	// order. This ensures that for the same combination of CLs tested, the
+	// arrays are identical.
+	gerritChanges = normalizeAndSortChangelists(gerritChanges)
 
 	// Truncate the list of changelists to avoid storing an excessive number.
 	// Apply truncation after sorting to ensure a stable set of changelists.
@@ -218,6 +229,42 @@ func prepareChangelists(ctx context.Context, project string, gerritChanges []*bb
 		})
 	}
 	return result, nil
+}
+
+// extractChangelists converts Buildbucket input Gerrit changes into sorted,
+// truncated LUCI Analysis changelists without querying Gerrit for owner kinds.
+func extractChangelists(gerritChanges []*bbpb.GerritChange) ([]*pb.Changelist, error) {
+	if len(gerritChanges) == 0 {
+		return nil, nil
+	}
+	gerritChanges = normalizeAndSortChangelists(gerritChanges)
+	if len(gerritChanges) > maximumCLs {
+		gerritChanges = gerritChanges[:maximumCLs]
+	}
+
+	result := make([]*pb.Changelist, 0, len(gerritChanges))
+	for _, change := range gerritChanges {
+		if err := testresults.ValidateGerritHostname(change.Host); err != nil {
+			return nil, err
+		}
+		result = append(result, &pb.Changelist{
+			Host:      change.Host,
+			Change:    change.Change,
+			Patchset:  int32(change.Patchset),
+			OwnerKind: pb.ChangelistOwnerKind_CHANGELIST_OWNER_UNSPECIFIED,
+		})
+	}
+	return result, nil
+}
+
+// normalizeGerritHost expands short dotless Gerrit hostnames (such as
+// "googleplex-android" used by LaunchControl/Android Build) to their full
+// googlesource.com hostname, matching pbutil.ChangelistFromResultDB.
+func normalizeGerritHost(host string) string {
+	if host != "" && !strings.Contains(host, ".") {
+		return host + testresults.GerritHostnameSuffix
+	}
+	return host
 }
 
 func extractTagValues(tags []*bbpb.StringPair, key string) []string {
@@ -274,26 +321,31 @@ func gardenerRotations(buildInputProperties *structpb.Struct) []string {
 	return rotations
 }
 
-// sortChangelists sorts a slice of changelists to be in ascending
-// lexicographical order by (host, change, patchset).
-func sortChangelists(cls []*bbpb.GerritChange) []*bbpb.GerritChange {
-	// Copy the CLs list to avoid modifying the passed arguments.
-	originalCLs := cls
-	cls = make([]*bbpb.GerritChange, len(originalCLs))
-	copy(cls, originalCLs)
+// normalizeAndSortChangelists returns a copy of cls with normalized Gerrit
+// hostnames, sorted in ascending lexicographical order by (host, change, patchset).
+func normalizeAndSortChangelists(cls []*bbpb.GerritChange) []*bbpb.GerritChange {
+	result := make([]*bbpb.GerritChange, len(cls))
+	for i, cl := range cls {
+		result[i] = &bbpb.GerritChange{
+			Host:     normalizeGerritHost(cl.Host),
+			Project:  cl.Project,
+			Change:   cl.Change,
+			Patchset: cl.Patchset,
+		}
+	}
 
-	sort.Slice(cls, func(i, j int) bool {
-		// Returns true iff cls[i] is less than cls[j].
-		if cls[i].Host < cls[j].Host {
+	sort.Slice(result, func(i, j int) bool {
+		// Returns true iff result[i] is less than result[j].
+		if result[i].Host < result[j].Host {
 			return true
 		}
-		if cls[i].Host == cls[j].Host && cls[i].Change < cls[j].Change {
+		if result[i].Host == result[j].Host && result[i].Change < result[j].Change {
 			return true
 		}
-		if cls[i].Host == cls[j].Host && cls[i].Change == cls[j].Change && cls[i].Patchset < cls[j].Patchset {
+		if result[i].Host == result[j].Host && result[i].Change == result[j].Change && result[i].Patchset < result[j].Patchset {
 			return true
 		}
 		return false
 	})
-	return cls
+	return result
 }

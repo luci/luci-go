@@ -16,9 +16,11 @@ package testhistory
 
 import (
 	"context"
+	"encoding/hex"
 	"time"
 
 	"go.chromium.org/luci/common/testing/ftt"
+	rdbpbutil "go.chromium.org/luci/resultdb/pbutil"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
 	"go.chromium.org/luci/resultdb/rdbperms"
 	"go.chromium.org/luci/server/auth/authtest"
@@ -33,6 +35,23 @@ import (
 var (
 	referenceTime = time.Date(2025, time.February, 12, 0, 0, 0, 0, time.UTC)
 	day           = 24 * time.Hour
+
+	mainSourceRef = &rdbpb.SourceRef{
+		System: &rdbpb.SourceRef_Gitiles{
+			Gitiles: &rdbpb.GitilesRef{
+				Host: "chromium.googlesource.com",
+				Ref:  "refs/heads/main",
+			},
+		},
+	}
+	otherSourceRef = &rdbpb.SourceRef{
+		System: &rdbpb.SourceRef_Gitiles{
+			Gitiles: &rdbpb.GitilesRef{
+				Host: "chromium.googlesource.com",
+				Ref:  "refs/heads/other",
+			},
+		},
+	}
 
 	var1 = pbutil.Variant("key1", "val1", "key2", "val1")
 	var2 = pbutil.Variant("key1", "val2", "key2", "val1")
@@ -113,7 +132,10 @@ func createTestResultData(ctx context.Context, t *ftt.Test) error {
 					},
 				})
 			} else {
-				baseTestResult = baseTestResult.WithSources(testresults.Sources{})
+				baseTestResult = baseTestResult.WithSources(testresults.Sources{
+					RefHash:  rdbpbutil.SourceRefHash(mainSourceRef),
+					Position: 100,
+				})
 			}
 
 			trs := testresults.NewTestVerdict().
@@ -150,28 +172,18 @@ func createFakeTestMetadataClient() *resultdb.FakeClient {
 	fakeRDBClient := &resultdb.FakeClient{
 		TestMetadata: []*rdbpb.TestMetadataDetail{
 			{
-				Project: "project",
-				TestId:  "test_id",
-				SourceRef: &rdbpb.SourceRef{
-					System: &rdbpb.SourceRef_Gitiles{
-						Gitiles: &rdbpb.GitilesRef{
-							Host: "chromium.googlesource.com",
-							Ref:  "refs/heads/other",
-						},
-					},
-				},
+				Project:   "project",
+				TestId:    "test_id",
+				RefHash:   hex.EncodeToString(rdbpbutil.SourceRefHash(otherSourceRef)),
+				SourceRef: otherSourceRef,
+				SubRealm:  "realm",
 			},
 			{
-				Project: "project",
-				TestId:  "test_id",
-				SourceRef: &rdbpb.SourceRef{
-					System: &rdbpb.SourceRef_Gitiles{
-						Gitiles: &rdbpb.GitilesRef{
-							Host: "chromium.googlesource.com",
-							Ref:  "refs/heads/main",
-						},
-					},
-				},
+				Project:   "project",
+				TestId:    "test_id",
+				RefHash:   hex.EncodeToString(rdbpbutil.SourceRefHash(mainSourceRef)),
+				SourceRef: mainSourceRef,
+				SubRealm:  "realm",
 				TestMetadata: &rdbpb.TestMetadata{
 					PreviousTestId: "previous_test_id",
 				},
