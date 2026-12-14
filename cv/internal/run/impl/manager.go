@@ -156,6 +156,8 @@ func New(
 
 var ignoreErrTag = errtag.Make("intentionally ignored RM error", true)
 
+// pokeInterval must stay shorter than handler.renotifyRunFinishedAfter, or RM's
+// own poke right after a Run ends would make it re-send RunFinished to PM.
 var pokeInterval = 5 * time.Minute
 
 var fakeHandlerKey = "Fake Run Events Handler"

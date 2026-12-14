@@ -39,6 +39,7 @@ import (
 	"go.chromium.org/luci/cv/internal/gerrit"
 	gf "go.chromium.org/luci/cv/internal/gerrit/gerritfake"
 	"go.chromium.org/luci/cv/internal/gerrit/trigger"
+	"go.chromium.org/luci/cv/internal/prjmanager/pmtest"
 	"go.chromium.org/luci/cv/internal/run"
 	"go.chromium.org/luci/cv/internal/run/impl/state"
 	"go.chromium.org/luci/cv/internal/run/runtest"
@@ -147,6 +148,55 @@ func TestPoke(t *testing.T) {
 			res, err := h.Poke(ctx, rs)
 			assert.NoErr(t, err)
 			assert.Loosely(t, res.State.Status, should.Equal(run.Status_CANCELLED))
+		})
+
+		t.Run("Ended run", func(t *ftt.Test) {
+			rs.Status = run.Status_FAILED
+			rs.EndTime = ct.Clock.Now().UTC()
+
+			t.Run("No-op if recently ended", func(t *ftt.Test) {
+				ct.Clock.Add(renotifyRunFinishedAfter - time.Second)
+				verifyNoOp()
+			})
+
+			t.Run("Cleans up expired long ops", func(t *ftt.Test) {
+				rs.EnqueueLongOp(&run.OngoingLongOps_Op{
+					Deadline: timestamppb.New(ct.Clock.Now().Add(-time.Hour)),
+					Work: &run.OngoingLongOps_Op_ExecutePostAction{
+						ExecutePostAction: &run.OngoingLongOps_Op_ExecutePostActionPayload{},
+					},
+				})
+				res, err := h.Poke(ctx, rs)
+				assert.NoErr(t, err)
+				assert.Loosely(t, res.State.OngoingLongOps.GetOps(), should.BeEmpty)
+			})
+
+			t.Run("Re-sends RunFinished to PM if ended long ago", func(t *ftt.Test) {
+				ct.Clock.Add(renotifyRunFinishedAfter + time.Second)
+				res, err := h.Poke(ctx, rs)
+				assert.NoErr(t, err)
+				assert.That(t, res.State, should.Match(rs))
+				assert.Loosely(t, deps.clUpdater.refreshedCLs, should.BeEmpty)
+				assert.Loosely(t, res.SideEffectFn, should.NotBeNil)
+				assert.NoErr(t, datastore.RunInTransaction(ctx, res.SideEffectFn, nil))
+				pmtest.AssertReceivedRunFinished(t, ctx, rid, run.Status_FAILED)
+			})
+
+			t.Run("Cleans up expired long ops and re-sends RunFinished", func(t *ftt.Test) {
+				ct.Clock.Add(renotifyRunFinishedAfter + time.Second)
+				rs.EnqueueLongOp(&run.OngoingLongOps_Op{
+					Deadline: timestamppb.New(ct.Clock.Now().Add(-time.Hour)),
+					Work: &run.OngoingLongOps_Op_ExecutePostAction{
+						ExecutePostAction: &run.OngoingLongOps_Op_ExecutePostActionPayload{},
+					},
+				})
+				res, err := h.Poke(ctx, rs)
+				assert.NoErr(t, err)
+				assert.Loosely(t, res.State.OngoingLongOps.GetOps(), should.BeEmpty)
+				assert.Loosely(t, res.SideEffectFn, should.NotBeNil)
+				assert.NoErr(t, datastore.RunInTransaction(ctx, res.SideEffectFn, nil))
+				pmtest.AssertReceivedRunFinished(t, ctx, rid, run.Status_FAILED)
+			})
 		})
 
 		t.Run("Tree checks", func(t *ftt.Test) {
@@ -258,10 +308,6 @@ func TestPoke(t *testing.T) {
 		})
 
 		t.Run("CLs Refresh", func(t *ftt.Test) {
-			t.Run("No-op if finalized", func(t *ftt.Test) {
-				rs.Status = run.Status_CANCELLED
-				verifyNoOp()
-			})
 			t.Run("No-op if recently created", func(t *ftt.Test) {
 				rs.CreateTime = ct.Clock.Now()
 				rs.LatestCLsRefresh = time.Time{}
@@ -365,10 +411,6 @@ func TestPoke(t *testing.T) {
 					},
 				},
 			}
-			t.Run("No-op if finalized", func(t *ftt.Test) {
-				rs.Status = run.Status_CANCELLED
-				verifyNoOp()
-			})
 			t.Run("No-op if recently created", func(t *ftt.Test) {
 				rs.CreateTime = ct.Clock.Now()
 				rs.LatestTryjobsRefresh = time.Time{}
