@@ -26,25 +26,43 @@ import {
 import { ANDROID_REPAIR_QUEUE_QUERY_KEY } from './use_android_repair_queue';
 import { ANDROID_WORKFORCE_ACTIVITY_QUERY_KEY } from './use_android_workforce_activity';
 
+export type ClaimAndroidRepairTaskInput = Omit<
+  ClaimAndroidRepairTaskRequest,
+  'siteId'
+> & {
+  readonly siteId?: string;
+};
+
 interface UseAndroidRepairTaskMutationOptions {
   onError?: (err: Error) => void;
 }
 
+export interface UseClaimAndroidRepairTaskOptions
+  extends UseAndroidRepairTaskMutationOptions {
+  siteId?: string;
+}
+
 export const useClaimAndroidRepairTask = (
-  options?: UseAndroidRepairTaskMutationOptions,
+  options?: UseClaimAndroidRepairTaskOptions,
 ) => {
   const client = useFleetConsoleClient();
   const currentUser = useCurrentUserEmail();
+  const defaultSiteId = options?.siteId ?? '';
 
   return useRepairQueueOptimisticMutation<
     ClaimAndroidRepairTaskResponse,
-    ClaimAndroidRepairTaskRequest,
+    ClaimAndroidRepairTaskInput,
     AndroidRepairQueueItem
   >({
     queryKey: ANDROID_REPAIR_QUEUE_QUERY_KEY,
     invalidateQueryKeys: [ANDROID_WORKFORCE_ACTIVITY_QUERY_KEY],
-    mutationFn: (req: ClaimAndroidRepairTaskRequest) =>
-      client.ClaimAndroidRepairTask(req),
+    mutationFn: (req: ClaimAndroidRepairTaskInput) =>
+      client.ClaimAndroidRepairTask(
+        ClaimAndroidRepairTaskRequest.fromPartial({
+          ...req,
+          siteId: req.siteId ?? defaultSiteId,
+        }),
+      ),
     updateItem: (item) => ({
       ...item,
       claimedBy: currentUser,

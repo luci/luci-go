@@ -197,6 +197,43 @@ describe('useClaimAndroidRepairTask and useUnclaimAndroidRepairTask', () => {
       expect(cachedData?.repairQueueItems[0].claimedBy).toBe('');
       expect(cachedData?.inProgressCount).toBe(1);
     });
+
+    it('forwards hook siteId and allows per-call siteId override on ClaimAndroidRepairTask', async () => {
+      mockClaimAndroidRepairTask.mockResolvedValue({
+        repairQueueItem: { ...MOCK_ITEMS[0], claimedBy: 'user@example.com' },
+      });
+
+      const { result } = renderHook(
+        () => useClaimAndroidRepairTask({ siteId: 'US-SJC-MDPT9' }),
+        { wrapper: createWrapper() },
+      );
+
+      act(() => {
+        result.current.mutate({ taskId: '101', etag: 'etag-101' });
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(mockClaimAndroidRepairTask).toHaveBeenCalledWith({
+        taskId: '101',
+        etag: 'etag-101',
+        siteId: 'US-SJC-MDPT9',
+      });
+
+      act(() => {
+        result.current.mutate({
+          taskId: '102',
+          etag: 'etag-102',
+          siteId: 'US-PAO-EM53',
+        });
+      });
+      await waitFor(() =>
+        expect(mockClaimAndroidRepairTask).toHaveBeenCalledTimes(2),
+      );
+      expect(mockClaimAndroidRepairTask).toHaveBeenLastCalledWith({
+        taskId: '102',
+        etag: 'etag-102',
+        siteId: 'US-PAO-EM53',
+      });
+    });
   });
 
   describe('useUnclaimAndroidRepairTask', () => {

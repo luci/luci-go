@@ -391,6 +391,12 @@ export interface ClaimAndroidRepairTaskRequest {
    * the current etag of the task, the request will fail with ABORTED.
    */
   readonly etag: string;
+  /**
+   * Optional PhysicalSite ID (`physical_sites.id`) scoping pickup_rank,
+   * historical_priority_score, and task membership to a physical site.
+   * Empty claims against the workspace-wide queue and ruleset (`site_id = ""`).
+   */
+  readonly siteId: string;
 }
 
 export interface ClaimAndroidRepairTaskResponse {
@@ -502,6 +508,12 @@ export interface GetAndroidWorkforceActivityRequest {
    * If TIMEFRAME_UNSPECIFIED, defaults to TIMEFRAME_1D.
    */
   readonly timeframe: GetAndroidWorkforceActivityRequest_Timeframe;
+  /**
+   * Optional PhysicalSite ID (`physical_sites.id`) scoping historical
+   * aggregates, open claimed tasks, and live priority scoring to a physical
+   * site. Empty returns workspace-wide metrics scored with `site_id = ""` rules.
+   */
+  readonly siteId: string;
 }
 
 export enum GetAndroidWorkforceActivityRequest_Timeframe {
@@ -3694,7 +3706,7 @@ export const ListAndroidRepairQueueResponse: MessageFns<ListAndroidRepairQueueRe
 };
 
 function createBaseClaimAndroidRepairTaskRequest(): ClaimAndroidRepairTaskRequest {
-  return { taskId: "0", etag: "" };
+  return { taskId: "0", etag: "", siteId: "" };
 }
 
 export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskRequest> = {
@@ -3704,6 +3716,9 @@ export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskReq
     }
     if (message.etag !== "") {
       writer.uint32(18).string(message.etag);
+    }
+    if (message.siteId !== "") {
+      writer.uint32(26).string(message.siteId);
     }
     return writer;
   },
@@ -3737,6 +3752,14 @@ export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskReq
             message.etag = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.siteId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3757,6 +3780,11 @@ export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskReq
         ? globalThis.String(object.task_id)
         : "0",
       etag: isSet(object.etag) ? globalThis.String(object.etag) : "",
+      siteId: isSet(object.siteId)
+        ? globalThis.String(object.siteId)
+        : isSet(object.site_id)
+        ? globalThis.String(object.site_id)
+        : "",
     };
   },
 
@@ -3768,6 +3796,9 @@ export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskReq
     if (message.etag !== "") {
       obj.etag = message.etag;
     }
+    if (message.siteId !== "") {
+      obj.siteId = message.siteId;
+    }
     return obj;
   },
 
@@ -3778,6 +3809,7 @@ export const ClaimAndroidRepairTaskRequest: MessageFns<ClaimAndroidRepairTaskReq
     const message = createBaseClaimAndroidRepairTaskRequest() as any;
     message.taskId = object.taskId ?? "0";
     message.etag = object.etag ?? "";
+    message.siteId = object.siteId ?? "";
     return message;
   },
 };
@@ -4808,7 +4840,7 @@ export const DeleteAndroidPriorityRuleResponse: MessageFns<DeleteAndroidPriority
 };
 
 function createBaseGetAndroidWorkforceActivityRequest(): GetAndroidWorkforceActivityRequest {
-  return { workspace: 0, timeframe: 0 };
+  return { workspace: 0, timeframe: 0, siteId: "" };
 }
 
 export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceActivityRequest> = {
@@ -4818,6 +4850,9 @@ export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceA
     }
     if (message.timeframe !== 0) {
       writer.uint32(16).int32(message.timeframe);
+    }
+    if (message.siteId !== "") {
+      writer.uint32(26).string(message.siteId);
     }
     return writer;
   },
@@ -4851,6 +4886,14 @@ export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceA
             message.timeframe = reader.int32() as any;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.siteId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4867,6 +4910,11 @@ export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceA
     return {
       workspace: isSet(object.workspace) ? androidWorkspaceFromJSON(object.workspace) : 0,
       timeframe: isSet(object.timeframe) ? getAndroidWorkforceActivityRequest_TimeframeFromJSON(object.timeframe) : 0,
+      siteId: isSet(object.siteId)
+        ? globalThis.String(object.siteId)
+        : isSet(object.site_id)
+        ? globalThis.String(object.site_id)
+        : "",
     };
   },
 
@@ -4878,6 +4926,9 @@ export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceA
     if (message.timeframe !== 0) {
       obj.timeframe = getAndroidWorkforceActivityRequest_TimeframeToJSON(message.timeframe);
     }
+    if (message.siteId !== "") {
+      obj.siteId = message.siteId;
+    }
     return obj;
   },
 
@@ -4888,6 +4939,7 @@ export const GetAndroidWorkforceActivityRequest: MessageFns<GetAndroidWorkforceA
     const message = createBaseGetAndroidWorkforceActivityRequest() as any;
     message.workspace = object.workspace ?? 0;
     message.timeframe = object.timeframe ?? 0;
+    message.siteId = object.siteId ?? "";
     return message;
   },
 };
