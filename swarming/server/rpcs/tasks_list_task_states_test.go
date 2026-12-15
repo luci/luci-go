@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -50,25 +49,25 @@ func TestListTaskStates(t *testing.T) {
 		return resp.States, nil
 	}
 
-	ftt.Run("Requires task_ids", t, func(t *ftt.Test) {
+	t.Run("Requires task_ids", func(t *testing.T) {
 		_, err := call(nil)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("task_ids is required"))
 	})
 
-	ftt.Run("Limits task_ids", t, func(t *ftt.Test) {
+	t.Run("Limits task_ids", func(t *testing.T) {
 		_, err := call(make([]string, 1001))
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("task_ids length should be no more than"))
 	})
 
-	ftt.Run("Checks task_ids are valid", t, func(t *ftt.Test) {
+	t.Run("Checks task_ids are valid", func(t *testing.T) {
 		_, err := call([]string{tasks["running-0"], "zzz"})
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("task_ids: zzz: bad task ID"))
 	})
 
-	ftt.Run("Checks for dups", t, func(t *ftt.Test) {
+	t.Run("Checks for dups", func(t *testing.T) {
 		_, err := call([]string{
 			tasks["running-0"],
 			tasks["running-1"],
@@ -79,7 +78,7 @@ func TestListTaskStates(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(fmt.Sprintf("%s is specified more than once", tasks["running-0"])))
 	})
 
-	ftt.Run("Missing", t, func(t *ftt.Test) {
+	t.Run("Missing", func(t *testing.T) {
 		_, err := call([]string{
 			tasks["running-0"],
 			tasks["missing-0"],
@@ -89,7 +88,7 @@ func TestListTaskStates(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(fmt.Sprintf("%s: no such task", tasks["missing-0"])))
 	})
 
-	ftt.Run("Access denied", t, func(t *ftt.Test) {
+	t.Run("Access denied", func(t *testing.T) {
 		_, err := call([]string{
 			tasks["running-0"],
 			tasks["running-1"],
@@ -100,7 +99,7 @@ func TestListTaskStates(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("doesn't have permission"))
 	})
 
-	ftt.Run("Success", t, func(t *ftt.Test) {
+	t.Run("Success", func(t *testing.T) {
 		resp, err := call([]string{
 			tasks["running-0"],
 			tasks["success-0"],
