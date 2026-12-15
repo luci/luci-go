@@ -25,7 +25,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -54,35 +53,33 @@ func installTestSecret(ctx context.Context) context.Context {
 func TestLogToBQ(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("logToBQ", t, func(c *ftt.Test) {
-		b := &bqlog.Bundler{
-			CloudProject: "project",
-			Dataset:      "dataset",
-		}
-		ctx := withBundler(context.Background(), b)
-		b.RegisterSink(bqlog.Sink{
-			Prototype: &pb.PRPCRequestLog{},
-			Table:     "table",
-		})
-		b.Start(ctx, &bqlog.FakeBigQueryWriter{
-			Send: func(req *storagepb.AppendRowsRequest) error {
-				rows := req.GetProtoRows().GetRows().GetSerializedRows()
-				// TODO(crbug/1250459): Check that rows being sent to BQ look correct.
-				assert.Loosely(c, len(rows), should.Equal(1))
-				return nil
-			},
-		})
-		defer b.Shutdown(ctx)
-
-		logToBQ(ctx, "id", "parent", "method")
+	b := &bqlog.Bundler{
+		CloudProject: "project",
+		Dataset:      "dataset",
+	}
+	ctx := withBundler(context.Background(), b)
+	b.RegisterSink(bqlog.Sink{
+		Prototype: &pb.PRPCRequestLog{},
+		Table:     "table",
 	})
+	b.Start(ctx, &bqlog.FakeBigQueryWriter{
+		Send: func(req *storagepb.AppendRowsRequest) error {
+			rows := req.GetProtoRows().GetRows().GetSerializedRows()
+			// TODO(crbug/1250459): Check that rows being sent to BQ look correct.
+			assert.Loosely(t, len(rows), should.Equal(1))
+			return nil
+		},
+	})
+	defer b.Shutdown(ctx)
+
+	logToBQ(ctx, "id", "parent", "method")
 }
 
 func TestValidateTags(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validate build set", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
+	t.Run("validate build set", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
 			// test gitiles format
 			gitiles := fmt.Sprintf("commit/gitiles/chromium.googlesource.com/chromium/src/+/%s", strings.Repeat("a", 40))
 			assert.Loosely(t, validateBuildSet(gitiles), should.BeNil)
@@ -91,7 +88,7 @@ func TestValidateTags(t *testing.T) {
 			// test user format
 			assert.Loosely(t, validateBuildSet("myformat/x"), should.BeNil)
 		})
-		t.Run("invalid", func(t *ftt.Test) {
+		t.Run("invalid", func(t *testing.T) {
 			gitiles := fmt.Sprintf("commit/gitiles/chromium.googlesource.com/a/chromium/src/+/%s", strings.Repeat("a", 40))
 			assert.Loosely(t, validateBuildSet(gitiles), should.ErrLike(`gitiles project must not start with "a/"`))
 			gitiles = fmt.Sprintf("commit/gitiles/chromium.googlesource.com/chromium/src.git/+/%s", strings.Repeat("a", 40))
@@ -102,8 +99,8 @@ func TestValidateTags(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validate tags", t, func(t *ftt.Test) {
-		t.Run("invalid", func(t *ftt.Test) {
+	t.Run("validate tags", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
 			// in general
 			assert.Loosely(t, validateTags([]*pb.StringPair{{Key: "k:1", Value: "v"}}, TagNew), should.ErrLike("cannot have a colon"))
 
@@ -143,29 +140,29 @@ func TestValidateTags(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validate summary_markdown", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
+	t.Run("validate summary_markdown", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
 			assert.Loosely(t, validateSummaryMarkdown("[this](http://example.org) is a link"), should.BeNil)
 		})
 
-		t.Run("too big", func(t *ftt.Test) {
+		t.Run("too big", func(t *testing.T) {
 			assert.Loosely(t, validateSummaryMarkdown(strings.Repeat("☕", protoutil.SummaryMarkdownMaxLength)), should.ErrLike("too big to accept"))
 		})
 	})
 
-	ftt.Run("validateCommit", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("validateCommit", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			err := validateCommit(nil)
 			assert.Loosely(t, err, should.ErrLike("host is required"))
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			cm := &pb.GitilesCommit{}
 			err := validateCommit(cm)
 			assert.Loosely(t, err, should.ErrLike("host is required"))
 		})
 
-		t.Run("project", func(t *ftt.Test) {
+		t.Run("project", func(t *testing.T) {
 			cm := &pb.GitilesCommit{
 				Host: "host",
 			}
@@ -173,8 +170,8 @@ func TestValidateTags(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("project is required"))
 		})
 
-		t.Run("id", func(t *ftt.Test) {
-			t.Run("invalid ID", func(t *ftt.Test) {
+		t.Run("id", func(t *testing.T) {
+			t.Run("invalid ID", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:    "host",
 					Project: "project",
@@ -185,7 +182,7 @@ func TestValidateTags(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("id must match"))
 			})
 
-			t.Run("position", func(t *ftt.Test) {
+			t.Run("position", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:     "host",
 					Project:  "project",
@@ -197,8 +194,8 @@ func TestValidateTags(t *testing.T) {
 			})
 		})
 
-		t.Run("ref", func(t *ftt.Test) {
-			t.Run("invalid ref", func(t *ftt.Test) {
+		t.Run("ref", func(t *testing.T) {
+			t.Run("invalid ref", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:    "host",
 					Project: "project",
@@ -208,7 +205,7 @@ func TestValidateTags(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("ref must match"))
 			})
 
-			t.Run("valid, but w/ invalid ID", func(t *ftt.Test) {
+			t.Run("valid, but w/ invalid ID", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:    "host",
 					Project: "project",
@@ -220,7 +217,7 @@ func TestValidateTags(t *testing.T) {
 			})
 		})
 
-		t.Run("neither ID nor ref", func(t *ftt.Test) {
+		t.Run("neither ID nor ref", func(t *testing.T) {
 			cm := &pb.GitilesCommit{
 				Host:    "host",
 				Project: "project",
@@ -229,8 +226,8 @@ func TestValidateTags(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("one of"))
 		})
 
-		t.Run("valid", func(t *ftt.Test) {
-			t.Run("id", func(t *ftt.Test) {
+		t.Run("valid", func(t *testing.T) {
+			t.Run("id", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:    "host",
 					Project: "project",
@@ -240,7 +237,7 @@ func TestValidateTags(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("ref", func(t *ftt.Test) {
+			t.Run("ref", func(t *testing.T) {
 				cm := &pb.GitilesCommit{
 					Host:     "host",
 					Project:  "project",
@@ -253,16 +250,16 @@ func TestValidateTags(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validateCommitWithRef", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("validateCommitWithRef", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			assert.Loosely(t, validateCommitWithRef(nil), should.ErrLike("ref is required"))
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			assert.Loosely(t, validateCommitWithRef(&pb.GitilesCommit{}), should.ErrLike("ref is required"))
 		})
 
-		t.Run("with id", func(t *ftt.Test) {
+		t.Run("with id", func(t *testing.T) {
 			cm := &pb.GitilesCommit{
 				Host:    "host",
 				Project: "project",
@@ -271,7 +268,7 @@ func TestValidateTags(t *testing.T) {
 			assert.Loosely(t, validateCommitWithRef(cm), should.ErrLike("ref is required"))
 		})
 
-		t.Run("with ref", func(t *ftt.Test) {
+		t.Run("with ref", func(t *testing.T) {
 			cm := &pb.GitilesCommit{
 				Host:     "host",
 				Project:  "project",
@@ -286,7 +283,8 @@ func TestValidateTags(t *testing.T) {
 func TestValidateBuildToken(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validateBuildToken", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, string, string) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, time.Unix(1444945245, 0))
 		ctx = installTestSecret(ctx)
@@ -307,23 +305,27 @@ func TestValidateBuildToken(t *testing.T) {
 			UpdateToken: tk1,
 		}
 		assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
+		return ctx, tk1, tk2
+	}
 
-		t.Run("Works", func(t *ftt.Test) {
-			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk1))
+	t.Run("Works", func(t *testing.T) {
+		ctx, tk1, _ := setup(t)
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk1))
+		_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("Fails", func(t *testing.T) {
+		t.Run("if unmatched", func(t *testing.T) {
+			ctx, _, tk2 := setup(t)
+			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk2))
 			_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
-
-		t.Run("Fails", func(t *ftt.Test) {
-			t.Run("if unmatched", func(t *ftt.Test) {
-				ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk2))
-				_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-			t.Run("if missing", func(t *ftt.Test) {
-				_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
+		t.Run("if missing", func(t *testing.T) {
+			ctx, _, _ := setup(t)
+			_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
 	})
 }
@@ -331,7 +333,8 @@ func TestValidateBuildToken(t *testing.T) {
 func TestValidateBuildTaskToken(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validateBuildTaskToken", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, string, string) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, time.Unix(1444945245, 0))
 		ctx = installTestSecret(ctx)
@@ -354,27 +357,32 @@ func TestValidateBuildTaskToken(t *testing.T) {
 			},
 		}
 		assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
+		return ctx, tk1, tk2
+	}
 
-		t.Run("Works", func(t *ftt.Test) {
-			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk1))
+	t.Run("Works", func(t *testing.T) {
+		ctx, tk1, _ := setup(t)
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk1))
+		_, err := validateToken(ctx, 1, pb.TokenBody_TASK)
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("Fails", func(t *testing.T) {
+		t.Run("if unmatched", func(t *testing.T) {
+			ctx, _, tk2 := setup(t)
+			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk2))
 			_, err := validateToken(ctx, 1, pb.TokenBody_TASK)
-			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
-
-		t.Run("Fails", func(t *ftt.Test) {
-			t.Run("if unmatched", func(t *ftt.Test) {
-				ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(buildbucket.BuildbucketTokenHeader, tk2))
-				_, err := validateToken(ctx, 1, pb.TokenBody_TASK)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-			t.Run("if missing", func(t *ftt.Test) {
-				_, err := validateToken(ctx, 1, pb.TokenBody_TASK)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-			t.Run("if wrong purpose", func(t *ftt.Test) {
-				_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
+		t.Run("if missing", func(t *testing.T) {
+			ctx, _, _ := setup(t)
+			_, err := validateToken(ctx, 1, pb.TokenBody_TASK)
+			assert.Loosely(t, err, should.NotBeNil)
+		})
+		t.Run("if wrong purpose", func(t *testing.T) {
+			ctx, _, _ := setup(t)
+			_, err := validateToken(ctx, 1, pb.TokenBody_BUILD)
+			assert.Loosely(t, err, should.NotBeNil)
 		})
 	})
 }
