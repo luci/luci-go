@@ -157,161 +157,169 @@ func makePackageZip(pkgName string, manifest ...pkg.Manifest) []byte {
 func TestMetadataFetching(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		_, _, as := testutil.TestingContext(
-			authtest.MockMembership("user:prefixes-viewer@google.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
-			authtest.MockPermission("user:realm-viewer@example.com", "project:realm", perm.ReadLegacyRoles.Perm()),
-		)
+	_, _, as := testutil.TestingContext(
+		authtest.MockMembership("user:prefixes-viewer@google.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
+		authtest.MockPermission("user:realm-viewer@example.com", "project:realm", perm.ReadLegacyRoles.Perm()),
+	)
 
-		meta := testutil.MetadataStore{}
+	meta := testutil.MetadataStore{}
 
-		// ACL.
-		rootMeta := meta.Populate("", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"user:admin@google.com"},
-				},
+	// ACL.
+	rootMeta := meta.Populate("", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"user:admin@google.com"},
 			},
-		})
-		topMeta := meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"user:top-owner@google.com"},
-				},
+		},
+	})
+	topMeta := meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"user:top-owner@google.com"},
 			},
-		})
+		},
+	})
 
-		// The metadata to be fetched.
-		leafMeta := meta.Populate("a/b/c/d", &repopb.PrefixMetadata{
-			UpdateUser: "user:someone@google.com",
-		})
+	// The metadata to be fetched.
+	leafMeta := meta.Populate("a/b/c/d", &repopb.PrefixMetadata{
+		UpdateUser: "user:someone@google.com",
+	})
 
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{
-				Global: prefixcfg.DefaultGlobalGroups(),
-				Service: &prefixcfg.ServiceEntry{
-					EnableLegacyAclFallback: true,
-				},
-				Realm: "project:realm",
-			}, nil
+	impl := newMockImpl(&meta, nil)
+	impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+		return &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}, nil
+	}
+
+	callGet := func(prefix string, user identity.Identity) (*repopb.PrefixMetadata, error) {
+		return impl.GetPrefixMetadata(as(user.Email()), &repopb.PrefixRequest{Prefix: prefix})
+	}
+
+	callGetInherited := func(prefix string, user identity.Identity) ([]*repopb.PrefixMetadata, error) {
+		resp, err := impl.GetInheritedPrefixMetadata(as(user.Email()), &repopb.PrefixRequest{Prefix: prefix})
+		if err != nil {
+			return nil, err
 		}
+		return resp.PerPrefixMetadata, nil
+	}
 
-		callGet := func(prefix string, user identity.Identity) (*repopb.PrefixMetadata, error) {
-			return impl.GetPrefixMetadata(as(user.Email()), &repopb.PrefixRequest{Prefix: prefix})
-		}
+	t.Run("GetPrefixMetadata happy path", func(t *testing.T) {
+		resp, err := callGet("a/b/c/d", "user:top-owner@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(leafMeta))
+	})
 
-		callGetInherited := func(prefix string, user identity.Identity) ([]*repopb.PrefixMetadata, error) {
-			resp, err := impl.GetInheritedPrefixMetadata(as(user.Email()), &repopb.PrefixRequest{Prefix: prefix})
-			if err != nil {
-				return nil, err
-			}
-			return resp.PerPrefixMetadata, nil
-		}
+	t.Run("GetPrefixMetadata happy path via global group", func(t *testing.T) {
+		resp, err := callGet("a/b/c/d", "user:prefixes-viewer@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(leafMeta))
+	})
 
-		t.Run("GetPrefixMetadata happy path", func(t *ftt.Test) {
-			resp, err := callGet("a/b/c/d", "user:top-owner@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(leafMeta))
-		})
+	t.Run("GetPrefixMetadata happy path via realm permission", func(t *testing.T) {
+		resp, err := callGet("a/b/c/d", "user:realm-viewer@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(leafMeta))
+	})
 
-		t.Run("GetPrefixMetadata happy path via global group", func(t *ftt.Test) {
-			resp, err := callGet("a/b/c/d", "user:prefixes-viewer@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(leafMeta))
-		})
+	t.Run("GetInheritedPrefixMetadata happy path", func(t *testing.T) {
+		resp, err := callGetInherited("a/b/c/d", "user:top-owner@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
+	})
 
-		t.Run("GetPrefixMetadata happy path via realm permission", func(t *ftt.Test) {
-			resp, err := callGet("a/b/c/d", "user:realm-viewer@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(leafMeta))
-		})
+	t.Run("GetInheritedPrefixMetadata happy path via global group", func(t *testing.T) {
+		resp, err := callGetInherited("a/b/c/d", "user:prefixes-viewer@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
+	})
 
-		t.Run("GetInheritedPrefixMetadata happy path", func(t *ftt.Test) {
-			resp, err := callGetInherited("a/b/c/d", "user:top-owner@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
-		})
+	t.Run("GetInheritedPrefixMetadata happy path via realm permission", func(t *testing.T) {
+		resp, err := callGetInherited("a/b/c/d", "user:realm-viewer@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
+	})
 
-		t.Run("GetInheritedPrefixMetadata happy path via global group", func(t *ftt.Test) {
-			resp, err := callGetInherited("a/b/c/d", "user:prefixes-viewer@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
-		})
+	t.Run("GetPrefixMetadata bad prefix", func(t *testing.T) {
+		resp, err := callGet("a//", "user:top-owner@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, resp, should.BeNil)
+	})
 
-		t.Run("GetInheritedPrefixMetadata happy path via realm permission", func(t *ftt.Test) {
-			resp, err := callGetInherited("a/b/c/d", "user:realm-viewer@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta, leafMeta}))
-		})
+	t.Run("GetInheritedPrefixMetadata bad prefix", func(t *testing.T) {
+		resp, err := callGetInherited("a//", "user:top-owner@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, resp, should.BeNil)
+	})
 
-		t.Run("GetPrefixMetadata bad prefix", func(t *ftt.Test) {
-			resp, err := callGet("a//", "user:top-owner@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, resp, should.BeNil)
-		})
+	t.Run("GetPrefixMetadata no metadata, caller has access", func(t *testing.T) {
+		resp, err := callGet("a/b", "user:top-owner@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, resp, should.BeNil)
+	})
 
-		t.Run("GetInheritedPrefixMetadata bad prefix", func(t *ftt.Test) {
-			resp, err := callGetInherited("a//", "user:top-owner@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, resp, should.BeNil)
-		})
+	t.Run("GetInheritedPrefixMetadata no metadata, caller has access", func(t *testing.T) {
+		resp, err := callGetInherited("a/b", "user:top-owner@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta}))
+	})
 
-		t.Run("GetPrefixMetadata no metadata, caller has access", func(t *ftt.Test) {
-			resp, err := callGet("a/b", "user:top-owner@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, resp, should.BeNil)
-		})
+	t.Run("GetPrefixMetadata no metadata, caller has no access", func(t *testing.T) {
+		resp, err := callGet("a/b", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
+		// Existing metadata that the caller has no access to produces same error,
+		// so unauthorized callers can't easily distinguish between the two.
+		resp, err = callGet("a/b/c/d", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
+		// Same for completely unknown prefix.
+		resp, err = callGet("zzz", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
+	})
 
-		t.Run("GetInheritedPrefixMetadata no metadata, caller has access", func(t *ftt.Test) {
-			resp, err := callGetInherited("a/b", "user:top-owner@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match([]*repopb.PrefixMetadata{rootMeta, topMeta}))
-		})
-
-		t.Run("GetPrefixMetadata no metadata, caller has no access", func(t *ftt.Test) {
-			resp, err := callGet("a/b", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-			// Existing metadata that the caller has no access to produces same error,
-			// so unauthorized callers can't easily distinguish between the two.
-			resp, err = callGet("a/b/c/d", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-			// Same for completely unknown prefix.
-			resp, err = callGet("zzz", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-		})
-
-		t.Run("GetInheritedPrefixMetadata no metadata, caller has no access", func(t *ftt.Test) {
-			resp, err := callGetInherited("a/b", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-			// Existing metadata that the caller has no access to produces same error,
-			// so unauthorized callers can't easily distinguish between the two.
-			resp, err = callGetInherited("a/b/c/d", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-			// Same for completely unknown prefix.
-			resp, err = callGetInherited("zzz", "user:someone-else@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, resp, should.BeNil)
-		})
+	t.Run("GetInheritedPrefixMetadata no metadata, caller has no access", func(t *testing.T) {
+		resp, err := callGetInherited("a/b", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
+		// Existing metadata that the caller has no access to produces same error,
+		// so unauthorized callers can't easily distinguish between the two.
+		resp, err = callGetInherited("a/b/c/d", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
+		// Same for completely unknown prefix.
+		resp, err = callGetInherited("zzz", "user:someone-else@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, resp, should.BeNil)
 	})
 }
 
 func TestMetadataUpdating(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx        context.Context
+		tc         interface{ Add(time.Duration) }
+		meta       *testutil.MetadataStore
+		impl       *repoImpl
+		callUpdate func(user identity.Identity, m *repopb.PrefixMetadata) (*repopb.PrefixMetadata, error)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, tc, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-diagnose@google.com", "project:realm", perm.DiagnoseACL.Perm()),
 		)
 
-		meta := testutil.MetadataStore{}
+		meta := &testutil.MetadataStore{}
 
 		// ACL.
 		meta.Populate("", &repopb.PrefixMetadata{
@@ -331,7 +339,7 @@ func TestMetadataUpdating(t *testing.T) {
 			},
 		})
 
-		impl := newMockImpl(&meta, nil)
+		impl := newMockImpl(meta, nil)
 
 		callUpdate := func(user identity.Identity, m *repopb.PrefixMetadata) (md *repopb.PrefixMetadata, err error) {
 			err = datastore.RunInTransaction(as(user.Email()), func(ctx context.Context) (err error) {
@@ -341,358 +349,384 @@ func TestMetadataUpdating(t *testing.T) {
 			return
 		}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			// Create new metadata entry.
-			meta, err := callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
-				Prefix:     "a/b/",
-				UpdateTime: timestamppb.New(time.Unix(10000, 0)), // should be overwritten
-				UpdateUser: "user:zzz@google.com",                // should be overwritten
-				Acls: []*repopb.PrefixMetadata_ACL{
+		return &fixture{
+			ctx:        ctx,
+			tc:         tc,
+			meta:       meta,
+			impl:       impl,
+			callUpdate: callUpdate,
+		}
+	}
+
+	t.Run("Happy path", func(t *testing.T) {
+		f := setup(t)
+
+		// Create new metadata entry.
+		meta, err := f.callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
+			Prefix:     "a/b/",
+			UpdateTime: timestamppb.New(time.Unix(10000, 0)), // should be overwritten
+			UpdateUser: "user:zzz@google.com",                // should be overwritten
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		expected := &repopb.PrefixMetadata{
+			Prefix:      "a/b",
+			Fingerprint: "NKnSLux04lkv5WDj-g_Pq5O0FfA",
+			UpdateTime:  timestamppb.New(testutil.TestTime),
+			UpdateUser:  "user:top-owner@google.com",
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
+			},
+		}
+		assert.Loosely(t, meta, should.Match(expected))
+
+		// Update it a bit later.
+		f.tc.Add(time.Hour)
+		updated := proto.Clone(expected).(*repopb.PrefixMetadata)
+		updated.Acls = nil
+		meta, err = f.callUpdate("user:top-owner@google.com", updated)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, meta, should.Match(&repopb.PrefixMetadata{
+			Prefix:      "a/b",
+			Fingerprint: "kjA5UjtMyaRQ6VCWbbAaFs0BGvA",
+			UpdateTime:  timestamppb.New(testutil.TestTime.Add(time.Hour)),
+			UpdateUser:  "user:top-owner@google.com",
+		}))
+
+		// Have these in the event log as well.
+		datastore.GetTestable(f.ctx).CatchupIndexes()
+		ev, err := model.QueryEvents(f.ctx, model.NewEventsQuery())
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ev, should.Match([]*repopb.Event{
+			{
+				Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
+				Package: "a/b",
+				Who:     "user:top-owner@google.com",
+				When:    timestamppb.New(testutil.TestTime.Add(time.Hour)),
+				RevokedRole: []*repopb.PrefixMetadata_ACL{
 					{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			expected := &repopb.PrefixMetadata{
-				Prefix:      "a/b",
-				Fingerprint: "NKnSLux04lkv5WDj-g_Pq5O0FfA",
-				UpdateTime:  timestamppb.New(testutil.TestTime),
-				UpdateUser:  "user:top-owner@google.com",
-				Acls: []*repopb.PrefixMetadata_ACL{
+			},
+			{
+				Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
+				Package: "a/b",
+				Who:     "user:top-owner@google.com",
+				When:    timestamppb.New(testutil.TestTime),
+				GrantedRole: []*repopb.PrefixMetadata_ACL{
 					{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
 				},
-			}
-			assert.Loosely(t, meta, should.Match(expected))
+			},
+		}))
+	})
 
-			// Update it a bit later.
-			tc.Add(time.Hour)
-			updated := proto.Clone(expected).(*repopb.PrefixMetadata)
-			updated.Acls = nil
-			meta, err = callUpdate("user:top-owner@google.com", updated)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, meta, should.Match(&repopb.PrefixMetadata{
-				Prefix:      "a/b",
-				Fingerprint: "kjA5UjtMyaRQ6VCWbbAaFs0BGvA",
-				UpdateTime:  timestamppb.New(testutil.TestTime.Add(time.Hour)),
-				UpdateUser:  "user:top-owner@google.com",
-			}))
+	t.Run("Validation works", func(t *testing.T) {
+		f := setup(t)
 
-			// Have these in the event log as well.
-			datastore.GetTestable(ctx).CatchupIndexes()
-			ev, err := model.QueryEvents(ctx, model.NewEventsQuery())
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ev, should.Match([]*repopb.Event{
-				{
-					Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
-					Package: "a/b",
-					Who:     "user:top-owner@google.com",
-					When:    timestamppb.New(testutil.TestTime.Add(time.Hour)),
-					RevokedRole: []*repopb.PrefixMetadata_ACL{
-						{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
-					},
-				},
-				{
-					Kind:    repopb.EventKind_PREFIX_ACL_CHANGED,
-					Package: "a/b",
-					Who:     "user:top-owner@google.com",
-					When:    timestamppb.New(testutil.TestTime),
-					GrantedRole: []*repopb.PrefixMetadata_ACL{
-						{Role: repopb.Role_READER, Principals: []string{"user:reader@example.com"}},
-					},
-				},
-			}))
+		meta, err := f.callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
+			Prefix: "a/b//",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, meta, should.BeNil)
+
+		meta, err = f.callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
+			Prefix: "a/b",
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{Role: repopb.Role_READER, Principals: []string{"huh?"}},
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, meta, should.BeNil)
+	})
+
+	t.Run("ACLs work", func(t *testing.T) {
+		f := setup(t)
+
+		meta, err := f.callUpdate("user:unknown@google.com", &repopb.PrefixMetadata{
+			Prefix: "a/b",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, meta, should.BeNil)
+
+		// Same as completely unknown prefix.
+		meta, err = f.callUpdate("user:unknown@google.com", &repopb.PrefixMetadata{
+			Prefix: "zzz",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, meta, should.BeNil)
+	})
+
+	t.Run("Legacy ACL fallback disabled", func(t *testing.T) {
+		f := setup(t)
+
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global:  prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{},
+				Realm:   "project:realm",
+			}, nil
+		}
+		// Revoked legacy owner without realm diagnoseACL gets generic error.
+		meta, err := f.callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
+			Prefix: "a/b",
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, `prefix "a/b" doesn't exist or "user:top-owner@google.com" is not allowed to see it`)
+		assert.Loosely(t, meta, should.BeNil)
+
+		// Caller with diagnoseACL sees that legacy ACLs are disabled.
+		meta, err = f.callUpdate("user:realm-diagnose@google.com", &repopb.PrefixMetadata{
+			Prefix: "a/b",
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, `prefix "a/b" has legacy ACL setting disabled`)
+		assert.Loosely(t, meta, should.BeNil)
+	})
+
+	t.Run("Deleted concurrently", func(t *testing.T) {
+		f := setup(t)
+
+		m := f.meta.Populate("a/b", &repopb.PrefixMetadata{
+			UpdateUser: "user:someone@google.com",
+		})
+		f.meta.Purge("a/b")
+
+		// If the caller is a prefix owner, they see NotFound.
+		meta, err := f.callUpdate("user:top-owner@google.com", m)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, meta, should.BeNil)
+
+		// Other callers just see regular PermissionDenined.
+		meta, err = f.callUpdate("user:unknown@google.com", m)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, meta, should.BeNil)
+	})
+
+	t.Run("Creating existing", func(t *testing.T) {
+		f := setup(t)
+
+		m := f.meta.Populate("a/b", &repopb.PrefixMetadata{
+			UpdateUser: "user:someone@google.com",
 		})
 
-		t.Run("Validation works", func(t *ftt.Test) {
-			meta, err := callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
-				Prefix: "a/b//",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, meta, should.BeNil)
+		m.Fingerprint = "" // indicates the caller is expecting to create a new one
+		meta, err := f.callUpdate("user:top-owner@google.com", m)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.AlreadyExists))
+		assert.Loosely(t, meta, should.BeNil)
+	})
 
-			meta, err = callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
-				Prefix: "a/b",
-				Acls: []*repopb.PrefixMetadata_ACL{
-					{Role: repopb.Role_READER, Principals: []string{"huh?"}},
-				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, meta, should.BeNil)
+	t.Run("Changed midway", func(t *testing.T) {
+		f := setup(t)
+
+		m := f.meta.Populate("a/b", &repopb.PrefixMetadata{
+			UpdateUser: "user:someone@google.com",
 		})
 
-		t.Run("ACLs work", func(t *ftt.Test) {
-			meta, err := callUpdate("user:unknown@google.com", &repopb.PrefixMetadata{
-				Prefix: "a/b",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, meta, should.BeNil)
+		// Someone comes and updates it.
+		updated, err := f.callUpdate("user:top-owner@google.com", m)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, updated.Fingerprint, should.NotEqual(m.Fingerprint))
 
-			// Same as completely unknown prefix.
-			meta, err = callUpdate("user:unknown@google.com", &repopb.PrefixMetadata{
-				Prefix: "zzz",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, meta, should.BeNil)
-		})
-
-		t.Run("Legacy ACL fallback disabled", func(t *ftt.Test) {
-			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-				return &prefixcfg.Entry{
-					Global:  prefixcfg.DefaultGlobalGroups(),
-					Service: &prefixcfg.ServiceEntry{},
-					Realm:   "project:realm",
-				}, nil
-			}
-			// Revoked legacy owner without realm diagnoseACL gets generic error.
-			meta, err := callUpdate("user:top-owner@google.com", &repopb.PrefixMetadata{
-				Prefix: "a/b",
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `prefix "a/b" doesn't exist or "user:top-owner@google.com" is not allowed to see it`)
-			assert.Loosely(t, meta, should.BeNil)
-
-			// Caller with diagnoseACL sees that legacy ACLs are disabled.
-			meta, err = callUpdate("user:realm-diagnose@google.com", &repopb.PrefixMetadata{
-				Prefix: "a/b",
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `prefix "a/b" has legacy ACL setting disabled`)
-			assert.Loosely(t, meta, should.BeNil)
-		})
-
-		t.Run("Deleted concurrently", func(t *ftt.Test) {
-			m := meta.Populate("a/b", &repopb.PrefixMetadata{
-				UpdateUser: "user:someone@google.com",
-			})
-			meta.Purge("a/b")
-
-			// If the caller is a prefix owner, they see NotFound.
-			meta, err := callUpdate("user:top-owner@google.com", m)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, meta, should.BeNil)
-
-			// Other callers just see regular PermissionDenined.
-			meta, err = callUpdate("user:unknown@google.com", m)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, meta, should.BeNil)
-		})
-
-		t.Run("Creating existing", func(t *ftt.Test) {
-			m := meta.Populate("a/b", &repopb.PrefixMetadata{
-				UpdateUser: "user:someone@google.com",
-			})
-
-			m.Fingerprint = "" // indicates the caller is expecting to create a new one
-			meta, err := callUpdate("user:top-owner@google.com", m)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.AlreadyExists))
-			assert.Loosely(t, meta, should.BeNil)
-		})
-
-		t.Run("Changed midway", func(t *ftt.Test) {
-			m := meta.Populate("a/b", &repopb.PrefixMetadata{
-				UpdateUser: "user:someone@google.com",
-			})
-
-			// Someone comes and updates it.
-			updated, err := callUpdate("user:top-owner@google.com", m)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, updated.Fingerprint, should.NotEqual(m.Fingerprint))
-
-			// Trying to do it again fails, 'm' is stale now.
-			_, err = callUpdate("user:top-owner@google.com", m)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
-		})
+		// Trying to do it again fails, 'm' is stale now.
+		_, err = f.callUpdate("user:top-owner@google.com", m)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
 	})
 }
 
 func TestGetRolesInPrefixOnBehalfOf(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		rootCtx, _, _ := testutil.TestingContext()
+	rootCtx, _, _ := testutil.TestingContext()
 
-		meta := testutil.MetadataStore{}
+	meta := testutil.MetadataStore{}
 
-		meta.Populate("", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"user:admin@google.com"},
-				},
+	meta.Populate("", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"user:admin@google.com"},
 			},
-		})
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_WRITER,
-					Principals: []string{"user:writer@google.com"},
-				},
+		},
+	})
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_WRITER,
+				Principals: []string{"user:writer@google.com"},
 			},
-		})
+		},
+	})
 
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{
-				Global: prefixcfg.DefaultGlobalGroups(),
-				Service: &prefixcfg.ServiceEntry{
-					EnableLegacyAclFallback: true,
-				},
-				Realm: "project:realm",
-			}, nil
+	impl := newMockImpl(&meta, nil)
+	impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+		return &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}, nil
+	}
+
+	call := func(prefix string, user identity.Identity, callerIsPrefixViewer bool, mocks ...authtest.MockedDatum) (*repopb.RolesInPrefixResponse, error) {
+		caller := identity.Identity("user:roles-caller@google.com")
+		if callerIsPrefixViewer {
+			mocks = append(mocks, authtest.MockMembership(caller, prefixcfg.DefaultGlobalGroups().AclViewerGroup))
 		}
+		return impl.GetRolesInPrefixOnBehalfOf(auth.WithState(rootCtx, &authtest.FakeState{
+			Identity: caller,
+			FakeDB:   authtest.NewFakeDB(mocks...),
+		}), &repopb.PrefixRequestOnBehalfOf{Identity: string(user), PrefixRequest: &repopb.PrefixRequest{Prefix: prefix}})
+	}
 
-		call := func(prefix string, user identity.Identity, callerIsPrefixViewer bool, mocks ...authtest.MockedDatum) (*repopb.RolesInPrefixResponse, error) {
-			caller := identity.Identity("user:roles-caller@google.com")
-			if callerIsPrefixViewer {
-				mocks = append(mocks, authtest.MockMembership(caller, prefixcfg.DefaultGlobalGroups().AclViewerGroup))
-			}
-			return impl.GetRolesInPrefixOnBehalfOf(auth.WithState(rootCtx, &authtest.FakeState{
-				Identity: caller,
-				FakeDB:   authtest.NewFakeDB(mocks...),
-			}), &repopb.PrefixRequestOnBehalfOf{Identity: string(user), PrefixRequest: &repopb.PrefixRequest{Prefix: prefix}})
-		}
+	t.Run("Happy path", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "user:writer@google.com", true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
+			Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
+				{Role: repopb.Role_READER, Prefix: "a"},
+				{Role: repopb.Role_WRITER, Prefix: "a"},
+			},
+		}))
+	})
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "user:writer@google.com", true)
+	t.Run("Happy path via realm permission", func(t *testing.T) {
+		resp, err := call(
+			"a/b/c/d", "user:writer@google.com", false,
+			authtest.MockPermission("user:roles-caller@google.com", "project:realm", perm.ReadLegacyRoles.Perm()),
+		)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
+			Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
+				{Role: repopb.Role_READER, Prefix: "a"},
+				{Role: repopb.Role_WRITER, Prefix: "a"},
+			},
+		}))
+	})
+
+	t.Run("Anonymous", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "anonymous:anonymous", true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{}))
+	})
+
+	t.Run("Admin", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "user:admin@google.com", true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
+			Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
+				{Role: repopb.Role_READER},
+				{Role: repopb.Role_WRITER},
+				{Role: repopb.Role_OWNER},
+			},
+		}))
+	})
+
+	t.Run("Bad prefix", func(t *testing.T) {
+		_, err := call("///", "user:writer@google.com", true)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'prefix'"))
+	})
+
+	t.Run("Not prefix viewer", func(t *testing.T) {
+		_, err := call("a/b/c/d", "user:writer@google.com", false)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+	})
+
+	t.Run("Disallowed identity types", func(t *testing.T) {
+		for _, kind := range []identity.Kind{identity.Bot, identity.Project, identity.Service} {
+			ident, err := identity.MakeIdentity(string(kind) + ":somevalue")
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
-				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER, Prefix: "a"},
-					{Role: repopb.Role_WRITER, Prefix: "a"},
-				},
-			}))
-		})
 
-		t.Run("Happy path via realm permission", func(t *ftt.Test) {
-			resp, err := call(
-				"a/b/c/d", "user:writer@google.com", false,
-				authtest.MockPermission("user:roles-caller@google.com", "project:realm", perm.ReadLegacyRoles.Perm()),
-			)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
-				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER, Prefix: "a"},
-					{Role: repopb.Role_WRITER, Prefix: "a"},
-				},
-			}))
-		})
-
-		t.Run("Anonymous", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "anonymous:anonymous", true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{}))
-		})
-
-		t.Run("Admin", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "user:admin@google.com", true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
-				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER},
-					{Role: repopb.Role_WRITER},
-					{Role: repopb.Role_OWNER},
-				},
-			}))
-		})
-
-		t.Run("Bad prefix", func(t *ftt.Test) {
-			_, err := call("///", "user:writer@google.com", true)
+			_, err = call("a/b/c/d", ident, true)
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'prefix'"))
-		})
-
-		t.Run("Not prefix viewer", func(t *ftt.Test) {
-			_, err := call("a/b/c/d", "user:writer@google.com", false)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-		})
-
-		t.Run("Disallowed identity types", func(t *ftt.Test) {
-			for _, kind := range []identity.Kind{identity.Bot, identity.Project, identity.Service} {
-				ident, err := identity.MakeIdentity(string(kind) + ":somevalue")
-				assert.Loosely(t, err, should.BeNil)
-
-				_, err = call("a/b/c/d", ident, true)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			}
-		})
+		}
 	})
 }
 
 func TestGetRolesInPrefix(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		rootCtx, _, _ := testutil.TestingContext()
+	rootCtx, _, _ := testutil.TestingContext()
 
-		meta := testutil.MetadataStore{}
+	meta := testutil.MetadataStore{}
 
-		meta.Populate("", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_OWNER,
-					Principals: []string{"user:admin@google.com"},
-				},
+	meta.Populate("", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_OWNER,
+				Principals: []string{"user:admin@google.com"},
 			},
-		})
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_WRITER,
-					Principals: []string{"user:writer@google.com"},
-				},
+		},
+	})
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_WRITER,
+				Principals: []string{"user:writer@google.com"},
 			},
-		})
+		},
+	})
 
-		impl := newMockImpl(&meta, nil)
+	impl := newMockImpl(&meta, nil)
 
-		call := func(prefix string, user identity.Identity) (*repopb.RolesInPrefixResponse, error) {
-			return impl.GetRolesInPrefix(auth.WithState(rootCtx, &authtest.FakeState{
-				Identity: user,
-				FakeDB:   authtest.NewFakeDB(),
-			}), &repopb.PrefixRequest{Prefix: prefix})
-		}
+	call := func(prefix string, user identity.Identity) (*repopb.RolesInPrefixResponse, error) {
+		return impl.GetRolesInPrefix(auth.WithState(rootCtx, &authtest.FakeState{
+			Identity: user,
+			FakeDB:   authtest.NewFakeDB(),
+		}), &repopb.PrefixRequest{Prefix: prefix})
+	}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "user:writer@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
-				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER, Prefix: "a"},
-					{Role: repopb.Role_WRITER, Prefix: "a"},
-				},
-			}))
-		})
+	t.Run("Happy path", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "user:writer@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
+			Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
+				{Role: repopb.Role_READER, Prefix: "a"},
+				{Role: repopb.Role_WRITER, Prefix: "a"},
+			},
+		}))
+	})
 
-		t.Run("Anonymous", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "anonymous:anonymous")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{}))
-		})
+	t.Run("Anonymous", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "anonymous:anonymous")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{}))
+	})
 
-		t.Run("Admin", func(t *ftt.Test) {
-			resp, err := call("a/b/c/d", "user:admin@google.com")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
-				Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
-					{Role: repopb.Role_READER},
-					{Role: repopb.Role_WRITER},
-					{Role: repopb.Role_OWNER},
-				},
-			}))
-		})
+	t.Run("Admin", func(t *testing.T) {
+		resp, err := call("a/b/c/d", "user:admin@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RolesInPrefixResponse{
+			Roles: []*repopb.RolesInPrefixResponse_RoleInPrefix{
+				{Role: repopb.Role_READER},
+				{Role: repopb.Role_WRITER},
+				{Role: repopb.Role_OWNER},
+			},
+		}))
+	})
 
-		t.Run("Bad prefix", func(t *ftt.Test) {
-			_, err := call("///", "user:writer@google.com")
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'prefix'"))
-		})
+	t.Run("Bad prefix", func(t *testing.T) {
+		_, err := call("///", "user:writer@google.com")
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'prefix'"))
 	})
 }
 
 func TestGetPermissions(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		countedMeta *countingMetadataStore
+		impl        *repoImpl
+		call        func(prefix string, user identity.Identity, mocks ...authtest.MockedDatum) (*repopb.Permissions, error)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		rootCtx, _, _ := testutil.TestingContext()
 
 		meta := testutil.MetadataStore{}
@@ -734,201 +768,216 @@ func TestGetPermissions(t *testing.T) {
 			}), &repopb.PrefixRequest{Prefix: prefix})
 		}
 
-		grantsForLegacy := func(maxRole repopb.Role) map[string]*repopb.Permissions_Grant {
-			ret := make(map[string]*repopb.Permissions_Grant)
-			for p := range perm.AllPermissionsSet() {
-				if p.Role() != repopb.Role_ROLE_UNSPECIFIED && p.Role() <= maxRole {
-					ret[p.Perm().Name()] = &repopb.Permissions_Grant{
-						Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
-					}
+		return &fixture{
+			countedMeta: countedMeta,
+			impl:        impl,
+			call:        call,
+		}
+	}
+
+	grantsForLegacy := func(maxRole repopb.Role) map[string]*repopb.Permissions_Grant {
+		ret := make(map[string]*repopb.Permissions_Grant)
+		for p := range perm.AllPermissionsSet() {
+			if p.Role() != repopb.Role_ROLE_UNSPECIFIED && p.Role() <= maxRole {
+				ret[p.Perm().Name()] = &repopb.Permissions_Grant{
+					Source: &repopb.Permissions_Grant_LegacyRole{LegacyRole: true},
 				}
 			}
-			return ret
+		}
+		return ret
+	}
+
+	t.Run("Legacy ACL fallback enabled", func(t *testing.T) {
+		f := setup(t)
+
+		// Legacy WRITER implies READER (and therefore DiagnoseACL), so
+		// OwningLuciProject, Realm, and grant sources are populated.
+		resp, err := f.call("a/b/c/d/", "user:writer@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject: "project",
+			Realm:             "project:realm",
+			Grants:            grantsForLegacy(repopb.Role_WRITER),
+		}))
+
+		// Legacy OWNER at root prefix.
+		resp, err = f.call("", "user:admin@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject: "project",
+			Realm:             "project:realm",
+			Grants:            grantsForLegacy(repopb.Role_OWNER),
+		}))
+
+		// Anonymous without permissions gets empty response and no config details.
+		resp, err = f.call("a/b/c/d", "anonymous:anonymous")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{}))
+	})
+
+	t.Run("Realm permissions with legacy fallback disabled", func(t *testing.T) {
+		f := setup(t)
+
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{
+					OwningLuciProject:       "project",
+					EnableLegacyAclFallback: false,
+				},
+				Realm: "project:realm",
+			}, nil
 		}
 
-		t.Run("Legacy ACL fallback enabled", func(t *ftt.Test) {
-			// Legacy WRITER implies READER (and therefore DiagnoseACL), so
-			// OwningLuciProject, Realm, and grant sources are populated.
-			resp, err := call("a/b/c/d/", "user:writer@google.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				OwningLuciProject: "project",
-				Realm:             "project:realm",
-				Grants:            grantsForLegacy(repopb.Role_WRITER),
-			}))
+		// Caller with DiagnoseACL, unconditional DetachRef, and conditional WriteRef:
+		// conditional WriteRef is absent because permissions are checked unconditionally.
+		resp, err := f.call(
+			"a/b/c/d", "user:writer@google.com",
+			authtest.MockPermission("user:writer@google.com", "project:realm", perm.DiagnoseACL.Perm()),
+			authtest.MockPermission("user:writer@google.com", "project:realm", perm.DetachRef.Perm()),
+			authtest.MockPermission(
+				"user:writer@google.com", "project:realm", perm.WriteRef.Perm(),
+				authtest.RestrictAttribute("cipd.package.refName", "latest"),
+			),
+		)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject:  "project",
+			Realm:              "project:realm",
+			LegacyAclsDisabled: true,
+			Grants: map[string]*repopb.Permissions_Grant{
+				perm.DiagnoseACL.Perm().Name(): {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
+				perm.DetachRef.Perm().Name():   {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
+			},
+		}))
 
-			// Legacy OWNER at root prefix.
-			resp, err = call("", "user:admin@google.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				OwningLuciProject: "project",
-				Realm:             "project:realm",
-				Grants:            grantsForLegacy(repopb.Role_OWNER),
-			}))
+		// Caller with read permissions but without DiagnoseACL gets empty Grant
+		// values (origin redacted) and none of OwningLuciProject, Realm, or
+		// LegacyAclsDisabled.
+		resp, err = f.call(
+			"a/b/c/d", "user:reader@example.com",
+			authtest.MockPermission("user:reader@example.com", "project:realm", perm.ListInstances.Perm()),
+			authtest.MockPermission("user:reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
+		)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			Grants: map[string]*repopb.Permissions_Grant{
+				perm.ListInstances.Perm().Name():    {},
+				perm.ReadInstanceData.Perm().Name(): {},
+			},
+		}))
 
-			// Anonymous without permissions gets empty response and no config details.
-			resp, err = call("a/b/c/d", "anonymous:anonymous")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{}))
-		})
+		// Caller in PrefixesViewers special group gets DiagnoseACL + ReadLegacyRoles
+		// and config details even when legacy ACLs are disabled.
+		resp, err = f.call(
+			"a/b/c/d", "user:viewer@example.com",
+			authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
+		)
+		assert.NoErr(t, err)
+		diagGroup := prefixcfg.DefaultGlobalGroups().AclViewerGroup
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject:  "project",
+			Realm:              "project:realm",
+			LegacyAclsDisabled: true,
+			Grants: map[string]*repopb.Permissions_Grant{
+				perm.DiagnoseACL.Perm().Name():     {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
+				perm.ReadLegacyRoles.Perm().Name(): {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
+			},
+		}))
 
-		t.Run("Realm permissions with legacy fallback disabled", func(t *ftt.Test) {
-			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-				return &prefixcfg.Entry{
-					Global: prefixcfg.DefaultGlobalGroups(),
-					Service: &prefixcfg.ServiceEntry{
-						OwningLuciProject:       "project",
-						EnableLegacyAclFallback: false,
-					},
-					Realm: "project:realm",
-				}, nil
+		// Legacy metadata is never fetched when fallback is disabled.
+		assert.That(t, f.countedMeta.getCalls.Load(), should.Equal(int64(0)))
+	})
+
+	t.Run("AllowWritersFromRegexp policy", func(t *testing.T) {
+		f := setup(t)
+
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{
+					OwningLuciProject:       "project",
+					EnableLegacyAclFallback: false,
+					AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^allowed@example\.com$`)},
+				},
+				Realm: "project:realm",
+			}, nil
+		}
+
+		// Blocked identity loses write, cleaner, and admin-group delete
+		// permissions, but retains read permissions (with origins redacted since
+		// caller lacks DiagnoseACL).
+		resp, err := f.call(
+			"a/b/c/d", "user:writer@google.com",
+			authtest.MockPermission("user:writer@google.com", "project:realm", perm.ReadInstanceData.Perm()),
+			authtest.MockPermission("user:writer@google.com", "project:realm", perm.WriteRef.Perm()),
+			authtest.MockMembership("user:writer@google.com", rpcacl.AdminGroup),
+		)
+		assert.NoErr(t, err)
+		wantBlocked := make(map[string]*repopb.Permissions_Grant)
+		for p := range perm.AllPermissionsSet() {
+			if p.Role() == repopb.Role_READER && p != perm.DiagnoseACL {
+				wantBlocked[p.Perm().Name()] = &repopb.Permissions_Grant{}
 			}
+		}
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			Grants: wantBlocked,
+		}))
 
-			// Caller with DiagnoseACL, unconditional DetachRef, and conditional WriteRef:
-			// conditional WriteRef is absent because permissions are checked unconditionally.
-			resp, err := call(
-				"a/b/c/d", "user:writer@google.com",
-				authtest.MockPermission("user:writer@google.com", "project:realm", perm.DiagnoseACL.Perm()),
-				authtest.MockPermission("user:writer@google.com", "project:realm", perm.DetachRef.Perm()),
-				authtest.MockPermission(
-					"user:writer@google.com", "project:realm", perm.WriteRef.Perm(),
-					authtest.RestrictAttribute("cipd.package.refName", "latest"),
-				),
-			)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				OwningLuciProject:  "project",
-				Realm:              "project:realm",
-				LegacyAclsDisabled: true,
-				Grants: map[string]*repopb.Permissions_Grant{
-					perm.DiagnoseACL.Perm().Name(): {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
-					perm.DetachRef.Perm().Name():   {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
-				},
-			}))
-
-			// Caller with read permissions but without DiagnoseACL gets empty Grant
-			// values (origin redacted) and none of OwningLuciProject, Realm, or
-			// LegacyAclsDisabled.
-			resp, err = call(
-				"a/b/c/d", "user:reader@example.com",
-				authtest.MockPermission("user:reader@example.com", "project:realm", perm.ListInstances.Perm()),
-				authtest.MockPermission("user:reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
-			)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Grants: map[string]*repopb.Permissions_Grant{
-					perm.ListInstances.Perm().Name():    {},
-					perm.ReadInstanceData.Perm().Name(): {},
-				},
-			}))
-
-			// Caller in PrefixesViewers special group gets DiagnoseACL + ReadLegacyRoles
-			// and config details even when legacy ACLs are disabled.
-			resp, err = call(
-				"a/b/c/d", "user:viewer@example.com",
-				authtest.MockMembership("user:viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
-			)
-			assert.NoErr(t, err)
-			diagGroup := prefixcfg.DefaultGlobalGroups().AclViewerGroup
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				OwningLuciProject:  "project",
-				Realm:              "project:realm",
-				LegacyAclsDisabled: true,
-				Grants: map[string]*repopb.Permissions_Grant{
-					perm.DiagnoseACL.Perm().Name():     {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
-					perm.ReadLegacyRoles.Perm().Name(): {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
-				},
-			}))
-
-			// Legacy metadata is never fetched when fallback is disabled.
-			assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(0)))
-		})
-
-		t.Run("AllowWritersFromRegexp policy", func(t *ftt.Test) {
-			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-				return &prefixcfg.Entry{
-					Global: prefixcfg.DefaultGlobalGroups(),
-					Service: &prefixcfg.ServiceEntry{
-						OwningLuciProject:       "project",
-						EnableLegacyAclFallback: false,
-						AllowWritersFromRegexp:  []*regexp.Regexp{regexp.MustCompile(`^allowed@example\.com$`)},
-					},
-					Realm: "project:realm",
-				}, nil
-			}
-
-			// Blocked identity loses write, cleaner, and admin-group delete
-			// permissions, but retains read permissions (with origins redacted since
-			// caller lacks DiagnoseACL).
-			resp, err := call(
-				"a/b/c/d", "user:writer@google.com",
-				authtest.MockPermission("user:writer@google.com", "project:realm", perm.ReadInstanceData.Perm()),
-				authtest.MockPermission("user:writer@google.com", "project:realm", perm.WriteRef.Perm()),
-				authtest.MockMembership("user:writer@google.com", rpcacl.AdminGroup),
-			)
-			assert.NoErr(t, err)
-			wantBlocked := make(map[string]*repopb.Permissions_Grant)
-			for p := range perm.AllPermissionsSet() {
-				if p.Role() == repopb.Role_READER && p != perm.DiagnoseACL {
-					wantBlocked[p.Perm().Name()] = &repopb.Permissions_Grant{}
+		// Allowed identity retains realm and global reader/cleaner/writer/delete
+		// permissions.
+		resp, err = f.call(
+			"a/b/c/d", "user:allowed@example.com",
+			authtest.MockPermission("user:allowed@example.com", "project:realm", perm.DiagnoseACL.Perm()),
+			authtest.MockPermission("user:allowed@example.com", "project:realm", perm.WriteRef.Perm()),
+			authtest.MockMembership("user:allowed@example.com", rpcacl.AdminGroup),
+		)
+		assert.NoErr(t, err)
+		wantAllowed := make(map[string]*repopb.Permissions_Grant, len(perm.AllPermissions)-1)
+		for p := range perm.AllPermissionsSet() {
+			switch p {
+			case perm.ReadLegacyRoles:
+				continue
+			case perm.DiagnoseACL:
+				wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
+					Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"},
+				}
+			default:
+				wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
+					Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: rpcacl.AdminGroup},
 				}
 			}
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				Grants: wantBlocked,
-			}))
+		}
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject:  "project",
+			Realm:              "project:realm",
+			LegacyAclsDisabled: true,
+			Grants:             wantAllowed,
+		}))
+	})
 
-			// Allowed identity retains realm and global reader/cleaner/writer/delete
-			// permissions.
-			resp, err = call(
-				"a/b/c/d", "user:allowed@example.com",
-				authtest.MockPermission("user:allowed@example.com", "project:realm", perm.DiagnoseACL.Perm()),
-				authtest.MockPermission("user:allowed@example.com", "project:realm", perm.WriteRef.Perm()),
-				authtest.MockMembership("user:allowed@example.com", rpcacl.AdminGroup),
-			)
-			assert.NoErr(t, err)
-			wantAllowed := make(map[string]*repopb.Permissions_Grant, len(perm.AllPermissions)-1)
-			for p := range perm.AllPermissionsSet() {
-				switch p {
-				case perm.ReadLegacyRoles:
-					continue
-				case perm.DiagnoseACL:
-					wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
-						Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"},
-					}
-				default:
-					wantAllowed[p.Perm().Name()] = &repopb.Permissions_Grant{
-						Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: rpcacl.AdminGroup},
-					}
-				}
-			}
-			assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-				OwningLuciProject:  "project",
-				Realm:              "project:realm",
-				LegacyAclsDisabled: true,
-				Grants:             wantAllowed,
-			}))
+	t.Run("Errors", func(t *testing.T) {
+		t.Run("Bad prefix", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.call("///", "user:writer@google.com")
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "bad 'prefix'")
 		})
 
-		t.Run("Errors", func(t *ftt.Test) {
-			t.Run("Bad prefix", func(t *ftt.Test) {
-				_, err := call("///", "user:writer@google.com")
-				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.ErrIsLike(t, err, "bad 'prefix'")
-			})
+		t.Run("lookupPrefixCfg error", func(t *testing.T) {
+			f := setup(t)
+			f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+				return nil, errors.New("cfg lookup boom")
+			}
+			_, err := f.call("a/b", "user:writer@google.com")
+			assert.ErrIsLike(t, err, "cfg lookup boom")
+		})
 
-			t.Run("lookupPrefixCfg error", func(t *ftt.Test) {
-				impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-					return nil, errors.New("cfg lookup boom")
-				}
-				_, err := call("a/b", "user:writer@google.com")
-				assert.ErrIsLike(t, err, "cfg lookup boom")
-			})
-
-			t.Run("GetMetadata error", func(t *ftt.Test) {
-				countedMeta.getErr = errors.New("meta get boom")
-				_, err := call("a/b", "user:writer@google.com")
-				assert.ErrIsLike(t, err, "meta get boom")
-			})
+		t.Run("GetMetadata error", func(t *testing.T) {
+			f := setup(t)
+			f.countedMeta.getErr = errors.New("meta get boom")
+			_, err := f.call("a/b", "user:writer@google.com")
+			assert.ErrIsLike(t, err, "meta get boom")
 		})
 	})
 }
@@ -963,14 +1012,23 @@ func (c *countingMetadataStore) VisitMetadata(ctx context.Context, prefix string
 func TestListPrefix(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		as   func(string) context.Context
+		meta *testutil.MetadataStore
+		impl *repoImpl
+		call func(prefix string, recursive, hidden bool, user identity.Identity) (*repopb.ListPrefixResponse, error)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockMembership("user:prefixes-viewer@example.com", prefixcfg.DefaultGlobalGroups().AclViewerGroup),
 			authtest.MockMembership("user:global-reader@example.com", "custom-global-readers"),
 			authtest.MockPermission("user:realm-reader@example.com", "proj:public", perm.ListInstances.Perm()),
 		)
 
-		meta := testutil.MetadataStore{}
+		meta := &testutil.MetadataStore{}
 
 		meta.Populate("", &repopb.PrefixMetadata{
 			Acls: []*repopb.PrefixMetadata_ACL{
@@ -1005,7 +1063,7 @@ func TestListPrefix(t *testing.T) {
 			},
 		})
 
-		impl := newMockImpl(&meta, nil)
+		impl := newMockImpl(meta, nil)
 
 		call := func(prefix string, recursive, hidden bool, user identity.Identity) (*repopb.ListPrefixResponse, error) {
 			return impl.ListPrefix(as(user.Email()), &repopb.ListPrefixRequest{
@@ -1018,6 +1076,7 @@ func TestListPrefix(t *testing.T) {
 		const hidden = true
 		const visible = false
 		mk := func(name string, hidden bool) {
+			t.Helper()
 			assert.Loosely(t, datastore.Put(ctx, &model.Package{
 				Name:   name,
 				Hidden: hidden,
@@ -1042,378 +1101,400 @@ func TestListPrefix(t *testing.T) {
 		mk("7/a", hidden)    // note: readable to reader@...
 		datastore.GetTestable(ctx).CatchupIndexes()
 
-		// Note about the test cases names below:
-		//  * "Full" means there are no ACL restriction.
-		//  * "Restricted" means some results are filtered out by ACLs.
-		//  * "Root" means listing root of the repo.
-		//  * "Non-root" means listing some prefix.
-		//  * "Recursive" is obvious.
-		//  * "Non-recursive" is also obvious.
-		//  * "Including hidden" means results includes hidden packages.
-		//  * "Visible only" means results includes only non-hidden packages.
-		//
-		// This 4 test dimensions => 16 test cases.
+		return &fixture{
+			as:   as,
+			meta: meta,
+			impl: impl,
+			call: call,
+		}
+	}
 
-		t.Run("Full listing", func(t *ftt.Test) {
-			t.Run("Root recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("", true, true, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1", "1/a", "1/a/b", "1/a/b/c", "1/a/c", "1/b", "1/c", "1/d/a",
-					"2/a/b/c", "3", "4", "5/a/b", "6", "6/a/b", "7/a",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{
-					"1", "1/a", "1/a/b", "1/d", "2", "2/a", "2/a/b", "5", "5/a",
-					"6", "6/a", "7",
-				}))
-			})
+	// Note about the test cases names below:
+	//  * "Full" means there are no ACL restriction.
+	//  * "Restricted" means some results are filtered out by ACLs.
+	//  * "Root" means listing root of the repo.
+	//  * "Non-root" means listing some prefix.
+	//  * "Recursive" is obvious.
+	//  * "Non-recursive" is also obvious.
+	//  * "Including hidden" means results includes hidden packages.
+	//  * "Visible only" means results includes only non-hidden packages.
+	//
+	// This 4 test dimensions => 16 test cases.
 
-			t.Run("Root recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("", true, false, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{
-					"1", "1/a", "1/a/b", "2", "2/a", "2/a/b", "6", "6/a",
-				}))
-			})
+	t.Run("Full listing", func(t *testing.T) {
+		f := setup(t)
 
-			t.Run("Root non-recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("", false, true, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{"1", "3", "4", "6"}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "2", "5", "6", "7"}))
-			})
-
-			t.Run("Root non-recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("", false, false, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{"1", "3"}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "2", "6"}))
-			})
-
-			t.Run("Non-root recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("1", true, true, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c", "1/a/c", "1/b", "1/c", "1/d/a",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b", "1/d"}))
-			})
-
-			t.Run("Non-root recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("1", true, false, "user:admin@google.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c", "1/b",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
-			})
-		})
-
-		t.Run("Restricted listing", func(t *ftt.Test) {
-			t.Run("Root recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("", true, true, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c", "1/a/c", "6", "6/a/b", "7/a",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{
-					"1", "1/a", "1/a/b", "6", "6/a", "7",
-				}))
-			})
-
-			t.Run("Root recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("", true, false, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c", "6/a/b",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{
-					"1", "1/a", "1/a/b", "6", "6/a",
-				}))
-			})
-
-			t.Run("Root non-recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("", false, true, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{"6"}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6", "7"}))
-			})
-
-			t.Run("Root non-recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("", false, false, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string(nil)))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6"}))
-			})
-
-			t.Run("Non-root recursive (including hidden)", func(t *ftt.Test) {
-				resp, err := call("1", true, true, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c", "1/a/c",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
-			})
-
-			t.Run("Non-root recursive (visible only)", func(t *ftt.Test) {
-				resp, err := call("1", true, false, "user:reader@example.com")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp.Packages, should.Match([]string{
-					"1/a", "1/a/b", "1/a/b/c",
-				}))
-				assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
-			})
-		})
-
-		t.Run("The package is not listed when listing its name directly", func(t *ftt.Test) {
-			resp, err := call("3", true, true, "user:admin@google.com")
+		t.Run("Root recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("", true, true, "user:admin@google.com")
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp.Packages, should.HaveLength(0))
-			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1", "1/a", "1/a/b", "1/a/b/c", "1/a/c", "1/b", "1/c", "1/d/a",
+				"2/a/b/c", "3", "4", "5/a/b", "6", "6/a/b", "7/a",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "1/d", "2", "2/a", "2/a/b", "5", "5/a",
+				"6", "6/a", "7",
+			}))
 		})
 
-		t.Run("Realm permissions (legacy fallback disabled)", func(t *ftt.Test) {
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
-				"1/a": {Service: noLegacy, Realm: "proj:public"},
-				"6":   {Service: noLegacy, Realm: "proj:public"},
-			})
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-			countedMeta := &countingMetadataStore{MetadataStore: &meta}
-			impl.meta = countedMeta
+		t.Run("Root recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("", true, false, "user:admin@google.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "2", "2/a", "2/a/b", "6", "6/a",
+			}))
+		})
 
-			// Legacy reader gets nothing when legacy fallback is disabled, without
-			// touching legacy metadata.
-			resp, err := call("", true, false, "user:reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.HaveLength(0))
-			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
-			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		t.Run("Root non-recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("", false, true, "user:admin@google.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1", "3", "4", "6"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "2", "5", "6", "7"}))
+		})
 
-			// PrefixesViewers does not grant ListPrefix access.
-			resp, err = call("", true, false, "user:prefixes-viewer@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.HaveLength(0))
-			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
-			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		t.Run("Root non-recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("", false, false, "user:admin@google.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"1", "3"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "2", "6"}))
+		})
 
-			// Realm reader sees "1/a" and "6" subtrees without touching metadata.
-			resp, err = call("", true, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
+		t.Run("Non-root recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("1", true, true, "user:admin@google.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c", "1/a/c", "1/b", "1/c", "1/d/a",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b", "1/d"}))
+		})
+
+		t.Run("Non-root recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("1", true, false, "user:admin@google.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c", "1/b",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+		})
+	})
+
+	t.Run("Restricted listing", func(t *testing.T) {
+		f := setup(t)
+
+		t.Run("Root recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("", true, true, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c", "1/a/c", "6", "6/a/b", "7/a",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{
+				"1", "1/a", "1/a/b", "6", "6/a", "7",
+			}))
+		})
+
+		t.Run("Root recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("", true, false, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp.Packages, should.Match([]string{
 				"1/a", "1/a/b", "1/a/b/c", "6/a/b",
 			}))
 			assert.Loosely(t, resp.Prefixes, should.Match([]string{
 				"1", "1/a", "1/a/b", "6", "6/a",
 			}))
-			assert.That(t, countedMeta.visitCalls, should.Equal(0))
 		})
 
-		t.Run("Realm permissions skip metadata walk even with legacy fallback enabled", func(t *ftt.Test) {
-			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy, Realm: "proj:public"}, nil)
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-			countedMeta := &countingMetadataStore{MetadataStore: &meta}
-			impl.meta = countedMeta
-
-			resp, err := call("", true, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{
-				"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
-			}))
-			assert.That(t, countedMeta.visitCalls, should.Equal(0))
+		t.Run("Root non-recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("", false, true, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{"6"}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6", "7"}))
 		})
 
-		t.Run("Global ReaderGroup grants ListPrefix without metadata walk", func(t *ftt.Test) {
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-			customGlobal := &prefixcfg.GlobalGroups{ReaderGroup: "custom-global-readers"}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Global: customGlobal, Service: noLegacy}, map[string]*prefixcfg.Entry{
-				"1/a": {Global: customGlobal, Service: noLegacy, Realm: "proj:private"},
-			})
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-			countedMeta := &countingMetadataStore{MetadataStore: &meta}
-			impl.meta = countedMeta
-
-			resp, err := call("", true, false, "user:global-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{
-				"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
-			}))
-			assert.That(t, countedMeta.visitCalls, should.Equal(0))
-		})
-
-		t.Run("PrefixesViewers does not grant ListPrefix access with legacy fallback enabled", func(t *ftt.Test) {
-			resp, err := call("", true, true, "user:prefixes-viewer@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.HaveLength(0))
-			assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
-		})
-
-		t.Run("Non-monotonic visibility (visible -> hole -> visible)", func(t *ftt.Test) {
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, map[string]*prefixcfg.Entry{
-				"1":       {Service: noLegacy, Realm: "proj:private"},
-				"1/a":     {Service: noLegacy, Realm: "proj:private"},
-				"1/a/b":   {Service: noLegacy, Realm: "proj:public"},
-				"1/a/b/c": {Service: noLegacy, Realm: "proj:public"},
-				"2":       {Service: noLegacy, Realm: "proj:private"},
-			})
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-
-			// Root recursive.
-			resp, err := call("", true, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{
-				"1/a/b", "1/a/b/c", "3", "6/a/b",
-			}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{
-				"1", "1/a", "1/a/b", "6", "6/a",
-			}))
-
-			regions, err := impl.visibleRegions(as("realm-reader@example.com"), "")
-			assert.NoErr(t, err)
-			assert.That(t, regions, should.Match([]visibleRegion{
-				{path: "1/a/b"},
-				{path: "", excludedPaths: []string{"1", "2"}},
-			}))
-
-			// Root non-recursive: package "1" is hidden by hole, prefix "1" surfaces
-			// due to visible island "1/a/b", hole "2" is omitted.
-			resp, err = call("", false, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{"3"}))
+		t.Run("Root non-recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("", false, false, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string(nil)))
 			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6"}))
-
-			// Non-root inside a hole (recursive and non-recursive).
-			resp, err = call("1", true, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b", "1/a/b/c"}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
-
-			resp, err = call("1", false, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.HaveLength(0))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a"}))
-
-			// Non-root direct parent of visible island (non-recursive).
-			resp, err = call("1/a", false, false, "user:realm-reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b"}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
 		})
 
-		t.Run("Legacy fallback disabled in subprefix carves a hole", func(t *ftt.Test) {
-			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy}, map[string]*prefixcfg.Entry{
-				"1/a":     {Service: noLegacy, Realm: "proj:private"},
-				"1/a/b/c": {Service: withLegacy},
-			})
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-
-			// admin@google.com has legacy OWNER at "", which is blocked at "1/a"
-			// (excluding "1/a" and "1/a/b") and re-enabled at "1/a/b/c".
-			resp, err := call("", true, false, "user:admin@google.com")
-			assert.NoErr(t, err)
+		t.Run("Non-root recursive (including hidden)", func(t *testing.T) {
+			resp, err := f.call("1", true, true, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp.Packages, should.Match([]string{
-				"1", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+				"1/a", "1/a/b", "1/a/b/c", "1/a/c",
 			}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{
-				"1", "1/a", "1/a/b", "2", "2/a", "2/a/b", "6", "6/a",
-			}))
-
-			// Non-root listing inheriting legacy OWNER from "" across a hole.
-			resp, err = call("1", true, false, "user:admin@google.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c", "1/b"}))
 			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
-
-			// Non-root listing starting directly at the hole.
-			resp, err = call("1/a", true, false, "user:admin@google.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c"}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
 		})
 
-		t.Run("Backtracking re-attaches lazily computed legacy reader tree on sibling branch", func(t *ftt.Test) {
-			meta.Populate("2/a/b", &repopb.PrefixMetadata{
-				Acls: []*repopb.PrefixMetadata_ACL{
-					{
-						Role:       repopb.Role_READER,
-						Principals: []string{"user:reader@example.com"},
-					},
+		t.Run("Non-root recursive (visible only)", func(t *testing.T) {
+			resp, err := f.call("1", true, false, "user:reader@example.com")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp.Packages, should.Match([]string{
+				"1/a", "1/a/b", "1/a/b/c",
+			}))
+			assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+		})
+	})
+
+	t.Run("The package is not listed when listing its name directly", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.call("3", true, true, "user:admin@google.com")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.Packages, should.HaveLength(0))
+		assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+	})
+
+	t.Run("Realm permissions (legacy fallback disabled)", func(t *testing.T) {
+		f := setup(t)
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
+			"1/a": {Service: noLegacy, Realm: "proj:public"},
+			"6":   {Service: noLegacy, Realm: "proj:public"},
+		})
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+		countedMeta := &countingMetadataStore{MetadataStore: f.meta}
+		f.impl.meta = countedMeta
+
+		// Legacy reader gets nothing when legacy fallback is disabled, without
+		// touching legacy metadata.
+		resp, err := f.call("", true, false, "user:reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.HaveLength(0))
+		assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+		assert.That(t, countedMeta.visitCalls, should.Equal(0))
+
+		// PrefixesViewers does not grant ListPrefix access.
+		resp, err = f.call("", true, false, "user:prefixes-viewer@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.HaveLength(0))
+		assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+		assert.That(t, countedMeta.visitCalls, should.Equal(0))
+
+		// Realm reader sees "1/a" and "6" subtrees without touching metadata.
+		resp, err = f.call("", true, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1/a", "1/a/b", "1/a/b/c", "6/a/b",
+		}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{
+			"1", "1/a", "1/a/b", "6", "6/a",
+		}))
+		assert.That(t, countedMeta.visitCalls, should.Equal(0))
+	})
+
+	t.Run("Realm permissions skip metadata walk even with legacy fallback enabled", func(t *testing.T) {
+		f := setup(t)
+		withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy, Realm: "proj:public"}, nil)
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+		countedMeta := &countingMetadataStore{MetadataStore: f.meta}
+		f.impl.meta = countedMeta
+
+		resp, err := f.call("", true, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+		}))
+		assert.That(t, countedMeta.visitCalls, should.Equal(0))
+	})
+
+	t.Run("Global ReaderGroup grants ListPrefix without metadata walk", func(t *testing.T) {
+		f := setup(t)
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+		customGlobal := &prefixcfg.GlobalGroups{ReaderGroup: "custom-global-readers"}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Global: customGlobal, Service: noLegacy}, map[string]*prefixcfg.Entry{
+			"1/a": {Global: customGlobal, Service: noLegacy, Realm: "proj:private"},
+		})
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+		countedMeta := &countingMetadataStore{MetadataStore: f.meta}
+		f.impl.meta = countedMeta
+
+		resp, err := f.call("", true, false, "user:global-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1", "1/a", "1/a/b", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+		}))
+		assert.That(t, countedMeta.visitCalls, should.Equal(0))
+	})
+
+	t.Run("PrefixesViewers does not grant ListPrefix access with legacy fallback enabled", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.call("", true, true, "user:prefixes-viewer@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.HaveLength(0))
+		assert.Loosely(t, resp.Prefixes, should.HaveLength(0))
+	})
+
+	t.Run("Non-monotonic visibility (visible -> hole -> visible)", func(t *testing.T) {
+		f := setup(t)
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, map[string]*prefixcfg.Entry{
+			"1":       {Service: noLegacy, Realm: "proj:private"},
+			"1/a":     {Service: noLegacy, Realm: "proj:private"},
+			"1/a/b":   {Service: noLegacy, Realm: "proj:public"},
+			"1/a/b/c": {Service: noLegacy, Realm: "proj:public"},
+			"2":       {Service: noLegacy, Realm: "proj:private"},
+		})
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+		// Root recursive.
+		resp, err := f.call("", true, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1/a/b", "1/a/b/c", "3", "6/a/b",
+		}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{
+			"1", "1/a", "1/a/b", "6", "6/a",
+		}))
+
+		regions, err := f.impl.visibleRegions(f.as("realm-reader@example.com"), "")
+		assert.NoErr(t, err)
+		assert.That(t, regions, should.Match([]visibleRegion{
+			{path: "1/a/b"},
+			{path: "", excludedPaths: []string{"1", "2"}},
+		}))
+
+		// Root non-recursive: package "1" is hidden by hole, prefix "1" surfaces
+		// due to visible island "1/a/b", hole "2" is omitted.
+		resp, err = f.call("", false, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{"3"}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1", "6"}))
+
+		// Non-root inside a hole (recursive and non-recursive).
+		resp, err = f.call("1", true, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b", "1/a/b/c"}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+
+		resp, err = f.call("1", false, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.HaveLength(0))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a"}))
+
+		// Non-root direct parent of visible island (non-recursive).
+		resp, err = f.call("1/a", false, false, "user:realm-reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b"}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
+	})
+
+	t.Run("Legacy fallback disabled in subprefix carves a hole", func(t *testing.T) {
+		f := setup(t)
+		withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Service: withLegacy}, map[string]*prefixcfg.Entry{
+			"1/a":     {Service: noLegacy, Realm: "proj:private"},
+			"1/a/b/c": {Service: withLegacy},
+		})
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+		// admin@google.com has legacy OWNER at "", which is blocked at "1/a"
+		// (excluding "1/a" and "1/a/b") and re-enabled at "1/a/b/c".
+		resp, err := f.call("", true, false, "user:admin@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1", "1/a/b/c", "1/b", "2/a/b/c", "3", "6/a/b",
+		}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{
+			"1", "1/a", "1/a/b", "2", "2/a", "2/a/b", "6", "6/a",
+		}))
+
+		// Non-root listing inheriting legacy OWNER from "" across a hole.
+		resp, err = f.call("1", true, false, "user:admin@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c", "1/b"}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a", "1/a/b"}))
+
+		// Non-root listing starting directly at the hole.
+		resp, err = f.call("1/a", true, false, "user:admin@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{"1/a/b/c"}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{"1/a/b"}))
+	})
+
+	t.Run("Backtracking re-attaches lazily computed legacy reader tree on sibling branch", func(t *testing.T) {
+		f := setup(t)
+		f.meta.Populate("2/a/b", &repopb.PrefixMetadata{
+			Acls: []*repopb.PrefixMetadata_ACL{
+				{
+					Role:       repopb.Role_READER,
+					Principals: []string{"user:reader@example.com"},
 				},
-			})
-
-			// Root has legacy fallback disabled so legacyReaderTree is NOT computed
-			// or attached at root. Branch "1" triggers computeLegacyReaderTree and
-			// discovers deeper "1/a". After backtracking to root (where the tracker
-			// is still unbound), sibling branch "2" must re-attach the already
-			// computed legacyReaderTree to discover deeper "2/a/b".
-			withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
-				"1": {Service: withLegacy},
-				"2": {Service: withLegacy},
-			})
-			impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
-			countedMeta := &countingMetadataStore{MetadataStore: &meta}
-			impl.meta = countedMeta
-
-			regions, err := impl.visibleRegions(as("reader@example.com"), "")
-			assert.NoErr(t, err)
-			assert.That(t, regions, should.Match([]visibleRegion{
-				{path: "1/a"},
-				{path: "2/a/b"},
-			}))
-			assert.That(t, countedMeta.visitCalls, should.Equal(1))
-
-			countedMeta.visitCalls = 0
-			resp, err := call("", true, false, "user:reader@example.com")
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Packages, should.Match([]string{
-				"1/a", "1/a/b", "1/a/b/c", "2/a/b/c",
-			}))
-			assert.Loosely(t, resp.Prefixes, should.Match([]string{
-				"1", "1/a", "1/a/b", "2", "2/a", "2/a/b",
-			}))
-			assert.That(t, countedMeta.visitCalls, should.Equal(1))
+			},
 		})
 
-		t.Run("Errors propagate from config walk, metadata walk, and canceled context", func(t *ftt.Test) {
-			t.Run("walkPrefixCfg error", func(t *ftt.Test) {
-				impl.walkPrefixCfg = func(ctx context.Context, pfx string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *prefixcfg.Entry], error) {
-					return nil, errors.New("cfg walk boom")
-				}
-				_, err := call("", true, false, "user:admin@google.com")
-				assert.ErrIsLike(t, err, "cfg walk boom")
-			})
+		// Root has legacy fallback disabled so legacyReaderTree is NOT computed
+		// or attached at root. Branch "1" triggers computeLegacyReaderTree and
+		// discovers deeper "1/a". After backtracking to root (where the tracker
+		// is still unbound), sibling branch "2" must re-attach the already
+		// computed legacyReaderTree to discover deeper "2/a/b".
+		withLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: true}
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+		cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy}, map[string]*prefixcfg.Entry{
+			"1": {Service: withLegacy},
+			"2": {Service: withLegacy},
+		})
+		f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+		countedMeta := &countingMetadataStore{MetadataStore: f.meta}
+		f.impl.meta = countedMeta
 
-			t.Run("VisitMetadata error", func(t *ftt.Test) {
-				impl.meta = &countingMetadataStore{
-					MetadataStore: &meta,
-					visitErr:      errors.New("meta visit boom"),
-				}
-				_, err := call("", true, false, "user:reader@example.com")
-				assert.ErrIsLike(t, err, "meta visit boom")
-			})
+		regions, err := f.impl.visibleRegions(f.as("reader@example.com"), "")
+		assert.NoErr(t, err)
+		assert.That(t, regions, should.Match([]visibleRegion{
+			{path: "1/a"},
+			{path: "2/a/b"},
+		}))
+		assert.That(t, countedMeta.visitCalls, should.Equal(1))
 
-			t.Run("Canceled context does not return partial results", func(t *ftt.Test) {
-				noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-				cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, nil)
-				impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+		countedMeta.visitCalls = 0
+		resp, err := f.call("", true, false, "user:reader@example.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Packages, should.Match([]string{
+			"1/a", "1/a/b", "1/a/b/c", "2/a/b/c",
+		}))
+		assert.Loosely(t, resp.Prefixes, should.Match([]string{
+			"1", "1/a", "1/a/b", "2", "2/a", "2/a/b",
+		}))
+		assert.That(t, countedMeta.visitCalls, should.Equal(1))
+	})
 
-				canceledCtx, cancel := context.WithCancel(as("realm-reader@example.com"))
-				cancel()
-				_, err := impl.ListPrefix(canceledCtx, &repopb.ListPrefixRequest{
-					Prefix:    "",
-					Recursive: true,
-				})
-				assert.ErrIsLike(t, err, context.Canceled.Error())
+	t.Run("Errors propagate from config walk, metadata walk, and canceled context", func(t *testing.T) {
+		t.Run("walkPrefixCfg error", func(t *testing.T) {
+			f := setup(t)
+			f.impl.walkPrefixCfg = func(ctx context.Context, pfx string, extraTrackers ...prefix.GenericTrack) (iter.Seq2[string, *prefixcfg.Entry], error) {
+				return nil, errors.New("cfg walk boom")
+			}
+			_, err := f.call("", true, false, "user:admin@google.com")
+			assert.ErrIsLike(t, err, "cfg walk boom")
+		})
+
+		t.Run("VisitMetadata error", func(t *testing.T) {
+			f := setup(t)
+			f.impl.meta = &countingMetadataStore{
+				MetadataStore: f.meta,
+				visitErr:      errors.New("meta visit boom"),
+			}
+			_, err := f.call("", true, false, "user:reader@example.com")
+			assert.ErrIsLike(t, err, "meta visit boom")
+		})
+
+		t.Run("Canceled context does not return partial results", func(t *testing.T) {
+			f := setup(t)
+			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
+			cfgTree := makeCfgTree(&prefixcfg.Entry{Service: noLegacy, Realm: "proj:public"}, nil)
+			f.impl.walkPrefixCfg = mockWalkPrefixCfg(cfgTree)
+
+			canceledCtx, cancel := context.WithCancel(f.as("realm-reader@example.com"))
+			cancel()
+			_, err := f.impl.ListPrefix(canceledCtx, &repopb.ListPrefixRequest{
+				Prefix:    "",
+				Recursive: true,
 			})
+			assert.ErrIsLike(t, err, context.Canceled.Error())
 		})
 	})
 }
@@ -1424,7 +1505,16 @@ func TestListPrefix(t *testing.T) {
 func TestHideUnhidePackage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx   context.Context
+		as    func(string) context.Context
+		impl  *repoImpl
+		fetch func(pkg string) *model.Package
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-owner@example.com", "project:realm", perm.HidePackage.Perm()),
 		)
@@ -1443,6 +1533,7 @@ func TestHideUnhidePackage(t *testing.T) {
 		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}), should.BeNil)
 
 		fetch := func(pkg string) *model.Package {
+			t.Helper()
 			p := &model.Package{Name: pkg}
 			assert.Loosely(t, datastore.Get(ctx, p), should.BeNil)
 			return p
@@ -1459,58 +1550,70 @@ func TestHideUnhidePackage(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("Hides and unhides", func(t *ftt.Test) {
-			_, err := impl.HidePackage(ctx, &repopb.PackageRequest{Package: "a/b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, fetch("a/b").Hidden, should.BeTrue)
+		return &fixture{
+			ctx:   ctx,
+			as:    as,
+			impl:  impl,
+			fetch: fetch,
+		}
+	}
 
-			// Noop is fine.
-			_, err = impl.HidePackage(ctx, &repopb.PackageRequest{Package: "a/b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, fetch("a/b").Hidden, should.BeTrue)
+	t.Run("Hides and unhides", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.HidePackage(f.ctx, &repopb.PackageRequest{Package: "a/b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.fetch("a/b").Hidden, should.BeTrue)
 
-			_, err = impl.UnhidePackage(ctx, &repopb.PackageRequest{Package: "a/b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, fetch("a/b").Hidden, should.BeFalse)
-		})
+		// Noop is fine.
+		_, err = f.impl.HidePackage(f.ctx, &repopb.PackageRequest{Package: "a/b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.fetch("a/b").Hidden, should.BeTrue)
 
-		t.Run("Hides and unhides via realm permission", func(t *ftt.Test) {
-			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-				return &prefixcfg.Entry{
-					Global: prefixcfg.DefaultGlobalGroups(),
-					Service: &prefixcfg.ServiceEntry{
-						EnableLegacyAclFallback: false,
-					},
-					Realm: "project:realm",
-				}, nil
-			}
-			rctx := as("realm-owner@example.com")
-			_, err := impl.HidePackage(rctx, &repopb.PackageRequest{Package: "a/b"})
-			assert.NoErr(t, err)
-			assert.Loosely(t, fetch("a/b").Hidden, should.BeTrue)
+		_, err = f.impl.UnhidePackage(f.ctx, &repopb.PackageRequest{Package: "a/b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.fetch("a/b").Hidden, should.BeFalse)
+	})
 
-			_, err = impl.UnhidePackage(rctx, &repopb.PackageRequest{Package: "a/b"})
-			assert.NoErr(t, err)
-			assert.Loosely(t, fetch("a/b").Hidden, should.BeFalse)
-		})
+	t.Run("Hides and unhides via realm permission", func(t *testing.T) {
+		f := setup(t)
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{
+					EnableLegacyAclFallback: false,
+				},
+				Realm: "project:realm",
+			}, nil
+		}
+		rctx := f.as("realm-owner@example.com")
+		_, err := f.impl.HidePackage(rctx, &repopb.PackageRequest{Package: "a/b"})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.fetch("a/b").Hidden, should.BeTrue)
 
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.HidePackage(ctx, &repopb.PackageRequest{Package: "///"})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid package name"))
-		})
+		_, err = f.impl.UnhidePackage(rctx, &repopb.PackageRequest{Package: "a/b"})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.fetch("a/b").Hidden, should.BeFalse)
+	})
 
-		t.Run("No access", func(t *ftt.Test) {
-			_, err := impl.HidePackage(ctx, &repopb.PackageRequest{Package: "zzz"})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("not allowed to see it"))
-		})
+	t.Run("Bad package name", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.HidePackage(f.ctx, &repopb.PackageRequest{Package: "///"})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid package name"))
+	})
 
-		t.Run("Missing package", func(t *ftt.Test) {
-			_, err := impl.HidePackage(ctx, &repopb.PackageRequest{Package: "a/b/c"})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such package"))
-		})
+	t.Run("No access", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.HidePackage(f.ctx, &repopb.PackageRequest{Package: "zzz"})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("not allowed to see it"))
+	})
+
+	t.Run("Missing package", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.HidePackage(f.ctx, &repopb.PackageRequest{Package: "a/b/c"})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such package"))
 	})
 }
 
@@ -5528,7 +5631,6 @@ func TestVSA(t *testing.T) {
 				assert.NoErr(t, err)
 				assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_REGISTERED))
 			})
-
 		})
 	})
 }
