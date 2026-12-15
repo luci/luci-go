@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,21 +27,19 @@ import (
 func TestGetURL(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Testing viewer URL generation`, t, func(t *ftt.Test) {
-		for _, tc := range []struct {
-			host    string
-			project string
-			paths   []types.StreamPath
-			url     string
-		}{
-			{"example.appspot.com", "test", []types.StreamPath{"foo/bar/+/baz"},
-				"https://example.appspot.com/logs/test/foo/bar/+/baz"},
-			{"example.appspot.com", "test", []types.StreamPath{"foo/bar/+/baz", "qux/+/quux"},
-				"https://example.appspot.com/v/?s=test%2Ffoo%2Fbar%2F%2B%2Fbaz&s=test%2Fqux%2F%2B%2Fquux"},
-		} {
-			t.Run(fmt.Sprintf(`Can generate a URL for host %q, project %q, paths %q: [%s]`, tc.host, tc.project, tc.paths, tc.url), func(t *ftt.Test) {
-				assert.Loosely(t, GetURL(tc.host, tc.project, tc.paths...), should.Equal(tc.url))
-			})
-		}
-	})
+	for _, tc := range []struct {
+		host    string
+		project string
+		paths   []types.StreamPath
+		url     string
+	}{
+		{"example.appspot.com", "test", []types.StreamPath{"foo/bar/+/baz"},
+			"https://example.appspot.com/logs/test/foo/bar/+/baz"},
+		{"example.appspot.com", "test", []types.StreamPath{"foo/bar/+/baz", "qux/+/quux"},
+			"https://example.appspot.com/v/?s=test%2Ffoo%2Fbar%2F%2B%2Fbaz&s=test%2Fqux%2F%2B%2Fquux"},
+	} {
+		t.Run(fmt.Sprintf(`Can generate a URL for host %q, project %q, paths %q: [%s]`, tc.host, tc.project, tc.paths, tc.url), func(t *testing.T) {
+			assert.Loosely(t, GetURL(tc.host, tc.project, tc.paths...), should.Equal(tc.url))
+		})
+	}
 }

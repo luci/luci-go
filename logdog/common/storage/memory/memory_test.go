@@ -21,7 +21,6 @@ import (
 	"errors"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -49,150 +48,198 @@ func mustGetIndex(e *storage.Entry) types.MessageIndex {
 func TestBigTable(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A memory Storage instance.`, t, func(t *ftt.Test) {
+	const project = "test-project"
+	const path = types.StreamPath("testing/+/foo/bar")
+
+	type memFixture struct {
+		c        context.Context
+		st       *Storage
+		recs     []*rec
+		getRecs  []*rec
+		getAllCB func(*storage.Entry) bool
+	}
+
+	setup := func(t *testing.T) *memFixture {
+		t.Helper()
 		c := context.TODO()
 
-		st := Storage{}
-		defer st.Close()
+		st := &Storage{}
+		t.Cleanup(func() { st.Close() })
 
-		project := "test-project"
-		path := types.StreamPath("testing/+/foo/bar")
+		var indices []types.MessageIndex
+		putRange := func(start types.MessageIndex, count int) error {
+			req := storage.PutRequest{
+				Project: project,
+				Path:    path,
+				Index:   start,
+			}
+			for i := range count {
+				index := start + types.MessageIndex(i)
+				req.Values = append(req.Values, numRec(index).data)
+				indices = append(indices, index)
+			}
+			return st.Put(c, req)
+		}
 
-		t.Run(`Can Put() log stream records {0..5, 7, 8, 10}.`, func(t *ftt.Test) {
-			var indices []types.MessageIndex
+		assert.Loosely(t, putRange(0, 6), should.BeNil)
+		assert.Loosely(t, putRange(7, 2), should.BeNil)
+		assert.Loosely(t, putRange(10, 1), should.BeNil)
 
-			putRange := func(start types.MessageIndex, count int) error {
-				req := storage.PutRequest{
-					Project: project,
-					Path:    path,
-					Index:   start,
-				}
-				for i := range count {
-					index := start + types.MessageIndex(i)
-					req.Values = append(req.Values, numRec(index).data)
-					indices = append(indices, index)
-				}
-				return st.Put(c, req)
+		// Forward-indexed records.
+		recs := make([]*rec, len(indices))
+		for i, idx := range indices {
+			recs[i] = numRec(idx)
+		}
+
+		fx := &memFixture{
+			c:    c,
+			st:   st,
+			recs: recs,
+		}
+		fx.getAllCB = func(e *storage.Entry) bool {
+			fx.getRecs = append(fx.getRecs, &rec{
+				index: mustGetIndex(e),
+				data:  e.D,
+			})
+			return true
+		}
+		return fx
+	}
+
+	t.Run(`Put()`, func(t *testing.T) {
+		t.Run(`Will return ErrExists when putting an existing entry.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.PutRequest{
+				Project: project,
+				Path:    path,
+				Values:  [][]byte{[]byte("ohai")},
 			}
 
-			assert.Loosely(t, putRange(0, 6), should.BeNil)
-			assert.Loosely(t, putRange(7, 2), should.BeNil)
-			assert.Loosely(t, putRange(10, 1), should.BeNil)
+			assert.Loosely(t, fx.st.Put(fx.c, req), should.Equal(storage.ErrExists))
+		})
 
-			// Forward-indexed records.
-			recs := make([]*rec, len(indices))
-			for i, idx := range indices {
-				recs[i] = numRec(idx)
+		t.Run(`Will return an error if one is set.`, func(t *testing.T) {
+			fx := setup(t)
+			fx.st.SetErr(errors.New("test error"))
+
+			req := storage.PutRequest{
+				Project: project,
+				Path:    path,
+				Index:   1337,
+			}
+			assert.Loosely(t, fx.st.Put(fx.c, req), should.ErrLike("test error"))
+		})
+	})
+
+	t.Run(`Get()`, func(t *testing.T) {
+		t.Run(`Can retrieve all of the records correctly.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.GetRequest{
+				Project: project,
+				Path:    path,
+			}
+			assert.Loosely(t, fx.st.Get(fx.c, req, fx.getAllCB), should.BeNil)
+			assert.Loosely(t, fx.getRecs, should.Resemble(fx.recs))
+		})
+
+		t.Run(`Will adhere to GetRequest limit.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.GetRequest{
+				Project: project,
+				Path:    path,
+				Limit:   4,
 			}
 
-			var getRecs []*rec
-			getAllCB := func(e *storage.Entry) bool {
-				getRecs = append(getRecs, &rec{
-					index: mustGetIndex(e),
-					data:  e.D,
-				})
-				return true
+			assert.Loosely(t, fx.st.Get(fx.c, req, fx.getAllCB), should.BeNil)
+			assert.Loosely(t, fx.getRecs, should.Resemble(fx.recs[:4]))
+		})
+
+		t.Run(`Will adhere to hard limit.`, func(t *testing.T) {
+			fx := setup(t)
+			fx.st.MaxGetCount = 3
+			req := storage.GetRequest{
+				Project: project,
+				Path:    path,
+				Limit:   4,
 			}
 
-			t.Run(`Put()`, func(t *ftt.Test) {
-				req := storage.PutRequest{
-					Project: project,
-					Path:    path,
-				}
+			assert.Loosely(t, fx.st.Get(fx.c, req, fx.getAllCB), should.BeNil)
+			assert.Loosely(t, fx.getRecs, should.Resemble(fx.recs[:3]))
+		})
 
-				t.Run(`Will return ErrExists when putting an existing entry.`, func(t *ftt.Test) {
-					req.Values = [][]byte{[]byte("ohai")}
-
-					assert.Loosely(t, st.Put(c, req), should.Equal(storage.ErrExists))
-				})
-
-				t.Run(`Will return an error if one is set.`, func(t *ftt.Test) {
-					st.SetErr(errors.New("test error"))
-
-					req.Index = 1337
-					assert.Loosely(t, st.Put(c, req), should.ErrLike("test error"))
-				})
+		t.Run(`Will stop iterating if callback returns false.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.GetRequest{
+				Project: project,
+				Path:    path,
+			}
+			count := 0
+			err := fx.st.Get(fx.c, req, func(*storage.Entry) bool {
+				count++
+				return false
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, count, should.Equal(1))
+		})
 
-			t.Run(`Get()`, func(t *ftt.Test) {
-				req := storage.GetRequest{
-					Project: project,
-					Path:    path,
-				}
+		t.Run(`Will fail to retrieve records if the project doesn't exist.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.GetRequest{
+				Project: "project-does-not-exist",
+				Path:    path,
+			}
 
-				t.Run(`Can retrieve all of the records correctly.`, func(t *ftt.Test) {
-					assert.Loosely(t, st.Get(c, req, getAllCB), should.BeNil)
-					assert.Loosely(t, getRecs, should.Resemble(recs))
-				})
+			assert.Loosely(t, fx.st.Get(fx.c, req, fx.getAllCB), should.Equal(storage.ErrDoesNotExist))
+		})
 
-				t.Run(`Will adhere to GetRequest limit.`, func(t *ftt.Test) {
-					req.Limit = 4
+		t.Run(`Will fail to retrieve records if the path doesn't exist.`, func(t *testing.T) {
+			fx := setup(t)
+			req := storage.GetRequest{
+				Project: project,
+				Path:    "testing/+/does/not/exist",
+			}
 
-					assert.Loosely(t, st.Get(c, req, getAllCB), should.BeNil)
-					assert.Loosely(t, getRecs, should.Resemble(recs[:4]))
-				})
+			assert.Loosely(t, fx.st.Get(fx.c, req, fx.getAllCB), should.Equal(storage.ErrDoesNotExist))
+		})
 
-				t.Run(`Will adhere to hard limit.`, func(t *ftt.Test) {
-					st.MaxGetCount = 3
-					req.Limit = 4
+		t.Run(`Will return an error if one is set.`, func(t *testing.T) {
+			fx := setup(t)
+			fx.st.SetErr(errors.New("test error"))
+			req := storage.GetRequest{
+				Project: project,
+				Path:    path,
+			}
 
-					assert.Loosely(t, st.Get(c, req, getAllCB), should.BeNil)
-					assert.Loosely(t, getRecs, should.Resemble(recs[:3]))
-				})
+			assert.Loosely(t, fx.st.Get(fx.c, req, nil), should.ErrLike("test error"))
+		})
+	})
 
-				t.Run(`Will stop iterating if callback returns false.`, func(t *ftt.Test) {
-					count := 0
-					err := st.Get(c, req, func(*storage.Entry) bool {
-						count++
-						return false
-					})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, count, should.Equal(1))
-				})
+	t.Run(`Tail()`, func(t *testing.T) {
+		t.Run(`Can retrieve the tail record, 10.`, func(t *testing.T) {
+			fx := setup(t)
+			e, err := fx.st.Tail(fx.c, project, path)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, e.D, should.Resemble(numRec(10).data))
+			assert.Loosely(t, mustGetIndex(e), should.Equal(10))
+		})
 
-				t.Run(`Will fail to retrieve records if the project doesn't exist.`, func(t *ftt.Test) {
-					req.Project = "project-does-not-exist"
+		t.Run(`Will fail to retrieve records if the project doesn't exist.`, func(t *testing.T) {
+			fx := setup(t)
+			_, err := fx.st.Tail(fx.c, "project-does-not-exist", path)
+			assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
+		})
 
-					assert.Loosely(t, st.Get(c, req, getAllCB), should.Equal(storage.ErrDoesNotExist))
-				})
+		t.Run(`Will fail to retrieve records if the path doesn't exist.`, func(t *testing.T) {
+			fx := setup(t)
+			_, err := fx.st.Tail(fx.c, project, "testing/+/does/not/exist")
+			assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
+		})
 
-				t.Run(`Will fail to retrieve records if the path doesn't exist.`, func(t *ftt.Test) {
-					req.Path = "testing/+/does/not/exist"
-
-					assert.Loosely(t, st.Get(c, req, getAllCB), should.Equal(storage.ErrDoesNotExist))
-				})
-
-				t.Run(`Will return an error if one is set.`, func(t *ftt.Test) {
-					st.SetErr(errors.New("test error"))
-
-					assert.Loosely(t, st.Get(c, req, nil), should.ErrLike("test error"))
-				})
-			})
-
-			t.Run(`Tail()`, func(t *ftt.Test) {
-				t.Run(`Can retrieve the tail record, 10.`, func(t *ftt.Test) {
-					e, err := st.Tail(c, project, path)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, e.D, should.Resemble(numRec(10).data))
-					assert.Loosely(t, mustGetIndex(e), should.Equal(10))
-				})
-
-				t.Run(`Will fail to retrieve records if the project doesn't exist.`, func(t *ftt.Test) {
-					_, err := st.Tail(c, "project-does-not-exist", path)
-					assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
-				})
-
-				t.Run(`Will fail to retrieve records if the path doesn't exist.`, func(t *ftt.Test) {
-					_, err := st.Tail(c, project, "testing/+/does/not/exist")
-					assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
-				})
-
-				t.Run(`Will return an error if one is set.`, func(t *ftt.Test) {
-					st.SetErr(errors.New("test error"))
-					_, err := st.Tail(c, "", "")
-					assert.Loosely(t, err, should.ErrLike("test error"))
-				})
-			})
+		t.Run(`Will return an error if one is set.`, func(t *testing.T) {
+			fx := setup(t)
+			fx.st.SetErr(errors.New("test error"))
+			_, err := fx.st.Tail(fx.c, "", "")
+			assert.Loosely(t, err, should.ErrLike("test error"))
 		})
 	})
 }

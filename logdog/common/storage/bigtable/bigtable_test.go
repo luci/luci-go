@@ -19,7 +19,6 @@ import (
 
 	"cloud.google.com/go/bigtable"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,41 +28,43 @@ import (
 func TestBigTable(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Testing BigTable internal functions`, t, func(t *ftt.Test) {
-		s := NewMemoryInstance(nil)
-		defer s.Close()
+	s := NewMemoryInstance(nil)
+	defer s.Close()
 
-		t.Run(`Given a fake BigTable row`, func(t *ftt.Test) {
-			fakeRow := bigtable.Row{
-				"log": []bigtable.ReadItem{
-					{
-						Row:    "testrow",
-						Column: logColName,
-						Value:  []byte("here is my data"),
-					},
+	newFakeRow := func() bigtable.Row {
+		return bigtable.Row{
+			"log": []bigtable.ReadItem{
+				{
+					Row:    "testrow",
+					Column: logColName,
+					Value:  []byte("here is my data"),
 				},
-			}
+			},
+		}
+	}
 
-			t.Run(`Can extract log data.`, func(t *ftt.Test) {
-				d, err := getLogRowData(fakeRow)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, d, should.Match([]byte("here is my data")))
-			})
+	t.Run(`Can extract log data.`, func(t *testing.T) {
+		fakeRow := newFakeRow()
+		d, err := getLogRowData(fakeRow)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, d, should.Match([]byte("here is my data")))
+	})
 
-			t.Run(`Will fail to extract if the column is missing.`, func(t *ftt.Test) {
-				fakeRow["log"][0].Column = "not-data"
+	t.Run(`Will fail to extract if the column is missing.`, func(t *testing.T) {
+		fakeRow := newFakeRow()
+		fakeRow["log"][0].Column = "not-data"
 
-				_, err := getLogRowData(fakeRow)
-				assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
-			})
+		_, err := getLogRowData(fakeRow)
+		assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
+	})
 
-			t.Run(`Will fail to extract if the family does not exist.`, func(t *ftt.Test) {
-				assert.Loosely(t, getReadItem(fakeRow, "invalid", "invalid"), should.BeNil)
-			})
+	t.Run(`Will fail to extract if the family does not exist.`, func(t *testing.T) {
+		fakeRow := newFakeRow()
+		assert.Loosely(t, getReadItem(fakeRow, "invalid", "invalid"), should.BeNil)
+	})
 
-			t.Run(`Will fail to extract if the column does not exist.`, func(t *ftt.Test) {
-				assert.Loosely(t, getReadItem(fakeRow, "log", "invalid"), should.BeNil)
-			})
-		})
+	t.Run(`Will fail to extract if the column does not exist.`, func(t *testing.T) {
+		fakeRow := newFakeRow()
+		assert.Loosely(t, getReadItem(fakeRow, "log", "invalid"), should.BeNil)
 	})
 }
