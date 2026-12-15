@@ -16,12 +16,7 @@ package bundler
 
 import (
 	"testing"
-
-	"go.chromium.org/luci/common/testing/ftt"
 )
 
 func TestBundler(t *testing.T) {
-	ftt.Run(`A test Bundler`, t, func(t *ftt.Test) {
-
-	})
 }

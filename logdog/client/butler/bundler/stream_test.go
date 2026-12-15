@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -189,12 +188,12 @@ func (p *testParser) firstChunkTime() (time.Time, bool) {
 }
 
 func TestStream(t *testing.T) {
-	ftt.Run(`A testing stream config`, t, func(t *ftt.Test) {
+	setupConfig := func() (testclock.TestClock, *testParser, streamConfig) {
 		tc := testclock.New(time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
-		tp := testParser{}
+		tp := &testParser{}
 		c := streamConfig{
 			name:   "test",
-			parser: &tp,
+			parser: tp,
 			template: logpb.ButlerLogBundle_Entry{
 				Desc: &logpb.LogStreamDescriptor{
 					Prefix: "test-prefix",
@@ -202,49 +201,104 @@ func TestStream(t *testing.T) {
 				},
 			},
 		}
+		return tc, tp, c
+	}
 
-		t.Run(`With a 64-byte maximum buffer and 1 second maximum duration`, func(t *ftt.Test) {
+	t.Run(`With a 64-byte maximum buffer and 1 second maximum duration`, func(t *testing.T) {
+		setup := func() (testclock.TestClock, *testParser, *streamImpl) {
+			tc, tp, c := setupConfig()
 			c.maximumBufferedBytes = 64
 			c.maximumBufferDuration = time.Second
-			s := newStream(c)
+			return tc, tp, newStream(c)
+		}
 
-			t.Run(`Is not drained by default`, func(t *ftt.Test) {
-				assert.Loosely(t, s.isDrained(), should.BeFalse)
+		t.Run(`Is not drained by default`, func(t *testing.T) {
+			_, _, s := setup()
+			assert.Loosely(t, s.isDrained(), should.BeFalse)
+		})
+
+		t.Run(`With no data, has no expiration time.`, func(t *testing.T) {
+			_, _, s := setup()
+			_, has := s.expireTime()
+			assert.Loosely(t, has, should.BeFalse)
+		})
+
+		t.Run(`Append will ignore a 0-byte chunk.`, func(t *testing.T) {
+			tc, _, s := setup()
+			d := data(tc.Now())
+			assert.Loosely(t, s.Append(d), should.BeNil)
+			assert.Loosely(t, d.released, should.BeTrue)
+		})
+
+		t.Run(`Append will add two 32-byte chunks.`, func(t *testing.T) {
+			tc, _, s := setup()
+			content := bytes.Repeat([]byte{0xAA}, 32)
+			assert.Loosely(t, s.Append(data(tc.Now(), content...)), should.BeNil)
+			assert.Loosely(t, s.Append(data(tc.Now(), content...)), should.BeNil)
+		})
+
+		t.Run(`Append will add a large chunk when there are no other Data blocks.`, func(t *testing.T) {
+			tc, _, s := setup()
+			d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, 128)...)
+			assert.Loosely(t, s.Append(d), should.BeNil)
+
+			t.Run(`Will use that data's timestamp as expiration time.`, func(t *testing.T) {
+				ts, has := s.expireTime()
+				assert.Loosely(t, has, should.BeTrue)
+				assert.Loosely(t, ts, should.Match(tc.Now().Add(time.Second)))
 			})
+		})
 
-			t.Run(`With no data, has no expiration time.`, func(t *ftt.Test) {
-				_, has := s.expireTime()
-				assert.Loosely(t, has, should.BeFalse)
-			})
+		t.Run(`Append will block if the chunk exceeds the buffer size.`, func(t *testing.T) {
+			tc, tp, s := setup()
+			signalC := make(chan struct{})
+			s.c.onAppend = func(appended bool) {
+				if !appended {
+					// We're waiting.
+					close(signalC)
+				}
+			}
 
-			t.Run(`Append will ignore a 0-byte chunk.`, func(t *ftt.Test) {
-				d := data(tc.Now())
-				assert.Loosely(t, s.Append(d), should.BeNil)
+			// Add one chunk so we don't hit the "only byte" condition.
+			assert.Loosely(t, s.Append(data(tc.Now(), bytes.Repeat([]byte{0xAA}, 34)...)), should.BeNil)
+
+			// Wait until we get the signal that Append() will block, then consume
+			// some data and unblock Append().
+			blocked := false
+			go func() {
+				<-signalC
+
+				s.withParserLock(func() error {
+					tp.popData()
+					return nil
+				})
+				blocked = true
+				s.signalDataConsumed()
+			}()
+
+			// Add one chunk so we don't hit the "only byte" condition.
+			assert.Loosely(t, s.Append(data(tc.Now(), bytes.Repeat([]byte{0xBB}, 32)...)), should.BeNil)
+			assert.Loosely(t, blocked, should.BeTrue)
+		})
+
+		t.Run(`Append in an error state`, func(t *testing.T) {
+			terr := errors.New("test error")
+
+			t.Run(`Will return the error state.`, func(t *testing.T) {
+				tc, _, s := setup()
+				s.appendErr = terr
+
+				d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, 32)...)
+				assert.Loosely(t, s.Append(d), should.Equal(terr))
 				assert.Loosely(t, d.released, should.BeTrue)
 			})
 
-			t.Run(`Append will add two 32-byte chunks.`, func(t *ftt.Test) {
-				content := bytes.Repeat([]byte{0xAA}, 32)
-				assert.Loosely(t, s.Append(data(tc.Now(), content...)), should.BeNil)
-				assert.Loosely(t, s.Append(data(tc.Now(), content...)), should.BeNil)
-			})
-
-			t.Run(`Append will add a large chunk when there are no other Data blocks.`, func(t *ftt.Test) {
-				d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, 128)...)
-				assert.Loosely(t, s.Append(d), should.BeNil)
-
-				t.Run(`Will use that data's timestamp as expiration time.`, func(t *ftt.Test) {
-					ts, has := s.expireTime()
-					assert.Loosely(t, has, should.BeTrue)
-					assert.Loosely(t, ts, should.Match(tc.Now().Add(time.Second)))
-				})
-			})
-
-			t.Run(`Append will block if the chunk exceeds the buffer size.`, func(t *ftt.Test) {
+			t.Run(`Will block if the chunk exceeds buffer size, and return error state.`, func(t *testing.T) {
+				tc, _, s := setup()
 				signalC := make(chan struct{})
 				s.c.onAppend = func(appended bool) {
 					if !appended {
-						// We're waiting.
+						// Waiting, notify our goroutine that we're going to be waiting.
 						close(signalC)
 					}
 				}
@@ -254,215 +308,179 @@ func TestStream(t *testing.T) {
 
 				// Wait until we get the signal that Append() will block, then consume
 				// some data and unblock Append().
-				blocked := false
 				go func() {
 					<-signalC
 
-					s.withParserLock(func() error {
-						tp.popData()
-						return nil
-					})
-					blocked = true
-					s.signalDataConsumed()
+					s.stateLock.Lock()
+					defer s.stateLock.Unlock()
+					s.setAppendErrorLocked(terr)
 				}()
 
 				// Add one chunk so we don't hit the "only byte" condition.
-				assert.Loosely(t, s.Append(data(tc.Now(), bytes.Repeat([]byte{0xBB}, 32)...)), should.BeNil)
-				assert.Loosely(t, blocked, should.BeTrue)
-			})
-
-			t.Run(`Append in an error state`, func(t *ftt.Test) {
-				terr := errors.New("test error")
-
-				t.Run(`Will return the error state.`, func(t *ftt.Test) {
-					s.appendErr = terr
-
-					d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, 32)...)
+				for _, sz := range []int{32, 1, 0} {
+					d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, sz)...)
 					assert.Loosely(t, s.Append(d), should.Equal(terr))
 					assert.Loosely(t, d.released, should.BeTrue)
-				})
-
-				t.Run(`Will block if the chunk exceeds buffer size, and return error state.`, func(t *ftt.Test) {
-					signalC := make(chan struct{})
-					s.c.onAppend = func(appended bool) {
-						if !appended {
-							// Waiting, notify our goroutine that we're going to be waiting.
-							close(signalC)
-						}
-					}
-
-					// Add one chunk so we don't hit the "only byte" condition.
-					assert.Loosely(t, s.Append(data(tc.Now(), bytes.Repeat([]byte{0xAA}, 34)...)), should.BeNil)
-
-					// Wait until we get the signal that Append() will block, then consume
-					// some data and unblock Append().
-					go func() {
-						<-signalC
-
-						s.stateLock.Lock()
-						defer s.stateLock.Unlock()
-						s.setAppendErrorLocked(terr)
-					}()
-
-					// Add one chunk so we don't hit the "only byte" condition.
-					for _, sz := range []int{32, 1, 0} {
-						d := data(tc.Now(), bytes.Repeat([]byte{0xAA}, sz)...)
-						assert.Loosely(t, s.Append(d), should.Equal(terr))
-						assert.Loosely(t, d.released, should.BeTrue)
-					}
-				})
+				}
 			})
 		})
+	})
 
-		t.Run(`When building bundle entries`, func(t *ftt.Test) {
+	t.Run(`When building bundle entries`, func(t *testing.T) {
+		setup := func() (testclock.TestClock, *testParser, *streamImpl, *builder) {
+			tc, tp, c := setupConfig()
 			bb := &builder{
 				size: 1024,
 			}
 			s := newStream(c)
+			return tc, tp, s, bb
+		}
 
-			t.Run(`Returns nil with no buffered data.`, func(t *ftt.Test) {
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries())
-			})
+		t.Run(`Returns nil with no buffered data.`, func(t *testing.T) {
+			_, _, s, bb := setup()
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries())
+		})
 
-			t.Run(`With a single record, returns that entry.`, func(t *ftt.Test) {
-				tp.tags(tc.Now(), "a", "b")
+		t.Run(`With a single record, returns that entry.`, func(t *testing.T) {
+			tc, tp, s, bb := setup()
+			tp.tags(tc.Now(), "a", "b")
 
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b"))
-			})
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b"))
+		})
 
-			t.Run(`When split is allowed, returns nil.`, func(t *ftt.Test) {
-				tp.tags(tc.Now(), "a", "b")
-				tp.setAllowSplit(true)
-				tp.tags(tc.Now(), "c")
+		t.Run(`When split is allowed, returns nil.`, func(t *testing.T) {
+			tc, tp, s, bb := setup()
+			tp.tags(tc.Now(), "a", "b")
+			tp.setAllowSplit(true)
+			tp.tags(tc.Now(), "c")
 
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b"))
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b"))
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
 
-				assert.Loosely(t, s.nextBundleEntry(bb, true), should.BeTrue)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b:c"))
-			})
+			assert.Loosely(t, s.nextBundleEntry(bb, true), should.BeTrue)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("test:a:b:c"))
+		})
 
-			t.Run(`When an error occurs during stream parsing, drains stream.`, func(t *ftt.Test) {
-				assert.Loosely(t, s.isDrained(), should.BeFalse)
-				tp.tags(tc.Now(), "a")
-				tp.addError(errTestInduced)
-				tp.tags(tc.Now(), "b")
+		t.Run(`When an error occurs during stream parsing, drains stream.`, func(t *testing.T) {
+			tc, tp, s, bb := setup()
+			assert.Loosely(t, s.isDrained(), should.BeFalse)
+			tp.tags(tc.Now(), "a")
+			tp.addError(errTestInduced)
+			tp.tags(tc.Now(), "b")
 
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
-				assert.Loosely(t, s.isDrained(), should.BeTrue)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("+test:a"))
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
-			})
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeTrue)
+			assert.Loosely(t, s.isDrained(), should.BeTrue)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries("+test:a"))
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
+		})
 
-			t.Run(`With only an error, returns no bundle entry.`, func(t *ftt.Test) {
-				assert.Loosely(t, s.isDrained(), should.BeFalse)
-				tp.addError(errTestInduced)
-				tp.tags(tc.Now(), "a")
-				tp.tags(tc.Now(), "b")
+		t.Run(`With only an error, returns no bundle entry.`, func(t *testing.T) {
+			tc, tp, s, bb := setup()
+			assert.Loosely(t, s.isDrained(), should.BeFalse)
+			tp.addError(errTestInduced)
+			tp.tags(tc.Now(), "a")
+			tp.tags(tc.Now(), "b")
 
-				assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
-				assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries())
-				assert.Loosely(t, s.isDrained(), should.BeTrue)
-			})
+			assert.Loosely(t, s.nextBundleEntry(bb, false), should.BeFalse)
+			assert.Loosely(t, bb.bundle(), shouldHaveBundleEntries())
+			assert.Loosely(t, s.isDrained(), should.BeTrue)
 		})
 	})
 }
 
 // TestStreamSmoke tests a Stream in an actual multi-goroutine workflow.
 func TestStreamSmoke(t *testing.T) {
-	ftt.Run(`When running a smoke test`, t, func(t *ftt.Test) {
-		tc := testclock.New(time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
-		tp := testParser{}
-		c := streamConfig{
-			name:   "test",
-			parser: &tp,
-			template: logpb.ButlerLogBundle_Entry{
-				Desc: &logpb.LogStreamDescriptor{
-					Prefix: "test-prefix",
-					Name:   "test",
-				},
+	tc := testclock.New(time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
+	tp := testParser{}
+	c := streamConfig{
+		name:   "test",
+		parser: &tp,
+		template: logpb.ButlerLogBundle_Entry{
+			Desc: &logpb.LogStreamDescriptor{
+				Prefix: "test-prefix",
+				Name:   "test",
 			},
-		}
-		s := newStream(c)
+		},
+	}
+	s := newStream(c)
 
-		// Appender goroutine, constantly appends data.
-		//
-		// This will be inherently throttled by the nextBundle consumption.
-		dataTokenC := make(chan struct{}, 512)
+	// Appender goroutine, constantly appends data.
+	//
+	// This will be inherently throttled by the nextBundle consumption.
+	dataTokenC := make(chan struct{}, 512)
+	go func() {
+		defer func() {
+			close(dataTokenC)
+			s.Close()
+		}()
+
+		for i := range 512 {
+			s.Append(data(tc.Now(), []byte(fmt.Sprintf("%d", i))...))
+
+			// Note that data has been sent.
+			dataTokenC <- struct{}{}
+		}
+	}()
+
+	// The consumer goroutine will consume bundles from the stream.
+	consumerC := make(chan struct{})
+	bundleC := make(chan *logpb.ButlerLogBundle)
+	for range 32 {
 		go func() {
 			defer func() {
-				close(dataTokenC)
-				s.Close()
+				consumerC <- struct{}{}
 			}()
 
-			for i := range 512 {
-				s.Append(data(tc.Now(), []byte(fmt.Sprintf("%d", i))...))
-
-				// Note that data has been sent.
-				dataTokenC <- struct{}{}
-			}
-		}()
-
-		// The consumer goroutine will consume bundles from the stream.
-		consumerC := make(chan struct{})
-		bundleC := make(chan *logpb.ButlerLogBundle)
-		for range 32 {
-			go func() {
-				defer func() {
-					consumerC <- struct{}{}
-				}()
-
-				b := (*builder)(nil)
-				for !s.isDrained() {
-					if b == nil {
-						b = &builder{
-							size: 128,
-						}
-					}
-
-					s.nextBundleEntry(b, false)
-					if b.hasContent() {
-						bundleC <- b.bundle()
-						b = nil
-					} else {
-						// No content! Sleep for a second and check again.
-						<-dataTokenC
+			b := (*builder)(nil)
+			for !s.isDrained() {
+				if b == nil {
+					b = &builder{
+						size: 128,
 					}
 				}
-			}()
-		}
 
-		// Collect all bundles.
-		gotIt := map[int]struct{}{}
-		collectDoneC := make(chan struct{})
-		go func() {
-			defer close(collectDoneC)
-
-			for bundle := range bundleC {
-				for _, be := range bundle.Entries {
-					for _, le := range be.Logs {
-						idx, _ := strconv.Atoi(logEntryName(le))
-						gotIt[idx] = struct{}{}
-					}
+				s.nextBundleEntry(b, false)
+				if b.hasContent() {
+					bundleC <- b.bundle()
+					b = nil
+				} else {
+					// No content! Sleep for a second and check again.
+					<-dataTokenC
 				}
 			}
 		}()
+	}
 
-		// Awaken all sleeping goroutines.
-		tc.Add(32 * time.Second)
-		for range 32 {
-			<-consumerC
-		}
-		close(bundleC)
+	// Collect all bundles.
+	gotIt := map[int]struct{}{}
+	collectDoneC := make(chan struct{})
+	go func() {
+		defer close(collectDoneC)
 
-		// Did we get them all?
-		<-collectDoneC
-		for i := range 512 {
-			_, ok := gotIt[i]
-			assert.Loosely(t, ok, should.BeTrue)
+		for bundle := range bundleC {
+			for _, be := range bundle.Entries {
+				for _, le := range be.Logs {
+					idx, _ := strconv.Atoi(logEntryName(le))
+					gotIt[idx] = struct{}{}
+				}
+			}
 		}
-	})
+	}()
+
+	// Awaken all sleeping goroutines.
+	tc.Add(32 * time.Second)
+	for range 32 {
+		<-consumerC
+	}
+	close(bundleC)
+
+	// Did we get them all?
+	<-collectDoneC
+	for i := range 512 {
+		_, ok := gotIt[i]
+		assert.Loosely(t, ok, should.BeTrue)
+	}
 }

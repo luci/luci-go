@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
 	"go.chromium.org/luci/common/testing/truth/failure"
@@ -173,77 +172,84 @@ func shouldHaveBundleEntries(expected ...string) comparison.Func[*logpb.ButlerLo
 }
 
 func TestBuilder(t *testing.T) {
-	ftt.Run(`A builder`, t, func(t *ftt.Test) {
+	setup := func() (*builder, int) {
 		tc := testclock.New(time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
 		b := &builder{
 			template: &logpb.ButlerLogBundle{
 				Timestamp: timestamppb.New(tc.Now()),
 			},
 		}
-		templateSize := protoSize(b.template)
+		return b, protoSize(b.template)
+	}
 
-		t.Run(`Is not ready by default, and has no content.`, func(t *ftt.Test) {
-			b.size = templateSize + 1
-			assert.Loosely(t, b.ready(), should.BeFalse)
-			assert.Loosely(t, b.hasContent(), should.BeFalse)
+	t.Run(`Is not ready by default, and has no content.`, func(t *testing.T) {
+		b, templateSize := setup()
+		b.size = templateSize + 1
+		assert.Loosely(t, b.ready(), should.BeFalse)
+		assert.Loosely(t, b.hasContent(), should.BeFalse)
 
-			t.Run(`When exceeding the desired size with content, is ready.`, func(t *ftt.Test) {
-				be, _ := parse("a")
-				b.size = 1
-				b.setStreamTerminal(be, 0)
-				assert.Loosely(t, b.ready(), should.BeTrue)
-			})
-		})
-
-		t.Run(`Has a bundleSize() and remaining value of the template.`, func(t *ftt.Test) {
-			b.size = 1024
-
-			assert.Loosely(t, b.bundleSize(), should.Equal(templateSize))
-			assert.Loosely(t, b.remaining(), should.Equal(1024-templateSize))
-		})
-
-		t.Run(`With a size of 1024 and a 512-byte LogEntry, has content, but is not ready.`, func(t *ftt.Test) {
-			b.size = 1024
-			be, logs := parse("a:1@512")
-			b.add(be, logs[0])
-			assert.Loosely(t, b.hasContent(), should.BeTrue)
-			assert.Loosely(t, b.ready(), should.BeFalse)
-
-			t.Run(`After adding another 512-byte LogEntry, is ready.`, func(t *ftt.Test) {
-				be, logs := parse("a:2@512")
-				b.add(be, logs[0])
-				assert.Loosely(t, b.ready(), should.BeTrue)
-			})
-		})
-
-		t.Run(`Has content after adding a terminal entry.`, func(t *ftt.Test) {
-			assert.Loosely(t, b.hasContent(), should.BeFalse)
+		t.Run(`When exceeding the desired size with content, is ready.`, func(t *testing.T) {
 			be, _ := parse("a")
-			b.setStreamTerminal(be, 1024)
-			assert.Loosely(t, b.hasContent(), should.BeTrue)
+			b.size = 1
+			b.setStreamTerminal(be, 0)
+			assert.Loosely(t, b.ready(), should.BeTrue)
 		})
+	})
 
-		for _, test := range []struct {
-			title string
+	t.Run(`Has a bundleSize() and remaining value of the template.`, func(t *testing.T) {
+		b, templateSize := setup()
+		b.size = 1024
 
-			streams  []string
-			terminal bool
-			expected []string
-		}{
-			{`Empty terminal entry`,
-				[]string{"a"}, true, []string{"+a"}},
-			{`Single non-terminal entry`,
-				[]string{"a:1"}, false, []string{"a:1"}},
-			{`Multiple non-terminal entries`,
-				[]string{"a:1:2:3:4"}, false, []string{"a:1:2:3:4"}},
-			{`Single large entry`,
-				[]string{"a:1@1024"}, false, []string{"a:1"}},
-			{`Multiple terminal streams.`,
-				[]string{"a:1", "b:1", "a:2", "c:1"}, true, []string{"+a:1:2", "+b:1", "+c:1"}},
-			{`Multiple large non-terminal streams.`,
-				[]string{"a:1@1024", "b:1@8192", "a:2@4096", "c:1"}, false, []string{"a:1:2", "b:1", "c:1"}},
-		} {
-			t.Run(fmt.Sprintf(`Test Case: %q`, test.title), func(t *ftt.Test) {
+		assert.Loosely(t, b.bundleSize(), should.Equal(templateSize))
+		assert.Loosely(t, b.remaining(), should.Equal(1024-templateSize))
+	})
+
+	t.Run(`With a size of 1024 and a 512-byte LogEntry, has content, but is not ready.`, func(t *testing.T) {
+		b, _ := setup()
+		b.size = 1024
+		be, logs := parse("a:1@512")
+		b.add(be, logs[0])
+		assert.Loosely(t, b.hasContent(), should.BeTrue)
+		assert.Loosely(t, b.ready(), should.BeFalse)
+
+		t.Run(`After adding another 512-byte LogEntry, is ready.`, func(t *testing.T) {
+			be, logs := parse("a:2@512")
+			b.add(be, logs[0])
+			assert.Loosely(t, b.ready(), should.BeTrue)
+		})
+	})
+
+	t.Run(`Has content after adding a terminal entry.`, func(t *testing.T) {
+		b, _ := setup()
+		assert.Loosely(t, b.hasContent(), should.BeFalse)
+		be, _ := parse("a")
+		b.setStreamTerminal(be, 1024)
+		assert.Loosely(t, b.hasContent(), should.BeTrue)
+	})
+
+	for _, test := range []struct {
+		title string
+
+		streams  []string
+		terminal bool
+		expected []string
+	}{
+		{`Empty terminal entry`,
+			[]string{"a"}, true, []string{"+a"}},
+		{`Single non-terminal entry`,
+			[]string{"a:1"}, false, []string{"a:1"}},
+		{`Multiple non-terminal entries`,
+			[]string{"a:1:2:3:4"}, false, []string{"a:1:2:3:4"}},
+		{`Single large entry`,
+			[]string{"a:1@1024"}, false, []string{"a:1"}},
+		{`Multiple terminal streams.`,
+			[]string{"a:1", "b:1", "a:2", "c:1"}, true, []string{"+a:1:2", "+b:1", "+c:1"}},
+		{`Multiple large non-terminal streams.`,
+			[]string{"a:1@1024", "b:1@8192", "a:2@4096", "c:1"}, false, []string{"a:1:2", "b:1", "c:1"}},
+	} {
+		t.Run(fmt.Sprintf(`Test Case: %q`, test.title), func(t *testing.T) {
+			setupCase := func() *builder {
+				b, _ := setup()
 				for _, s := range test.streams {
 					be, logs := parse(s)
 					for _, le := range logs {
@@ -254,15 +260,18 @@ func TestBuilder(t *testing.T) {
 						b.setStreamTerminal(be, 1)
 					}
 				}
+				return b
+			}
 
-				t.Run(`Constructed bundle matches expected.`, func(t *ftt.Test) {
-					assert.Loosely(t, b.bundle(), shouldHaveBundleEntries(test.expected...))
-				})
-
-				t.Run(`Calculated size matches actual.`, func(t *ftt.Test) {
-					assert.Loosely(t, b.bundleSize(), should.Equal(protoSize(b.bundle())))
-				})
+			t.Run(`Constructed bundle matches expected.`, func(t *testing.T) {
+				b := setupCase()
+				assert.Loosely(t, b.bundle(), shouldHaveBundleEntries(test.expected...))
 			})
-		}
-	})
+
+			t.Run(`Calculated size matches actual.`, func(t *testing.T) {
+				b := setupCase()
+				assert.Loosely(t, b.bundleSize(), should.Equal(protoSize(b.bundle())))
+			})
+		})
+	}
 }

@@ -18,51 +18,46 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestDataPool(t *testing.T) {
-	ftt.Run(`A data pool registry`, t, func(t *ftt.Test) {
-		reg := dataPoolRegistry{}
+	reg := dataPoolRegistry{}
 
-		t.Run(`Can retrieve a 1024-byte data pool.`, func(t *ftt.Test) {
-			pool := reg.getPool(1024)
-			assert.Loosely(t, pool.size, should.Equal(1024))
+	t.Run(`Can retrieve a 1024-byte data pool.`, func(t *testing.T) {
+		pool := reg.getPool(1024)
+		assert.Loosely(t, pool.size, should.Equal(1024))
 
-			t.Run(`Subsequent requests return the same pool.`, func(t *ftt.Test) {
-				assert.Loosely(t, reg.getPool(1024), should.Equal(pool))
-			})
+		t.Run(`Subsequent requests return the same pool.`, func(t *testing.T) {
+			assert.Loosely(t, reg.getPool(1024), should.Equal(pool))
 		})
 	})
 }
 
 func TestData(t *testing.T) {
-	ftt.Run(`A 512-byte data pool`, t, func(t *ftt.Test) {
-		pool := (&dataPoolRegistry{}).getPool(512)
+	pool := (&dataPoolRegistry{}).getPool(512)
 
-		t.Run(`Will allocate a clean 512-byte Data`, func(t *ftt.Test) {
-			d := pool.getData().(*streamData)
-			defer d.Release()
+	t.Run(`Will allocate a clean 512-byte Data`, func(t *testing.T) {
+		d := pool.getData().(*streamData)
+		defer d.Release()
 
-			assert.Loosely(t, d, should.NotBeNil)
-			assert.Loosely(t, len(d.Bytes()), should.Equal(512))
-			assert.Loosely(t, cap(d.Bytes()), should.Equal(512))
+		assert.Loosely(t, d, should.NotBeNil)
+		assert.Loosely(t, len(d.Bytes()), should.Equal(512))
+		assert.Loosely(t, cap(d.Bytes()), should.Equal(512))
 
-			t.Run(`When bound, adjusts its byte size and retains a timestamp.`, func(t *ftt.Test) {
-				now := time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC)
-				data := [64]byte{}
-				for i := range data {
-					data[i] = byte(i)
-				}
+		t.Run(`When bound, adjusts its byte size and retains a timestamp.`, func(t *testing.T) {
+			now := time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC)
+			data := [64]byte{}
+			for i := range data {
+				data[i] = byte(i)
+			}
 
-				copy(d.Bytes(), data[:])
-				assert.Loosely(t, d.Bind(len(data), now), should.Equal(d))
-				assert.Loosely(t, d.Bytes(), should.Match(data[:]))
-				assert.Loosely(t, d.Len(), should.Equal(len(data)))
-				assert.Loosely(t, d.Timestamp().Equal(now), should.BeTrue)
-			})
+			copy(d.Bytes(), data[:])
+			assert.Loosely(t, d.Bind(len(data), now), should.Equal(d))
+			assert.Loosely(t, d.Bytes(), should.Match(data[:]))
+			assert.Loosely(t, d.Len(), should.Equal(len(data)))
+			assert.Loosely(t, d.Timestamp().Equal(now), should.BeTrue)
 		})
 	})
 }

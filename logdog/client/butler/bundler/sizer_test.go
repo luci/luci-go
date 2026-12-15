@@ -20,7 +20,6 @@ import (
 
 	"github.com/golang/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -35,7 +34,7 @@ func (t *testMessage) String() string { return "" }
 func (t *testMessage) ProtoMessage()  {}
 
 func TestFastSizerVarintLength(t *testing.T) {
-	ftt.Run(`A test message`, t, func(t *ftt.Test) {
+	t.Run(`A test message`, func(t *testing.T) {
 		for _, threshold := range []uint64{
 			0,
 			0x80,
@@ -67,7 +66,7 @@ func TestFastSizerVarintLength(t *testing.T) {
 				}
 
 				expected := varintLength(u64)
-				t.Run(fmt.Sprintf(`Testing threshold 0x%x should encode to varint size %d`, u64, expected), func(t *ftt.Test) {
+				t.Run(fmt.Sprintf(`Testing threshold 0x%x should encode to varint size %d`, u64, expected), func(t *testing.T) {
 					m := &testMessage{
 						U64: u64,
 					}
@@ -87,7 +86,7 @@ func TestFastSizerVarintLength(t *testing.T) {
 		}
 	})
 
-	ftt.Run(`Calculates protobuf size.`, t, func(t *ftt.Test) {
+	t.Run(`Calculates protobuf size.`, func(t *testing.T) {
 		pbuf := &testMessage{
 			U64: 0x600dd065,
 		}
