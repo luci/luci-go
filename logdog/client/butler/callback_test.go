@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,16 +31,27 @@ import (
 func TestButlerCallbacks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing Butler instance`, t, func(t *ftt.Test) {
+	newTestStream := func(name string) *testStream {
+		desc := &logpb.LogStreamDescriptor{
+			Name:        name,
+			StreamType:  logpb.StreamType_TEXT,
+			ContentType: string(types.ContentTypeText),
+		}
+		return &testStream{
+			inC:     make(chan *testStreamData, 16),
+			closedC: make(chan struct{}),
+			desc:    desc,
+		}
+	}
+
+	setup := func(t *testing.T) (*Butler, *[]string) {
+		t.Helper()
 		c := gologger.StdConfig.Use(context.Background())
 		b, err := New(c, Config{
 			Output:     &null.Output{},
 			BufferLogs: false,
 		})
 		assert.Loosely(t, err, should.BeNil)
-
-		defer func() {
-		}()
 
 		var streamLines []string
 		b.AddStreamRegistrationCallback(func(d *logpb.LogStreamDescriptor) StreamChunkCallback {
@@ -58,53 +68,44 @@ func TestButlerCallbacks(t *testing.T) {
 				}
 			}
 		}, true)
+		return b, &streamLines
+	}
 
-		newTestStream := func(name string) *testStream {
-			desc := &logpb.LogStreamDescriptor{
-				Name:        name,
-				StreamType:  logpb.StreamType_TEXT,
-				ContentType: string(types.ContentTypeText),
-			}
-			return &testStream{
-				inC:     make(chan *testStreamData, 16),
-				closedC: make(chan struct{}),
-				desc:    desc,
-			}
-		}
+	t.Run(`ignores unrelated streams`, func(t *testing.T) {
+		b, streamLines := setup(t)
+		s := newTestStream("test")
+		assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
+		s.data([]byte("Hello!\n"), nil)
+		s.data([]byte("This\nis\na\ntest."), nil)
+		s.data(nil, io.EOF)
+		assert.Loosely(t, *streamLines, should.BeNil)
+		b.Activate()
+		assert.Loosely(t, b.Wait(), should.BeNil)
+	})
 
-		t.Run(`ignores unrelated streams`, func(t *ftt.Test) {
-			s := newTestStream("test")
-			assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
-			s.data([]byte("Hello!\n"), nil)
-			s.data([]byte("This\nis\na\ntest."), nil)
-			s.data(nil, io.EOF)
-			assert.Loosely(t, streamLines, should.BeNil)
-			b.Activate()
-			assert.Loosely(t, b.Wait(), should.BeNil)
-		})
+	t.Run(`is called for target_stream`, func(t *testing.T) {
+		b, streamLines := setup(t)
+		s := newTestStream("target_stream")
+		assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
+		s.data([]byte("Hello!\n"), nil)
+		s.data([]byte("This\nis\na\ntest."), nil)
+		s.data(nil, io.EOF)
+		b.Activate()
+		assert.Loosely(t, b.Wait(), should.BeNil)
 
-		t.Run(`is called for target_stream`, func(t *ftt.Test) {
-			s := newTestStream("target_stream")
-			assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
-			s.data([]byte("Hello!\n"), nil)
-			s.data([]byte("This\nis\na\ntest."), nil)
-			s.data(nil, io.EOF)
-			b.Activate()
-			assert.Loosely(t, b.Wait(), should.BeNil)
+		assert.Loosely(t, *streamLines, should.Match([]string{
+			"Hello!\n", "This\n", "is\n", "a\n", "test.", "<EOF>",
+		}))
+	})
 
-			assert.Loosely(t, streamLines, should.Match([]string{
-				"Hello!\n", "This\n", "is\n", "a\n", "test.", "<EOF>",
-			}))
-		})
+	t.Run(`is called for target_stream (without data)`, func(t *testing.T) {
+		b, streamLines := setup(t)
+		s := newTestStream("target_stream")
+		assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
+		s.data(nil, io.EOF)
+		b.Activate()
+		assert.Loosely(t, b.Wait(), should.BeNil)
 
-		t.Run(`is called for target_stream (without data)`, func(t *ftt.Test) {
-			s := newTestStream("target_stream")
-			assert.Loosely(t, b.AddStream(s, s.desc), should.BeNil)
-			s.data(nil, io.EOF)
-			b.Activate()
-			assert.Loosely(t, b.Wait(), should.BeNil)
-
-			assert.Loosely(t, streamLines, should.Match([]string{"<EOF>"}))
-		})
+		assert.Loosely(t, *streamLines, should.Match([]string{"<EOF>"}))
 	})
 }

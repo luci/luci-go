@@ -17,7 +17,6 @@ package butler
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -55,14 +54,14 @@ func mkWrappedDatagramCb(values *[][]byte, seq *[]uint64) StreamChunkCallback {
 func TestDatagramReassembler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Callback wrapper works`, t, func(t *ftt.Test) {
-		t.Run(`With nil`, func(t *ftt.Test) {
+	t.Run(`Callback wrapper works`, func(t *testing.T) {
+		t.Run(`With nil`, func(t *testing.T) {
 			values, seq := [][]byte{}, []uint64{}
 			mkWrappedDatagramCb(&values, &seq)(nil)
 			assert.Loosely(t, values, should.Match([][]byte{}))
 		})
 
-		t.Run(`With a complete datagram`, func(t *ftt.Test) {
+		t.Run(`With a complete datagram`, func(t *testing.T) {
 			values, seq := [][]byte{}, []uint64{}
 			cbWrapped := mkWrappedDatagramCb(&values, &seq)
 			cbWrapped(mkDatagramLogEntry([]byte{0xca, 0xfe}, false, true, 0, 2, 0))
@@ -71,7 +70,7 @@ func TestDatagramReassembler(t *testing.T) {
 			}))
 			assert.Loosely(t, seq, should.Match([]uint64{0}))
 
-			t.Run(`And doesn't call on an incomplete datagram`, func(t *ftt.Test) {
+			t.Run(`And doesn't call on an incomplete datagram`, func(t *testing.T) {
 				cbWrapped(mkDatagramLogEntry([]byte{0xd0}, true, false, 0, 1, 1))
 				cbWrapped(mkDatagramLogEntry([]byte{0x65, 0x10}, true, false, 1, 2, 1))
 				assert.Loosely(t, values, should.Match([][]byte{
@@ -79,7 +78,7 @@ func TestDatagramReassembler(t *testing.T) {
 				}))
 				assert.Loosely(t, seq, should.Match([]uint64{0}))
 
-				t.Run(`Until a LogEntry completes it`, func(t *ftt.Test) {
+				t.Run(`Until a LogEntry completes it`, func(t *testing.T) {
 					cbWrapped(mkDatagramLogEntry([]byte{0xbb, 0x12}, true, true, 2, 2, 1))
 					assert.Loosely(t, values, should.Match([][]byte{
 						{0xca, 0xfe, 0xbb},
@@ -91,10 +90,9 @@ func TestDatagramReassembler(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`Callback wrapper panics`, t, func(t *ftt.Test) {
-		cbWrapped := mkWrappedDatagramCb(nil, nil)
-
-		t.Run(`When called on non-datagram LogEntries`, func(t *ftt.Test) {
+	t.Run(`Callback wrapper panics`, func(t *testing.T) {
+		t.Run(`When called on non-datagram LogEntries`, func(t *testing.T) {
+			cbWrapped := mkWrappedDatagramCb(nil, nil)
 			assert.Loosely(t,
 				func() {
 					cbWrapped(&logpb.LogEntry{Content: &logpb.LogEntry_Text{}})
@@ -104,7 +102,8 @@ func TestDatagramReassembler(t *testing.T) {
 				))
 		})
 
-		t.Run(`When called on a complete datagram while buffered entries exist`, func(t *ftt.Test) {
+		t.Run(`When called on a complete datagram while buffered entries exist`, func(t *testing.T) {
+			cbWrapped := mkWrappedDatagramCb(nil, nil)
 			cbWrapped(mkDatagramLogEntry([]byte{0xd0}, true, false, 0, 1, 0))
 			cbWrapped(mkDatagramLogEntry([]byte{0x65, 0x10}, true, false, 1, 2, 0))
 			assert.Loosely(t,

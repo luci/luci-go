@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -65,14 +64,14 @@ func mkWrappedTextCb(values *[]string, seq *[]uint64) StreamChunkCallback {
 func TestTextReassembler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Callback wrapper works`, t, func(t *ftt.Test) {
-		t.Run(`With nil`, func(t *ftt.Test) {
+	t.Run(`Callback wrapper works`, func(t *testing.T) {
+		t.Run(`With nil`, func(t *testing.T) {
 			values, seq := []string{}, []uint64{}
 			mkWrappedTextCb(&values, &seq)(nil)
 			assert.Loosely(t, values, should.Match([]string{}))
 		})
 
-		t.Run(`With only complete lines`, func(t *ftt.Test) {
+		t.Run(`With only complete lines`, func(t *testing.T) {
 			values, seq := []string{}, []uint64{}
 			mkWrappedTextCb(&values, &seq)(mkTextLogEntry([]line{
 				{"hi", "\n"},
@@ -85,11 +84,10 @@ func TestTextReassembler(t *testing.T) {
 			assert.Loosely(t, seq, should.Match([]uint64{0}))
 		})
 
-		t.Run(`With partial lines`, func(t *ftt.Test) {
-			values, seq := []string{}, []uint64{}
-			cbWrapped := mkWrappedTextCb(&values, &seq)
-
-			t.Run(`At the beginning of a LogEntry`, func(t *ftt.Test) {
+		t.Run(`With partial lines`, func(t *testing.T) {
+			t.Run(`At the beginning of a LogEntry`, func(t *testing.T) {
+				values, seq := []string{}, []uint64{}
+				cbWrapped := mkWrappedTextCb(&values, &seq)
 				cbWrapped(mkTextLogEntry([]line{
 					{"h", ""},
 				}, 0))
@@ -97,47 +95,54 @@ func TestTextReassembler(t *testing.T) {
 				assert.Loosely(t, seq, should.Match([]uint64{}))
 			})
 
-			t.Run(`At the end of a LogEntry`, func(t *ftt.Test) {
-				cbWrapped(mkTextLogEntry([]line{
-					{"hi", "\n"},
-					{"there", "\n"},
-					{"ho", ""},
-				}, 0))
-				assert.Loosely(t, values, should.Match([]string{
-					"hi!\n",
-					"there!\n",
-				}))
-				assert.Loosely(t, seq, should.Match([]uint64{0}))
+			t.Run(`At the end of a LogEntry`, func(t *testing.T) {
+				setup := func(t *testing.T) (StreamChunkCallback, *[]string, *[]uint64) {
+					t.Helper()
+					values, seq := []string{}, []uint64{}
+					cbWrapped := mkWrappedTextCb(&values, &seq)
+					cbWrapped(mkTextLogEntry([]line{
+						{"hi", "\n"},
+						{"there", "\n"},
+						{"ho", ""},
+					}, 0))
+					assert.Loosely(t, values, should.Match([]string{
+						"hi!\n",
+						"there!\n",
+					}))
+					assert.Loosely(t, seq, should.Match([]uint64{0}))
+					return cbWrapped, &values, &seq
+				}
 
-				t.Run(`And correctly completes with the next LogEntry`, func(t *ftt.Test) {
+				t.Run(`And correctly completes with the next LogEntry`, func(t *testing.T) {
+					cbWrapped, values, seq := setup(t)
 					cbWrapped(mkTextLogEntry([]line{
 						{"w are you", "\n"},
 					}, 2))
-					assert.Loosely(t, values, should.Match([]string{
+					assert.Loosely(t, *values, should.Match([]string{
 						"hi!\n",
 						"there!\n",
 						"how are you!\n",
 					}))
-					assert.Loosely(t, seq, should.Match([]uint64{0, 2}))
+					assert.Loosely(t, *seq, should.Match([]uint64{0, 2}))
 				})
 
-				t.Run(`Flushes when called with niil`, func(t *ftt.Test) {
+				t.Run(`Flushes when called with niil`, func(t *testing.T) {
+					cbWrapped, values, seq := setup(t)
 					cbWrapped(nil)
-					assert.Loosely(t, values, should.Match([]string{
+					assert.Loosely(t, *values, should.Match([]string{
 						"hi!\n",
 						"there!\n",
 						"ho!",
 					}))
-					assert.Loosely(t, seq, should.Match([]uint64{0, 2}))
+					assert.Loosely(t, *seq, should.Match([]uint64{0, 2}))
 				})
 			})
 		})
 	})
 
-	ftt.Run(`Callback wrapper panics`, t, func(t *ftt.Test) {
-		cbWrapped := mkWrappedTextCb(nil, nil)
-
-		t.Run(`When called on non-text LogEntries`, func(t *ftt.Test) {
+	t.Run(`Callback wrapper panics`, func(t *testing.T) {
+		t.Run(`When called on non-text LogEntries`, func(t *testing.T) {
+			cbWrapped := mkWrappedTextCb(nil, nil)
 			assert.Loosely(t,
 				func() {
 					cbWrapped(&logpb.LogEntry{Content: &logpb.LogEntry_Datagram{}})
@@ -147,8 +152,9 @@ func TestTextReassembler(t *testing.T) {
 				))
 		})
 
-		t.Run(`When the partial line is not in expected location`, func(t *ftt.Test) {
-			t.Run(`Like the first of multiple lines`, func(t *ftt.Test) {
+		t.Run(`When the partial line is not in expected location`, func(t *testing.T) {
+			t.Run(`Like the first of multiple lines`, func(t *testing.T) {
+				cbWrapped := mkWrappedTextCb(nil, nil)
 				assert.Loosely(t,
 					func() {
 						cbWrapped(mkTextLogEntry([]line{
@@ -161,7 +167,8 @@ func TestTextReassembler(t *testing.T) {
 					))
 			})
 
-			t.Run(`Like interspersed with complete lines`, func(t *ftt.Test) {
+			t.Run(`Like interspersed with complete lines`, func(t *testing.T) {
+				cbWrapped := mkWrappedTextCb(nil, nil)
 				assert.Loosely(t,
 					func() {
 						cbWrapped(mkTextLogEntry([]line{
