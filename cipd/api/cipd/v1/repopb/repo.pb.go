@@ -514,6 +514,12 @@ type Permissions struct {
 	//
 	// Only populated if caller has `cipd.packages.diagnoseACL`.
 	LegacyAclsDisabled bool `protobuf:"varint,3,opt,name=legacy_acls_disabled,json=legacyAclsDisabled,proto3" json:"legacy_acls_disabled,omitempty"`
+	// True if legacy ACL writes (UpdatePrefixMetadata / `cipd acl-edit`) are
+	// disabled for this prefix (either explicitly via `disable_legacy_acl_write`
+	// or implicitly because `legacy_acls_disabled` is true).
+	//
+	// Only populated if caller has `cipd.packages.diagnoseACL`.
+	LegacyAclWritesDisabled bool `protobuf:"varint,5,opt,name=legacy_acl_writes_disabled,json=legacyAclWritesDisabled,proto3" json:"legacy_acl_writes_disabled,omitempty"`
 	// Map of CIPD permissions granted to the caller in the requested prefix to
 	// how each permission was granted. Absent keys indicate ungranted
 	// permissions.
@@ -578,6 +584,13 @@ func (x *Permissions) GetRealm() string {
 func (x *Permissions) GetLegacyAclsDisabled() bool {
 	if x != nil {
 		return x.LegacyAclsDisabled
+	}
+	return false
+}
+
+func (x *Permissions) GetLegacyAclWritesDisabled() bool {
+	if x != nil {
+		return x.LegacyAclWritesDisabled
 	}
 	return false
 }
@@ -3116,11 +3129,12 @@ const file_go_chromium_org_luci_cipd_api_cipd_v1_repo_proto_rawDesc = "" +
 	"\fRoleInPrefix\x12\x1e\n" +
 	"\x04role\x18\x01 \x01(\x0e2\n" +
 	".cipd.RoleR\x04role\x12\x16\n" +
-	"\x06prefix\x18\x02 \x01(\tR\x06prefix\"\x83\x03\n" +
+	"\x06prefix\x18\x02 \x01(\tR\x06prefix\"\xc0\x03\n" +
 	"\vPermissions\x12.\n" +
 	"\x13owning_luci_project\x18\x01 \x01(\tR\x11owningLuciProject\x12\x14\n" +
 	"\x05realm\x18\x02 \x01(\tR\x05realm\x120\n" +
-	"\x14legacy_acls_disabled\x18\x03 \x01(\bR\x12legacyAclsDisabled\x125\n" +
+	"\x14legacy_acls_disabled\x18\x03 \x01(\bR\x12legacyAclsDisabled\x12;\n" +
+	"\x1alegacy_acl_writes_disabled\x18\x05 \x01(\bR\x17legacyAclWritesDisabled\x125\n" +
 	"\x06grants\x18\x04 \x03(\v2\x1d.cipd.Permissions.GrantsEntryR\x06grants\x1aq\n" +
 	"\x05Grant\x12#\n" +
 	"\fglobal_group\x18\x01 \x01(\tH\x00R\vglobalGroup\x12\x16\n" +

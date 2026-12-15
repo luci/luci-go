@@ -80,6 +80,13 @@ type PrefixPermissions struct {
 	// prefix. Only populated if the caller has `cipd.packages.diagnoseACL`.
 	LegacyACLsDisabled bool `json:"legacy_acls_disabled,omitempty"`
 
+	// LegacyACLWritesDisabled is true if legacy ACL writes are disabled for this
+	// prefix (either explicitly via `disable_legacy_acl_write` or implicitly
+	// because LegacyACLsDisabled is true).
+	//
+	// Only populated if the caller has `cipd.packages.diagnoseACL`.
+	LegacyACLWritesDisabled bool `json:"legacy_acl_writes_disabled,omitempty"`
+
 	// Grants maps each CIPD permission granted to the caller in this prefix to
 	// how it was granted (first matching source: GlobalGroup -> Realm ->
 	// LegacyRole). Absent keys indicate ungranted permissions. Grant details are
@@ -119,9 +126,10 @@ func permissionsFromProto(p *repopb.Permissions) *PrefixPermissions {
 		return &PrefixPermissions{}
 	}
 	out := &PrefixPermissions{
-		OwningLUCIProject:  p.OwningLuciProject,
-		Realm:              p.Realm,
-		LegacyACLsDisabled: p.LegacyAclsDisabled,
+		OwningLUCIProject:       p.OwningLuciProject,
+		Realm:                   p.Realm,
+		LegacyACLsDisabled:      p.LegacyAclsDisabled,
+		LegacyACLWritesDisabled: p.LegacyAclWritesDisabled,
 	}
 	if len(p.Grants) > 0 {
 		out.Grants = make(map[string]PermissionGrant, len(p.Grants))

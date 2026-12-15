@@ -268,6 +268,7 @@ func (impl *repoImpl) GetPermissions(ctx context.Context, r *repopb.PrefixReques
 		resp.OwningLuciProject = cfg.Service.OwningLuciProject
 		resp.Realm = cfg.Realm
 		resp.LegacyAclsDisabled = !cfg.Service.EnableLegacyAclFallback
+		resp.LegacyAclWritesDisabled = cfg.Service.DisableLegacyAclWrite || !cfg.Service.EnableLegacyAclFallback
 	}
 
 	return resp, nil

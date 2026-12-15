@@ -415,6 +415,58 @@ realms {
 		assert.That(t, parentBody, should.ContainSubstring(`via <a href="/p/parent">parent</a>`))
 		assert.That(t, parentBody, should.NotContainSubstring(`data-bs-target="#perm-group-legacy"`))
 	})
+
+	t.Run("Prefix with legacy ACL writes disabled shows read-only legacy roles", func(t *testing.T) {
+		t.Parallel()
+
+		tmpDir := t.TempDir()
+		writeFixtureFile(t, tmpDir, "prefixes.cfg", `
+prefix {
+  path: "frozen"
+  owning_luci_project: "proj"
+  disable_legacy_acl_write: true
+}
+`)
+		writeFixtureFile(t, tmpDir, "projects/proj/realms.cfg", `
+custom_roles {
+  name: "customRole/cipd.onlyLegacyRoles"
+  permissions: "cipd.packages.readLegacyRoles"
+}
+realms {
+  name: "@root"
+  bindings {
+    role: "customRole/cipd.onlyLegacyRoles"
+    principals: "user:legacy-only@example.com"
+  }
+}
+`)
+		writeFixtureFile(t, tmpDir, "packages/frozen/.metadata.json", `{"OWNER": ["user:frozen-owner@example.com"]}`)
+
+		customEnv, err := uitest.New(t.Context(), &uitest.Options{
+			DataDir: tmpDir,
+			Now:     uitest.DefaultTestTime,
+		})
+		assert.NoErr(t, err)
+
+		// Caller with diagnoseACL and active legacy role sees "(read-only)" with
+		// active (non-muted) table and active Legacy Owner chip.
+		ownerRec := customEnv.GetAs(t, "frozen-owner@example.com", "/p/frozen")
+		assert.That(t, ownerRec.Code, should.Equal(http.StatusOK))
+		ownerBody := ownerRec.Body.String()
+		assert.That(t, ownerBody, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy roles</b> <span class="text-muted fw-normal help-tip" data-bs-toggle="tooltip" title="Legacy roles are still active for this prefix, but cannot be modified (e.g. during migration to LUCI Realms).">(read-only)</span></h6>`))
+		assert.That(t, ownerBody, should.NotContainSubstring("(inactive)"))
+		assert.That(t, ownerBody, should.NotContainSubstring("opacity-75"))
+		assert.That(t, ownerBody, should.ContainSubstring(`data-bs-target="#perm-group-legacy"`))
+		assert.That(t, ownerBody, should.ContainSubstring("frozen-owner@example.com"))
+
+		// Caller with readLegacyRoles but without diagnoseACL does not see "(read-only)".
+		noDiagRec := customEnv.GetAs(t, "legacy-only@example.com", "/p/frozen")
+		assert.That(t, noDiagRec.Code, should.Equal(http.StatusOK))
+		noDiagBody := noDiagRec.Body.String()
+		assert.That(t, noDiagBody, should.ContainSubstring(`<h6 class="mb-2"><b>Legacy roles</b></h6>`))
+		assert.That(t, noDiagBody, should.NotContainSubstring("(read-only)"))
+		assert.That(t, noDiagBody, should.NotContainSubstring("(inactive)"))
+	})
 }
 
 func writeFixtureFile(t testing.TB, root, rel, content string) {

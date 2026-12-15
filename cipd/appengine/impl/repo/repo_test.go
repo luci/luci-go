@@ -842,9 +842,10 @@ func TestGetPermissions(t *testing.T) {
 		)
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-			OwningLuciProject:  "project",
-			Realm:              "project:realm",
-			LegacyAclsDisabled: true,
+			OwningLuciProject:       "project",
+			Realm:                   "project:realm",
+			LegacyAclsDisabled:      true,
+			LegacyAclWritesDisabled: true,
 			Grants: map[string]*repopb.Permissions_Grant{
 				perm.DiagnoseACL.Perm().Name(): {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
 				perm.DetachRef.Perm().Name():   {Source: &repopb.Permissions_Grant_Realm{Realm: "project:realm"}},
@@ -876,9 +877,10 @@ func TestGetPermissions(t *testing.T) {
 		assert.NoErr(t, err)
 		diagGroup := prefixcfg.DefaultGlobalGroups().AclViewerGroup
 		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-			OwningLuciProject:  "project",
-			Realm:              "project:realm",
-			LegacyAclsDisabled: true,
+			OwningLuciProject:       "project",
+			Realm:                   "project:realm",
+			LegacyAclsDisabled:      true,
+			LegacyAclWritesDisabled: true,
 			Grants: map[string]*repopb.Permissions_Grant{
 				perm.DiagnoseACL.Perm().Name():     {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
 				perm.ReadLegacyRoles.Perm().Name(): {Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: diagGroup}},
@@ -949,10 +951,51 @@ func TestGetPermissions(t *testing.T) {
 			}
 		}
 		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
-			OwningLuciProject:  "project",
-			Realm:              "project:realm",
-			LegacyAclsDisabled: true,
-			Grants:             wantAllowed,
+			OwningLuciProject:       "project",
+			Realm:                   "project:realm",
+			LegacyAclsDisabled:      true,
+			LegacyAclWritesDisabled: true,
+			Grants:                  wantAllowed,
+		}))
+	})
+
+	t.Run("Legacy ACL writes disabled", func(t *testing.T) {
+		f := setup(t)
+
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{
+					OwningLuciProject:       "project",
+					EnableLegacyAclFallback: true,
+					DisableLegacyAclWrite:   true,
+				},
+				Realm: "project:realm",
+			}, nil
+		}
+
+		// Caller with DiagnoseACL sees LegacyAclWritesDisabled while fallback
+		// remains enabled.
+		resp, err := f.call("a/b/c/d", "user:writer@google.com")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			OwningLuciProject:       "project",
+			Realm:                   "project:realm",
+			LegacyAclsDisabled:      false,
+			LegacyAclWritesDisabled: true,
+			Grants:                  grantsForLegacy(repopb.Role_WRITER),
+		}))
+
+		// Caller without DiagnoseACL does not see LegacyAclWritesDisabled.
+		resp, err = f.call(
+			"a/b/c/d", "user:reader@example.com",
+			authtest.MockPermission("user:reader@example.com", "project:realm", perm.ListInstances.Perm()),
+		)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.Permissions{
+			Grants: map[string]*repopb.Permissions_Grant{
+				perm.ListInstances.Perm().Name(): {},
+			},
 		}))
 	})
 

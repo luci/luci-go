@@ -178,6 +178,60 @@ func TestListACLWithClient(t *testing.T) {
 		assert.That(t, decoded["legacy_acls"] != nil, should.BeTrue)
 	})
 
+	t.Run("Hybrid prefix with legacy ACL writes disabled renders read-only status", func(t *testing.T) {
+		t.Parallel()
+		client := &fakeACLClient{
+			perms: &cipd.PrefixPermissions{
+				OwningLUCIProject:       "infra",
+				Realm:                   "infra:@root",
+				LegacyACLsDisabled:      false,
+				LegacyACLWritesDisabled: true,
+				Grants: map[string]cipd.PermissionGrant{
+					"cipd.packages.diagnoseACL":     {GlobalGroup: "cipd-prefixes-viewers"},
+					"cipd.packages.readLegacyRoles": {GlobalGroup: "cipd-prefixes-viewers"},
+				},
+			},
+			acls: []cipd.PackageACL{
+				{PackagePath: "infra", Role: "OWNER", Principals: []string{"user:admin@example.com"}},
+			},
+		}
+
+		var buf bytes.Buffer
+		res, err := listACLWithClient(t.Context(), client, "infra/tools", &buf)
+		assert.NoErr(t, err)
+		assert.That(t, client.aclCalls, should.Equal(1))
+
+		expected := "" +
+			"Access control:\n" +
+			"  Owning LUCI project: infra\n" +
+			"  Realm:               infra:@root\n" +
+			"  Legacy ACLs:         enabled (read-only)\n" +
+			"\n" +
+			"Your permissions:\n" +
+			"  cipd.packages.diagnoseACL      via global group \"cipd-prefixes-viewers\"\n" +
+			"  cipd.packages.readLegacyRoles  via global group \"cipd-prefixes-viewers\"\n" +
+			"\n" +
+			"Legacy ACLs (read-only):\n" +
+			"  Owners:\n" +
+			"    via \"infra\":\n" +
+			"      user:admin@example.com\n" +
+			"  Writers:\n" +
+			"    none\n" +
+			"  Readers:\n" +
+			"    none\n"
+		assert.That(t, buf.String(), should.Equal(expected))
+
+		raw, err := json.Marshal(res)
+		assert.NoErr(t, err)
+		var decoded struct {
+			Permissions struct {
+				LegacyACLWritesDisabled bool `json:"legacy_acl_writes_disabled"`
+			} `json:"permissions"`
+		}
+		assert.NoErr(t, json.Unmarshal(raw, &decoded))
+		assert.That(t, decoded.Permissions.LegacyACLWritesDisabled, should.BeTrue)
+	})
+
 	t.Run("Hybrid prefix without readLegacyRoles skips FetchACL", func(t *testing.T) {
 		t.Parallel()
 		client := &fakeACLClient{

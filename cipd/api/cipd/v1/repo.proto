@@ -640,6 +640,13 @@ message Permissions {
   // Only populated if caller has `cipd.packages.diagnoseACL`.
   bool legacy_acls_disabled = 3;
 
+  // True if legacy ACL writes (UpdatePrefixMetadata / `cipd acl-edit`) are
+  // disabled for this prefix (either explicitly via `disable_legacy_acl_write`
+  // or implicitly because `legacy_acls_disabled` is true).
+  //
+  // Only populated if caller has `cipd.packages.diagnoseACL`.
+  bool legacy_acl_writes_disabled = 5;
+
   // Describes how a specific permission was granted to the caller (first
   // matching source in evaluation order: global_group -> realm -> legacy_role).
   //

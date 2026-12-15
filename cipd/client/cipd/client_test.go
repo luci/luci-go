@@ -127,9 +127,10 @@ func TestFetchPermissions(t *testing.T) {
 			method: "GetPermissions",
 			in:     &repopb.PrefixRequest{Prefix: "a/b/c"},
 			out: &repopb.Permissions{
-				OwningLuciProject:  "chromium",
-				Realm:              "chromium:ci",
-				LegacyAclsDisabled: true,
+				OwningLuciProject:       "chromium",
+				Realm:                   "chromium:ci",
+				LegacyAclsDisabled:      true,
+				LegacyAclWritesDisabled: true,
 				Grants: map[string]*repopb.Permissions_Grant{
 					"cipd.packages.diagnoseACL": {
 						Source: &repopb.Permissions_Grant_GlobalGroup{GlobalGroup: "cipd-acl-diagnosers"},
@@ -147,9 +148,10 @@ func TestFetchPermissions(t *testing.T) {
 		got, err := client.FetchPermissions(ctx, "a/b/c")
 		assert.NoErr(t, err)
 		assert.That(t, got, should.Match(&PrefixPermissions{
-			OwningLUCIProject:  "chromium",
-			Realm:              "chromium:ci",
-			LegacyACLsDisabled: true,
+			OwningLUCIProject:       "chromium",
+			Realm:                   "chromium:ci",
+			LegacyACLsDisabled:      true,
+			LegacyACLWritesDisabled: true,
 			Grants: map[string]PermissionGrant{
 				"cipd.packages.diagnoseACL":   {GlobalGroup: "cipd-acl-diagnosers"},
 				"cipd.packages.listInstances": {Realm: "chromium:ci"},

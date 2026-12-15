@@ -98,8 +98,11 @@ func listACLWithClient(ctx context.Context, client cipd.Client, packagePath stri
 		fmt.Fprintf(out, "  Owning LUCI project: %s\n", cmp.Or(perms.OwningLUCIProject, "none"))
 		fmt.Fprintf(out, "  Realm:               %s\n", cmp.Or(perms.Realm, "none"))
 		legacyStatus := "enabled"
-		if perms.LegacyACLsDisabled {
+		switch {
+		case perms.LegacyACLsDisabled:
 			legacyStatus = "disabled"
+		case perms.LegacyACLWritesDisabled:
+			legacyStatus = "enabled (read-only)"
 		}
 		fmt.Fprintf(out, "  Legacy ACLs:         %s\n", legacyStatus)
 		fmt.Fprintf(out, "\n")
@@ -130,9 +133,12 @@ func listACLWithClient(ctx context.Context, client cipd.Client, packagePath stri
 			return nil, err
 		}
 		res.LegacyACLs = byRole
-		if perms.LegacyACLsDisabled {
+		switch {
+		case perms.LegacyACLsDisabled:
 			fmt.Fprintf(out, "\nLegacy ACLs (disabled):\n")
-		} else {
+		case perms.LegacyACLWritesDisabled:
+			fmt.Fprintf(out, "\nLegacy ACLs (read-only):\n")
+		default:
 			fmt.Fprintf(out, "\nLegacy ACLs:\n")
 		}
 		printLegacyACLs(out, byRole)

@@ -166,7 +166,7 @@
       {{end}}
 
       {{if .Metadata.CanViewLegacyACLs}}
-        <h6 class="mb-2"><b>Legacy roles</b>{{if .Metadata.LegacyACLsDisabled}} <span class="text-muted fw-normal help-tip" data-bs-toggle="tooltip" title="Legacy roles are disabled for this prefix, but may still apply to nested prefixes where legacy fallback is enabled.">(inactive)</span>{{end}}</h6>
+        <h6 class="mb-2"><b>Legacy roles</b>{{if .Metadata.LegacyACLsDisabled}} <span class="text-muted fw-normal help-tip" data-bs-toggle="tooltip" title="Legacy roles are disabled for this prefix, but may still apply to nested prefixes where legacy fallback is enabled.">(inactive)</span>{{else if .Metadata.LegacyACLWritesDisabled}} <span class="text-muted fw-normal help-tip" data-bs-toggle="tooltip" title="Legacy roles are still active for this prefix, but cannot be modified (e.g. during migration to LUCI Realms).">(read-only)</span>{{end}}</h6>
         {{if .Metadata.ACLs}}
         <table class="table table-striped table-sm{{if .Metadata.LegacyACLsDisabled}} opacity-75{{end}}">
         {{range $acl := .Metadata.ACLs}}

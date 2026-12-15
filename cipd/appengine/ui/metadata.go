@@ -37,14 +37,15 @@ import (
 // prefixMetadataBlock is passed to the templates as Metadata arg.
 type prefixMetadataBlock struct {
 	// CanDiagnose is true if the caller has `cipd.packages.diagnoseACL`.
-	// OwningLuciProject, Realm, and LegacyACLsDisabled are only populated when
-	// CanDiagnose is true.
-	CanDiagnose           bool
-	OwningLuciProject     string
-	OwningLuciProjectHref string
-	Realm                 string
-	RealmHref             string
-	LegacyACLsDisabled    bool
+	// OwningLuciProject, Realm, LegacyACLsDisabled, and LegacyACLWritesDisabled
+	// are only populated when CanDiagnose is true.
+	CanDiagnose             bool
+	OwningLuciProject       string
+	OwningLuciProjectHref   string
+	Realm                   string
+	RealmHref               string
+	LegacyACLsDisabled      bool
+	LegacyACLWritesDisabled bool
 
 	// HasAnyPermissions is true if the caller has at least one unconditional
 	// permission on this prefix.
@@ -271,13 +272,14 @@ func fetchPrefixMetadata(ctx context.Context, pfx string) (*prefixMetadataBlock,
 	}
 
 	out := &prefixMetadataBlock{
-		CanDiagnose:         hasDiagnoseACL,
-		OwningLuciProject:   permsResp.OwningLuciProject,
-		Realm:               permsResp.Realm,
-		LegacyACLsDisabled:  permsResp.LegacyAclsDisabled,
-		HasAnyPermissions:   hasAnyPerm,
-		PermissionGroups:    permGroups,
-		CanReadInstanceInfo: canReadInstanceInfo,
+		CanDiagnose:             hasDiagnoseACL,
+		OwningLuciProject:       permsResp.OwningLuciProject,
+		Realm:                   permsResp.Realm,
+		LegacyACLsDisabled:      permsResp.LegacyAclsDisabled,
+		LegacyACLWritesDisabled: permsResp.LegacyAclWritesDisabled,
+		HasAnyPermissions:       hasAnyPerm,
+		PermissionGroups:        permGroups,
+		CanReadInstanceInfo:     canReadInstanceInfo,
 	}
 	if cfgURL != nil && cfgURL.Scheme != "file" {
 		if out.OwningLuciProject != "" {
