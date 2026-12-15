@@ -23,13 +23,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/buildbucket/appengine/internal/metrics"
 	"go.chromium.org/luci/buildbucket/appengine/model"
@@ -38,24 +38,30 @@ import (
 )
 
 func TestCancelBuild(t *testing.T) {
-	ftt.Run("Do", t, func(t *ftt.Test) {
-		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-		ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		now := testclock.TestRecentTimeLocal
-		ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("Do", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, time.Time) {
+			t.Helper()
+			ctx := txndefer.FilterRDS(memory.Use(context.Background()))
+			ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
+			ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			now := testclock.TestRecentTimeLocal
+			ctx, _ = testclock.UseTime(ctx, now)
+			return ctx, sch, now
+		}
 
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
+			ctx, sch, _ := setup(t)
 			bld, err := Cancel(ctx, 1)
 			assert.Loosely(t, err, should.ErrLike("not found"))
 			assert.Loosely(t, bld, should.BeNil)
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("found", func(t *ftt.Test) {
+		t.Run("found", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			bld := &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -113,7 +119,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, bs.Status, should.Equal(pb.Status_CANCELED))
 		})
 
-		t.Run("ended", func(t *ftt.Test) {
+		t.Run("ended", func(t *testing.T) {
+			ctx, sch, _ := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -143,7 +150,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("backend task cancellation", func(t *ftt.Test) {
+		t.Run("backend task cancellation", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -205,7 +213,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, bs.Status, should.Equal(pb.Status_CANCELED))
 		})
 
-		t.Run("resultdb finalization", func(t *ftt.Test) {
+		t.Run("resultdb finalization", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -258,21 +267,27 @@ func TestCancelBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Start", t, func(t *ftt.Test) {
-		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		now := testclock.TestRecentTimeLocal
-		ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("Start", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, time.Time) {
+			t.Helper()
+			ctx := txndefer.FilterRDS(memory.Use(context.Background()))
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			now := testclock.TestRecentTimeLocal
+			ctx, _ = testclock.UseTime(ctx, now)
+			return ctx, sch, now
+		}
 
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
+			ctx, sch, _ := setup(t)
 			_, err := StartCancel(ctx, 1, &CancellationDetails{})
 			assert.Loosely(t, err, should.ErrLike("not found"))
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("found", func(t *ftt.Test) {
+		t.Run("found", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -305,7 +320,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
 		})
 
-		t.Run("ended", func(t *ftt.Test) {
+		t.Run("ended", func(t *testing.T) {
+			ctx, sch, _ := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -331,7 +347,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("in cancel process", func(t *ftt.Test) {
+		t.Run("in cancel process", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -359,7 +376,8 @@ func TestCancelBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("w/ decedents", func(t *ftt.Test) {
+		t.Run("w/ decedents", func(t *testing.T) {
+			ctx, sch, now := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				ID: 1,
 				Proto: &pb.Build{

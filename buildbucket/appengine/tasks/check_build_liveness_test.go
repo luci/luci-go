@@ -23,13 +23,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/buildbucket/appengine/internal/metrics"
 	"go.chromium.org/luci/buildbucket/appengine/model"
@@ -40,7 +40,8 @@ import (
 func TestCheckLiveness(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CheckLiveness", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, time.Time, *model.Build, *model.BuildStatus) {
+		t.Helper()
 		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
 		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
 		ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
@@ -92,136 +93,145 @@ func TestCheckLiveness(t *testing.T) {
 		}
 
 		assert.Loosely(t, datastore.Put(ctx, bld, inf, bs, bldr), should.BeNil)
+		return ctx, sch, baseTime, bld, bs
+	}
 
-		t.Run("build not found", func(t *ftt.Test) {
-			err := CheckLiveness(ctx, 999, 10)
-			assert.Loosely(t, err, should.ErrLike("failed to get build"))
-			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
-		})
+	t.Run("build not found", func(t *testing.T) {
+		ctx, sch, _, _, _ := setup(t)
+		err := CheckLiveness(ctx, 999, 10)
+		assert.Loosely(t, err, should.ErrLike("failed to get build"))
+		assert.Loosely(t, sch.Tasks(), should.BeEmpty)
+	})
 
-		t.Run("build is ended", func(t *ftt.Test) {
-			bld.Proto.Status = pb.Status_SUCCESS
-			bs.Status = pb.Status_SUCCESS
-			assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
+	t.Run("build is ended", func(t *testing.T) {
+		ctx, sch, _, bld, bs := setup(t)
+		bld.Proto.Status = pb.Status_SUCCESS
+		bs.Status = pb.Status_SUCCESS
+		assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.BeEmpty)
+	})
 
-		t.Run("exceeds scheduling timeout", func(t *ftt.Test) {
-			now := baseTime.Add(61 * time.Second)
-			ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("exceeds scheduling timeout", func(t *testing.T) {
+		ctx, sch, baseTime, bld, bs := setup(t)
+		now := baseTime.Add(61 * time.Second)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, bld, bs), should.BeNil)
-			assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			// FinalizeResultDB, ExportBigQuery, NotifyPubSubGoProxy, PopPendingBuilds tasks.
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, bld, bs), should.BeNil)
+		assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		// FinalizeResultDB, ExportBigQuery, NotifyPubSubGoProxy, PopPendingBuilds tasks.
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
+	})
 
-		t.Run("exceeds heartbeat timeout", func(t *ftt.Test) {
-			bld.Proto.Status = pb.Status_STARTED
-			bld.Proto.StartTime = timestamppb.New(baseTime)
-			bs.Status = pb.Status_STARTED
-			steps := &model.BuildSteps{
-				ID:    1,
-				Build: datastore.KeyForObj(ctx, bld),
-			}
-			assert.Loosely(t, steps.FromProto([]*pb.Step{
-				{Name: "step1", Status: pb.Status_STARTED},
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, bld, steps), should.BeNil)
-			now := baseTime.Add(11 * time.Second)
-			ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("exceeds heartbeat timeout", func(t *testing.T) {
+		ctx, sch, baseTime, bld, bs := setup(t)
+		bld.Proto.Status = pb.Status_STARTED
+		bld.Proto.StartTime = timestamppb.New(baseTime)
+		bs.Status = pb.Status_STARTED
+		steps := &model.BuildSteps{
+			ID:    1,
+			Build: datastore.KeyForObj(ctx, bld),
+		}
+		assert.Loosely(t, steps.FromProto([]*pb.Step{
+			{Name: "step1", Status: pb.Status_STARTED},
+		}), should.BeNil)
+		assert.Loosely(t, datastore.Put(ctx, bld, steps), should.BeNil)
+		now := baseTime.Add(11 * time.Second)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, bld, bs, steps), should.BeNil)
-			assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			mSteps, err := steps.ToProto(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, mSteps, should.Match([]*pb.Step{
-				{
-					Name:    "step1",
-					Status:  pb.Status_CANCELED,
-					EndTime: timestamppb.New(now),
-				},
-			}))
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, bld, bs, steps), should.BeNil)
+		assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		mSteps, err := steps.ToProto(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, mSteps, should.Match([]*pb.Step{
+			{
+				Name:    "step1",
+				Status:  pb.Status_CANCELED,
+				EndTime: timestamppb.New(now),
+			},
+		}))
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
+	})
 
-		t.Run("exceeds execution timeout", func(t *ftt.Test) {
-			now := baseTime.Add(121 * time.Second)
-			bld.Proto.Status = pb.Status_STARTED
-			bld.Proto.StartTime = timestamppb.New(baseTime)
-			// not exceed heartbeat timeout
-			bld.Proto.UpdateTime = timestamppb.New(now.Add(-9 * time.Second))
-			bs.Status = pb.Status_STARTED
+	t.Run("exceeds execution timeout", func(t *testing.T) {
+		ctx, sch, baseTime, bld, bs := setup(t)
+		now := baseTime.Add(121 * time.Second)
+		bld.Proto.Status = pb.Status_STARTED
+		bld.Proto.StartTime = timestamppb.New(baseTime)
+		// not exceed heartbeat timeout
+		bld.Proto.UpdateTime = timestamppb.New(now.Add(-9 * time.Second))
+		bs.Status = pb.Status_STARTED
 
-			assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
-			ctx, _ = testclock.UseTime(ctx, now)
+		assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, bld, bs), should.BeNil)
-			assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, bld, bs), should.BeNil)
+		assert.Loosely(t, bld.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(4))
+	})
 
-		t.Run("not exceed scheduling timeout", func(t *ftt.Test) {
-			now := baseTime.Add(59 * time.Second)
-			ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("not exceed scheduling timeout", func(t *testing.T) {
+		ctx, sch, baseTime, _, _ := setup(t)
+		now := baseTime.Add(59 * time.Second)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			// continuation task
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
-			assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
-				BuildId:          1,
-				HeartbeatTimeout: 10,
-			}))
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		// continuation task
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
+		assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
+			BuildId:          1,
+			HeartbeatTimeout: 10,
+		}))
+	})
 
-		t.Run("not exceed heartbeat timeout", func(t *ftt.Test) {
-			bld.Proto.Status = pb.Status_STARTED
-			bld.Proto.StartTime = timestamppb.New(baseTime)
-			bs.Status = pb.Status_STARTED
-			assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
-			now := baseTime.Add(9 * time.Second)
-			ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("not exceed heartbeat timeout", func(t *testing.T) {
+		ctx, sch, baseTime, bld, bs := setup(t)
+		bld.Proto.Status = pb.Status_STARTED
+		bld.Proto.StartTime = timestamppb.New(baseTime)
+		bs.Status = pb.Status_STARTED
+		assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
+		now := baseTime.Add(9 * time.Second)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 10)
-			assert.Loosely(t, err, should.BeNil)
-			// continuation task
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
-			assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
-				BuildId:          1,
-				HeartbeatTimeout: 10,
-			}))
-			assert.Loosely(t, sch.Tasks()[0].ETA, should.Match(now.Add(10*time.Second)))
-		})
+		err := CheckLiveness(ctx, 1, 10)
+		assert.Loosely(t, err, should.BeNil)
+		// continuation task
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
+		assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
+			BuildId:          1,
+			HeartbeatTimeout: 10,
+		}))
+		assert.Loosely(t, sch.Tasks()[0].ETA, should.Match(now.Add(10*time.Second)))
+	})
 
-		t.Run("not exceed any timout && heartbeat timeout not set", func(t *ftt.Test) {
-			bld.Proto.Status = pb.Status_STARTED
-			bld.Proto.StartTime = timestamppb.New(baseTime)
-			bs.Status = pb.Status_STARTED
-			assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
-			now := baseTime.Add(9 * time.Second)
-			ctx, _ = testclock.UseTime(ctx, now)
+	t.Run("not exceed any timout && heartbeat timeout not set", func(t *testing.T) {
+		ctx, sch, baseTime, bld, bs := setup(t)
+		bld.Proto.Status = pb.Status_STARTED
+		bld.Proto.StartTime = timestamppb.New(baseTime)
+		bs.Status = pb.Status_STARTED
+		assert.Loosely(t, datastore.Put(ctx, bld), should.BeNil)
+		now := baseTime.Add(9 * time.Second)
+		ctx, _ = testclock.UseTime(ctx, now)
 
-			err := CheckLiveness(ctx, 1, 0)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
-			assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
-				BuildId:          1,
-				HeartbeatTimeout: 0,
-			}))
-			assert.Loosely(t, sch.Tasks()[0].ETA, should.Match(baseTime.Add(120*time.Second)))
-		})
+		err := CheckLiveness(ctx, 1, 0)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
+		assert.Loosely(t, sch.Tasks().Payloads()[0], should.Match(&taskdefs.CheckBuildLiveness{
+			BuildId:          1,
+			HeartbeatTimeout: 0,
+		}))
+		assert.Loosely(t, sch.Tasks()[0].ETA, should.Match(baseTime.Add(120*time.Second)))
 	})
 }

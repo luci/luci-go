@@ -30,7 +30,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -45,9 +44,8 @@ import (
 )
 
 func TestBQ(t *testing.T) {
-	t.Parallel()
-
-	ftt.Run("ExportBuild", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *fakeBqClient, *model.Build, *datastore.Key) {
+		t.Helper()
 		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
 		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
 		datastore.GetTestable(ctx).AutoIndex(true)
@@ -103,281 +101,290 @@ func TestBQ(t *testing.T) {
 			},
 		}
 		assert.Loosely(t, datastore.Put(ctx, b, bi, bs), should.BeNil)
+		return ctx, fakeBq, b, bk
+	}
 
-		t.Run("build not found", func(t *ftt.Test) {
-			err := ExportBuild(ctx, 111)
-			assert.Loosely(t, tq.Fatal.In(err), should.BeTrue)
-			assert.Loosely(t, err, should.ErrLike("build 111 not found when exporting into BQ"))
+	t.Run("build not found", func(t *testing.T) {
+		ctx, _, _, _ := setup(t)
+		err := ExportBuild(ctx, 111)
+		assert.Loosely(t, tq.Fatal.In(err), should.BeTrue)
+		assert.Loosely(t, err, should.ErrLike("build 111 not found when exporting into BQ"))
+	})
+
+	t.Run("bad row", func(t *testing.T) {
+		ctx, _, _, _ := setup(t)
+		ctx1 := context.WithValue(ctx, &fakeBqErrCtxKey, bigquery.PutMultiError{bigquery.RowInsertionError{}})
+		err := ExportBuild(ctx1, 123)
+		assert.Loosely(t, err, should.ErrLike("bad row for build 123"))
+		assert.Loosely(t, tq.Fatal.In(err), should.BeTrue)
+	})
+
+	t.Run("transient BQ err", func(t *testing.T) {
+		ctx, _, _, _ := setup(t)
+		ctx1 := context.WithValue(ctx, &fakeBqErrCtxKey, errors.New("transient"))
+		err := ExportBuild(ctx1, 123)
+		assert.Loosely(t, err, should.ErrLike("transient error when inserting BQ for build 123"))
+		assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
+	})
+
+	t.Run("output properties too large", func(t *testing.T) {
+		ctx, fakeBq, _, bk := setup(t)
+		originLimit := maxBuildSizeInBQ
+		maxBuildSizeInBQ = 600
+		t.Cleanup(func() {
+			maxBuildSizeInBQ = originLimit
 		})
+		bo := &model.BuildOutputProperties{
+			Build: bk,
+			Proto: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"output": {
+						Kind: &structpb.Value_StringValue{
+							StringValue: strings.Repeat("output value", 50),
+						},
+					},
+				},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
 
-		t.Run("bad row", func(t *ftt.Test) {
-			ctx1 := context.WithValue(ctx, &fakeBqErrCtxKey, bigquery.PutMultiError{bigquery.RowInsertionError{}})
-			err := ExportBuild(ctx1, 123)
-			assert.Loosely(t, err, should.ErrLike("bad row for build 123"))
-			assert.Loosely(t, tq.Fatal.In(err), should.BeTrue)
-		})
-
-		t.Run("transient BQ err", func(t *ftt.Test) {
-			ctx1 := context.WithValue(ctx, &fakeBqErrCtxKey, errors.New("transient"))
-			err := ExportBuild(ctx1, 123)
-			assert.Loosely(t, err, should.ErrLike("transient error when inserting BQ for build 123"))
-			assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
-		})
-
-		t.Run("output properties too large", func(t *ftt.Test) {
-			originLimit := maxBuildSizeInBQ
-			maxBuildSizeInBQ = 600
-			defer func() {
-				maxBuildSizeInBQ = originLimit
-			}()
-			bo := &model.BuildOutputProperties{
-				Build: bk,
-				Proto: &structpb.Struct{
+		assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
+		rows := fakeBq.GetRows("raw", "completed_builds")
+		assert.Loosely(t, len(rows), should.Equal(1))
+		assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
+		p, _ := rows[0].Message.(*pb.Build)
+		assert.Loosely(t, p, should.Match(&pb.Build{
+			Id: 123,
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: pb.Status_CANCELED,
+			Steps: []*pb.Step{{
+				Name: "step",
+				Logs: []*pb.Log{{Name: "log1"}},
+			}},
+			Infra: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Id:     "s93k0402js90",
+							Target: "swarming://chromium-swarm",
+						},
+						Status: pb.Status_CANCELED,
+						Link:   "www.google.com/404",
+					},
+				},
+				Buildbucket: &pb.BuildInfra_Buildbucket{},
+				Swarming: &pb.BuildInfra_Swarming{
+					TaskId: "s93k0402js90",
+				},
+			},
+			Input: &pb.Build_Input{},
+			Output: &pb.Build_Output{
+				Properties: &structpb.Struct{
 					Fields: map[string]*structpb.Value{
-						"output": {
+						"strip_reason": {
 							Kind: &structpb.Value_StringValue{
-								StringValue: strings.Repeat("output value", 50),
+								StringValue: "output properties is stripped because it's too large which makes the whole build larger than BQ limit(10MB)",
 							},
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
+			},
+		}))
+	})
 
-			assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
-			rows := fakeBq.GetRows("raw", "completed_builds")
-			assert.Loosely(t, len(rows), should.Equal(1))
-			assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
-			p, _ := rows[0].Message.(*pb.Build)
-			assert.Loosely(t, p, should.Match(&pb.Build{
-				Id: 123,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status: pb.Status_CANCELED,
-				Steps: []*pb.Step{{
-					Name: "step",
-					Logs: []*pb.Log{{Name: "log1"}},
-				}},
-				Infra: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Id:     "s93k0402js90",
-								Target: "swarming://chromium-swarm",
-							},
-							Status: pb.Status_CANCELED,
-							Link:   "www.google.com/404",
-						},
-					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{},
-					Swarming: &pb.BuildInfra_Swarming{
-						TaskId: "s93k0402js90",
-					},
-				},
-				Input: &pb.Build_Input{},
-				Output: &pb.Build_Output{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"strip_reason": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "output properties is stripped because it's too large which makes the whole build larger than BQ limit(10MB)",
-								},
-							},
-						},
-					},
-				},
-			}))
+	t.Run("strip step log as well if build is still too big", func(t *testing.T) {
+		ctx, fakeBq, _, bk := setup(t)
+		originLimit := maxBuildSizeInBQ
+		maxBuildSizeInBQ = 500
+		t.Cleanup(func() {
+			maxBuildSizeInBQ = originLimit
 		})
+		bo := &model.BuildOutputProperties{
+			Build: bk,
+			Proto: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"output": {
+						Kind: &structpb.Value_StringValue{
+							StringValue: strings.Repeat("output value", 50),
+						},
+					},
+				},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
 
-		t.Run("strip step log as well if build is still too big", func(t *ftt.Test) {
-			originLimit := maxBuildSizeInBQ
-			maxBuildSizeInBQ = 500
-			defer func() {
-				maxBuildSizeInBQ = originLimit
-			}()
-			bo := &model.BuildOutputProperties{
-				Build: bk,
-				Proto: &structpb.Struct{
+		assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
+		rows := fakeBq.GetRows("raw", "completed_builds")
+		assert.Loosely(t, len(rows), should.Equal(1))
+		assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
+		p, _ := rows[0].Message.(*pb.Build)
+		assert.Loosely(t, p, should.Match(&pb.Build{
+			Id: 123,
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: pb.Status_CANCELED,
+			Steps: []*pb.Step{{
+				Name: "step",
+			}},
+			Infra: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Id:     "s93k0402js90",
+							Target: "swarming://chromium-swarm",
+						},
+						Status: pb.Status_CANCELED,
+						Link:   "www.google.com/404",
+					},
+				},
+				Buildbucket: &pb.BuildInfra_Buildbucket{},
+				Swarming: &pb.BuildInfra_Swarming{
+					TaskId: "s93k0402js90",
+				},
+			},
+			Input: &pb.Build_Input{},
+			Output: &pb.Build_Output{
+				Properties: &structpb.Struct{
 					Fields: map[string]*structpb.Value{
-						"output": {
+						"strip_reason": {
 							Kind: &structpb.Value_StringValue{
-								StringValue: strings.Repeat("output value", 50),
+								StringValue: "output properties is stripped because it's too large which makes the whole build larger than BQ limit(10MB)",
 							},
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
+			},
+		}))
+	})
 
-			assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
-			rows := fakeBq.GetRows("raw", "completed_builds")
-			assert.Loosely(t, len(rows), should.Equal(1))
-			assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
-			p, _ := rows[0].Message.(*pb.Build)
-			assert.Loosely(t, p, should.Match(&pb.Build{
-				Id: 123,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status: pb.Status_CANCELED,
-				Steps: []*pb.Step{{
-					Name: "step",
-				}},
-				Infra: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Id:     "s93k0402js90",
-								Target: "swarming://chromium-swarm",
-							},
-							Status: pb.Status_CANCELED,
-							Link:   "www.google.com/404",
-						},
-					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{},
-					Swarming: &pb.BuildInfra_Swarming{
-						TaskId: "s93k0402js90",
-					},
-				},
-				Input: &pb.Build_Input{},
-				Output: &pb.Build_Output{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"strip_reason": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "output properties is stripped because it's too large which makes the whole build larger than BQ limit(10MB)",
-								},
-							},
-						},
-					},
-				},
-			}))
+	t.Run("fail export if build is still too big", func(t *testing.T) {
+		ctx, _, _, bk := setup(t)
+		originLimit := maxBuildSizeInBQ
+		maxBuildSizeInBQ = 50
+		t.Cleanup(func() {
+			maxBuildSizeInBQ = originLimit
 		})
-
-		t.Run("fail export if build is still too big", func(t *ftt.Test) {
-			originLimit := maxBuildSizeInBQ
-			maxBuildSizeInBQ = 50
-			defer func() {
-				maxBuildSizeInBQ = originLimit
-			}()
-			bo := &model.BuildOutputProperties{
-				Build: bk,
-				Proto: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"output": {
-							Kind: &structpb.Value_StringValue{
-								StringValue: "output value",
-							},
+		bo := &model.BuildOutputProperties{
+			Build: bk,
+			Proto: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"output": {
+						Kind: &structpb.Value_StringValue{
+							StringValue: "output value",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, bo), should.BeNil)
 
-			assert.Loosely(t, ExportBuild(ctx, 123), should.ErrLike(errRowTooBig))
-		})
+		assert.Loosely(t, ExportBuild(ctx, 123), should.ErrLike(errRowTooBig))
+	})
 
-		t.Run("summary markdown and cancelation reason are concatenated", func(t *ftt.Test) {
-			b.Proto.SummaryMarkdown = "summary"
-			b.Proto.CancellationMarkdown = "cancelled"
-			assert.Loosely(t, datastore.Put(ctx, b), should.BeNil)
+	t.Run("summary markdown and cancelation reason are concatenated", func(t *testing.T) {
+		ctx, fakeBq, b, _ := setup(t)
+		b.Proto.SummaryMarkdown = "summary"
+		b.Proto.CancellationMarkdown = "cancelled"
+		assert.Loosely(t, datastore.Put(ctx, b), should.BeNil)
 
-			assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
-			rows := fakeBq.GetRows("raw", "completed_builds")
-			assert.Loosely(t, len(rows), should.Equal(1))
-			assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
-			p, _ := rows[0].Message.(*pb.Build)
-			assert.Loosely(t, p, should.Match(&pb.Build{
-				Id: 123,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status:               pb.Status_CANCELED,
-				SummaryMarkdown:      "summary\ncancelled",
-				CancellationMarkdown: "cancelled",
-				Steps: []*pb.Step{{
-					Name: "step",
-					Logs: []*pb.Log{{Name: "log1"}},
-				}},
-				Infra: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Id:     "s93k0402js90",
-								Target: "swarming://chromium-swarm",
-							},
-							Status: pb.Status_CANCELED,
-							Link:   "www.google.com/404",
+		assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
+		rows := fakeBq.GetRows("raw", "completed_builds")
+		assert.Loosely(t, len(rows), should.Equal(1))
+		assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
+		p, _ := rows[0].Message.(*pb.Build)
+		assert.Loosely(t, p, should.Match(&pb.Build{
+			Id: 123,
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status:               pb.Status_CANCELED,
+			SummaryMarkdown:      "summary\ncancelled",
+			CancellationMarkdown: "cancelled",
+			Steps: []*pb.Step{{
+				Name: "step",
+				Logs: []*pb.Log{{Name: "log1"}},
+			}},
+			Infra: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Id:     "s93k0402js90",
+							Target: "swarming://chromium-swarm",
 						},
-					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{},
-					Swarming: &pb.BuildInfra_Swarming{
-						TaskId: "s93k0402js90",
+						Status: pb.Status_CANCELED,
+						Link:   "www.google.com/404",
 					},
 				},
-				Input:  &pb.Build_Input{},
-				Output: &pb.Build_Output{},
-			}))
-		})
-
-		t.Run("success", func(t *ftt.Test) {
-			b.Proto.CancellationMarkdown = "cancelled"
-			assert.Loosely(t, datastore.Put(ctx, b), should.BeNil)
-
-			assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
-			rows := fakeBq.GetRows("raw", "completed_builds")
-			assert.Loosely(t, len(rows), should.Equal(1))
-			assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
-			p, _ := rows[0].Message.(*pb.Build)
-			assert.Loosely(t, p, should.Match(&pb.Build{
-				Id: 123,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
+				Buildbucket: &pb.BuildInfra_Buildbucket{},
+				Swarming: &pb.BuildInfra_Swarming{
+					TaskId: "s93k0402js90",
 				},
-				Status:               pb.Status_CANCELED,
-				SummaryMarkdown:      "cancelled",
-				CancellationMarkdown: "cancelled",
-				Steps: []*pb.Step{{
-					Name: "step",
-					Logs: []*pb.Log{{Name: "log1"}},
-				}},
-				Infra: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Id:     "s93k0402js90",
-								Target: "swarming://chromium-swarm",
-							},
-							Status: pb.Status_CANCELED,
-							Link:   "www.google.com/404",
+			},
+			Input:  &pb.Build_Input{},
+			Output: &pb.Build_Output{},
+		}))
+	})
+
+	t.Run("success", func(t *testing.T) {
+		ctx, fakeBq, b, _ := setup(t)
+		b.Proto.CancellationMarkdown = "cancelled"
+		assert.Loosely(t, datastore.Put(ctx, b), should.BeNil)
+
+		assert.Loosely(t, ExportBuild(ctx, 123), should.BeNil)
+		rows := fakeBq.GetRows("raw", "completed_builds")
+		assert.Loosely(t, len(rows), should.Equal(1))
+		assert.Loosely(t, rows[0].InsertID, should.Equal("123"))
+		p, _ := rows[0].Message.(*pb.Build)
+		assert.Loosely(t, p, should.Match(&pb.Build{
+			Id: 123,
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status:               pb.Status_CANCELED,
+			SummaryMarkdown:      "cancelled",
+			CancellationMarkdown: "cancelled",
+			Steps: []*pb.Step{{
+				Name: "step",
+				Logs: []*pb.Log{{Name: "log1"}},
+			}},
+			Infra: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Id:     "s93k0402js90",
+							Target: "swarming://chromium-swarm",
 						},
-					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{},
-					Swarming: &pb.BuildInfra_Swarming{
-						TaskId: "s93k0402js90",
+						Status: pb.Status_CANCELED,
+						Link:   "www.google.com/404",
 					},
 				},
-				Input:  &pb.Build_Input{},
-				Output: &pb.Build_Output{},
-			}))
-		})
+				Buildbucket: &pb.BuildInfra_Buildbucket{},
+				Swarming: &pb.BuildInfra_Swarming{
+					TaskId: "s93k0402js90",
+				},
+			},
+			Input:  &pb.Build_Input{},
+			Output: &pb.Build_Output{},
+		}))
 	})
 }
 
 func TestTryBackfillSwarming(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("tryBackfillSwarming", t, func(t *ftt.Test) {
-		b := &pb.Build{
+	newBuild := func() *pb.Build {
+		return &pb.Build{
 			Id: 1,
 			Builder: &pb.BuilderID{
 				Project: "project",
@@ -387,39 +394,46 @@ func TestTryBackfillSwarming(t *testing.T) {
 			Status: pb.Status_SUCCESS,
 			Infra:  &pb.BuildInfra{},
 		}
-		t.Run("noop", func(t *ftt.Test) {
-			t.Run("no backend", func(t *ftt.Test) {
-				assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Swarming, should.BeNil)
-			})
+	}
 
-			t.Run("no backend task", func(t *ftt.Test) {
-				b.Infra.Backend = &pb.BuildInfra_Backend{
-					Task: &pb.Task{
-						Id: &pb.TaskID{
-							Target: "swarming://chromium-swarm",
-						},
-					},
-				}
-				assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Swarming, should.BeNil)
-			})
-
-			t.Run("not a swarming implemented backend", func(t *ftt.Test) {
-				b.Infra.Backend = &pb.BuildInfra_Backend{
-					Task: &pb.Task{
-						Id: &pb.TaskID{
-							Id:     "s93k0402js90",
-							Target: "other://chromium-swarm",
-						},
-					},
-				}
-				assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Swarming, should.BeNil)
-			})
+	t.Run("noop", func(t *testing.T) {
+		t.Run("no backend", func(t *testing.T) {
+			b := newBuild()
+			assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Swarming, should.BeNil)
 		})
 
-		t.Run("swarming backfilled", func(t *ftt.Test) {
+		t.Run("no backend task", func(t *testing.T) {
+			b := newBuild()
+			b.Infra.Backend = &pb.BuildInfra_Backend{
+				Task: &pb.Task{
+					Id: &pb.TaskID{
+						Target: "swarming://chromium-swarm",
+					},
+				},
+			}
+			assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Swarming, should.BeNil)
+		})
+
+		t.Run("not a swarming implemented backend", func(t *testing.T) {
+			b := newBuild()
+			b.Infra.Backend = &pb.BuildInfra_Backend{
+				Task: &pb.Task{
+					Id: &pb.TaskID{
+						Id:     "s93k0402js90",
+						Target: "other://chromium-swarm",
+					},
+				},
+			}
+			assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Swarming, should.BeNil)
+		})
+	})
+
+	t.Run("swarming backfilled", func(t *testing.T) {
+		setupBackfilled := func() (*pb.Build, []*pb.RequestedDimension) {
+			b := newBuild()
 			taskDims := []*pb.RequestedDimension{
 				{
 					Key:   "key",
@@ -452,178 +466,23 @@ func TestTryBackfillSwarming(t *testing.T) {
 				},
 				TaskDimensions: taskDims,
 			}
-			t.Run("partially fail", func(t *ftt.Test) {
-				b.Infra.Backend.Task.Details = &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"bot_dimensions": {Kind: &structpb.Value_StringValue{StringValue: "wrong format"}},
-					},
-				}
-				assert.Loosely(t, tryBackfillSwarming(b), should.ErrLike("failed to unmarshal task details JSON for build 1"))
-				assert.Loosely(t, b.Infra.Swarming.BotDimensions, should.HaveLength(0))
-			})
-
-			t.Run("pass", func(t *ftt.Test) {
-				b.Infra.Backend.Task.Details = &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"bot_dimensions": {
-							Kind: &structpb.Value_StructValue{
-								StructValue: &structpb.Struct{
-									Fields: map[string]*structpb.Value{
-										"cpu": {
-											Kind: &structpb.Value_ListValue{
-												ListValue: &structpb.ListValue{
-													Values: []*structpb.Value{
-														{Kind: &structpb.Value_StringValue{StringValue: "x86"}},
-														{Kind: &structpb.Value_StringValue{StringValue: "x86-64"}},
-													},
-												},
-											},
-										},
-										"os": {
-											Kind: &structpb.Value_ListValue{
-												ListValue: &structpb.ListValue{
-													Values: []*structpb.Value{
-														{Kind: &structpb.Value_StringValue{StringValue: "Linux"}},
-													},
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				}
-				expected := &pb.BuildInfra_Swarming{
-					Hostname: "chromium-swarm.appspot.com",
-					TaskId:   "s93k0402js90",
-					Caches: []*pb.BuildInfra_Swarming_CacheEntry{
-						{
-							Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
-							Path: "builder",
-							WaitForWarmCache: &durationpb.Duration{
-								Seconds: 240,
-							},
-						},
-					},
-					TaskDimensions:     taskDims,
-					Priority:           int32(20),
-					TaskServiceAccount: "account",
-					BotDimensions: []*pb.StringPair{
-						{
-							Key:   "cpu",
-							Value: "x86",
-						},
-						{
-							Key:   "cpu",
-							Value: "x86-64",
-						},
-						{
-							Key:   "os",
-							Value: "Linux",
-						},
-					},
-				}
-				assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Swarming, should.Match(expected))
-			})
-		})
-	})
-}
-
-func TestTryBackfillBackend(t *testing.T) {
-	t.Parallel()
-
-	ftt.Run("tryBackfillBackend", t, func(t *ftt.Test) {
-		b := &pb.Build{
-			Id: 1,
-			Builder: &pb.BuilderID{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "builder",
-			},
-			Status: pb.Status_SUCCESS,
-			Infra:  &pb.BuildInfra{},
+			return b, taskDims
 		}
-		t.Run("noop", func(t *ftt.Test) {
-			t.Run("no swarming", func(t *ftt.Test) {
-				assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Backend, should.BeNil)
-			})
 
-			t.Run("no swarming task", func(t *ftt.Test) {
-				b.Infra.Swarming = &pb.BuildInfra_Swarming{
-					Hostname: "host",
-				}
-				assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
-				assert.Loosely(t, b.Infra.Backend, should.BeNil)
-			})
+		t.Run("partially fail", func(t *testing.T) {
+			b, _ := setupBackfilled()
+			b.Infra.Backend.Task.Details = &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"bot_dimensions": {Kind: &structpb.Value_StringValue{StringValue: "wrong format"}},
+				},
+			}
+			assert.Loosely(t, tryBackfillSwarming(b), should.ErrLike("failed to unmarshal task details JSON for build 1"))
+			assert.Loosely(t, b.Infra.Swarming.BotDimensions, should.HaveLength(0))
 		})
 
-		t.Run("backend backfilled", func(t *ftt.Test) {
-			taskDims := []*pb.RequestedDimension{
-				{
-					Key:   "key",
-					Value: "value",
-				},
-			}
-			b.Infra.Swarming = &pb.BuildInfra_Swarming{
-				Hostname: "chromium-swarm.appspot.com",
-				TaskId:   "s93k0402js90",
-				Caches: []*pb.BuildInfra_Swarming_CacheEntry{
-					{
-						Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
-						Path: "builder",
-						WaitForWarmCache: &durationpb.Duration{
-							Seconds: 240,
-						},
-					},
-				},
-				TaskDimensions:     taskDims,
-				Priority:           int32(20),
-				TaskServiceAccount: "account",
-				BotDimensions: []*pb.StringPair{
-					{
-						Key:   "cpu",
-						Value: "x86",
-					},
-					{
-						Key:   "cpu",
-						Value: "x86-64",
-					},
-					{
-						Key:   "os",
-						Value: "Linux",
-					},
-				},
-			}
-			expected := &pb.BuildInfra_Backend{
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "s93k0402js90",
-						Target: "swarming://chromium-swarm",
-					},
-				},
-				Hostname: "chromium-swarm.appspot.com",
-				Caches: []*pb.CacheEntry{
-					{
-						Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
-						Path: "builder",
-						WaitForWarmCache: &durationpb.Duration{
-							Seconds: 240,
-						},
-					},
-				},
-				Config: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"priority":        {Kind: &structpb.Value_NumberValue{NumberValue: 20}},
-						"service_account": {Kind: &structpb.Value_StringValue{StringValue: "account"}},
-					},
-				},
-				TaskDimensions: taskDims,
-			}
-
-			expected.Task.Details = &structpb.Struct{
+		t.Run("pass", func(t *testing.T) {
+			b, taskDims := setupBackfilled()
+			b.Infra.Backend.Task.Details = &structpb.Struct{
 				Fields: map[string]*structpb.Value{
 					"bot_dimensions": {
 						Kind: &structpb.Value_StructValue{
@@ -654,9 +513,172 @@ func TestTryBackfillBackend(t *testing.T) {
 					},
 				},
 			}
-			assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
-			assert.Loosely(t, b.Infra.Backend, should.Match(expected))
+			expected := &pb.BuildInfra_Swarming{
+				Hostname: "chromium-swarm.appspot.com",
+				TaskId:   "s93k0402js90",
+				Caches: []*pb.BuildInfra_Swarming_CacheEntry{
+					{
+						Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
+						Path: "builder",
+						WaitForWarmCache: &durationpb.Duration{
+							Seconds: 240,
+						},
+					},
+				},
+				TaskDimensions:     taskDims,
+				Priority:           int32(20),
+				TaskServiceAccount: "account",
+				BotDimensions: []*pb.StringPair{
+					{
+						Key:   "cpu",
+						Value: "x86",
+					},
+					{
+						Key:   "cpu",
+						Value: "x86-64",
+					},
+					{
+						Key:   "os",
+						Value: "Linux",
+					},
+				},
+			}
+			assert.Loosely(t, tryBackfillSwarming(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Swarming, should.Match(expected))
 		})
+	})
+}
+
+func TestTryBackfillBackend(t *testing.T) {
+	t.Parallel()
+
+	newBuild := func() *pb.Build {
+		return &pb.Build{
+			Id: 1,
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+			Status: pb.Status_SUCCESS,
+			Infra:  &pb.BuildInfra{},
+		}
+	}
+
+	t.Run("noop", func(t *testing.T) {
+		t.Run("no swarming", func(t *testing.T) {
+			b := newBuild()
+			assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Backend, should.BeNil)
+		})
+
+		t.Run("no swarming task", func(t *testing.T) {
+			b := newBuild()
+			b.Infra.Swarming = &pb.BuildInfra_Swarming{
+				Hostname: "host",
+			}
+			assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
+			assert.Loosely(t, b.Infra.Backend, should.BeNil)
+		})
+	})
+
+	t.Run("backend backfilled", func(t *testing.T) {
+		b := newBuild()
+		taskDims := []*pb.RequestedDimension{
+			{
+				Key:   "key",
+				Value: "value",
+			},
+		}
+		b.Infra.Swarming = &pb.BuildInfra_Swarming{
+			Hostname: "chromium-swarm.appspot.com",
+			TaskId:   "s93k0402js90",
+			Caches: []*pb.BuildInfra_Swarming_CacheEntry{
+				{
+					Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
+					Path: "builder",
+					WaitForWarmCache: &durationpb.Duration{
+						Seconds: 240,
+					},
+				},
+			},
+			TaskDimensions:     taskDims,
+			Priority:           int32(20),
+			TaskServiceAccount: "account",
+			BotDimensions: []*pb.StringPair{
+				{
+					Key:   "cpu",
+					Value: "x86",
+				},
+				{
+					Key:   "cpu",
+					Value: "x86-64",
+				},
+				{
+					Key:   "os",
+					Value: "Linux",
+				},
+			},
+		}
+		expected := &pb.BuildInfra_Backend{
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "s93k0402js90",
+					Target: "swarming://chromium-swarm",
+				},
+			},
+			Hostname: "chromium-swarm.appspot.com",
+			Caches: []*pb.CacheEntry{
+				{
+					Name: "builder_1809c38861a9996b1748e4640234fbd089992359f6f23f62f68deb98528f5f2b_v2",
+					Path: "builder",
+					WaitForWarmCache: &durationpb.Duration{
+						Seconds: 240,
+					},
+				},
+			},
+			Config: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"priority":        {Kind: &structpb.Value_NumberValue{NumberValue: 20}},
+					"service_account": {Kind: &structpb.Value_StringValue{StringValue: "account"}},
+				},
+			},
+			TaskDimensions: taskDims,
+		}
+
+		expected.Task.Details = &structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"bot_dimensions": {
+					Kind: &structpb.Value_StructValue{
+						StructValue: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"cpu": {
+									Kind: &structpb.Value_ListValue{
+										ListValue: &structpb.ListValue{
+											Values: []*structpb.Value{
+												{Kind: &structpb.Value_StringValue{StringValue: "x86"}},
+												{Kind: &structpb.Value_StringValue{StringValue: "x86-64"}},
+											},
+										},
+									},
+								},
+								"os": {
+									Kind: &structpb.Value_ListValue{
+										ListValue: &structpb.ListValue{
+											Values: []*structpb.Value{
+												{Kind: &structpb.Value_StringValue{StringValue: "Linux"}},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		assert.Loosely(t, tryBackfillBackend(b), should.BeNil)
+		assert.Loosely(t, b.Infra.Backend, should.Match(expected))
 	})
 }
 

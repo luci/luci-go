@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -38,9 +37,11 @@ import (
 
 func TestHandleCancelBackendTask(t *testing.T) {
 	t.Parallel()
-	ftt.Run("TestHandleCancelBackendTask", t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *clients.MockTaskBackendClient) {
+		t.Helper()
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mockBackend := clients.NewMockTaskBackendClient(ctl)
 		now := testclock.TestRecentTimeUTC
 		ctx, _ := testclock.UseTime(context.Background(), now)
@@ -72,73 +73,80 @@ func TestHandleCancelBackendTask(t *testing.T) {
 		settingsCfg := &pb.SettingsCfg{Backends: backendSetting}
 		err := config.SetTestSettingsCfg(ctx, settingsCfg)
 		assert.Loosely(t, err, should.BeNil)
+		return ctx, mockBackend
+	}
 
-		t.Run("ok", func(t *ftt.Test) {
-			mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
-				Tasks: []*pb.Task{
-					{
-						Id:       &pb.TaskID{Id: "abc123", Target: "swarming://chromium-swarm"},
-						Link:     "this_is_a_url_link",
-						UpdateId: 1,
-					},
+	t.Run("ok", func(t *testing.T) {
+		ctx, mockBackend := setup(t)
+		mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
+			Tasks: []*pb.Task{
+				{
+					Id:       &pb.TaskID{Id: "abc123", Target: "swarming://chromium-swarm"},
+					Link:     "this_is_a_url_link",
+					UpdateId: 1,
 				},
-			}, nil)
-			assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40"), should.BeNil)
-		})
+			},
+		}, nil)
+		assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40"), should.BeNil)
+	})
 
-		t.Run("ok with responses", func(t *ftt.Test) {
-			mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
-				Responses: []*pb.CancelTasksResponse_Response{
-					{
-						Response: &pb.CancelTasksResponse_Response_Task{
-							Task: &pb.Task{
-								Id:       &pb.TaskID{Id: "abc123", Target: "swarming://chromium-swarm"},
-								Link:     "this_is_a_url_link",
-								UpdateId: 1,
-							},
+	t.Run("ok with responses", func(t *testing.T) {
+		ctx, mockBackend := setup(t)
+		mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
+			Responses: []*pb.CancelTasksResponse_Response{
+				{
+					Response: &pb.CancelTasksResponse_Response_Task{
+						Task: &pb.Task{
+							Id:       &pb.TaskID{Id: "abc123", Target: "swarming://chromium-swarm"},
+							Link:     "this_is_a_url_link",
+							UpdateId: 1,
 						},
 					},
 				},
-			}, nil)
-			assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40"), should.BeNil)
-		})
+			},
+		}, nil)
+		assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40"), should.BeNil)
+	})
 
-		t.Run("bypass TaskBackendLite", func(t *ftt.Test) {
-			assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "lite://taskbackendlite", "taskid"), should.BeNil)
-		})
+	t.Run("bypass TaskBackendLite", func(t *testing.T) {
+		ctx, _ := setup(t)
+		assert.Loosely(t, HandleCancelBackendTask(ctx, "project:bucket", "lite://taskbackendlite", "taskid"), should.BeNil)
+	})
 
-		t.Run("failed CancelTasks RPC call", func(t *ftt.Test) {
-			mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(nil, status.Errorf(codes.Internal, "Internal"))
-			err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
-			assert.Loosely(t, err, should.ErrLike("transient error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev"))
-		})
+	t.Run("failed CancelTasks RPC call", func(t *testing.T) {
+		ctx, mockBackend := setup(t)
+		mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(nil, status.Errorf(codes.Internal, "Internal"))
+		err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
+		assert.Loosely(t, err, should.ErrLike("transient error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev"))
+	})
 
-		t.Run("failure in response fatal", func(t *ftt.Test) {
-			mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
-				Responses: []*pb.CancelTasksResponse_Response{
-					{
-						Response: &pb.CancelTasksResponse_Response_Error{
-							Error: status.New(codes.PermissionDenied, "PermissionDenied").Proto(),
-						},
+	t.Run("failure in response fatal", func(t *testing.T) {
+		ctx, mockBackend := setup(t)
+		mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
+			Responses: []*pb.CancelTasksResponse_Response{
+				{
+					Response: &pb.CancelTasksResponse_Response_Error{
+						Error: status.New(codes.PermissionDenied, "PermissionDenied").Proto(),
 					},
 				},
-			}, nil)
-			err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
-			assert.Loosely(t, err, should.ErrLike("fatal error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev: PermissionDenied"))
-		})
+			},
+		}, nil)
+		err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
+		assert.Loosely(t, err, should.ErrLike("fatal error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev: PermissionDenied"))
+	})
 
-		t.Run("failure in response transient", func(t *ftt.Test) {
-			mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
-				Responses: []*pb.CancelTasksResponse_Response{
-					{
-						Response: &pb.CancelTasksResponse_Response_Error{
-							Error: status.New(codes.Internal, "Internal").Proto(),
-						},
+	t.Run("failure in response transient", func(t *testing.T) {
+		ctx, mockBackend := setup(t)
+		mockBackend.EXPECT().CancelTasks(gomock.Any(), gomock.Any()).Return(&pb.CancelTasksResponse{
+			Responses: []*pb.CancelTasksResponse_Response{
+				{
+					Response: &pb.CancelTasksResponse_Response_Error{
+						Error: status.New(codes.Internal, "Internal").Proto(),
 					},
 				},
-			}, nil)
-			err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
-			assert.Loosely(t, err, should.ErrLike("transient error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev: Internal"))
-		})
+			},
+		}, nil)
+		err := HandleCancelBackendTask(ctx, "project:bucket", "swarming://chromium-swarm-dev", "a83908f94as40")
+		assert.Loosely(t, err, should.ErrLike("transient error in canceling task a83908f94as40 for target swarming://chromium-swarm-dev: Internal"))
 	})
 }

@@ -19,12 +19,12 @@ import (
 	"sort"
 	"testing"
 
+	"cloud.google.com/go/pubsub/pstest"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -45,12 +45,16 @@ import (
 func TestNotification(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("notifyPubsub", t, func(t *ftt.Test) {
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
-		ctx = txndefer.FilterRDS(ctx)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("notifyPubsub", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
+			ctx = txndefer.FilterRDS(ctx)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			return ctx, sch
+		}
 
 		sortTasksByClassName := func(tasks tqtesting.TaskList) {
 			sort.Slice(tasks, func(i, j int) bool {
@@ -58,7 +62,8 @@ func TestNotification(t *testing.T) {
 			})
 		}
 
-		t.Run("w/o callback", func(t *ftt.Test) {
+		t.Run("w/o callback", func(t *testing.T) {
+			ctx, sch := setup(t)
 			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
 				return NotifyPubSub(ctx, &model.Build{
 					ID: 123,
@@ -77,7 +82,8 @@ func TestNotification(t *testing.T) {
 			assert.Loosely(t, tasks[0].Payload.(*taskdefs.NotifyPubSubGoProxy).GetProject(), should.Equal("project"))
 		})
 
-		t.Run("w/ callback", func(t *ftt.Test) {
+		t.Run("w/ callback", func(t *testing.T) {
+			ctx, sch := setup(t)
 			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
 				cb := model.PubSubCallback{
 					AuthToken: "token",
@@ -109,24 +115,29 @@ func TestNotification(t *testing.T) {
 		})
 	})
 
-	ftt.Run("EnqueueNotifyPubSubGo", t, func(t *ftt.Test) {
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
-		ctx = txndefer.FilterRDS(ctx)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		assert.Loosely(t, datastore.Put(ctx, &model.Project{
-			ID: "project_with_external_topics",
-			CommonConfig: &pb.BuildbucketCfg_CommonConfig{
-				BuildsNotificationTopics: []*pb.BuildbucketCfg_Topic{
-					{
-						Name: "projects/my-cloud-project/topics/my-topic",
+	t.Run("EnqueueNotifyPubSubGo", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
+			ctx = txndefer.FilterRDS(ctx)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			assert.Loosely(t, datastore.Put(ctx, &model.Project{
+				ID: "project_with_external_topics",
+				CommonConfig: &pb.BuildbucketCfg_CommonConfig{
+					BuildsNotificationTopics: []*pb.BuildbucketCfg_Topic{
+						{
+							Name: "projects/my-cloud-project/topics/my-topic",
+						},
 					},
 				},
-			},
-		}), should.BeNil)
+			}), should.BeNil)
+			return ctx, sch
+		}
 
-		t.Run("no project entity", func(t *ftt.Test) {
+		t.Run("no project entity", func(t *testing.T) {
+			ctx, sch := setup(t)
 			txErr := EnqueueNotifyPubSubGo(ctx, 123, "project_no_external_topics")
 			assert.Loosely(t, txErr, should.BeNil)
 			tasks := sch.Tasks()
@@ -136,7 +147,8 @@ func TestNotification(t *testing.T) {
 			}))
 		})
 
-		t.Run("empty project.common_config", func(t *ftt.Test) {
+		t.Run("empty project.common_config", func(t *testing.T) {
+			ctx, sch := setup(t)
 			assert.Loosely(t, datastore.Put(ctx, &model.Project{
 				ID:           "project_empty",
 				CommonConfig: &pb.BuildbucketCfg_CommonConfig{},
@@ -150,7 +162,8 @@ func TestNotification(t *testing.T) {
 			}))
 		})
 
-		t.Run("has external topics", func(t *ftt.Test) {
+		t.Run("has external topics", func(t *testing.T) {
+			ctx, sch := setup(t)
 			txErr := EnqueueNotifyPubSubGo(ctx, 123, "project_with_external_topics")
 			assert.Loosely(t, txErr, should.BeNil)
 			tasks := sch.Tasks()
@@ -163,86 +176,92 @@ func TestNotification(t *testing.T) {
 		})
 	})
 
-	ftt.Run("PublishBuildsV2Notification", t, func(t *ftt.Test) {
-		ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
-		ctx = txndefer.FilterRDS(ctx)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("PublishBuildsV2Notification", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx := auth.WithState(memory.Use(context.Background()), &authtest.FakeState{})
+			ctx = txndefer.FilterRDS(ctx)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
 
-		b := &model.Build{
-			ID: 123,
-			Proto: &pb.Build{
-				Id: 123,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Status: pb.Status_CANCELED,
-			},
-		}
-		bk := datastore.KeyForObj(ctx, b)
-		bsBytes, err := proto.Marshal(&pb.Build{
-			Steps: []*pb.Step{
-				{
-					Name:            "step",
-					SummaryMarkdown: "summary",
-					Logs: []*pb.Log{{
-						Name:    "log1",
-						Url:     "url",
-						ViewUrl: "view_url",
+			b := &model.Build{
+				ID: 123,
+				Proto: &pb.Build{
+					Id: 123,
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
 					},
-					},
+					Status: pb.Status_CANCELED,
 				},
-			},
-		})
-		assert.Loosely(t, err, should.BeNil)
-		bs := &model.BuildSteps{ID: 1, Build: bk, Bytes: bsBytes}
-		bi := &model.BuildInfra{
-			ID:    1,
-			Build: bk,
-			Proto: &pb.BuildInfra{
-				Buildbucket: &pb.BuildInfra_Buildbucket{
-					Hostname: "hostname",
-				},
-			},
-		}
-		bo := &model.BuildOutputProperties{
-			Build: bk,
-			Proto: &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"output": {
-						Kind: &structpb.Value_StringValue{
-							StringValue: "output value",
+			}
+			bk := datastore.KeyForObj(ctx, b)
+			bsBytes, err := proto.Marshal(&pb.Build{
+				Steps: []*pb.Step{
+					{
+						Name:            "step",
+						SummaryMarkdown: "summary",
+						Logs: []*pb.Log{{
+							Name:    "log1",
+							Url:     "url",
+							ViewUrl: "view_url",
+						},
 						},
 					},
 				},
-			},
-		}
-		binpProp := &model.BuildInputProperties{
-			Build: bk,
-			Proto: &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"input": {
-						Kind: &structpb.Value_StringValue{
-							StringValue: "input value",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			bs := &model.BuildSteps{ID: 1, Build: bk, Bytes: bsBytes}
+			bi := &model.BuildInfra{
+				ID:    1,
+				Build: bk,
+				Proto: &pb.BuildInfra{
+					Buildbucket: &pb.BuildInfra_Buildbucket{
+						Hostname: "hostname",
+					},
+				},
+			}
+			bo := &model.BuildOutputProperties{
+				Build: bk,
+				Proto: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"output": {
+							Kind: &structpb.Value_StringValue{
+								StringValue: "output value",
+							},
 						},
 					},
 				},
-			},
+			}
+			binpProp := &model.BuildInputProperties{
+				Build: bk,
+				Proto: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"input": {
+							Kind: &structpb.Value_StringValue{
+								StringValue: "input value",
+							},
+						},
+					},
+				},
+			}
+			assert.Loosely(t, datastore.Put(ctx, b, bi, bs, bo, binpProp), should.BeNil)
+			return ctx, sch
 		}
-		assert.Loosely(t, datastore.Put(ctx, b, bi, bs, bo, binpProp), should.BeNil)
 
-		t.Run("build not exist", func(t *ftt.Test) {
+		t.Run("build not exist", func(t *testing.T) {
+			ctx, sch := setup(t)
 			err := PublishBuildsV2Notification(ctx, 999, nil, false, maxLargeBytesSize)
 			assert.Loosely(t, err, should.BeNil)
 			tasks := sch.Tasks()
 			assert.Loosely(t, tasks, should.HaveLength(0))
 		})
 
-		t.Run("To internal topic", func(t *ftt.Test) {
-			t.Run("success", func(t *ftt.Test) {
+		t.Run("To internal topic", func(t *testing.T) {
+			t.Run("success", func(t *testing.T) {
+				ctx, sch := setup(t)
 				err := PublishBuildsV2Notification(ctx, 123, nil, false, maxLargeBytesSize)
 				assert.Loosely(t, err, should.BeNil)
 
@@ -308,7 +327,8 @@ func TestNotification(t *testing.T) {
 				}))
 			})
 
-			t.Run("success - no large fields", func(t *ftt.Test) {
+			t.Run("success - no large fields", func(t *testing.T) {
+				ctx, sch := setup(t)
 				b := &model.Build{
 					ID: 456,
 					Proto: &pb.Build{
@@ -364,7 +384,8 @@ func TestNotification(t *testing.T) {
 				}))
 			})
 
-			t.Run("success - too large fields are dropped", func(t *ftt.Test) {
+			t.Run("success - too large fields are dropped", func(t *testing.T) {
+				ctx, sch := setup(t)
 				b := &model.Build{
 					ID: 789,
 					Proto: &pb.Build{
@@ -427,17 +448,23 @@ func TestNotification(t *testing.T) {
 			})
 		})
 
-		t.Run("To external topic (non callback)", func(t *ftt.Test) {
-			ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "my-cloud-project")
-			assert.Loosely(t, err, should.BeNil)
-			defer func() {
-				psclient.Close()
-				psserver.Close()
-			}()
-			_, err = psclient.CreateTopic(ctx, "my-topic")
-			assert.Loosely(t, err, should.BeNil)
+		t.Run("To external topic (non callback)", func(t *testing.T) {
+			setupExternal := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *pstest.Server) {
+				t.Helper()
+				ctx, sch := setup(t)
+				ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "my-cloud-project")
+				assert.Loosely(t, err, should.BeNil)
+				t.Cleanup(func() {
+					psclient.Close()
+					psserver.Close()
+				})
+				_, err = psclient.CreateTopic(ctx, "my-topic")
+				assert.Loosely(t, err, should.BeNil)
+				return ctx, sch, psserver
+			}
 
-			t.Run("success (zlib compression)", func(t *ftt.Test) {
+			t.Run("success (zlib compression)", func(t *testing.T) {
+				ctx, sch, psserver := setupExternal(t)
 				err := PublishBuildsV2Notification(
 					ctx, 123,
 					&pb.BuildbucketCfg_Topic{Name: "projects/my-cloud-project/topics/my-topic"},
@@ -513,7 +540,8 @@ func TestNotification(t *testing.T) {
 				}))
 			})
 
-			t.Run("success (zstd compression)", func(t *ftt.Test) {
+			t.Run("success (zstd compression)", func(t *testing.T) {
+				ctx, sch, psserver := setupExternal(t)
 				err := PublishBuildsV2Notification(ctx, 123, &pb.BuildbucketCfg_Topic{
 					Name:        "projects/my-cloud-project/topics/my-topic",
 					Compression: pb.Compression_ZSTD,
@@ -590,7 +618,8 @@ func TestNotification(t *testing.T) {
 				}))
 			})
 
-			t.Run("non-exist topic", func(t *ftt.Test) {
+			t.Run("non-exist topic", func(t *testing.T) {
+				ctx, _, _ := setupExternal(t)
 				err := PublishBuildsV2Notification(ctx, 123, &pb.BuildbucketCfg_Topic{
 					Name: "projects/my-cloud-project/topics/non-exist-topic",
 				}, false, maxLargeBytesSize)
@@ -599,7 +628,8 @@ func TestNotification(t *testing.T) {
 			})
 		})
 
-		t.Run("To external topic (callback)", func(t *ftt.Test) {
+		t.Run("To external topic (callback)", func(t *testing.T) {
+			ctx, sch := setup(t)
 			ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "my-cloud-project")
 			assert.Loosely(t, err, should.BeNil)
 			defer func() {
