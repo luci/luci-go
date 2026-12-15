@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 
@@ -39,7 +40,7 @@ var logCfg = gologger.LoggerConfig{
 
 // exit codes:
 const (
-	ecInvalidCommandLine = -iota
+	ecInvalidCommandLine = -(iota + 1)
 	ecAuthenticatedClientError
 	ecOtherError
 )
@@ -57,6 +58,7 @@ type cmdRun struct {
 	subcommands.CommandRunBase
 	verbose       bool
 	forceInsecure bool
+	anonymous     bool
 	auth          authcli.Flags
 }
 
@@ -72,11 +74,73 @@ func (r *cmdRun) ModifyContext(ctx context.Context) context.Context {
 func (r *cmdRun) registerBaseFlags(defaultAuthOpts auth.Options) {
 	r.Flags.BoolVar(&r.verbose, "verbose", false, "Enable more logging.")
 	r.Flags.BoolVar(&r.forceInsecure, "force-insecure", false, "Force HTTP instead of HTTPS")
+	r.Flags.BoolVar(&r.anonymous, "anonymous", false, "Make an unauthenticated RPC without sending any credentials.")
 	r.auth.Register(&r.Flags, defaultAuthOpts)
 	r.auth.RegisterIDTokenFlags(&r.Flags)
 }
 
-func (r *cmdRun) authenticatedClient(ctx context.Context, host string) (*prpc.Client, error) {
+func (r *cmdRun) checkFlags(args []string, minArgs, maxArgs int, cb func() error) error {
+	if r.anonymous {
+		var conflict string
+		r.Flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "service-account-json", "use-id-token", "audience":
+				if conflict == "" {
+					conflict = f.Name
+				}
+			}
+		})
+		if conflict != "" {
+			return fmt.Errorf("-anonymous cannot be used with -%s", conflict)
+		}
+	}
+
+	if len(args) < minArgs || (maxArgs >= 0 && len(args) > maxArgs) {
+		switch {
+		case maxArgs < 0:
+			return fmt.Errorf("expected at least %d positional arguments, got %d", minArgs, len(args))
+		case minArgs == maxArgs:
+			return fmt.Errorf("expected %d positional arguments, got %d", minArgs, len(args))
+		default:
+			return fmt.Errorf("expected %d to %d positional arguments, got %d", minArgs, maxArgs, len(args))
+		}
+	}
+
+	if cb == nil {
+		return nil
+	}
+	return cb()
+}
+
+// validateFlags validates base flags, positional argument count
+// (minArgs <= len(args) <= maxArgs; maxArgs < 0 means unbounded), and any extra
+// validation callbacks. On error it prints the error and command usage to
+// stderr and returns ecInvalidCommandLine; otherwise it returns 0.
+func (r *cmdRun) validateFlags(shortDesc, usageLine string, args []string, minArgs, maxArgs int, cb func() error) int {
+	if err := r.checkFlags(args, minArgs, maxArgs, cb); err != nil {
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, msg)
+		}
+		fmt.Fprintln(os.Stderr, shortDesc)
+		fmt.Fprintln(os.Stderr, usageLine)
+		fmt.Fprintln(os.Stderr, "\nFlags:")
+		r.Flags.PrintDefaults()
+		return ecInvalidCommandLine
+	}
+	return 0
+}
+
+func (r *cmdRun) prpcClient(ctx context.Context, host string) (*prpc.Client, error) {
+	client := prpc.Client{
+		Host:    host,
+		Options: prpc.DefaultOptions(),
+	}
+	client.Options.Insecure = r.forceInsecure || lhttp.IsLocalHost(host)
+
+	if r.anonymous {
+		return &client, nil
+	}
+
 	authOpts, err := r.auth.Options()
 	if err != nil {
 		return nil, err
@@ -88,25 +152,8 @@ func (r *cmdRun) authenticatedClient(ctx context.Context, host string) (*prpc.Cl
 	if err != nil {
 		return nil, err
 	}
-	client := prpc.Client{
-		Host:    host,
-		Options: prpc.DefaultOptions(),
-	}
-	client.Options.Insecure = r.forceInsecure || lhttp.IsLocalHost(host)
 	client.Options.PerRPCCredentials = creds
 	return &client, nil
-}
-
-// argErr prints an err and usage to stderr and returns an exit code.
-func (r *cmdRun) argErr(shortDesc, usageLine, format string, a ...any) int {
-	if format != "" {
-		fmt.Fprintf(os.Stderr, format+"\n", a...)
-	}
-	fmt.Fprintln(os.Stderr, shortDesc)
-	fmt.Fprintln(os.Stderr, usageLine)
-	fmt.Fprintln(os.Stderr, "\nFlags:")
-	r.Flags.PrintDefaults()
-	return ecInvalidCommandLine
 }
 
 // done prints err to stderr if it is not nil and returns an exit code.

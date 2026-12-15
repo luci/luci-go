@@ -87,7 +87,7 @@ const (
 
 var (
 	// DefaultUserAgent is default User-Agent HTTP header for pRPC requests.
-	DefaultUserAgent = "pRPC Client 1.5"
+	DefaultUserAgent = "pRPC Client 1.5.1"
 
 	// ErrNoStreamingSupport is returned if a pRPC client is used to start a
 	// streaming RPC. They are not supported.

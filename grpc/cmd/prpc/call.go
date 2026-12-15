@@ -76,32 +76,27 @@ type callRun struct {
 }
 
 func (r *callRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
-	if len(args) < 2 {
-		return r.argErr(cmdCallDesc, cmdCallUsage, "")
+	req := request{
+		format:  r.format,
+		message: os.Stdin,
 	}
-	host, target := args[0], args[1]
-	args = args[2:]
+	if code := r.validateFlags(cmdCallDesc, cmdCallUsage, args, 2, -1, func() (err error) {
+		req.service, req.method, err = splitServiceAndMethod(args[1])
+		return
+	}); code != 0 {
+		return code
+	}
+	host := args[0]
+	req.messageFlags = args[2:]
 
 	if r.verbose {
 		fmt.Fprint(os.Stderr, "Reading message on STDIN.\n")
 	}
 
-	req := request{
-		format:       r.format,
-		message:      os.Stdin,
-		messageFlags: args,
-	}
-
-	var err error
-	req.service, req.method, err = splitServiceAndMethod(target)
-	if err != nil {
-		return r.argErr(cmdCallDesc, cmdCallUsage, "%s", err)
-	}
-
 	ctx := cli.GetContext(a, r, env)
-	client, err := r.authenticatedClient(ctx, host)
+	client, err := r.prpcClient(ctx, host)
 	if err != nil {
-		return ecAuthenticatedClientError
+		return r.done(&exitCode{err, ecAuthenticatedClientError})
 	}
 
 	// Insert outoging metadata.

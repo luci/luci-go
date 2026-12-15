@@ -60,22 +60,19 @@ type showRun struct {
 }
 
 func (r *showRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
-	var host, name string
-	switch len(args) {
-	case 2:
+	if code := r.validateFlags(cmdShowDesc, cmdShowUsage, args, 1, 2, nil); code != 0 {
+		return code
+	}
+	host := args[0]
+	var name string
+	if len(args) == 2 {
 		name = args[1]
-		fallthrough
-	case 1:
-		host = args[0]
-
-	default:
-		return r.argErr(cmdShowDesc, cmdShowUsage, "")
 	}
 
 	ctx := cli.GetContext(a, r, env)
-	client, err := r.authenticatedClient(ctx, host)
+	client, err := r.prpcClient(ctx, host)
 	if err != nil {
-		return ecAuthenticatedClientError
+		return r.done(&exitCode{err, ecAuthenticatedClientError})
 	}
 	return r.done(show(ctx, client, name))
 }
