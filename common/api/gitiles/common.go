@@ -23,7 +23,7 @@ import (
 	"go.chromium.org/luci/common/errors"
 )
 
-var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])*.googlesource.com$`)
+var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.googlesource\.com$`)
 
 // ValidateRepoHost validates gitiles host.
 func ValidateRepoHost(host string) error {
@@ -48,6 +48,8 @@ func ParseRepoURL(repoURL string) (host, project string, err error) {
 		err = errors.Fmt("invalid URL: %w", err)
 	case u.Scheme != "https":
 		err = errors.New("only https scheme is supported")
+	case u.User != nil:
+		err = errors.New("repo URL must not have userinfo")
 	case !strings.HasSuffix(u.Host, ".googlesource.com"):
 		err = errors.New("only .googlesource.com repos are supported")
 	case strings.Contains(u.Path, "+"):
@@ -56,17 +58,26 @@ func ParseRepoURL(repoURL string) (host, project string, err error) {
 		err = errors.New("repo URL path must start with a slash")
 	case u.Path == "/":
 		err = errors.New("repo URL path must be not just a slash")
-	case u.RawQuery != "":
+	case u.RawQuery != "" || u.ForceQuery:
 		err = errors.New("repo URL must not have query")
-	case u.Fragment != "":
+	case u.Fragment != "" || strings.Contains(repoURL, "#"):
 		err = errors.New("repo URL must not have fragment")
 	default:
-		host = u.Host
-		if strings.HasPrefix(u.Path, "/a/") {
-			u.Path = strings.TrimPrefix(u.Path, "/a")
+		if err = ValidateRepoHost(u.Host); err != nil {
+			return
 		}
-		project = strings.Trim(u.Path, "/")
-		project = strings.TrimSuffix(project, ".git")
+		p := u.Path
+		if strings.HasPrefix(p, "/a/") {
+			p = strings.TrimPrefix(p, "/a")
+		}
+		p = strings.Trim(p, "/")
+		p = strings.TrimSuffix(p, ".git")
+		if p == "" || strings.HasSuffix(p, "/") {
+			err = errors.New("repo URL path must not be empty")
+			return
+		}
+		host = u.Host
+		project = p
 	}
 	return
 }
