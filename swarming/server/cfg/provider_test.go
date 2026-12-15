@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -37,7 +36,25 @@ func TestProvider(t *testing.T) {
 
 	var testTime = time.Date(2024, time.January, 1, 2, 3, 4, 0, time.UTC)
 
-	ftt.Run("With test context", t, func(t *ftt.Test) {
+	configSet1 := cfgmem.Files{
+		"bots.cfg": `
+				trusted_dimensions: "pool"
+				trusted_dimensions: "boo"`,
+	}
+	configSet2 := cfgmem.Files{
+		"bots.cfg": `
+				trusted_dimensions: "pool"
+				trusted_dimensions: "boo"`,
+		"unrelated.cfg": "doesnt-matter",
+	}
+	configSet3 := cfgmem.Files{
+		"bots.cfg": `
+				trusted_dimensions: "pool"
+				trusted_dimensions: "bah"`,
+	}
+
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, func(cfgmem.Files) error) {
+		t.Helper()
 		ctx := context.Background()
 		ctx, tc := testclock.UseTime(ctx, testTime)
 		ctx = memory.Use(ctx)
@@ -47,121 +64,108 @@ func TestProvider(t *testing.T) {
 				"services/${appid}": files,
 			})), nil, nil)
 		}
+		return ctx, tc, updateConfig
+	}
 
-		configSet1 := cfgmem.Files{
-			"bots.cfg": `
-				trusted_dimensions: "pool"
-				trusted_dimensions: "boo"`,
-		}
-		configSet2 := cfgmem.Files{
-			"bots.cfg": `
-				trusted_dimensions: "pool"
-				trusted_dimensions: "boo"`,
-			"unrelated.cfg": "doesnt-matter",
-		}
-		configSet3 := cfgmem.Files{
-			"bots.cfg": `
-				trusted_dimensions: "pool"
-				trusted_dimensions: "bah"`,
-		}
+	t.Run("Empty config", func(t *testing.T) {
+		ctx, tc, _ := setup(t)
+		p, err := NewProvider(ctx)
+		assert.NoErr(t, err)
 
-		t.Run("Empty config", func(t *ftt.Test) {
-			p, err := NewProvider(ctx)
-			assert.NoErr(t, err)
+		cfg, err := p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal(emptyRev))
+		assert.That(t, cfg.Refreshed, should.Match(testTime))
+		assert.That(t, p.Cached(ctx), should.Equal(cfg))
 
-			cfg, err := p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal(emptyRev))
-			assert.That(t, cfg.Refreshed, should.Match(testTime))
-			assert.That(t, p.Cached(ctx), should.Equal(cfg))
+		// Few seconds later returns the exact same config.
+		tc.Add(4 * time.Second)
+		new1, err := p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, new1, should.Equal(cfg))
 
-			// Few seconds later returns the exact same config.
-			tc.Add(4 * time.Second)
-			new1, err := p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, new1, should.Equal(cfg))
+		// Even later returns the same config semantically, just with updated
+		// refresh time.
+		tc.Add(10 * time.Second)
+		new2, err := p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, new2, should.NotEqual(cfg))
+		assert.That(t, new2.VersionInfo.Revision, should.Equal(emptyRev))
+		assert.That(t, new2.Refreshed, should.Match(testTime.Add(14*time.Second)))
 
-			// Even later returns the same config semantically, just with updated
-			// refresh time.
-			tc.Add(10 * time.Second)
-			new2, err := p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, new2, should.NotEqual(cfg))
-			assert.That(t, new2.VersionInfo.Revision, should.Equal(emptyRev))
-			assert.That(t, new2.Refreshed, should.Match(testTime.Add(14*time.Second)))
+		// It is also cached now.
+		assert.That(t, p.Cached(ctx), should.Equal(new2))
+	})
 
-			// It is also cached now.
-			assert.That(t, p.Cached(ctx), should.Equal(new2))
-		})
+	t.Run("Config changes", func(t *testing.T) {
+		ctx, tc, updateConfig := setup(t)
+		// Start with the default empty config.
+		p, err := NewProvider(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, p.Cached(ctx).VersionInfo.Revision, should.Equal(emptyRev))
 
-		t.Run("Config changes", func(t *ftt.Test) {
-			// Start with the default empty config.
-			p, err := NewProvider(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, p.Cached(ctx).VersionInfo.Revision, should.Equal(emptyRev))
+		// A new config appears in the datastore.
+		assert.NoErr(t, updateConfig(configSet1))
 
-			// A new config appears in the datastore.
-			assert.NoErr(t, updateConfig(configSet1))
+		// Latest returns it now.
+		cfg, err := p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
+		assert.That(t, p.Cached(ctx), should.Equal(cfg))
 
-			// Latest returns it now.
-			cfg, err := p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
-			assert.That(t, p.Cached(ctx), should.Equal(cfg))
+		// A new config revision appears, but it is semantically the same.
+		tc.Add(1 * time.Second)
+		assert.NoErr(t, updateConfig(configSet2))
 
-			// A new config revision appears, but it is semantically the same.
-			tc.Add(1 * time.Second)
-			assert.NoErr(t, updateConfig(configSet2))
+		// Latest ignores it at first.
+		cfg, err = p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
+		assert.That(t, p.Cached(ctx), should.Equal(cfg))
 
-			// Latest ignores it at first.
-			cfg, err = p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
-			assert.That(t, p.Cached(ctx), should.Equal(cfg))
+		// But at some later time updates the non-semantic info.
+		tc.Add(10 * time.Second)
+		cfg, err = p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("b016ee8be51456ec214affaa705fb45c30b29fb5"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime)) // no change! the actual config didn't change
+		assert.That(t, p.Cached(ctx), should.Equal(cfg))
 
-			// But at some later time updates the non-semantic info.
-			tc.Add(10 * time.Second)
-			cfg, err = p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("b016ee8be51456ec214affaa705fb45c30b29fb5"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime)) // no change! the actual config didn't change
-			assert.That(t, p.Cached(ctx), should.Equal(cfg))
+		// A real config change happens.
+		tc.Add(1 * time.Second)
+		assert.NoErr(t, updateConfig(configSet3))
 
-			// A real config change happens.
-			tc.Add(1 * time.Second)
-			assert.NoErr(t, updateConfig(configSet3))
+		// It is picked up right away.
+		cfg, err = p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("2b3ef3c422c800c9eef3ad58815912209b777945"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime.Add(12*time.Second)))
+		assert.That(t, p.Cached(ctx), should.Equal(cfg))
+	})
 
-			// It is picked up right away.
-			cfg, err = p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("2b3ef3c422c800c9eef3ad58815912209b777945"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime.Add(12*time.Second)))
-			assert.That(t, p.Cached(ctx), should.Equal(cfg))
-		})
+	t.Run("Config rollback", func(t *testing.T) {
+		ctx, tc, updateConfig := setup(t)
+		// Loaded the initial version of the config.
+		assert.NoErr(t, updateConfig(configSet1))
+		p, err := NewProvider(ctx)
+		assert.NoErr(t, err)
+		cfg := p.Cached(ctx)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
 
-		t.Run("Config rollback", func(t *ftt.Test) {
-			// Loaded the initial version of the config.
-			assert.NoErr(t, updateConfig(configSet1))
-			p, err := NewProvider(ctx)
-			assert.NoErr(t, err)
-			cfg := p.Cached(ctx)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime))
+		// A new config lands and soon gets reverted.
+		tc.Add(1 * time.Second)
+		assert.NoErr(t, updateConfig(configSet3))
+		tc.Add(1 * time.Second)
+		assert.NoErr(t, updateConfig(configSet1))
 
-			// A new config lands and soon gets reverted.
-			tc.Add(1 * time.Second)
-			assert.NoErr(t, updateConfig(configSet3))
-			tc.Add(1 * time.Second)
-			assert.NoErr(t, updateConfig(configSet1))
-
-			// This gets loads as a new config (with updated Fetched).
-			cfg, err = p.Latest(ctx)
-			assert.NoErr(t, err)
-			assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
-			assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime.Add(2*time.Second)))
-		})
+		// This gets loads as a new config (with updated Fetched).
+		cfg, err = p.Latest(ctx)
+		assert.NoErr(t, err)
+		assert.That(t, cfg.VersionInfo.Revision, should.Equal("37053cd507f1def1ed78dc2b3103d62629fa1f44"))
+		assert.That(t, cfg.VersionInfo.Fetched, should.Match(testTime.Add(2*time.Second)))
 	})
 }
 

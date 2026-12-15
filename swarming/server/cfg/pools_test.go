@@ -24,7 +24,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -131,43 +130,41 @@ var goodPoolsCfg = &configpb.PoolsCfg{
 func TestNewPoolsConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		pools, err := newPoolsConfig(goodPoolsCfg)
-		assert.NoErr(t, err)
-		assert.Loosely(t, pools, should.HaveLength(3))
-		assert.That(t, pools["a"].Realm, should.Equal("test:1"))
-		assert.That(t, pools["b"].Realm, should.Equal("test:2"))
-		assert.That(t, pools["c"].Realm, should.Equal("test:2"))
+	pools, err := newPoolsConfig(goodPoolsCfg)
+	assert.NoErr(t, err)
+	assert.Loosely(t, pools, should.HaveLength(3))
+	assert.That(t, pools["a"].Realm, should.Equal("test:1"))
+	assert.That(t, pools["b"].Realm, should.Equal("test:2"))
+	assert.That(t, pools["c"].Realm, should.Equal("test:2"))
 
-		assert.That(t, pools["a"].DefaultTaskRealm, should.Equal("test:default"))
-		assert.Loosely(t, pools["b"].DefaultTaskRealm, should.BeEmpty)
-		assert.Loosely(t, pools["c"].DefaultTaskRealm, should.BeEmpty)
+	assert.That(t, pools["a"].DefaultTaskRealm, should.Equal("test:default"))
+	assert.Loosely(t, pools["b"].DefaultTaskRealm, should.BeEmpty)
+	assert.Loosely(t, pools["c"].DefaultTaskRealm, should.BeEmpty)
 
-		assert.That(
-			t, pools["a"].InformationalDimensionRe,
-			should.Match([]*regexp.Regexp{regexp.MustCompile("label-*")}))
-		assert.Loosely(t, pools["b"].InformationalDimensionRe, should.BeEmpty)
-		assert.Loosely(t, pools["c"].InformationalDimensionRe, should.BeEmpty)
+	assert.That(
+		t, pools["a"].InformationalDimensionRe,
+		should.Match([]*regexp.Regexp{regexp.MustCompile("label-*")}))
+	assert.Loosely(t, pools["b"].InformationalDimensionRe, should.BeEmpty)
+	assert.Loosely(t, pools["c"].InformationalDimensionRe, should.BeEmpty)
 
-		expectedInline := &configpb.TaskTemplateDeployment{
-			Prod:         goodTaskTemplate,
-			Canary:       goodTaskTemplate,
-			CanaryChance: 100,
-		}
-		assert.That(t, pools["b"].Deployment, should.Match(expectedInline))
+	expectedInline := &configpb.TaskTemplateDeployment{
+		Prod:         goodTaskTemplate,
+		Canary:       goodTaskTemplate,
+		CanaryChance: 100,
+	}
+	assert.That(t, pools["b"].Deployment, should.Match(expectedInline))
 
-		expectedShared := &configpb.TaskTemplateDeployment{
-			Name:         "d1",
-			Prod:         goodTaskTemplate,
-			Canary:       goodTaskTemplate,
-			CanaryChance: 1000,
-		}
-		assert.That(t, pools["a"].Deployment, should.Match(expectedShared))
+	expectedShared := &configpb.TaskTemplateDeployment{
+		Name:         "d1",
+		Prod:         goodTaskTemplate,
+		Canary:       goodTaskTemplate,
+		CanaryChance: 1000,
+	}
+	assert.That(t, pools["a"].Deployment, should.Match(expectedShared))
 
-		assert.That(t, pools["b"].RBEInstance, should.Equal("some-instance"))
-		assert.That(t, pools["b"].RBEModePercent, should.Equal(66))
-		assert.That(t, pools["b"].RBEEffectiveBotIDDimension, should.Equal("dut_id"))
-	})
+	assert.That(t, pools["b"].RBEInstance, should.Equal("some-instance"))
+	assert.That(t, pools["b"].RBEModePercent, should.Equal(66))
+	assert.That(t, pools["b"].RBEEffectiveBotIDDimension, should.Equal("dut_id"))
 }
 
 func TestPoolsValidation(t *testing.T) {
@@ -189,16 +186,16 @@ func TestPoolsValidation(t *testing.T) {
 		return nil
 	}
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		assert.Loosely(t, call(&configpb.PoolsCfg{}), should.BeNil)
 	})
 
-	ftt.Run("Good", t, func(t *ftt.Test) {
+	t.Run("Good", func(t *testing.T) {
 		assert.Loosely(t, call(goodPoolsCfg), should.BeNil)
 	})
 
-	ftt.Run("Errors", t, func(t *ftt.Test) {
-		t.Run("default_cipd", func(t *ftt.Test) {
+	t.Run("Errors", func(t *testing.T) {
+		t.Run("default_cipd", func(t *testing.T) {
 			testCases := []struct {
 				name string
 				cfg  *configpb.PoolsCfg
@@ -259,7 +256,7 @@ func TestPoolsValidation(t *testing.T) {
 				},
 			}
 			for _, tc := range testCases {
-				t.Run(tc.name, func(t *ftt.Test) {
+				t.Run(tc.name, func(t *testing.T) {
 					for i := range tc.err {
 						tc.err[i] = `in "pools.cfg" ` + tc.err[i]
 					}
@@ -267,7 +264,7 @@ func TestPoolsValidation(t *testing.T) {
 				})
 			}
 		})
-		t.Run("pool", func(t *ftt.Test) {
+		t.Run("pool", func(t *testing.T) {
 			onePool := func(p *configpb.Pool) *configpb.PoolsCfg {
 				return &configpb.PoolsCfg{
 					Pool: []*configpb.Pool{p},
@@ -507,7 +504,7 @@ func TestPoolsValidation(t *testing.T) {
 			}
 		})
 
-		t.Run("task_template_and_deployment", func(t *ftt.Test) {
+		t.Run("task_template_and_deployment", func(t *testing.T) {
 			testCases := []struct {
 				name string
 				cfg  *configpb.PoolsCfg
@@ -904,7 +901,7 @@ func TestPoolsValidation(t *testing.T) {
 			}
 
 			for _, tc := range testCases {
-				t.Run(tc.name, func(t *ftt.Test) {
+				t.Run(tc.name, func(t *testing.T) {
 					tc.cfg.DefaultExternalServices = &configpb.ExternalServices{
 						Cipd: &configpb.ExternalServices_CIPD{
 							Server: "https://cipd.example.com",
@@ -979,488 +976,485 @@ func TestPoolRBEConfig(t *testing.T) {
 func TestNewInclusionGraph(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("newInclusionGraph", t, func(t *ftt.Test) {
-		inclusions := func(g *inclusionGraph) map[string][]string {
-			res := make(map[string][]string, len(g.flattened))
-			for name, node := range g.flattened {
-				res[name] = node.tmp.Include
-			}
-			return res
+	inclusions := func(g *inclusionGraph) map[string][]string {
+		res := make(map[string][]string, len(g.flattened))
+		for name, node := range g.flattened {
+			res[name] = node.tmp.Include
 		}
+		return res
+	}
 
-		testCases := []struct {
-			name string
-			cfg  *configpb.PoolsCfg
-			res  map[string][]string
-		}{
-			{
-				name: "empty",
-				cfg:  &configpb.PoolsCfg{},
-				res:  map[string][]string{},
-			},
-			{
-				name: "single",
-				cfg: &configpb.PoolsCfg{
-					TaskTemplate: []*configpb.TaskTemplate{
-						{
-							Name: "t",
-						},
+	testCases := []struct {
+		name string
+		cfg  *configpb.PoolsCfg
+		res  map[string][]string
+	}{
+		{
+			name: "empty",
+			cfg:  &configpb.PoolsCfg{},
+			res:  map[string][]string{},
+		},
+		{
+			name: "single",
+			cfg: &configpb.PoolsCfg{
+				TaskTemplate: []*configpb.TaskTemplate{
+					{
+						Name: "t",
 					},
 				},
-				res: map[string][]string{
-					"t": {"t"},
-				},
 			},
-			{
-				name: "simple",
-				cfg: &configpb.PoolsCfg{
-					TaskTemplate: []*configpb.TaskTemplate{
-						{
-							Name: "t1",
-							Include: []string{
-								"t2",
-							},
-						},
-						{
-							Name: "t2",
+			res: map[string][]string{
+				"t": {"t"},
+			},
+		},
+		{
+			name: "simple",
+			cfg: &configpb.PoolsCfg{
+				TaskTemplate: []*configpb.TaskTemplate{
+					{
+						Name: "t1",
+						Include: []string{
+							"t2",
 						},
 					},
-				},
-				res: map[string][]string{
-					"t1": {"t1", "t2"},
-					"t2": {"t2"},
-				},
-			},
-			{
-				name: "tree",
-				cfg: &configpb.PoolsCfg{
-					TaskTemplate: []*configpb.TaskTemplate{
-						{
-							Name: "t1",
-							Include: []string{
-								"t2",
-								"t3",
-							},
-						},
-						{
-							Name: "t2",
-							Include: []string{
-								"t5",
-							},
-						},
-						{
-							Name: "t3",
-							Include: []string{
-								"t4",
-							},
-						},
-						{
-							Name: "t4",
-						},
-						{
-							Name: "t5",
-						},
+					{
+						Name: "t2",
 					},
 				},
-				res: map[string][]string{
-					"t1": {"t1", "t2", "t5", "t3", "t4"},
-					"t2": {"t2", "t5"},
-					"t3": {"t3", "t4"},
-					"t4": {"t4"},
-					"t5": {"t5"},
-				},
 			},
-			{
-				name: "forest",
-				cfg: &configpb.PoolsCfg{
-					TaskTemplate: []*configpb.TaskTemplate{
-						{
-							Name: "t1",
-							Include: []string{
-								"t3",
-							},
-						},
-						{
-							Name: "t2",
-							Include: []string{
-								"t4",
-							},
-						},
-						{
-							Name: "t3",
-							Include: []string{
-								"t4",
-							},
-						},
-						{
-							Name: "t4",
+			res: map[string][]string{
+				"t1": {"t1", "t2"},
+				"t2": {"t2"},
+			},
+		},
+		{
+			name: "tree",
+			cfg: &configpb.PoolsCfg{
+				TaskTemplate: []*configpb.TaskTemplate{
+					{
+						Name: "t1",
+						Include: []string{
+							"t2",
+							"t3",
 						},
 					},
-				},
-				res: map[string][]string{
-					"t1": {"t1", "t3", "t4"},
-					"t2": {"t2", "t4"},
-					"t3": {"t3", "t4"},
-					"t4": {"t4"},
+					{
+						Name: "t2",
+						Include: []string{
+							"t5",
+						},
+					},
+					{
+						Name: "t3",
+						Include: []string{
+							"t4",
+						},
+					},
+					{
+						Name: "t4",
+					},
+					{
+						Name: "t5",
+					},
 				},
 			},
-		}
-		for _, tc := range testCases {
-			t.Run(tc.name, func(t *ftt.Test) {
-				graph, merr := newInclusionGraph(tc.cfg.TaskTemplate)
-				assert.NoErr(t, merr.AsError())
-				assert.That(t, inclusions(graph), should.Match(tc.res))
-			})
-		}
-	})
+			res: map[string][]string{
+				"t1": {"t1", "t2", "t5", "t3", "t4"},
+				"t2": {"t2", "t5"},
+				"t3": {"t3", "t4"},
+				"t4": {"t4"},
+				"t5": {"t5"},
+			},
+		},
+		{
+			name: "forest",
+			cfg: &configpb.PoolsCfg{
+				TaskTemplate: []*configpb.TaskTemplate{
+					{
+						Name: "t1",
+						Include: []string{
+							"t3",
+						},
+					},
+					{
+						Name: "t2",
+						Include: []string{
+							"t4",
+						},
+					},
+					{
+						Name: "t3",
+						Include: []string{
+							"t4",
+						},
+					},
+					{
+						Name: "t4",
+					},
+				},
+			},
+			res: map[string][]string{
+				"t1": {"t1", "t3", "t4"},
+				"t2": {"t2", "t4"},
+				"t3": {"t3", "t4"},
+				"t4": {"t4"},
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			graph, merr := newInclusionGraph(tc.cfg.TaskTemplate)
+			assert.NoErr(t, merr.AsError())
+			assert.That(t, inclusions(graph), should.Match(tc.res))
+		})
+	}
 }
 
 func TestResolveTemplates(t *testing.T) {
 	t.Parallel()
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		t.Run("simple inclusion", func(t *ftt.Test) {
-			cfg := &configpb.PoolsCfg{
-				TaskTemplate: []*configpb.TaskTemplate{
-					{
-						Name: "a",
-						Include: []string{
-							"b",
-						},
-					},
-					{
-						Name:        "b",
-						Cache:       goodTaskTemplate.Cache,
-						CipdPackage: goodTaskTemplate.CipdPackage,
-						Env:         goodTaskTemplate.Env,
-					},
-					{
-						Name: "c",
-						Include: []string{
-							"b",
-						},
-					},
-				},
-			}
-			graph, merr := newInclusionGraph(cfg.TaskTemplate)
-			assert.NoErr(t, merr.AsError())
-			err := graph.flattenTaskTemplates()
-			assert.NoErr(t, err)
-			tmpMap := graph.flattened
-			assert.That(t, tmpMap["a"].tmp.Cache, should.Match(goodTaskTemplate.Cache))
-			assert.That(t, tmpMap["a"].tmp.CipdPackage, should.Match(goodTaskTemplate.CipdPackage))
-			assert.That(t, tmpMap["a"].tmp.Env, should.Match(goodTaskTemplate.Env))
-			assert.That(t, tmpMap["c"].tmp.Cache, should.Match(goodTaskTemplate.Cache))
-			assert.That(t, tmpMap["c"].tmp.CipdPackage, should.Match(goodTaskTemplate.CipdPackage))
-			assert.That(t, tmpMap["c"].tmp.Env, should.Match(goodTaskTemplate.Env))
-		})
 
-		t.Run("Add fields from included templates", func(t *ftt.Test) {
-			cfg := &configpb.PoolsCfg{
-				TaskTemplate: []*configpb.TaskTemplate{
-					{
-						Name: "a",
-						Include: []string{
-							"b",
-						},
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/b",
-							},
-						},
-						CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-							{
-								Pkg:     "p1",
-								Version: "latest",
-								Path:    "c/d",
-							},
-						},
-						Env: []*configpb.TaskTemplate_Env{
-							{
-								Var:   "ev1",
-								Value: "ev1",
-								Prefix: []string{
-									"e/f",
-								},
-								Soft: true,
-							},
+	t.Run("simple inclusion", func(t *testing.T) {
+		cfg := &configpb.PoolsCfg{
+			TaskTemplate: []*configpb.TaskTemplate{
+				{
+					Name: "a",
+					Include: []string{
+						"b",
+					},
+				},
+				{
+					Name:        "b",
+					Cache:       goodTaskTemplate.Cache,
+					CipdPackage: goodTaskTemplate.CipdPackage,
+					Env:         goodTaskTemplate.Env,
+				},
+				{
+					Name: "c",
+					Include: []string{
+						"b",
+					},
+				},
+			},
+		}
+		graph, merr := newInclusionGraph(cfg.TaskTemplate)
+		assert.NoErr(t, merr.AsError())
+		err := graph.flattenTaskTemplates()
+		assert.NoErr(t, err)
+		tmpMap := graph.flattened
+		assert.That(t, tmpMap["a"].tmp.Cache, should.Match(goodTaskTemplate.Cache))
+		assert.That(t, tmpMap["a"].tmp.CipdPackage, should.Match(goodTaskTemplate.CipdPackage))
+		assert.That(t, tmpMap["a"].tmp.Env, should.Match(goodTaskTemplate.Env))
+		assert.That(t, tmpMap["c"].tmp.Cache, should.Match(goodTaskTemplate.Cache))
+		assert.That(t, tmpMap["c"].tmp.CipdPackage, should.Match(goodTaskTemplate.CipdPackage))
+		assert.That(t, tmpMap["c"].tmp.Env, should.Match(goodTaskTemplate.Env))
+	})
+
+	t.Run("Add fields from included templates", func(t *testing.T) {
+		cfg := &configpb.PoolsCfg{
+			TaskTemplate: []*configpb.TaskTemplate{
+				{
+					Name: "a",
+					Include: []string{
+						"b",
+					},
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/b",
 						},
 					},
-					{
-						Name: "b",
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c2",
-								Path: "a/c",
-							},
+					CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+						{
+							Pkg:     "p1",
+							Version: "latest",
+							Path:    "c/d",
 						},
-						CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-							{
-								Pkg:     "p2",
-								Version: "latest",
-								Path:    "c/f",
+					},
+					Env: []*configpb.TaskTemplate_Env{
+						{
+							Var:   "ev1",
+							Value: "ev1",
+							Prefix: []string{
+								"e/f",
 							},
-						},
-						Env: []*configpb.TaskTemplate_Env{
-							{
-								Var:   "ev2",
-								Value: "ev2",
-								Prefix: []string{
-									"e/f",
-								},
-								Soft: true,
-							},
+							Soft: true,
 						},
 					},
 				},
-			}
-			graph, merr := newInclusionGraph(cfg.TaskTemplate)
-			assert.NoErr(t, merr.AsError())
-			err := graph.flattenTaskTemplates()
-			assert.NoErr(t, err)
-			tmpMap := graph.flattened
-			expected := &configpb.TaskTemplate{
-				Name: "a",
-				Include: []string{
-					"a",
-					"b",
-				},
-				Cache: []*configpb.TaskTemplate_CacheEntry{
-					{
-						Name: "c1",
-						Path: "a/b",
-					},
-					{
-						Name: "c2",
-						Path: "a/c",
-					},
-				},
-				CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-					{
-						Pkg:     "p1",
-						Version: "latest",
-						Path:    "c/d",
-					},
-					{
-						Pkg:     "p2",
-						Version: "latest",
-						Path:    "c/f",
-					},
-				},
-				Env: []*configpb.TaskTemplate_Env{
-					{
-						Var:   "ev1",
-						Value: "ev1",
-						Prefix: []string{
-							"e/f",
-						},
-						Soft: true,
-					},
-					{
-						Var:   "ev2",
-						Value: "ev2",
-						Prefix: []string{
-							"e/f",
-						},
-						Soft: true,
-					},
-				},
-			}
-			assert.That(t, tmpMap["a"].tmp, should.Match(expected))
-			assert.That(t, tmpMap["b"].tmp.Include, should.Match([]string{"b"}))
-		})
-		t.Run("override fields from included templates", func(t *ftt.Test) {
-			cfg := &configpb.PoolsCfg{
-				TaskTemplate: []*configpb.TaskTemplate{
-					{
-						Name: "a",
-						Include: []string{
-							"b",
-						},
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/b",
-							},
-						},
-						CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-							{
-								Pkg:     "p1",
-								Version: "prod",
-								Path:    "c/d",
-							},
-							{
-								Pkg:     "p2",
-								Version: "prod",
-								Path:    "c/f",
-							},
-						},
-						Env: []*configpb.TaskTemplate_Env{
-							{
-								Var:   "ev1",
-								Value: "ev1",
-								Prefix: []string{
-									"e/f",
-								},
-								Soft: true,
-							},
+				{
+					Name: "b",
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c2",
+							Path: "a/c",
 						},
 					},
-					{
-						Name: "b",
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/c",
-							},
+					CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+						{
+							Pkg:     "p2",
+							Version: "latest",
+							Path:    "c/f",
 						},
-						CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-							// Same (Pkg, Path) as base, will be overridden.
-							{
-								Pkg:     "p1",
-								Version: "latest",
-								Path:    "c/d",
+					},
+					Env: []*configpb.TaskTemplate_Env{
+						{
+							Var:   "ev2",
+							Value: "ev2",
+							Prefix: []string{
+								"e/f",
 							},
-							// Same Pkg different Path from base, will not be
-							// overridden.
-							{
-								Pkg:     "p2",
-								Version: "prod",
-								Path:    "c/g",
-							},
-						},
-						Env: []*configpb.TaskTemplate_Env{
-							{
-								Var:   "ev1",
-								Value: "ev2",
-								Prefix: []string{
-									"e/g",
-								},
-								Soft: true,
-							},
+							Soft: true,
 						},
 					},
 				},
-			}
-			graph, merr := newInclusionGraph(cfg.TaskTemplate)
-			assert.NoErr(t, merr.AsError())
-			err := graph.flattenTaskTemplates()
-			assert.NoErr(t, err)
-			tmpMap := graph.flattened
-			expected := &configpb.TaskTemplate{
-				Name: "a",
-				Include: []string{
-					"a",
-					"b",
+			},
+		}
+		graph, merr := newInclusionGraph(cfg.TaskTemplate)
+		assert.NoErr(t, merr.AsError())
+		err := graph.flattenTaskTemplates()
+		assert.NoErr(t, err)
+		tmpMap := graph.flattened
+		expected := &configpb.TaskTemplate{
+			Name: "a",
+			Include: []string{
+				"a",
+				"b",
+			},
+			Cache: []*configpb.TaskTemplate_CacheEntry{
+				{
+					Name: "c1",
+					Path: "a/b",
 				},
-				Cache: []*configpb.TaskTemplate_CacheEntry{
-					{
-						Name: "c1",
-						Path: "a/b",
-					},
+				{
+					Name: "c2",
+					Path: "a/c",
 				},
-				CipdPackage: []*configpb.TaskTemplate_CipdPackage{
-					{
-						Pkg:     "p1",
-						Version: "prod",
-						Path:    "c/d",
-					},
-					{
-						Pkg:     "p2",
-						Version: "prod",
-						Path:    "c/f",
-					},
-					{
-						Pkg:     "p2",
-						Version: "prod",
-						Path:    "c/g",
-					},
+			},
+			CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+				{
+					Pkg:     "p1",
+					Version: "latest",
+					Path:    "c/d",
 				},
-				Env: []*configpb.TaskTemplate_Env{
-					{
-						Var:   "ev1",
-						Value: "ev1",
-						Prefix: []string{
-							"e/f",
-							"e/g",
+				{
+					Pkg:     "p2",
+					Version: "latest",
+					Path:    "c/f",
+				},
+			},
+			Env: []*configpb.TaskTemplate_Env{
+				{
+					Var:   "ev1",
+					Value: "ev1",
+					Prefix: []string{
+						"e/f",
+					},
+					Soft: true,
+				},
+				{
+					Var:   "ev2",
+					Value: "ev2",
+					Prefix: []string{
+						"e/f",
+					},
+					Soft: true,
+				},
+			},
+		}
+		assert.That(t, tmpMap["a"].tmp, should.Match(expected))
+		assert.That(t, tmpMap["b"].tmp.Include, should.Match([]string{"b"}))
+	})
+	t.Run("override fields from included templates", func(t *testing.T) {
+		cfg := &configpb.PoolsCfg{
+			TaskTemplate: []*configpb.TaskTemplate{
+				{
+					Name: "a",
+					Include: []string{
+						"b",
+					},
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/b",
 						},
-						Soft: true,
 					},
-				},
-			}
-			assert.That(t, tmpMap["a"].tmp, should.Match(expected))
-		})
-		t.Run("merge_from_multiple_templates", func(t *ftt.Test) {
-			cfg := &configpb.PoolsCfg{
-				TaskTemplate: []*configpb.TaskTemplate{
-					{
-						Name: "a",
-						Include: []string{
-							"b",
-							"c",
+					CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+						{
+							Pkg:     "p1",
+							Version: "prod",
+							Path:    "c/d",
+						},
+						{
+							Pkg:     "p2",
+							Version: "prod",
+							Path:    "c/f",
 						},
 					},
-					{
-						Name: "b",
-						Include: []string{
-							"d",
-						},
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/b",
+					Env: []*configpb.TaskTemplate_Env{
+						{
+							Var:   "ev1",
+							Value: "ev1",
+							Prefix: []string{
+								"e/f",
 							},
-						},
-					},
-					{
-						Name: "c",
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/c",
-							},
-						},
-					},
-					{
-						Name: "d",
-						Cache: []*configpb.TaskTemplate_CacheEntry{
-							{
-								Name: "c1",
-								Path: "a/d",
-							},
-							{
-								Name: "c2",
-								Path: "a/d2",
-							},
+							Soft: true,
 						},
 					},
 				},
-			}
-			graph, merr := newInclusionGraph(cfg.TaskTemplate)
-			assert.NoErr(t, merr.AsError())
-			err := graph.flattenTaskTemplates()
-			assert.NoErr(t, err)
-			tmpMap := graph.flattened
-			expected := &configpb.TaskTemplate{
-				Name: "a",
-				Include: []string{
-					"a",
-					"b",
-					"d",
-					"c",
-				},
-				Cache: []*configpb.TaskTemplate_CacheEntry{
-					{
-						Name: "c1",
-						Path: "a/b",
+				{
+					Name: "b",
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/c",
+						},
 					},
-					{
-						Name: "c2",
-						Path: "a/d2",
+					CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+						// Same (Pkg, Path) as base, will be overridden.
+						{
+							Pkg:     "p1",
+							Version: "latest",
+							Path:    "c/d",
+						},
+						// Same Pkg different Path from base, will not be
+						// overridden.
+						{
+							Pkg:     "p2",
+							Version: "prod",
+							Path:    "c/g",
+						},
+					},
+					Env: []*configpb.TaskTemplate_Env{
+						{
+							Var:   "ev1",
+							Value: "ev2",
+							Prefix: []string{
+								"e/g",
+							},
+							Soft: true,
+						},
 					},
 				},
-			}
-			assert.That(t, tmpMap["a"].tmp, should.Match(expected))
-		})
+			},
+		}
+		graph, merr := newInclusionGraph(cfg.TaskTemplate)
+		assert.NoErr(t, merr.AsError())
+		err := graph.flattenTaskTemplates()
+		assert.NoErr(t, err)
+		tmpMap := graph.flattened
+		expected := &configpb.TaskTemplate{
+			Name: "a",
+			Include: []string{
+				"a",
+				"b",
+			},
+			Cache: []*configpb.TaskTemplate_CacheEntry{
+				{
+					Name: "c1",
+					Path: "a/b",
+				},
+			},
+			CipdPackage: []*configpb.TaskTemplate_CipdPackage{
+				{
+					Pkg:     "p1",
+					Version: "prod",
+					Path:    "c/d",
+				},
+				{
+					Pkg:     "p2",
+					Version: "prod",
+					Path:    "c/f",
+				},
+				{
+					Pkg:     "p2",
+					Version: "prod",
+					Path:    "c/g",
+				},
+			},
+			Env: []*configpb.TaskTemplate_Env{
+				{
+					Var:   "ev1",
+					Value: "ev1",
+					Prefix: []string{
+						"e/f",
+						"e/g",
+					},
+					Soft: true,
+				},
+			},
+		}
+		assert.That(t, tmpMap["a"].tmp, should.Match(expected))
+	})
+	t.Run("merge_from_multiple_templates", func(t *testing.T) {
+		cfg := &configpb.PoolsCfg{
+			TaskTemplate: []*configpb.TaskTemplate{
+				{
+					Name: "a",
+					Include: []string{
+						"b",
+						"c",
+					},
+				},
+				{
+					Name: "b",
+					Include: []string{
+						"d",
+					},
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/b",
+						},
+					},
+				},
+				{
+					Name: "c",
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/c",
+						},
+					},
+				},
+				{
+					Name: "d",
+					Cache: []*configpb.TaskTemplate_CacheEntry{
+						{
+							Name: "c1",
+							Path: "a/d",
+						},
+						{
+							Name: "c2",
+							Path: "a/d2",
+						},
+					},
+				},
+			},
+		}
+		graph, merr := newInclusionGraph(cfg.TaskTemplate)
+		assert.NoErr(t, merr.AsError())
+		err := graph.flattenTaskTemplates()
+		assert.NoErr(t, err)
+		tmpMap := graph.flattened
+		expected := &configpb.TaskTemplate{
+			Name: "a",
+			Include: []string{
+				"a",
+				"b",
+				"d",
+				"c",
+			},
+			Cache: []*configpb.TaskTemplate_CacheEntry{
+				{
+					Name: "c1",
+					Path: "a/b",
+				},
+				{
+					Name: "c2",
+					Path: "a/d2",
+				},
+			},
+		}
+		assert.That(t, tmpMap["a"].tmp, should.Match(expected))
 	})
 }

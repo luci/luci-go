@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -46,11 +45,11 @@ func TestSettingsValidation(t *testing.T) {
 		return nil
 	}
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		assert.Loosely(t, call(&configpb.SettingsCfg{}), should.BeNil)
 	})
 
-	ftt.Run("Good", t, func(t *ftt.Test) {
+	t.Run("Good", func(t *testing.T) {
 		assert.Loosely(t, call(withDefaultSettings(&configpb.SettingsCfg{
 			DisplayServerUrlTemplate: "https://something.example.com/swarming/task/%s",
 			ExtraChildSrcCspUrl:      []string{"https://something.example.com/raw/build/"},
@@ -77,7 +76,7 @@ func TestSettingsValidation(t *testing.T) {
 		})), should.BeNil)
 	})
 
-	ftt.Run("Errors", t, func(t *ftt.Test) {
+	t.Run("Errors", func(t *testing.T) {
 		testCases := []struct {
 			cfg *configpb.SettingsCfg
 			err string

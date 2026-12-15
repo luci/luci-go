@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -84,70 +83,66 @@ var goodBotsCfg = &configpb.BotsCfg{
 func TestNewBotGroups(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		bg, err := newBotGroups(goodBotsCfg, map[string]string{
-			"script.py": "some-script",
-		})
-		assert.NoErr(t, err)
-		assert.That(t, bg.trustedDimensions, should.Match([]string{"a", "b", "pool"}))
-
-		group0 := bg.directMatches["bot-0"]
-		assert.That(t, group0.Dimensions, should.Match(map[string][]string{
-			"pool": {"a"},
-			"dim":  {"1", "2"},
-		}))
-		assert.That(t, group0.BotConfigScriptName, should.Equal("script.py"))
-		assert.That(t, group0.BotConfigScriptBody, should.Equal("some-script"))
-		assert.That(t, group0.BotConfigScriptSHA256, should.Equal("8edd90a7de22b7ad9af01fa01e3eca0da6e0a112359f6405a8a42b72df067565"))
-		assert.That(t, group0.LogsCloudProject, should.Equal("logs-project"))
-
-		group1 := bg.directMatches["bot-1"]
-		assert.That(t, group1.Dimensions, should.Match(map[string][]string{
-			"pool": {"b"},
-		}))
-
-		group2 := bg.directMatches["bot-2"]
-		assert.That(t, group2.SystemServiceAccount, should.Equal("bot"))
-
-		assert.That(t, bg.directMatches, should.Match(map[string]*BotGroup{
-			"bot-0":         group0,
-			"vm0-m4":        group0,
-			"vm1-m4":        group0,
-			"vm2-m4":        group0,
-			"gce-vms-0-111": group0,
-			"bot-1":         group1,
-			"vm0-m5":        group1,
-			"vm1-m5":        group1,
-			"vm2-m5":        group1,
-			"bot-2":         group2,
-		}))
-
-		prefixes := map[string]*BotGroup{}
-		bg.prefixMatches.Walk(func(pfx string, val any) bool {
-			prefixes[pfx] = val.(*BotGroup)
-			return false
-		})
-		assert.That(t, prefixes, should.Match(map[string]*BotGroup{
-			"gce-vms-0-": group0,
-			"gce-vms-1-": group1,
-		}))
-
-		assert.That(t, bg.defaultGroup.Dimensions, should.Match(map[string][]string{
-			"pool":  {"unassigned"},
-			"extra": {"1"},
-		}))
+	bg, err := newBotGroups(goodBotsCfg, map[string]string{
+		"script.py": "some-script",
 	})
+	assert.NoErr(t, err)
+	assert.That(t, bg.trustedDimensions, should.Match([]string{"a", "b", "pool"}))
+
+	group0 := bg.directMatches["bot-0"]
+	assert.That(t, group0.Dimensions, should.Match(map[string][]string{
+		"pool": {"a"},
+		"dim":  {"1", "2"},
+	}))
+	assert.That(t, group0.BotConfigScriptName, should.Equal("script.py"))
+	assert.That(t, group0.BotConfigScriptBody, should.Equal("some-script"))
+	assert.That(t, group0.BotConfigScriptSHA256, should.Equal("8edd90a7de22b7ad9af01fa01e3eca0da6e0a112359f6405a8a42b72df067565"))
+	assert.That(t, group0.LogsCloudProject, should.Equal("logs-project"))
+
+	group1 := bg.directMatches["bot-1"]
+	assert.That(t, group1.Dimensions, should.Match(map[string][]string{
+		"pool": {"b"},
+	}))
+
+	group2 := bg.directMatches["bot-2"]
+	assert.That(t, group2.SystemServiceAccount, should.Equal("bot"))
+
+	assert.That(t, bg.directMatches, should.Match(map[string]*BotGroup{
+		"bot-0":         group0,
+		"vm0-m4":        group0,
+		"vm1-m4":        group0,
+		"vm2-m4":        group0,
+		"gce-vms-0-111": group0,
+		"bot-1":         group1,
+		"vm0-m5":        group1,
+		"vm1-m5":        group1,
+		"vm2-m5":        group1,
+		"bot-2":         group2,
+	}))
+
+	prefixes := map[string]*BotGroup{}
+	bg.prefixMatches.Walk(func(pfx string, val any) bool {
+		prefixes[pfx] = val.(*BotGroup)
+		return false
+	})
+	assert.That(t, prefixes, should.Match(map[string]*BotGroup{
+		"gce-vms-0-": group0,
+		"gce-vms-1-": group1,
+	}))
+
+	assert.That(t, bg.defaultGroup.Dimensions, should.Match(map[string][]string{
+		"pool":  {"unassigned"},
+		"extra": {"1"},
+	}))
 }
 
 func TestHostBotID(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.That(t, HostBotID("abc"), should.Equal("abc"))
-		assert.That(t, HostBotID("abc-def"), should.Equal("abc-def"))
-		assert.That(t, HostBotID("abc--def"), should.Equal("abc"))
-		assert.That(t, HostBotID("abc--def--xyz"), should.Equal("abc"))
-	})
+	assert.That(t, HostBotID("abc"), should.Equal("abc"))
+	assert.That(t, HostBotID("abc-def"), should.Equal("abc-def"))
+	assert.That(t, HostBotID("abc--def"), should.Equal("abc"))
+	assert.That(t, HostBotID("abc--def--xyz"), should.Equal("abc"))
 }
 
 func TestValidateBotsCfg(t *testing.T) {
@@ -169,17 +164,17 @@ func TestValidateBotsCfg(t *testing.T) {
 		return nil
 	}
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		assert.Loosely(t, call(&configpb.BotsCfg{
 			TrustedDimensions: []string{"pool"},
 		}), should.BeNil)
 	})
 
-	ftt.Run("Good", t, func(t *ftt.Test) {
+	t.Run("Good", func(t *testing.T) {
 		assert.Loosely(t, call(goodBotsCfg), should.BeNil)
 	})
 
-	ftt.Run("Errors", t, func(t *ftt.Test) {
+	t.Run("Errors", func(t *testing.T) {
 		groups := func(gr ...*configpb.BotGroup) *configpb.BotsCfg {
 			return &configpb.BotsCfg{
 				TrustedDimensions: []string{"pool"},

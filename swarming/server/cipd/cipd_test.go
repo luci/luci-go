@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/cipd/client/cipd/builder"
 	"go.chromium.org/luci/cipd/client/cipd/fs"
 	"go.chromium.org/luci/cipd/common"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/prpctest"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -97,23 +96,23 @@ func TestClient(t *testing.T) {
 
 	cipd := Client{}
 
-	ftt.Run("ResolveVersion OK", t, func(t *ftt.Test) {
+	t.Run("ResolveVersion OK", func(t *testing.T) {
 		iid, err := cipd.ResolveVersion(ctx, cipdSrv, testPackageName, "latest")
 		assert.NoErr(t, err)
 		assert.That(t, iid, should.Equal(testPin.InstanceID))
 	})
 
-	ftt.Run("ResolveVersion unknown", t, func(t *ftt.Test) {
+	t.Run("ResolveVersion unknown", func(t *testing.T) {
 		_, err := cipd.ResolveVersion(ctx, cipdSrv, testPackageName, "unknown")
 		assert.That(t, status.Code(err), should.Equal(codes.NotFound))
 	})
 
-	ftt.Run("ResolveVersion lies", t, func(t *ftt.Test) {
+	t.Run("ResolveVersion lies", func(t *testing.T) {
 		_, err := cipd.ResolveVersion(ctx, cipdSrv, testPackageName, testBadIID)
 		assert.That(t, status.Code(err), should.Equal(codes.Internal))
 	})
 
-	ftt.Run("FetchInstance OK", t, func(t *ftt.Test) {
+	t.Run("FetchInstance OK", func(t *testing.T) {
 		pkg, err := cipd.FetchInstance(ctx, cipdSrv, testPackageName, testPin.InstanceID)
 		assert.NoErr(t, err)
 		defer func() { _ = pkg.Close(ctx, false) }()
@@ -128,19 +127,19 @@ func TestClient(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("FetchInstance unknown pkg", t, func(t *ftt.Test) {
+	t.Run("FetchInstance unknown pkg", func(t *testing.T) {
 		_, err := cipd.FetchInstance(ctx, cipdSrv, "unknown", testPin.InstanceID)
 		assert.That(t, status.Code(err), should.Equal(codes.NotFound))
 	})
 
-	ftt.Run("FetchInstance bad hash", t, func(t *ftt.Test) {
+	t.Run("FetchInstance bad hash", func(t *testing.T) {
 		brokenPackage.Store(true)
 		defer brokenPackage.Store(false)
 		_, err := cipd.FetchInstance(ctx, cipdSrv, testPackageName, testPin.InstanceID)
 		assert.That(t, status.Code(err), should.Equal(codes.Internal))
 	})
 
-	ftt.Run("FetchInstance unexpected storage response", t, func(t *ftt.Test) {
+	t.Run("FetchInstance unexpected storage response", func(t *testing.T) {
 		missingPackage.Store(true)
 		defer missingPackage.Store(false)
 		_, err := cipd.FetchInstance(ctx, cipdSrv, testPackageName, testPin.InstanceID)

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -31,141 +30,139 @@ import (
 func TestCursor(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With key", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
+	ctx := context.Background()
+	ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
 
-		t.Run("OpaqueCursor", func(t *ftt.Test) {
-			for _, kind := range []cursorpb.RequestKind{
-				cursorpb.RequestKind_LIST_BOT_EVENTS,
-				cursorpb.RequestKind_LIST_BOT_TASKS,
-			} {
-				cur, err := Encode(ctx, kind, &cursorpb.OpaqueCursor{
-					Cursor: []byte("hello"),
-				})
-				assert.NoErr(t, err)
+	t.Run("OpaqueCursor", func(t *testing.T) {
+		for _, kind := range []cursorpb.RequestKind{
+			cursorpb.RequestKind_LIST_BOT_EVENTS,
+			cursorpb.RequestKind_LIST_BOT_TASKS,
+		} {
+			cur, err := Encode(ctx, kind, &cursorpb.OpaqueCursor{
+				Cursor: []byte("hello"),
+			})
+			assert.NoErr(t, err)
 
-				yes, err := IsValidCursor(ctx, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, yes, should.BeTrue)
+			yes, err := IsValidCursor(ctx, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, yes, should.BeTrue)
 
-				dec, err := Decode[cursorpb.OpaqueCursor](ctx, kind, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, string(dec.Cursor), should.Equal("hello"))
+			dec, err := Decode[cursorpb.OpaqueCursor](ctx, kind, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, string(dec.Cursor), should.Equal("hello"))
 
-				assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.BotsCursor{}) }, should.Panic)
-				assert.Loosely(t, func() { _, _ = Decode[cursorpb.BotsCursor](ctx, kind, cur) }, should.Panic)
-			}
-		})
+			assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.BotsCursor{}) }, should.Panic)
+			assert.Loosely(t, func() { _, _ = Decode[cursorpb.BotsCursor](ctx, kind, cur) }, should.Panic)
+		}
+	})
 
-		t.Run("BotsCursor", func(t *ftt.Test) {
-			for _, kind := range []cursorpb.RequestKind{
-				cursorpb.RequestKind_LIST_BOTS,
-			} {
-				cur, err := Encode(ctx, kind, &cursorpb.BotsCursor{
-					LastBotId: "hello",
-				})
-				assert.NoErr(t, err)
+	t.Run("BotsCursor", func(t *testing.T) {
+		for _, kind := range []cursorpb.RequestKind{
+			cursorpb.RequestKind_LIST_BOTS,
+		} {
+			cur, err := Encode(ctx, kind, &cursorpb.BotsCursor{
+				LastBotId: "hello",
+			})
+			assert.NoErr(t, err)
 
-				yes, err := IsValidCursor(ctx, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, yes, should.BeTrue)
+			yes, err := IsValidCursor(ctx, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, yes, should.BeTrue)
 
-				dec, err := Decode[cursorpb.BotsCursor](ctx, kind, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, dec.LastBotId, should.Equal("hello"))
+			dec, err := Decode[cursorpb.BotsCursor](ctx, kind, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, dec.LastBotId, should.Equal("hello"))
 
-				assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.TasksCursor{}) }, should.Panic)
-				assert.Loosely(t, func() { _, _ = Decode[cursorpb.TasksCursor](ctx, kind, cur) }, should.Panic)
-			}
-		})
+			assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.TasksCursor{}) }, should.Panic)
+			assert.Loosely(t, func() { _, _ = Decode[cursorpb.TasksCursor](ctx, kind, cur) }, should.Panic)
+		}
+	})
 
-		t.Run("TasksCursor", func(t *ftt.Test) {
-			for _, kind := range []cursorpb.RequestKind{
-				cursorpb.RequestKind_LIST_TASKS,
-				cursorpb.RequestKind_LIST_TASK_REQUESTS,
-				cursorpb.RequestKind_CANCEL_TASKS,
-			} {
-				cur, err := Encode(ctx, kind, &cursorpb.TasksCursor{
-					LastTaskRequestEntityId: 12345,
-				})
-				assert.NoErr(t, err)
-
-				yes, err := IsValidCursor(ctx, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, yes, should.BeTrue)
-
-				dec, err := Decode[cursorpb.TasksCursor](ctx, kind, cur)
-				assert.NoErr(t, err)
-				assert.Loosely(t, dec.LastTaskRequestEntityId, should.Equal(12345))
-
-				assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.OpaqueCursor{}) }, should.Panic)
-				assert.Loosely(t, func() { _, _ = Decode[cursorpb.OpaqueCursor](ctx, kind, cur) }, should.Panic)
-			}
-		})
-
-		t.Run("With encrypted cursor", func(t *ftt.Test) {
-			cur, err := Encode(ctx, cursorpb.RequestKind_LIST_TASKS, &cursorpb.TasksCursor{
+	t.Run("TasksCursor", func(t *testing.T) {
+		for _, kind := range []cursorpb.RequestKind{
+			cursorpb.RequestKind_LIST_TASKS,
+			cursorpb.RequestKind_LIST_TASK_REQUESTS,
+			cursorpb.RequestKind_CANCEL_TASKS,
+		} {
+			cur, err := Encode(ctx, kind, &cursorpb.TasksCursor{
 				LastTaskRequestEntityId: 12345,
 			})
 			assert.NoErr(t, err)
 
-			t.Run("Corrupted", func(t *ftt.Test) {
-				dec, err := Decode[cursorpb.TasksCursor](ctx, cursorpb.RequestKind_LIST_TASKS, cur[:len(cur)-2])
-				assert.Loosely(t, dec, should.BeNil)
-				assert.Loosely(t, err, should.Equal(cursorDecodeErr))
-			})
+			yes, err := IsValidCursor(ctx, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, yes, should.BeTrue)
 
-			t.Run("Wrong kind #1", func(t *ftt.Test) {
-				dec, err := Decode[cursorpb.TasksCursor](ctx, cursorpb.RequestKind_LIST_TASK_REQUESTS, cur)
-				assert.Loosely(t, dec, should.BeNil)
-				assert.Loosely(t, err, should.Equal(cursorDecodeErr))
-			})
+			dec, err := Decode[cursorpb.TasksCursor](ctx, kind, cur)
+			assert.NoErr(t, err)
+			assert.Loosely(t, dec.LastTaskRequestEntityId, should.Equal(12345))
 
-			t.Run("Wrong kind #2", func(t *ftt.Test) {
-				dec, err := Decode[cursorpb.BotsCursor](ctx, cursorpb.RequestKind_LIST_BOTS, cur)
-				assert.Loosely(t, dec, should.BeNil)
-				assert.Loosely(t, err, should.Equal(cursorDecodeErr))
-			})
+			assert.Loosely(t, func() { _, _ = Encode(ctx, kind, &cursorpb.OpaqueCursor{}) }, should.Panic)
+			assert.Loosely(t, func() { _, _ = Decode[cursorpb.OpaqueCursor](ctx, kind, cur) }, should.Panic)
+		}
+	})
+
+	t.Run("With encrypted cursor", func(t *testing.T) {
+		cur, err := Encode(ctx, cursorpb.RequestKind_LIST_TASKS, &cursorpb.TasksCursor{
+			LastTaskRequestEntityId: 12345,
+		})
+		assert.NoErr(t, err)
+
+		t.Run("Corrupted", func(t *testing.T) {
+			dec, err := Decode[cursorpb.TasksCursor](ctx, cursorpb.RequestKind_LIST_TASKS, cur[:len(cur)-2])
+			assert.Loosely(t, dec, should.BeNil)
+			assert.Loosely(t, err, should.Equal(cursorDecodeErr))
 		})
 
-		t.Run("EncodeOpaqueCursor + DecodeOpaqueCursor", func(t *ftt.Test) {
-			ctx = memory.Use(ctx)
-
-			type Entity struct {
-				ID int64 `gae:"$id"`
-			}
-			for i := 1; i <= 10; i++ {
-				assert.NoErr(t, datastore.Put(ctx, &Entity{ID: int64(i)}))
-			}
-			datastore.GetTestable(ctx).CatchupIndexes()
-
-			var cur datastore.RawCursor
-			var fetched []int64
-			it1 := datastore.RunQuery[*Entity](ctx, datastore.NewQuery("Entity"))
-			for e, err := range it1.Results {
-				assert.NoErr(t, err)
-				fetched = append(fetched, e.ID)
-				if len(fetched) == 5 {
-					var err error
-					cur, err = it1.Cursor()
-					assert.NoErr(t, err)
-					break
-				}
-			}
-
-			enc, err := EncodeOpaqueCursor(ctx, cursorpb.RequestKind_LIST_BOT_EVENTS, cur)
-			assert.NoErr(t, err)
-			dec, err := DecodeOpaqueCursor(ctx, cursorpb.RequestKind_LIST_BOT_EVENTS, enc)
-			assert.NoErr(t, err)
-
-			for e, err := range datastore.RunQuery[*Entity](ctx, datastore.NewQuery("Entity").Start(dec)).Results {
-				assert.NoErr(t, err)
-				fetched = append(fetched, e.ID)
-			}
-
-			// Resumed from the cursor correctly and finished fetching entities.
-			assert.Loosely(t, fetched, should.Match([]int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}))
+		t.Run("Wrong kind #1", func(t *testing.T) {
+			dec, err := Decode[cursorpb.TasksCursor](ctx, cursorpb.RequestKind_LIST_TASK_REQUESTS, cur)
+			assert.Loosely(t, dec, should.BeNil)
+			assert.Loosely(t, err, should.Equal(cursorDecodeErr))
 		})
+
+		t.Run("Wrong kind #2", func(t *testing.T) {
+			dec, err := Decode[cursorpb.BotsCursor](ctx, cursorpb.RequestKind_LIST_BOTS, cur)
+			assert.Loosely(t, dec, should.BeNil)
+			assert.Loosely(t, err, should.Equal(cursorDecodeErr))
+		})
+	})
+
+	t.Run("EncodeOpaqueCursor + DecodeOpaqueCursor", func(t *testing.T) {
+		ctx := memory.Use(ctx)
+
+		type Entity struct {
+			ID int64 `gae:"$id"`
+		}
+		for i := 1; i <= 10; i++ {
+			assert.NoErr(t, datastore.Put(ctx, &Entity{ID: int64(i)}))
+		}
+		datastore.GetTestable(ctx).CatchupIndexes()
+
+		var cur datastore.RawCursor
+		var fetched []int64
+		it1 := datastore.RunQuery[*Entity](ctx, datastore.NewQuery("Entity"))
+		for e, err := range it1.Results {
+			assert.NoErr(t, err)
+			fetched = append(fetched, e.ID)
+			if len(fetched) == 5 {
+				var err error
+				cur, err = it1.Cursor()
+				assert.NoErr(t, err)
+				break
+			}
+		}
+
+		enc, err := EncodeOpaqueCursor(ctx, cursorpb.RequestKind_LIST_BOT_EVENTS, cur)
+		assert.NoErr(t, err)
+		dec, err := DecodeOpaqueCursor(ctx, cursorpb.RequestKind_LIST_BOT_EVENTS, enc)
+		assert.NoErr(t, err)
+
+		for e, err := range datastore.RunQuery[*Entity](ctx, datastore.NewQuery("Entity").Start(dec)).Results {
+			assert.NoErr(t, err)
+			fetched = append(fetched, e.ID)
+		}
+
+		// Resumed from the cursor correctly and finished fetching entities.
+		assert.Loosely(t, fetched, should.Match([]int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}))
 	})
 }
