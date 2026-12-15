@@ -53,6 +53,7 @@ import (
 	"go.chromium.org/luci/server/auth/service/protocol"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
@@ -1623,7 +1624,15 @@ func TestHideUnhidePackage(t *testing.T) {
 func TestDeletePackage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx  context.Context
+		as   func(string) context.Context
+		impl *repoImpl
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockMembership("user:root@google.com", "administrators"),
 			authtest.MockPermission("user:non-root-owner@google.com", "project:realm", perm.DiagnoseACL.Perm()),
@@ -1645,43 +1654,53 @@ func TestDeletePackage(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("Works", func(t *ftt.Test) {
-			_, err := impl.DeletePackage(as("root@google.com"), &repopb.PackageRequest{
-				Package: "a/b",
-			})
-			assert.Loosely(t, err, should.BeNil)
+		return &fixture{
+			ctx:  ctx,
+			as:   as,
+			impl: impl,
+		}
+	}
 
-			// Gone now.
-			assert.Loosely(t, model.CheckPackageExists(ctx, "a/b"), should.NotBeNil)
-
-			_, err = impl.DeletePackage(as("root@google.com"), &repopb.PackageRequest{
-				Package: "a/b",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such package"))
+	t.Run("Works", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DeletePackage(f.as("root@google.com"), &repopb.PackageRequest{
+			Package: "a/b",
 		})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Only reader or above can see", func(t *ftt.Test) {
-			_, err := impl.DeletePackage(as("someone@google.com"), &repopb.PackageRequest{
-				Package: "a/b",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-		})
+		// Gone now.
+		assert.Loosely(t, model.CheckPackageExists(f.ctx, "a/b"), should.NotBeNil)
 
-		t.Run("Only admin can delete", func(t *ftt.Test) {
-			_, err := impl.DeletePackage(as("non-root-owner@google.com"), &repopb.PackageRequest{
-				Package: "a/b",
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `"user:non-root-owner@google.com" is missing the cipd.packages.delete permission in prefix "a/b" (realm "project:realm")`)
+		_, err = f.impl.DeletePackage(f.as("root@google.com"), &repopb.PackageRequest{
+			Package: "a/b",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such package"))
+	})
 
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.DeletePackage(ctx, &repopb.PackageRequest{Package: "///"})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid package name"))
+	t.Run("Only reader or above can see", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DeletePackage(f.as("someone@google.com"), &repopb.PackageRequest{
+			Package: "a/b",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+	})
+
+	t.Run("Only admin can delete", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DeletePackage(f.as("non-root-owner@google.com"), &repopb.PackageRequest{
+			Package: "a/b",
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, `"user:non-root-owner@google.com" is missing the cipd.packages.delete permission in prefix "a/b" (realm "project:realm")`)
+	})
+
+	t.Run("Bad package name", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DeletePackage(f.ctx, &repopb.PackageRequest{Package: "///"})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid package name"))
 	})
 }
 
@@ -1691,7 +1710,19 @@ func TestDeletePackage(t *testing.T) {
 func TestRegisterInstance(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx    context.Context
+		as     func(string) context.Context
+		cas    *testutil.MockCAS
+		impl   *repoImpl
+		sched  *tqtesting.Scheduler
+		digest string
+		inst   *repopb.Instance
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:owner@example.com", "project:realm", perm.DiagnoseACL.Perm()),
 			authtest.MockPermission("user:realm-writer@google.com", "project:realm", perm.WriteInstance.Perm()),
@@ -1716,9 +1747,9 @@ func TestRegisterInstance(t *testing.T) {
 			},
 		})
 
-		cas := testutil.MockCAS{}
+		cas := &testutil.MockCAS{}
 
-		impl := newMockImpl(&meta, &cas)
+		impl := newMockImpl(&meta, cas)
 		impl.registerTasks()
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
 			realm := ""
@@ -1746,237 +1777,261 @@ func TestRegisterInstance(t *testing.T) {
 			},
 		}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			impl.registerProcessor(&mockedProcessor{
-				ProcID:    "proc_id_1",
-				AppliesTo: inst.Package,
-			})
-			impl.registerProcessor(&mockedProcessor{
-				ProcID:    "proc_id_2",
-				AppliesTo: "something else",
-			})
+		return &fixture{
+			ctx:    ctx,
+			as:     as,
+			cas:    cas,
+			impl:   impl,
+			sched:  sched,
+			digest: digest,
+			inst:   inst,
+		}
+	}
 
-			uploadOp := caspb.UploadOperation{
-				OperationId: "op_id",
-				UploadUrl:   "http://fake.example.com",
-				Status:      caspb.UploadStatus_UPLOADING,
-			}
-
-			// Mock "successfully started upload op".
-			cas.BeginUploadImpl = func(_ context.Context, req *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				assert.Loosely(t, req, should.Match(&caspb.BeginUploadRequest{
-					Object: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA256,
-						HexDigest: digest,
-					},
-				}))
-				return &uploadOp, nil
-			}
-
-			// The instance is not uploaded yet => asks to upload.
-			resp, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
-				Status:   repopb.RegistrationStatus_NOT_UPLOADED,
-				UploadOp: &uploadOp,
-			}))
-
-			// Mock "already have it in the storage" response.
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip(inst.Package)), nil
-			}
-
-			// The instance is already uploaded => registers it in the datastore.
-			fullInstProto := &repopb.Instance{
-				Package:      inst.Package,
-				Instance:     inst.Instance,
-				RegisteredBy: "user:owner@google.com",
-				RegisteredTs: timestamppb.New(testutil.TestTime),
-			}
-			resp, err = impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
-				Status:   repopb.RegistrationStatus_REGISTERED,
-				Instance: fullInstProto,
-			}))
-
-			// Launched post-processors.
-			ent := (&model.Instance{}).FromProto(ctx, inst)
-			assert.Loosely(t, datastore.Get(ctx, ent), should.BeNil)
-			assert.Loosely(t, ent.ProcessorsPending, should.Match([]string{"proc_id_1"}))
-			tqt := sched.Tasks()
-			assert.Loosely(t, tqt, should.HaveLength(1))
-			assert.Loosely(t, tqt[0].Payload, should.Match(&tasks.RunProcessors{
-				Instance: fullInstProto,
-			}))
+	t.Run("Happy path", func(t *testing.T) {
+		f := setup(t)
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID:    "proc_id_1",
+			AppliesTo: f.inst.Package,
+		})
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID:    "proc_id_2",
+			AppliesTo: "something else",
 		})
 
-		t.Run("Already registered", func(t *ftt.Test) {
-			instance := (&model.Instance{
-				RegisteredBy: "user:someone@google.com",
-			}).FromProto(ctx, inst)
-			_, _, err := model.RegisterInstance(ctx, instance, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
+		uploadOp := caspb.UploadOperation{
+			OperationId: "op_id",
+			UploadUrl:   "http://fake.example.com",
+			Status:      caspb.UploadStatus_UPLOADING,
+		}
 
-			resp, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
-				Status: repopb.RegistrationStatus_ALREADY_REGISTERED,
-				Instance: &repopb.Instance{
-					Package:      inst.Package,
-					Instance:     inst.Instance,
-					RegisteredBy: "user:someone@google.com",
-				},
-			}))
-
-			resp, err = impl.RegisterInstance(as("realm-writer@google.com"), inst)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
-				Status: repopb.RegistrationStatus_ALREADY_REGISTERED,
-				Instance: &repopb.Instance{
-					Package:  inst.Package,
-					Instance: inst.Instance,
-				},
-			}))
-		})
-
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-				Package: "//a",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-		})
-
-		t.Run("Bad instance ID", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-				Package: "a/b",
-				Instance: &caspb.ObjectRef{
+		// Mock "successfully started upload op".
+		f.cas.BeginUploadImpl = func(_ context.Context, req *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			assert.Loosely(t, req, should.Match(&caspb.BeginUploadRequest{
+				Object: &caspb.ObjectRef{
 					HashAlgo:  caspb.HashAlgo_SHA256,
-					HexDigest: "abc",
+					HexDigest: f.digest,
 				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-		})
+			}))
+			return &uploadOp, nil
+		}
 
-		t.Run("SHA1 instance rejected", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-				Package: "a/b",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: strings.Repeat("a", 40),
+		// The instance is not uploaded yet => asks to upload.
+		resp, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
+			Status:   repopb.RegistrationStatus_NOT_UPLOADED,
+			UploadOp: &uploadOp,
+		}))
+
+		// Mock "already have it in the storage" response.
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip(f.inst.Package)), nil
+		}
+
+		// The instance is already uploaded => registers it in the datastore.
+		fullInstProto := &repopb.Instance{
+			Package:      f.inst.Package,
+			Instance:     f.inst.Instance,
+			RegisteredBy: "user:owner@google.com",
+			RegisteredTs: timestamppb.New(testutil.TestTime),
+		}
+		resp, err = f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
+			Status:   repopb.RegistrationStatus_REGISTERED,
+			Instance: fullInstProto,
+		}))
+
+		// Launched post-processors.
+		ent := (&model.Instance{}).FromProto(f.ctx, f.inst)
+		assert.Loosely(t, datastore.Get(f.ctx, ent), should.BeNil)
+		assert.Loosely(t, ent.ProcessorsPending, should.Match([]string{"proc_id_1"}))
+		tqt := f.sched.Tasks()
+		assert.Loosely(t, tqt, should.HaveLength(1))
+		assert.Loosely(t, tqt[0].Payload, should.Match(&tasks.RunProcessors{
+			Instance: fullInstProto,
+		}))
+	})
+
+	t.Run("Already registered", func(t *testing.T) {
+		f := setup(t)
+		instance := (&model.Instance{
+			RegisteredBy: "user:someone@google.com",
+		}).FromProto(f.ctx, f.inst)
+		_, _, err := model.RegisterInstance(f.ctx, instance, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+
+		resp, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
+			Status: repopb.RegistrationStatus_ALREADY_REGISTERED,
+			Instance: &repopb.Instance{
+				Package:      f.inst.Package,
+				Instance:     f.inst.Instance,
+				RegisteredBy: "user:someone@google.com",
+			},
+		}))
+
+		resp, err = f.impl.RegisterInstance(f.as("realm-writer@google.com"), f.inst)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.RegisterInstanceResponse{
+			Status: repopb.RegistrationStatus_ALREADY_REGISTERED,
+			Instance: &repopb.Instance{
+				Package:  f.inst.Package,
+				Instance: f.inst.Instance,
+			},
+		}))
+	})
+
+	t.Run("Bad package name", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+			Package: "//a",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+	})
+
+	t.Run("Bad instance ID", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+			Package: "a/b",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA256,
+				HexDigest: "abc",
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+	})
+
+	t.Run("SHA1 instance rejected", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+			Package: "a/b",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: strings.Repeat("a", 40),
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'instance': SHA1 not supported"))
+	})
+
+	t.Run("No reader access", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+			Package:  "some/other/root",
+			Instance: f.inst.Instance,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike(`prefix "some/other/root" doesn't exist or "user:owner@google.com" is not allowed to see it`))
+	})
+
+	t.Run("No writer access - acl", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.as("reader@google.com"), f.inst)
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, `"user:reader@google.com" is missing the cipd.packages.writeInstance permission in prefix "a/b" (realm "project:realm"), and also does not have role: WRITER`)
+	})
+
+	t.Run("No writer access - config", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.RegisterInstance(f.as("owner@example.com"), f.inst)
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, `"user:owner@example.com" is missing the cipd.packages.writeInstance permission in prefix "a/b" (realm "project:realm"): rejected by global policy`)
+	})
+
+	t.Run("Corrupted package zip", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader([]byte("not a zip file")), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.Unknown))
+		assert.Loosely(t, err, should.ErrLike("opening instance"))
+	})
+
+	t.Run("Corrupted manifest", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(testutil.MakeZip(map[string]string{
+				pkg.ManifestName: "I am a banana",
+			})), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("opening manifest"))
+	})
+
+	t.Run("Package name mismatch", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip("wrong/package")), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`manifest: unexpected package name: "wrong/package" != "a/b"`))
+	})
+
+	t.Run("Manifest version mismatch", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
+				FormatVersion: "nope",
+			})), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`manifest: unexpected format version`))
+	})
+
+	t.Run("Unexpected manifest files", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
+				Files: []pkg.FileInfo{
+					{},
 				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'instance': SHA1 not supported"))
-		})
+			})), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`manifest: unexpected files`))
+	})
 
-		t.Run("No reader access", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-				Package:  "some/other/root",
-				Instance: inst.Instance,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike(`prefix "some/other/root" doesn't exist or "user:owner@google.com" is not allowed to see it`))
-		})
-
-		t.Run("No writer access - acl", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(as("reader@google.com"), inst)
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `"user:reader@google.com" is missing the cipd.packages.writeInstance permission in prefix "a/b" (realm "project:realm"), and also does not have role: WRITER`)
-		})
-
-		t.Run("No writer access - config", func(t *ftt.Test) {
-			_, err := impl.RegisterInstance(as("owner@example.com"), inst)
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, `"user:owner@example.com" is missing the cipd.packages.writeInstance permission in prefix "a/b" (realm "project:realm"): rejected by global policy`)
-		})
-
-		t.Run("Corrupted package zip", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader([]byte("not a zip file")), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.Unknown))
-			assert.Loosely(t, err, should.ErrLike("opening instance"))
-		})
-
-		t.Run("Corrupted manifest", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(testutil.MakeZip(map[string]string{
-					pkg.ManifestName: "I am a banana",
-				})), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("opening manifest"))
-		})
-
-		t.Run("Package name mismatch", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip("wrong/package")), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`manifest: unexpected package name: "wrong/package" != "a/b"`))
-		})
-
-		t.Run("Manifest version mismatch", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
-					FormatVersion: "nope",
-				})), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`manifest: unexpected format version`))
-		})
-
-		t.Run("Unexpected manifest files", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
-					Files: []pkg.FileInfo{
-						{},
-					},
-				})), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`manifest: unexpected files`))
-		})
-
-		t.Run("Unexpected manifest actual_install_mode", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
-					ActualInstallMode: pkg.InstallModeCopy,
-				})), nil
-			}
-			_, err := impl.RegisterInstance(ctx, inst)
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`manifest: unexpected actual_install_mode`))
-		})
+	t.Run("Unexpected manifest actual_install_mode", func(t *testing.T) {
+		f := setup(t)
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip("a/b", pkg.Manifest{
+				ActualInstallMode: pkg.InstallModeCopy,
+			})), nil
+		}
+		_, err := f.impl.RegisterInstance(f.ctx, f.inst)
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`manifest: unexpected actual_install_mode`))
 	})
 }
 
@@ -1987,12 +2042,26 @@ func TestProcessors(t *testing.T) {
 		"file1": strings.Repeat("hello", 50),
 		"file2": "blah",
 	})
+	goodResult := map[string]string{"result": "OK"}
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx              context.Context
+		cas              *testutil.MockCAS
+		impl             *repoImpl
+		inst             *repopb.Instance
+		storeInstance    func(pending []string)
+		fetchInstance    func() *model.Instance
+		fetchProcSuccess func(id string) string
+		fetchProcFail    func(id string) string
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, _ := testutil.TestingContext()
 
-		cas := testutil.MockCAS{}
-		impl := newMockImpl(nil, &cas)
+		cas := &testutil.MockCAS{}
+		impl := newMockImpl(nil, cas)
 
 		inst := &repopb.Instance{
 			Package: "a/b/c",
@@ -2003,17 +2072,20 @@ func TestProcessors(t *testing.T) {
 		}
 
 		storeInstance := func(pending []string) {
+			t.Helper()
 			i := (&model.Instance{ProcessorsPending: pending}).FromProto(ctx, inst)
 			assert.Loosely(t, datastore.Put(ctx, i), should.BeNil)
 		}
 
 		fetchInstance := func() *model.Instance {
+			t.Helper()
 			i := (&model.Instance{}).FromProto(ctx, inst)
 			assert.Loosely(t, datastore.Get(ctx, i), should.BeNil)
 			return i
 		}
 
 		fetchProcRes := func(id string) *model.ProcessingResult {
+			t.Helper()
 			i := (&model.Instance{}).FromProto(ctx, inst)
 			p := &model.ProcessingResult{
 				ProcID:   id,
@@ -2023,10 +2095,9 @@ func TestProcessors(t *testing.T) {
 			return p
 		}
 
-		goodResult := map[string]string{"result": "OK"}
-
 		// Note: assumes Result is a map[string]string.
 		fetchProcSuccess := func(id string) string {
+			t.Helper()
 			res := fetchProcRes(id)
 			assert.Loosely(t, res, should.NotBeNil)
 			assert.Loosely(t, res.Success, should.BeTrue)
@@ -2036,160 +2107,181 @@ func TestProcessors(t *testing.T) {
 		}
 
 		fetchProcFail := func(id string) string {
+			t.Helper()
 			res := fetchProcRes(id)
 			assert.Loosely(t, res, should.NotBeNil)
 			assert.Loosely(t, res.Success, should.BeFalse)
 			return res.Error
 		}
 
-		t.Run("Noop updateProcessors", func(t *ftt.Test) {
-			storeInstance([]string{"a", "b"})
-			assert.Loosely(t, impl.updateProcessors(ctx, inst, map[string]processing.Result{
-				"some-another": {Err: fmt.Errorf("fail")},
-			}), should.BeNil)
-			assert.Loosely(t, fetchInstance().ProcessorsPending, should.Match([]string{"a", "b"}))
+		return &fixture{
+			ctx:              ctx,
+			cas:              cas,
+			impl:             impl,
+			inst:             inst,
+			storeInstance:    storeInstance,
+			fetchInstance:    fetchInstance,
+			fetchProcSuccess: fetchProcSuccess,
+			fetchProcFail:    fetchProcFail,
+		}
+	}
+
+	t.Run("Noop updateProcessors", func(t *testing.T) {
+		f := setup(t)
+		f.storeInstance([]string{"a", "b"})
+		assert.Loosely(t, f.impl.updateProcessors(f.ctx, f.inst, map[string]processing.Result{
+			"some-another": {Err: fmt.Errorf("fail")},
+		}), should.BeNil)
+		assert.Loosely(t, f.fetchInstance().ProcessorsPending, should.Match([]string{"a", "b"}))
+	})
+
+	t.Run("Updates processors successfully", func(t *testing.T) {
+		f := setup(t)
+		f.storeInstance([]string{"ok", "fail", "pending"})
+
+		assert.Loosely(t, f.impl.updateProcessors(f.ctx, f.inst, map[string]processing.Result{
+			"ok":   {Result: goodResult},
+			"fail": {Err: fmt.Errorf("failed")},
+		}), should.BeNil)
+
+		// Updated the Instance entity.
+		inst := f.fetchInstance()
+		assert.Loosely(t, inst.ProcessorsPending, should.Match([]string{"pending"}))
+		assert.Loosely(t, inst.ProcessorsSuccess, should.Match([]string{"ok"}))
+		assert.Loosely(t, inst.ProcessorsFailure, should.Match([]string{"fail"}))
+
+		// Created ProcessingResult entities.
+		assert.Loosely(t, f.fetchProcSuccess("ok"), should.Equal("OK"))
+		assert.Loosely(t, f.fetchProcFail("fail"), should.Equal("failed"))
+	})
+
+	t.Run("Missing entity in updateProcessors", func(t *testing.T) {
+		f := setup(t)
+		err := f.impl.updateProcessors(f.ctx, f.inst, map[string]processing.Result{
+			"proc": {Err: fmt.Errorf("fail")},
 		})
+		assert.Loosely(t, err, should.ErrLike("the entity is unexpectedly gone"))
+	})
 
-		t.Run("Updates processors successfully", func(t *ftt.Test) {
-			storeInstance([]string{"ok", "fail", "pending"})
+	t.Run("runProcessorsTask happy path", func(t *testing.T) {
+		f := setup(t)
+		// Setup two pending processors that read 'file2'.
+		runCB := func(i *model.Instance, r *processing.PackageReader) (processing.Result, error) {
+			assert.Loosely(t, i.Proto(true), should.Match(f.inst))
 
-			assert.Loosely(t, impl.updateProcessors(ctx, inst, map[string]processing.Result{
-				"ok":   {Result: goodResult},
-				"fail": {Err: fmt.Errorf("failed")},
-			}), should.BeNil)
-
-			// Updated the Instance entity.
-			inst := fetchInstance()
-			assert.Loosely(t, inst.ProcessorsPending, should.Match([]string{"pending"}))
-			assert.Loosely(t, inst.ProcessorsSuccess, should.Match([]string{"ok"}))
-			assert.Loosely(t, inst.ProcessorsFailure, should.Match([]string{"fail"}))
-
-			// Created ProcessingResult entities.
-			assert.Loosely(t, fetchProcSuccess("ok"), should.Equal("OK"))
-			assert.Loosely(t, fetchProcFail("fail"), should.Equal("failed"))
-		})
-
-		t.Run("Missing entity in updateProcessors", func(t *ftt.Test) {
-			err := impl.updateProcessors(ctx, inst, map[string]processing.Result{
-				"proc": {Err: fmt.Errorf("fail")},
-			})
-			assert.Loosely(t, err, should.ErrLike("the entity is unexpectedly gone"))
-		})
-
-		t.Run("runProcessorsTask happy path", func(t *ftt.Test) {
-			// Setup two pending processors that read 'file2'.
-			runCB := func(i *model.Instance, r *processing.PackageReader) (processing.Result, error) {
-				assert.Loosely(t, i.Proto(true), should.Match(inst))
-
-				rd, _, err := r.Open("file2")
-				assert.Loosely(t, err, should.BeNil)
-				defer rd.Close()
-				blob, err := io.ReadAll(rd)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, string(blob), should.Equal("blah"))
-
-				return processing.Result{Result: goodResult}, nil
-			}
-
-			impl.registerProcessor(&mockedProcessor{ProcID: "proc1", RunCB: runCB})
-			impl.registerProcessor(&mockedProcessor{ProcID: "proc2", RunCB: runCB})
-			storeInstance([]string{"proc1", "proc2"})
-
-			// Setup the package.
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				assert.Loosely(t, inst.Instance, should.Match(ref))
-				return testutil.NewMockGSReader(testZip), nil
-			}
-
-			// Run the processor.
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
+			rd, _, err := r.Open("file2")
 			assert.Loosely(t, err, should.BeNil)
-
-			// Both succeeded.
-			inst := fetchInstance()
-			assert.Loosely(t, inst.ProcessorsPending, should.HaveLength(0))
-			assert.Loosely(t, inst.ProcessorsSuccess, should.Match([]string{"proc1", "proc2"}))
-
-			// And have the result.
-			assert.Loosely(t, fetchProcSuccess("proc1"), should.Equal("OK"))
-			assert.Loosely(t, fetchProcSuccess("proc2"), should.Equal("OK"))
-		})
-
-		t.Run("runProcessorsTask no entity", func(t *ftt.Test) {
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
-			assert.Loosely(t, err, should.ErrLike("unexpectedly gone from the datastore"))
-		})
-
-		t.Run("runProcessorsTask no processor", func(t *ftt.Test) {
-			storeInstance([]string{"proc"})
-
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
+			defer rd.Close()
+			blob, err := io.ReadAll(rd)
 			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, string(blob), should.Equal("blah"))
 
-			// Failed.
-			assert.Loosely(t, fetchProcFail("proc"), should.Equal(`unknown processor "proc"`))
+			return processing.Result{Result: goodResult}, nil
+		}
+
+		f.impl.registerProcessor(&mockedProcessor{ProcID: "proc1", RunCB: runCB})
+		f.impl.registerProcessor(&mockedProcessor{ProcID: "proc2", RunCB: runCB})
+		f.storeInstance([]string{"proc1", "proc2"})
+
+		// Setup the package.
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			assert.Loosely(t, f.inst.Instance, should.Match(ref))
+			return testutil.NewMockGSReader(testZip), nil
+		}
+
+		// Run the processor.
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Both succeeded.
+		inst := f.fetchInstance()
+		assert.Loosely(t, inst.ProcessorsPending, should.HaveLength(0))
+		assert.Loosely(t, inst.ProcessorsSuccess, should.Match([]string{"proc1", "proc2"}))
+
+		// And have the result.
+		assert.Loosely(t, f.fetchProcSuccess("proc1"), should.Equal("OK"))
+		assert.Loosely(t, f.fetchProcSuccess("proc2"), should.Equal("OK"))
+	})
+
+	t.Run("runProcessorsTask no entity", func(t *testing.T) {
+		f := setup(t)
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, err, should.ErrLike("unexpectedly gone from the datastore"))
+	})
+
+	t.Run("runProcessorsTask no processor", func(t *testing.T) {
+		f := setup(t)
+		f.storeInstance([]string{"proc"})
+
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Failed.
+		assert.Loosely(t, f.fetchProcFail("proc"), should.Equal(`unknown processor "proc"`))
+	})
+
+	t.Run("runProcessorsTask broken package", func(t *testing.T) {
+		f := setup(t)
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID: "proc",
+			Result: processing.Result{Result: "must not be called"},
 		})
+		f.storeInstance([]string{"proc"})
 
-		t.Run("runProcessorsTask broken package", func(t *ftt.Test) {
-			impl.registerProcessor(&mockedProcessor{
-				ProcID: "proc",
-				Result: processing.Result{Result: "must not be called"},
-			})
-			storeInstance([]string{"proc"})
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader([]byte("im not a zip")), nil
+		}
 
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader([]byte("im not a zip")), nil
-			}
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, err, should.BeNil)
 
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
-			assert.Loosely(t, err, should.BeNil)
+		// Failed.
+		assert.Loosely(t, f.fetchProcFail("proc"), should.Equal(`error when opening the package: zip: not a valid zip file`))
+	})
 
-			// Failed.
-			assert.Loosely(t, fetchProcFail("proc"), should.Equal(`error when opening the package: zip: not a valid zip file`))
+	t.Run("runProcessorsTask propagates transient proc errors", func(t *testing.T) {
+		f := setup(t)
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID: "good-proc",
+			Result: processing.Result{Result: goodResult},
 		})
-
-		t.Run("runProcessorsTask propagates transient proc errors", func(t *ftt.Test) {
-			impl.registerProcessor(&mockedProcessor{
-				ProcID: "good-proc",
-				Result: processing.Result{Result: goodResult},
-			})
-			impl.registerProcessor(&mockedProcessor{
-				ProcID: "bad-proc",
-				Err:    fmt.Errorf("failed transiently"),
-			})
-			storeInstance([]string{"good-proc", "bad-proc"})
-
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(testZip), nil
-			}
-
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
-			assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
-			assert.Loosely(t, err, should.ErrLike("failed transiently"))
-
-			// bad-proc is still pending.
-			assert.Loosely(t, fetchInstance().ProcessorsPending, should.Match([]string{"bad-proc"}))
-			// good-proc is done.
-			assert.Loosely(t, fetchProcSuccess("good-proc"), should.Equal("OK"))
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID: "bad-proc",
+			Err:    fmt.Errorf("failed transiently"),
 		})
+		f.storeInstance([]string{"good-proc", "bad-proc"})
 
-		t.Run("runProcessorsTask handles fatal errors", func(t *ftt.Test) {
-			impl.registerProcessor(&mockedProcessor{
-				ProcID: "proc",
-				Result: processing.Result{Err: fmt.Errorf("boom")},
-			})
-			storeInstance([]string{"proc"})
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(testZip), nil
+		}
 
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(testZip), nil
-			}
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
+		assert.Loosely(t, err, should.ErrLike("failed transiently"))
 
-			err := impl.runProcessorsTask(ctx, &tasks.RunProcessors{Instance: inst})
-			assert.Loosely(t, err, should.BeNil)
+		// bad-proc is still pending.
+		assert.Loosely(t, f.fetchInstance().ProcessorsPending, should.Match([]string{"bad-proc"}))
+		// good-proc is done.
+		assert.Loosely(t, f.fetchProcSuccess("good-proc"), should.Equal("OK"))
+	})
 
-			// Failed.
-			assert.Loosely(t, fetchProcFail("proc"), should.Equal("boom"))
+	t.Run("runProcessorsTask handles fatal errors", func(t *testing.T) {
+		f := setup(t)
+		f.impl.registerProcessor(&mockedProcessor{
+			ProcID: "proc",
+			Result: processing.Result{Err: fmt.Errorf("boom")},
 		})
+		f.storeInstance([]string{"proc"})
+
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(testZip), nil
+		}
+
+		err := f.impl.runProcessorsTask(f.ctx, &tasks.RunProcessors{Instance: f.inst})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Failed.
+		assert.Loosely(t, f.fetchProcFail("proc"), should.Equal("boom"))
 	})
 }
 
@@ -2224,348 +2316,344 @@ func (m *mockedProcessor) Run(_ context.Context, i *model.Instance, r *processin
 func TestListInstances(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ts := time.Unix(1525136124, 0).UTC()
-		ctx, _, as := testutil.TestingContext(
-			authtest.MockPermission("user:realm-lister@example.com", "project:realm", perm.ListInstances.Perm()),
-			authtest.MockPermission("user:realm-lister@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
-			authtest.MockPermission("user:realm-lister-no-info@example.com", "project:realm", perm.ListInstances.Perm()),
-		)
-		ctx = as("reader@example.com")
+	ts := time.Unix(1525136124, 0).UTC()
+	ctx, _, as := testutil.TestingContext(
+		authtest.MockPermission("user:realm-lister@example.com", "project:realm", perm.ListInstances.Perm()),
+		authtest.MockPermission("user:realm-lister@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
+		authtest.MockPermission("user:realm-lister-no-info@example.com", "project:realm", perm.ListInstances.Perm()),
+	)
+	ctx = as("reader@example.com")
 
-		meta := testutil.MetadataStore{}
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_READER,
-					Principals: []string{"user:reader@example.com"},
-				},
+	meta := testutil.MetadataStore{}
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"user:reader@example.com"},
 			},
-		})
+		},
+	})
 
-		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}), should.BeNil)
-		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/empty"}), should.BeNil)
+	assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}), should.BeNil)
+	assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/empty"}), should.BeNil)
 
-		for i := range 4 {
-			assert.Loosely(t, datastore.Put(ctx, &model.Instance{
-				InstanceID:   fmt.Sprintf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%d", i),
-				Package:      model.PackageKey(ctx, "a/b"),
-				RegisteredTs: ts.Add(time.Duration(i) * time.Minute),
-			}), should.BeNil)
+	for i := range 4 {
+		assert.Loosely(t, datastore.Put(ctx, &model.Instance{
+			InstanceID:   fmt.Sprintf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%d", i),
+			Package:      model.PackageKey(ctx, "a/b"),
+			RegisteredTs: ts.Add(time.Duration(i) * time.Minute),
+		}), should.BeNil)
+	}
+
+	inst := func(i int) *repopb.Instance {
+		return &repopb.Instance{
+			Package: "a/b",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: fmt.Sprintf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%d", i),
+			},
+			RegisteredTs: timestamppb.New(ts.Add(time.Duration(i) * time.Minute)),
 		}
+	}
 
-		inst := func(i int) *repopb.Instance {
-			return &repopb.Instance{
-				Package: "a/b",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: fmt.Sprintf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%d", i),
-				},
-				RegisteredTs: timestamppb.New(ts.Add(time.Duration(i) * time.Minute)),
-			}
+	impl := newMockImpl(&meta, nil)
+	impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+		return &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}, nil
+	}
+
+	t.Run("Bad package name", func(t *testing.T) {
+		_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package: "///",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid package name"))
+	})
+
+	t.Run("Bad page size", func(t *testing.T) {
+		_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package:  "a/b",
+			PageSize: -1,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("it should be non-negative"))
+	})
+
+	t.Run("Bad page token", func(t *testing.T) {
+		_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package:   "a/b",
+			PageToken: "zzzz",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid cursor"))
+	})
+
+	t.Run("No access", func(t *testing.T) {
+		_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package: "z",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+	})
+
+	t.Run("No package", func(t *testing.T) {
+		_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package: "a/missing",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+	})
+
+	t.Run("Empty listing", func(t *testing.T) {
+		res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package: "a/empty",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{}))
+	})
+
+	t.Run("Full listing (no pagination)", func(t *testing.T) {
+		res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package: "a/b",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
+			Instances: []*repopb.Instance{inst(3), inst(2), inst(1), inst(0)},
+		}))
+
+		res, err = impl.ListInstances(as("realm-lister@example.com"), &repopb.ListInstancesRequest{
+			Package: "a/b",
+		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
+			Instances: []*repopb.Instance{inst(3), inst(2), inst(1), inst(0)},
+		}))
+
+		instNoInfo := func(i int) *repopb.Instance {
+			p := inst(i)
+			p.RegisteredTs = nil
+			return p
 		}
-
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{
-				Global: prefixcfg.DefaultGlobalGroups(),
-				Service: &prefixcfg.ServiceEntry{
-					EnableLegacyAclFallback: true,
-				},
-				Realm: "project:realm",
-			}, nil
-		}
-
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package: "///",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid package name"))
+		res, err = impl.ListInstances(as("realm-lister-no-info@example.com"), &repopb.ListInstancesRequest{
+			Package: "a/b",
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
+			Instances: []*repopb.Instance{instNoInfo(3), instNoInfo(2), instNoInfo(1), instNoInfo(0)},
+		}))
+	})
 
-		t.Run("Bad page size", func(t *ftt.Test) {
-			_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package:  "a/b",
-				PageSize: -1,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("it should be non-negative"))
+	t.Run("Listing with pagination", func(t *testing.T) {
+		// First page.
+		res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package:  "a/b",
+			PageSize: 3,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res.Instances, should.Match([]*repopb.Instance{
+			inst(3), inst(2), inst(1),
+		}))
+		assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
 
-		t.Run("Bad page token", func(t *ftt.Test) {
-			_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package:   "a/b",
-				PageToken: "zzzz",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid cursor"))
+		// Second page.
+		res, err = impl.ListInstances(ctx, &repopb.ListInstancesRequest{
+			Package:   "a/b",
+			PageSize:  3,
+			PageToken: res.NextPageToken,
 		})
-
-		t.Run("No access", func(t *ftt.Test) {
-			_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package: "z",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-		})
-
-		t.Run("No package", func(t *ftt.Test) {
-			_, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package: "a/missing",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-		})
-
-		t.Run("Empty listing", func(t *ftt.Test) {
-			res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package: "a/empty",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{}))
-		})
-
-		t.Run("Full listing (no pagination)", func(t *ftt.Test) {
-			res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package: "a/b",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
-				Instances: []*repopb.Instance{inst(3), inst(2), inst(1), inst(0)},
-			}))
-
-			res, err = impl.ListInstances(as("realm-lister@example.com"), &repopb.ListInstancesRequest{
-				Package: "a/b",
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
-				Instances: []*repopb.Instance{inst(3), inst(2), inst(1), inst(0)},
-			}))
-
-			instNoInfo := func(i int) *repopb.Instance {
-				p := inst(i)
-				p.RegisteredTs = nil
-				return p
-			}
-			res, err = impl.ListInstances(as("realm-lister-no-info@example.com"), &repopb.ListInstancesRequest{
-				Package: "a/b",
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
-				Instances: []*repopb.Instance{instNoInfo(3), instNoInfo(2), instNoInfo(1), instNoInfo(0)},
-			}))
-		})
-
-		t.Run("Listing with pagination", func(t *ftt.Test) {
-			// First page.
-			res, err := impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package:  "a/b",
-				PageSize: 3,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res.Instances, should.Match([]*repopb.Instance{
-				inst(3), inst(2), inst(1),
-			}))
-			assert.Loosely(t, res.NextPageToken, should.NotEqual(""))
-
-			// Second page.
-			res, err = impl.ListInstances(ctx, &repopb.ListInstancesRequest{
-				Package:   "a/b",
-				PageSize:  3,
-				PageToken: res.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
-				Instances: []*repopb.Instance{inst(0)},
-			}))
-		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&repopb.ListInstancesResponse{
+			Instances: []*repopb.Instance{inst(0)},
+		}))
 	})
 }
 
 func TestSearchInstances(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ctx, _, as := testutil.TestingContext(
-			authtest.MockPermission("user:realm-lister-only@example.com", "project:realm", perm.ListInstances.Perm()),
-			authtest.MockPermission("user:realm-searcher@example.com", "project:realm", perm.ListInstances.Perm()),
-			authtest.MockPermission("user:realm-searcher@example.com", "project:realm", perm.ReadInstanceTags.Perm()),
-		)
-		ctx = as("reader@example.com")
+	ctx, _, as := testutil.TestingContext(
+		authtest.MockPermission("user:realm-lister-only@example.com", "project:realm", perm.ListInstances.Perm()),
+		authtest.MockPermission("user:realm-searcher@example.com", "project:realm", perm.ListInstances.Perm()),
+		authtest.MockPermission("user:realm-searcher@example.com", "project:realm", perm.ReadInstanceTags.Perm()),
+	)
+	ctx = as("reader@example.com")
 
-		meta := testutil.MetadataStore{}
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_READER,
-					Principals: []string{"user:reader@example.com"},
-				},
+	meta := testutil.MetadataStore{}
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"user:reader@example.com"},
 			},
-		})
+		},
+	})
 
-		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}), should.BeNil)
+	assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}), should.BeNil)
 
-		put := func(when int, iid string, tags ...string) {
-			inst := &model.Instance{
-				InstanceID:   iid,
-				Package:      model.PackageKey(ctx, "a/b"),
+	put := func(when int, iid string, tags ...string) {
+		inst := &model.Instance{
+			InstanceID:   iid,
+			Package:      model.PackageKey(ctx, "a/b"),
+			RegisteredTs: testutil.TestTime.Add(time.Duration(when) * time.Second),
+		}
+		ents := make([]*model.Tag, len(tags))
+		for i, mTag := range tags {
+			ents[i] = &model.Tag{
+				ID:           model.TagID(common.MustParseInstanceTag(mTag)),
+				Instance:     datastore.KeyForObj(ctx, inst),
+				Tag:          mTag,
 				RegisteredTs: testutil.TestTime.Add(time.Duration(when) * time.Second),
 			}
-			ents := make([]*model.Tag, len(tags))
-			for i, mTag := range tags {
-				ents[i] = &model.Tag{
-					ID:           model.TagID(common.MustParseInstanceTag(mTag)),
-					Instance:     datastore.KeyForObj(ctx, inst),
-					Tag:          mTag,
-					RegisteredTs: testutil.TestTime.Add(time.Duration(when) * time.Second),
-				}
-			}
-			assert.Loosely(t, datastore.Put(ctx, inst, ents), should.BeNil)
 		}
+		assert.Loosely(t, datastore.Put(ctx, inst, ents), should.BeNil)
+	}
 
-		iid := func(i int) string {
-			ch := string([]byte{'0' + byte(i)})
-			return strings.Repeat(ch, 40)
+	iid := func(i int) string {
+		ch := string([]byte{'0' + byte(i)})
+		return strings.Repeat(ch, 40)
+	}
+
+	ids := func(inst []*repopb.Instance) []string {
+		out := make([]string, len(inst))
+		for i, obj := range inst {
+			out[i] = common.ObjectRefToInstanceID(obj.Instance)
 		}
+		return out
+	}
 
-		ids := func(inst []*repopb.Instance) []string {
-			out := make([]string, len(inst))
-			for i, obj := range inst {
-				out[i] = common.ObjectRefToInstanceID(obj.Instance)
-			}
-			return out
-		}
+	expectedIIDs := make([]string, 10)
+	for i := range 10 {
+		put(i, iid(i), "a:b")
+		expectedIIDs[9-i] = iid(i) // sorted by creation time, most recent first
+	}
 
-		expectedIIDs := make([]string, 10)
-		for i := range 10 {
-			put(i, iid(i), "a:b")
-			expectedIIDs[9-i] = iid(i) // sorted by creation time, most recent first
-		}
+	impl := newMockImpl(&meta, nil)
+	impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+		return &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}, nil
+	}
 
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{
-				Global: prefixcfg.DefaultGlobalGroups(),
-				Service: &prefixcfg.ServiceEntry{
-					EnableLegacyAclFallback: true,
-				},
-				Realm: "project:realm",
-			}, nil
-		}
-
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "///",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid package name"))
+	t.Run("Bad package name", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "///",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid package name"))
+	})
 
-		t.Run("Bad page size", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package:  "a/b",
-				PageSize: -1,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("it should be non-negative"))
+	t.Run("Bad page size", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package:  "a/b",
+			PageSize: -1,
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("it should be non-negative"))
+	})
 
-		t.Run("Bad page token", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package:   "a/b",
-				PageToken: "zzzz",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("invalid cursor"))
+	t.Run("Bad page token", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package:   "a/b",
+			PageToken: "zzzz",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("invalid cursor"))
+	})
 
-		t.Run("No tags specified", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "a/b",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'tags': cannot be empty"))
+	t.Run("No tags specified", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/b",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'tags': cannot be empty"))
+	})
 
-		t.Run("Bad tag given", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "a/b",
-				Tags:    []*repopb.Tag{{Key: "", Value: "zz"}},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`bad tag in 'tags': invalid tag key in ":zz"`))
+	t.Run("Bad tag given", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    []*repopb.Tag{{Key: "", Value: "zz"}},
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`bad tag in 'tags': invalid tag key in ":zz"`))
+	})
 
-		t.Run("No access", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "z",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-
-			// Missing permReadInstanceTags.
-			_, err = impl.SearchInstances(as("realm-lister-only@example.com"), &repopb.SearchInstancesRequest{
-				Package: "a/b",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
+	t.Run("No access", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "z",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
 
-		t.Run("No package", func(t *ftt.Test) {
-			_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "a/missing",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		// Missing permReadInstanceTags.
+		_, err = impl.SearchInstances(as("realm-lister-only@example.com"), &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
 		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
 
-		t.Run("Empty results", func(t *ftt.Test) {
-			out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "a/b",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "missing"}},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ids(out.Instances), should.HaveLength(0))
-			assert.Loosely(t, out.NextPageToken, should.BeEmpty)
+	t.Run("No package", func(t *testing.T) {
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/missing",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+	})
 
-		t.Run("Full listing (no pagination)", func(t *ftt.Test) {
-			out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package: "a/b",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs))
-			assert.Loosely(t, out.NextPageToken, should.BeEmpty)
-
-			out, err = impl.SearchInstances(as("realm-searcher@example.com"), &repopb.SearchInstancesRequest{
-				Package: "a/b",
-				Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs))
+	t.Run("Empty results", func(t *testing.T) {
+		out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "missing"}},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ids(out.Instances), should.HaveLength(0))
+		assert.Loosely(t, out.NextPageToken, should.BeEmpty)
+	})
 
-		t.Run("Listing with pagination", func(t *ftt.Test) {
-			out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package:  "a/b",
-				Tags:     []*repopb.Tag{{Key: "a", Value: "b"}},
-				PageSize: 6,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs[:6]))
-			assert.Loosely(t, out.NextPageToken, should.NotEqual(""))
-
-			out, err = impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
-				Package:   "a/b",
-				Tags:      []*repopb.Tag{{Key: "a", Value: "b"}},
-				PageSize:  6,
-				PageToken: out.NextPageToken,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs[6:]))
-			assert.Loosely(t, out.NextPageToken, should.BeEmpty)
+	t.Run("Full listing (no pagination)", func(t *testing.T) {
+		out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs))
+		assert.Loosely(t, out.NextPageToken, should.BeEmpty)
+
+		out, err = impl.SearchInstances(as("realm-searcher@example.com"), &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    []*repopb.Tag{{Key: "a", Value: "b"}},
+		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs))
+	})
+
+	t.Run("Listing with pagination", func(t *testing.T) {
+		out, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package:  "a/b",
+			Tags:     []*repopb.Tag{{Key: "a", Value: "b"}},
+			PageSize: 6,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs[:6]))
+		assert.Loosely(t, out.NextPageToken, should.NotEqual(""))
+
+		out, err = impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package:   "a/b",
+			Tags:      []*repopb.Tag{{Key: "a", Value: "b"}},
+			PageSize:  6,
+			PageToken: out.NextPageToken,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, ids(out.Instances), should.Match(expectedIIDs[6:]))
+		assert.Loosely(t, out.NextPageToken, should.BeEmpty)
 	})
 }
 
@@ -2575,7 +2663,18 @@ func TestSearchInstances(t *testing.T) {
 func TestRefs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	digest := strings.Repeat("a", 40)
+
+	type fixture struct {
+		ctx     context.Context
+		as      func(string) context.Context
+		impl    *repoImpl
+		putInst func(pkg, iid string, pendingProcs, failedProcs []string)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-ref-writer@example.com", "project:realm", perm.WriteRef.Perm(), authtest.RestrictAttribute("cipd.package.refName", "latest")),
 			authtest.MockPermission("user:realm-ref-detacher@example.com", "project:realm", perm.DetachRef.Perm(), authtest.RestrictAttribute("cipd.package.refName", "latest")),
@@ -2594,6 +2693,7 @@ func TestRefs(t *testing.T) {
 		})
 
 		putInst := func(pkg, iid string, pendingProcs, failedProcs []string) {
+			t.Helper()
 			assert.Loosely(t, datastore.Put(ctx,
 				&model.Package{Name: pkg},
 				&model.Instance{
@@ -2604,7 +2704,6 @@ func TestRefs(t *testing.T) {
 				}), should.BeNil)
 		}
 
-		digest := strings.Repeat("a", 40)
 		putInst("a/b/c", digest, nil, nil)
 
 		impl := newMockImpl(&meta, nil)
@@ -2618,279 +2717,305 @@ func TestRefs(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("CreateRef via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.CreateRef(as("realm-ref-writer@example.com"), &repopb.Ref{
+		return &fixture{
+			ctx:     ctx,
+			as:      as,
+			impl:    impl,
+			putInst: putInst,
+		}
+	}
+
+	t.Run("CreateRef via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.as("realm-ref-writer@example.com"), &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.NoErr(t, err)
+
+		_, err = f.impl.CreateRef(f.as("realm-ref-writer@example.com"), &repopb.Ref{
+			Name:    "other",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
+
+	t.Run("DeleteRef via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.NoErr(t, err)
+
+		_, err = f.impl.DeleteRef(f.as("realm-ref-detacher@example.com"), &repopb.DeleteRefRequest{
+			Name:    "latest",
+			Package: "a/b/c",
+		})
+		assert.NoErr(t, err)
+		refs, err := f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
+		assert.NoErr(t, err)
+		assert.Loosely(t, refs.Refs, should.HaveLength(0))
+
+		_, err = f.impl.DeleteRef(f.as("realm-ref-detacher@example.com"), &repopb.DeleteRefRequest{
+			Name:    "other",
+			Package: "a/b/c",
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
+
+	t.Run("ListRefs via realm permission", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.NoErr(t, err)
+
+		refs, err := f.impl.ListRefs(f.as("realm-ref-lister@example.com"), &repopb.ListRefsRequest{Package: "a/b/c"})
+		assert.NoErr(t, err)
+		assert.Loosely(t, refs.Refs, should.HaveLength(1))
+		assert.That(t, refs.Refs[0].Name, should.Equal("latest"))
+	})
+
+	t.Run("CreateRef/ListRefs/DeleteRef happy path", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Can be listed now.
+		refs, err := f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, refs.Refs, should.Match([]*repopb.Ref{
+			{
 				Name:    "latest",
 				Package: "a/b/c",
 				Instance: &caspb.ObjectRef{
 					HashAlgo:  caspb.HashAlgo_SHA1,
 					HexDigest: digest,
 				},
-			})
-			assert.NoErr(t, err)
+				ModifiedBy: "user:writer@google.com",
+				ModifiedTs: timestamppb.New(testutil.TestTime),
+			},
+		}))
 
-			_, err = impl.CreateRef(as("realm-ref-writer@example.com"), &repopb.Ref{
-				Name:    "other",
+		_, err = f.impl.DeleteRef(f.ctx, &repopb.DeleteRefRequest{
+			Name:    "latest",
+			Package: "a/b/c",
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Missing now.
+		refs, err = f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, refs.Refs, should.HaveLength(0))
+	})
+
+	t.Run("Bad ref", func(t *testing.T) {
+		t.Run("CreateRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+				Name:    "bad:ref:name",
 				Package: "a/b/c",
 				Instance: &caspb.ObjectRef{
 					HashAlgo:  caspb.HashAlgo_SHA1,
 					HexDigest: digest,
-				},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-		})
-
-		t.Run("DeleteRef via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: digest,
-				},
-			})
-			assert.NoErr(t, err)
-
-			_, err = impl.DeleteRef(as("realm-ref-detacher@example.com"), &repopb.DeleteRefRequest{
-				Name:    "latest",
-				Package: "a/b/c",
-			})
-			assert.NoErr(t, err)
-			refs, err := impl.ListRefs(ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
-			assert.NoErr(t, err)
-			assert.Loosely(t, refs.Refs, should.HaveLength(0))
-
-			_, err = impl.DeleteRef(as("realm-ref-detacher@example.com"), &repopb.DeleteRefRequest{
-				Name:    "other",
-				Package: "a/b/c",
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-		})
-
-		t.Run("ListRefs via realm permission", func(t *ftt.Test) {
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: digest,
-				},
-			})
-			assert.NoErr(t, err)
-
-			refs, err := impl.ListRefs(as("realm-ref-lister@example.com"), &repopb.ListRefsRequest{Package: "a/b/c"})
-			assert.NoErr(t, err)
-			assert.Loosely(t, refs.Refs, should.HaveLength(1))
-			assert.That(t, refs.Refs[0].Name, should.Equal("latest"))
-		})
-
-		t.Run("CreateRef/ListRefs/DeleteRef happy path", func(t *ftt.Test) {
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: digest,
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Can be listed now.
-			refs, err := impl.ListRefs(ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, refs.Refs, should.Match([]*repopb.Ref{
-				{
-					Name:    "latest",
-					Package: "a/b/c",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: digest,
-					},
-					ModifiedBy: "user:writer@google.com",
-					ModifiedTs: timestamppb.New(testutil.TestTime),
-				},
-			}))
-
-			_, err = impl.DeleteRef(ctx, &repopb.DeleteRefRequest{
-				Name:    "latest",
-				Package: "a/b/c",
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Missing now.
-			refs, err = impl.ListRefs(ctx, &repopb.ListRefsRequest{Package: "a/b/c"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, refs.Refs, should.HaveLength(0))
-		})
-
-		t.Run("Bad ref", func(t *ftt.Test) {
-			t.Run("CreateRef", func(t *ftt.Test) {
-				_, err := impl.CreateRef(ctx, &repopb.Ref{
-					Name:    "bad:ref:name",
-					Package: "a/b/c",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: digest,
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'name'"))
-			})
-			t.Run("DeleteRef", func(t *ftt.Test) {
-				_, err := impl.DeleteRef(ctx, &repopb.DeleteRefRequest{
-					Name:    "bad:ref:name",
-					Package: "a/b/c",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'name'"))
-			})
-		})
-
-		t.Run("Bad package name", func(t *ftt.Test) {
-			t.Run("CreateRef", func(t *ftt.Test) {
-				_, err := impl.CreateRef(ctx, &repopb.Ref{
-					Name:    "latest",
-					Package: "///",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: digest,
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-			t.Run("DeleteRef", func(t *ftt.Test) {
-				_, err := impl.DeleteRef(ctx, &repopb.DeleteRefRequest{
-					Name:    "latest",
-					Package: "///",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-			t.Run("ListRefs", func(t *ftt.Test) {
-				_, err := impl.ListRefs(ctx, &repopb.ListRefsRequest{
-					Package: "///",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-		})
-
-		t.Run("No access", func(t *ftt.Test) {
-			t.Run("CreateRef", func(t *ftt.Test) {
-				_, err := impl.CreateRef(ctx, &repopb.Ref{
-					Name:    "latest",
-					Package: "z",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: digest,
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-			})
-			t.Run("DeleteRef", func(t *ftt.Test) {
-				_, err := impl.DeleteRef(ctx, &repopb.DeleteRefRequest{
-					Name:    "latest",
-					Package: "z",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-			})
-			t.Run("ListRefs", func(t *ftt.Test) {
-				_, err := impl.ListRefs(ctx, &repopb.ListRefsRequest{
-					Package: "z",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-			})
-		})
-
-		t.Run("Missing package", func(t *ftt.Test) {
-			t.Run("CreateRef", func(t *ftt.Test) {
-				_, err := impl.CreateRef(ctx, &repopb.Ref{
-					Name:    "latest",
-					Package: "a/b/z",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: digest,
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
-			t.Run("DeleteRef", func(t *ftt.Test) {
-				_, err := impl.DeleteRef(ctx, &repopb.DeleteRefRequest{
-					Name:    "latest",
-					Package: "a/b/z",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
-			t.Run("ListRefs", func(t *ftt.Test) {
-				_, err := impl.ListRefs(ctx, &repopb.ListRefsRequest{
-					Package: "a/b/z",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
-		})
-
-		t.Run("Bad instance", func(t *ftt.Test) {
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: "123",
 				},
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+			assert.Loosely(t, err, should.ErrLike("bad 'name'"))
 		})
-
-		t.Run("Missing instance", func(t *ftt.Test) {
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
+		t.Run("DeleteRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DeleteRef(f.ctx, &repopb.DeleteRefRequest{
+				Name:    "bad:ref:name",
 				Package: "a/b/c",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'name'"))
+		})
+	})
+
+	t.Run("Bad package name", func(t *testing.T) {
+		t.Run("CreateRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+				Name:    "latest",
+				Package: "///",
 				Instance: &caspb.ObjectRef{
 					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: strings.Repeat("b", 40),
+					HexDigest: digest,
+				},
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+		t.Run("DeleteRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DeleteRef(f.ctx, &repopb.DeleteRefRequest{
+				Name:    "latest",
+				Package: "///",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+		t.Run("ListRefs", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{
+				Package: "///",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+	})
+
+	t.Run("No access", func(t *testing.T) {
+		t.Run("CreateRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+				Name:    "latest",
+				Package: "z",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA1,
+					HexDigest: digest,
+				},
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+		})
+		t.Run("DeleteRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DeleteRef(f.ctx, &repopb.DeleteRefRequest{
+				Name:    "latest",
+				Package: "z",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+		})
+		t.Run("ListRefs", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{
+				Package: "z",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+		})
+	})
+
+	t.Run("Missing package", func(t *testing.T) {
+		t.Run("CreateRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+				Name:    "latest",
+				Package: "a/b/z",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA1,
+					HexDigest: digest,
 				},
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such instance"))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
 		})
-
-		t.Run("Instance is not ready yet", func(t *ftt.Test) {
-			putInst("a/b/c", digest, []string{"proc"}, nil)
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
+		t.Run("DeleteRef", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DeleteRef(f.ctx, &repopb.DeleteRefRequest{
 				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: digest,
-				},
+				Package: "a/b/z",
 			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
-			assert.Loosely(t, err, should.ErrLike("the instance is not ready yet, pending processors: proc"))
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
 		})
+		t.Run("ListRefs", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListRefs(f.ctx, &repopb.ListRefsRequest{
+				Package: "a/b/z",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
+		})
+	})
 
-		t.Run("Failed processors", func(t *ftt.Test) {
-			putInst("a/b/c", digest, nil, []string{"proc"})
-			_, err := impl.CreateRef(ctx, &repopb.Ref{
-				Name:    "latest",
-				Package: "a/b/c",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: digest,
-				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.Aborted))
-			assert.Loosely(t, err, should.ErrLike("some processors failed to process this instance: proc"))
+	t.Run("Bad instance", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: "123",
+			},
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+	})
+
+	t.Run("Missing instance", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: strings.Repeat("b", 40),
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such instance"))
+	})
+
+	t.Run("Instance is not ready yet", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/b/c", digest, []string{"proc"}, nil)
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
+		assert.Loosely(t, err, should.ErrLike("the instance is not ready yet, pending processors: proc"))
+	})
+
+	t.Run("Failed processors", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/b/c", digest, nil, []string{"proc"})
+		_, err := f.impl.CreateRef(f.ctx, &repopb.Ref{
+			Name:    "latest",
+			Package: "a/b/c",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: digest,
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.Aborted))
+		assert.Loosely(t, err, should.ErrLike("some processors failed to process this instance: proc"))
 	})
 }
 
