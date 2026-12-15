@@ -24,41 +24,122 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useCallback, useMemo, useState } from 'react';
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import { fleetColors, toneColors } from '@/fleet/theme/tokens';
 
-import { HealthFilterBar } from './health_filter_bar';
-import { useHealthFilterState } from './use_health_filters';
-
-export interface HealthSliceDialogProps {
-  readonly open: boolean;
-  readonly editingSlice: HealthSlice | null;
-  readonly existingSlices: readonly HealthSlice[];
-  readonly onClose: () => void;
-  readonly onSave: (slice: HealthSlice) => void;
-  readonly onDelete?: (sliceId: string) => void;
-  readonly isSaving?: boolean;
-  readonly error?: Error | null;
+export interface SavedHealthSliceLike {
+  readonly id: string;
+  readonly name: string;
+  readonly filter: string;
 }
 
-export const HealthSliceDialog = ({
+export interface SavedHealthSliceDraft {
+  readonly id?: string;
+  readonly name: string;
+  readonly filter: string;
+}
+
+export interface SavedHealthSliceDialogCopy {
+  readonly createTitle: string;
+  readonly editTitle: string;
+  readonly titleLabel: string;
+  readonly titlePlaceholder: string;
+  readonly duplicateError: string;
+  readonly filtersLabel: string;
+  readonly note: string;
+  readonly saveLabel: string;
+  readonly deleteLabel: string;
+}
+
+export interface SavedHealthSliceDialogProps<T extends SavedHealthSliceLike> {
+  readonly open: boolean;
+  readonly editingSlice: T | null;
+  readonly existingSlices: readonly T[];
+  readonly onClose: () => void;
+  readonly onSave: (draft: SavedHealthSliceDraft) => void;
+  readonly onDelete?: (sliceId: string) => void;
+  readonly pendingAction?: 'save' | 'delete' | null;
+  readonly error?: Error | null;
+  readonly maxNameLength?: number;
+  readonly showNameCounter?: boolean;
+  readonly maxFilterLength?: number;
+  readonly copy?: Partial<SavedHealthSliceDialogCopy>;
+  readonly renderFilterBar: (args: {
+    readonly open: boolean;
+    readonly filter: string;
+    readonly onFilterChange: (nextFilter: string) => void;
+  }) => ReactNode;
+}
+
+const DEFAULT_DIALOG_COPY: SavedHealthSliceDialogCopy = {
+  createTitle: 'Add New Health Slice',
+  editTitle: 'Edit Health Slice',
+  titleLabel: 'Slice Title',
+  titlePlaceholder: 'e.g. Labstations',
+  duplicateError: 'A slice with this name already exists.',
+  filtersLabel: 'Slice Filters:',
+  note: 'Note: Slice filters combine with any active global Filter Bar criteria at the top of the page.',
+  saveLabel: 'Save Slice',
+  deleteLabel: 'Delete Slice',
+};
+
+/**
+ * Shared create/edit/delete dialog for saved health slices across ChromeOS
+ * Health and Android Activity Monitor. Guards against Escape/backdrop dismissal
+ * and double-click deletes while a mutation is in flight, while resetting the
+ * delete guard so retries succeed after transient server errors.
+ */
+export const SavedHealthSliceDialog = <T extends SavedHealthSliceLike>({
   open,
   editingSlice,
   existingSlices,
   onClose,
   onSave,
   onDelete,
-  isSaving = false,
+  pendingAction = null,
   error,
-}: HealthSliceDialogProps) => {
+  maxNameLength = 100,
+  showNameCounter = false,
+  maxFilterLength,
+  copy,
+  renderFilterBar,
+}: SavedHealthSliceDialogProps<T>) => {
+  const resolvedCopy = useMemo<SavedHealthSliceDialogCopy>(
+    () => ({ ...DEFAULT_DIALOG_COPY, ...copy }),
+    [copy],
+  );
   const [title, setTitle] = useState(editingSlice?.name ?? '');
   const [filter, setFilter] = useState(editingSlice?.filter ?? '');
+  const deleteClickedRef = useRef(false);
+  const isBusy = pendingAction !== null;
 
-  const { filterCategoryDatas, isLoading: filtersLoading } =
-    useHealthFilterState(open ? filter : undefined, setFilter);
+  useEffect(() => {
+    if (open) {
+      setTitle(editingSlice?.name ?? '');
+      setFilter(editingSlice?.filter ?? '');
+      deleteClickedRef.current = false;
+    }
+  }, [open, editingSlice]);
+
+  // Re-enable delete retry if a delete attempt fails and mutation settles.
+  useEffect(() => {
+    if (!isBusy) {
+      deleteClickedRef.current = false;
+    }
+  }, [isBusy]);
 
   const trimmedTitle = title.trim();
+  const trimmedFilter = filter.trim();
+  const filterTooLong =
+    maxFilterLength !== undefined && trimmedFilter.length > maxFilterLength;
 
   const isDuplicateTitle = useMemo(() => {
     const target = trimmedTitle.toLowerCase();
@@ -68,35 +149,42 @@ export const HealthSliceDialog = ({
     );
   }, [trimmedTitle, existingSlices, editingSlice]);
 
-  const canSave = trimmedTitle !== '' && !isDuplicateTitle && !isSaving;
+  const canSave =
+    trimmedTitle !== '' && !isDuplicateTitle && !filterTooLong && !isBusy;
+
+  const handleDialogClose = useCallback(() => {
+    if (isBusy) return;
+    onClose();
+  }, [isBusy, onClose]);
 
   const handleSave = useCallback(() => {
     if (!canSave) return;
-    onSave(
-      HealthSlice.fromPartial({
-        id: editingSlice?.id ?? undefined,
-        name: trimmedTitle,
-        filter: filter.trim(),
-      }),
-    );
-  }, [canSave, editingSlice, trimmedTitle, filter, onSave]);
+    onSave({
+      id: editingSlice?.id || undefined,
+      name: trimmedTitle,
+      filter: trimmedFilter,
+    });
+  }, [canSave, editingSlice, trimmedTitle, trimmedFilter, onSave]);
 
   const handleDelete = useCallback(() => {
+    if (isBusy || deleteClickedRef.current) return;
     if (editingSlice?.id && onDelete) {
+      deleteClickedRef.current = true;
       onDelete(editingSlice.id);
     }
-  }, [editingSlice, onDelete]);
+  }, [isBusy, editingSlice, onDelete]);
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={handleDialogClose}
+      disableEscapeKeyDown={isBusy}
       maxWidth="md"
       fullWidth
       TransitionProps={{ timeout: 0 }}
     >
       <DialogTitle sx={{ fontWeight: 'bold', pb: 1 }}>
-        {editingSlice ? 'Edit Health Slice' : 'Add New Health Slice'}
+        {editingSlice ? resolvedCopy.editTitle : resolvedCopy.createTitle}
       </DialogTitle>
       <DialogContent
         sx={{
@@ -108,37 +196,68 @@ export const HealthSliceDialog = ({
         }}
       >
         <TextField
-          label="Slice Title"
+          label={resolvedCopy.titleLabel}
           required
           fullWidth
           size="small"
-          placeholder="e.g. Labstations"
+          disabled={isBusy}
+          placeholder={resolvedCopy.titlePlaceholder}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           error={isDuplicateTitle}
           helperText={
             isDuplicateTitle
-              ? 'A slice with this name already exists.'
-              : undefined
+              ? resolvedCopy.duplicateError
+              : showNameCounter
+                ? `${trimmedTitle.length}/${maxNameLength}`
+                : undefined
           }
-          inputProps={{ 'aria-label': 'Slice Title', maxLength: 100 }}
+          inputProps={{
+            'aria-label': resolvedCopy.titleLabel,
+            maxLength: maxNameLength,
+          }}
         />
 
         <Box>
-          <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
-            Slice Filters:
-          </Typography>
-          <HealthFilterBar
-            filterCategoryDatas={filterCategoryDatas}
-            isLoading={filtersLoading}
-            searchPlaceholder="Filter slice by model, pool, board..."
-            disableShortcut
-          />
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              mb: 1,
+            }}
+          >
+            <Typography variant="subtitle2" sx={{ fontWeight: 'bold' }}>
+              {resolvedCopy.filtersLabel}
+            </Typography>
+            {maxFilterLength !== undefined && (
+              <Typography
+                variant="caption"
+                sx={{
+                  color: filterTooLong
+                    ? toneColors.error.main
+                    : fleetColors.textTertiary,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {trimmedFilter.length}/{maxFilterLength} characters
+              </Typography>
+            )}
+          </Box>
+          {renderFilterBar({ open, filter, onFilterChange: setFilter })}
+          {filterTooLong && maxFilterLength !== undefined && (
+            <Typography
+              variant="caption"
+              role="alert"
+              sx={{ color: toneColors.error.main, mt: 0.75, display: 'block' }}
+            >
+              Filter exceeds the {maxFilterLength}-character maximum.
+            </Typography>
+          )}
         </Box>
 
         <Typography variant="caption" color="text.secondary">
-          Note: Slice filters combine with any active global Filter Bar criteria
-          at the top of the page.
+          {resolvedCopy.note}
         </Typography>
 
         {error && <Alert severity="error">{error.message}</Alert>}
@@ -149,13 +268,19 @@ export const HealthSliceDialog = ({
             color="error"
             startIcon={<Delete />}
             onClick={handleDelete}
-            disabled={isSaving}
+            disabled={isBusy}
             sx={{ mr: 'auto', textTransform: 'none' }}
           >
-            Delete Slice
+            {pendingAction === 'delete'
+              ? 'Deleting...'
+              : resolvedCopy.deleteLabel}
           </Button>
         )}
-        <Button onClick={onClose} sx={{ textTransform: 'none' }}>
+        <Button
+          onClick={handleDialogClose}
+          disabled={isBusy}
+          sx={{ textTransform: 'none' }}
+        >
           Cancel
         </Button>
         <Button
@@ -164,7 +289,7 @@ export const HealthSliceDialog = ({
           disabled={!canSave}
           sx={{ textTransform: 'none', fontWeight: 'bold' }}
         >
-          Save Slice
+          {pendingAction === 'save' ? 'Saving...' : resolvedCopy.saveLabel}
         </Button>
       </DialogActions>
     </Dialog>

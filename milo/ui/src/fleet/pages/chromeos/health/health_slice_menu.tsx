@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { DeleteOutline, Edit, PushPin } from '@mui/icons-material';
+import {
+  ArrowBack,
+  ArrowForward,
+  DeleteOutline,
+  Edit,
+  PushPin,
+} from '@mui/icons-material';
 import {
   Divider,
   ListItemIcon,
@@ -21,27 +27,38 @@ import {
   MenuItem,
 } from '@mui/material';
 
-import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+export interface SliceMenuTarget {
+  readonly id: string;
+  readonly name: string;
+}
 
-export interface HealthSliceMenuProps {
-  readonly slice: HealthSlice;
+export interface HealthSliceMenuProps<T extends SliceMenuTarget> {
+  readonly slice: T;
   readonly isDefault: boolean;
   readonly anchorEl: HTMLElement | null;
   readonly onClose: (e?: React.MouseEvent) => void;
-  readonly onEdit: (slice: HealthSlice) => void;
-  readonly onToggleDefault?: (slice: HealthSlice) => void;
-  readonly onDelete?: (slice: HealthSlice) => void;
+  readonly onEdit: (slice: T) => void;
+  readonly onToggleDefault?: (slice: T) => void;
+  readonly onMoveLeft?: (slice: T) => void;
+  readonly onMoveRight?: (slice: T) => void;
+  readonly disableMoveLeft?: boolean;
+  readonly disableMoveRight?: boolean;
+  readonly onDelete?: (slice: T) => void;
 }
 
-export const HealthSliceMenu = ({
+export const HealthSliceMenu = <T extends SliceMenuTarget>({
   slice,
   isDefault,
   anchorEl,
   onClose,
   onEdit,
   onToggleDefault,
+  onMoveLeft,
+  onMoveRight,
+  disableMoveLeft = false,
+  disableMoveRight = false,
   onDelete,
-}: HealthSliceMenuProps) => (
+}: HealthSliceMenuProps<T>) => (
   <Menu
     anchorEl={anchorEl}
     open={Boolean(anchorEl)}
@@ -85,6 +102,44 @@ export const HealthSliceMenu = ({
         </ListItemIcon>
         <ListItemText primaryTypographyProps={{ fontSize: '0.8125rem' }}>
           {isDefault ? 'Remove as default' : 'Set as default view'}
+        </ListItemText>
+      </MenuItem>
+    )}
+
+    {(onMoveLeft || onMoveRight) && <Divider />}
+
+    {onMoveLeft && (
+      <MenuItem
+        disabled={disableMoveLeft}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose(e);
+          onMoveLeft(slice);
+        }}
+      >
+        <ListItemIcon>
+          <ArrowBack fontSize="small" />
+        </ListItemIcon>
+        <ListItemText primaryTypographyProps={{ fontSize: '0.8125rem' }}>
+          Move left
+        </ListItemText>
+      </MenuItem>
+    )}
+
+    {onMoveRight && (
+      <MenuItem
+        disabled={disableMoveRight}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose(e);
+          onMoveRight(slice);
+        }}
+      >
+        <ListItemIcon>
+          <ArrowForward fontSize="small" />
+        </ListItemIcon>
+        <ListItemText primaryTypographyProps={{ fontSize: '0.8125rem' }}>
+          Move right
         </ListItemText>
       </MenuItem>
     )}

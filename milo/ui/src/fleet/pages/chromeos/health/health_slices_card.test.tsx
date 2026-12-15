@@ -13,7 +13,13 @@
 // limitations under the License.
 
 import { UseQueryResult } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { DateTime } from 'luxon';
 import { useState } from 'react';
 
@@ -42,6 +48,9 @@ const useFakeHealthSlices = (): UseHealthSlicesResult => {
     mutate: (arg: T, opts?: { onSuccess?: () => void }) => {
       apply(arg);
       opts?.onSuccess?.();
+    },
+    mutateAsync: async (arg: T) => {
+      apply(arg);
     },
     reset: () => {},
     isPending: false,
@@ -561,10 +570,10 @@ describe('HealthSlicesCard', () => {
     expect(sliceItems[1]).toHaveTextContent('Slice One');
   });
 
-  it('debounces backend persistence of slice order during drag and drop', () => {
+  it('debounces backend persistence of slice order during drag and drop', async () => {
     jest.useFakeTimers();
     try {
-      const mockReorder = jest.fn();
+      const mockReorder = jest.fn().mockResolvedValue(undefined);
       jest.spyOn(UseHealthSlicesModule, 'useHealthSlices').mockReturnValue({
         slicesQuery: {
           data: {
@@ -596,7 +605,7 @@ describe('HealthSlicesCard', () => {
           error: null,
         },
         reorderSlicesMutation: {
-          mutate: mockReorder,
+          mutateAsync: mockReorder,
           isPending: false,
           reset: jest.fn(),
           error: null,
@@ -627,12 +636,40 @@ describe('HealthSlicesCard', () => {
       expect(mockReorder).not.toHaveBeenCalled();
 
       // Advance by 400ms: still not called
-      jest.advanceTimersByTime(400);
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
       expect(mockReorder).not.toHaveBeenCalled();
 
       // Advance past 500ms debounce threshold
-      jest.advanceTimersByTime(200);
+      await act(async () => {
+        jest.advanceTimersByTime(200);
+        await Promise.resolve();
+      });
       expect(mockReorder).toHaveBeenCalledWith(['2', '1']);
+      // Cards stay in the optimistic order after mockReorder resolves (no snap-back)
+      const reorderedItems = screen.getAllByTestId(/^health-slice-item-/);
+      expect(reorderedItems.map((el) => el.textContent)).toEqual([
+        expect.stringContaining('Beta'),
+        expect.stringContaining('Alpha'),
+      ]);
+
+      // Move Beta back right via the card menu ("Move right")
+      const moreButtons = screen.getAllByRole('button', {
+        name: /More options for Beta/i,
+      });
+      fireEvent.click(moreButtons[0]);
+      fireEvent.click(screen.getByRole('menuitem', { name: /Move right/i }));
+      const restoredItems = screen.getAllByTestId(/^health-slice-item-/);
+      expect(restoredItems.map((el) => el.textContent)).toEqual([
+        expect.stringContaining('Alpha'),
+        expect.stringContaining('Beta'),
+      ]);
+      await act(async () => {
+        jest.advanceTimersByTime(600);
+        await Promise.resolve();
+      });
+      expect(mockReorder).toHaveBeenLastCalledWith(['1', '2']);
     } finally {
       jest.useRealTimers();
     }
@@ -641,7 +678,7 @@ describe('HealthSlicesCard', () => {
   it('flushes pending reorder mutation when unmounting during debounce window', () => {
     jest.useFakeTimers();
     try {
-      const mockReorder = jest.fn();
+      const mockReorder = jest.fn().mockResolvedValue(undefined);
       jest.spyOn(UseHealthSlicesModule, 'useHealthSlices').mockReturnValue({
         slicesQuery: {
           data: {
@@ -673,7 +710,7 @@ describe('HealthSlicesCard', () => {
           error: null,
         },
         reorderSlicesMutation: {
-          mutate: mockReorder,
+          mutateAsync: mockReorder,
           isPending: false,
           reset: jest.fn(),
           error: null,
@@ -713,63 +750,96 @@ describe('HealthSlicesCard', () => {
     }
   });
 
-  it('renders error alert when reorder mutation fails', () => {
-    const mockReset = jest.fn();
-    jest.spyOn(UseHealthSlicesModule, 'useHealthSlices').mockReturnValue({
-      slicesQuery: {
-        data: {
-          healthSlices: [
-            { id: '1', name: 'Alpha', filter: '', displayOrder: 0 },
-          ],
+  it('renders error alert and rolls back when reorder mutation fails', async () => {
+    jest.useFakeTimers();
+    try {
+      const mockReorder = jest
+        .fn()
+        .mockRejectedValue(new Error('Database transaction lock conflict'));
+      jest.spyOn(UseHealthSlicesModule, 'useHealthSlices').mockReturnValue({
+        slicesQuery: {
+          data: {
+            healthSlices: [
+              { id: '1', name: 'Alpha', filter: '', displayOrder: 0 },
+              { id: '2', name: 'Beta', filter: '', displayOrder: 1 },
+            ],
+          },
+          isPending: false,
+          isError: false,
+          error: null,
         },
-        isPending: false,
-        isError: false,
-        error: null,
-      },
-      createSliceMutation: {
-        mutate: jest.fn(),
-        isPending: false,
-        reset: jest.fn(),
-        error: null,
-      },
-      updateSliceMutation: {
-        mutate: jest.fn(),
-        isPending: false,
-        reset: jest.fn(),
-        error: null,
-      },
-      deleteSliceMutation: {
-        mutate: jest.fn(),
-        isPending: false,
-        reset: jest.fn(),
-        error: null,
-      },
-      reorderSlicesMutation: {
-        mutate: jest.fn(),
-        isPending: false,
-        isError: true,
-        reset: mockReset,
-        error: new Error('Database transaction lock conflict'),
-      },
-    } as unknown as UseHealthSlicesResult);
+        createSliceMutation: {
+          mutate: jest.fn(),
+          isPending: false,
+          reset: jest.fn(),
+          error: null,
+        },
+        updateSliceMutation: {
+          mutate: jest.fn(),
+          isPending: false,
+          reset: jest.fn(),
+          error: null,
+        },
+        deleteSliceMutation: {
+          mutate: jest.fn(),
+          isPending: false,
+          reset: jest.fn(),
+          error: null,
+        },
+        reorderSlicesMutation: {
+          mutateAsync: mockReorder,
+          isPending: false,
+          reset: jest.fn(),
+          error: null,
+        },
+      } as unknown as UseHealthSlicesResult);
 
-    render(
-      <FakeContextProvider>
-        <ShortcutProvider>
-          <HealthSlicesCard />
-        </ShortcutProvider>
-      </FakeContextProvider>,
-    );
+      render(
+        <FakeContextProvider>
+          <ShortcutProvider>
+            <HealthSlicesCard />
+          </ShortcutProvider>
+        </FakeContextProvider>,
+      );
 
-    expect(
-      screen.getByText(
-        'Failed to save slice order: Database transaction lock conflict',
-      ),
-    ).toBeInTheDocument();
+      const sliceItems = screen.getAllByTestId(/^health-slice-item-/);
+      const dataTransfer = {
+        setData: jest.fn(),
+        effectAllowed: 'move',
+        dropEffect: 'move',
+      };
 
-    const closeButton = screen.getByRole('button', { name: /close/i });
-    fireEvent.click(closeButton);
-    expect(mockReset).toHaveBeenCalled();
+      fireEvent.dragStart(sliceItems[1], { dataTransfer });
+      fireEvent.dragOver(sliceItems[0], { dataTransfer });
+      fireEvent.drop(sliceItems[0], { dataTransfer });
+      fireEvent.dragEnd(sliceItems[1]);
+
+      await act(async () => {
+        jest.advanceTimersByTime(600);
+        await Promise.resolve();
+      });
+
+      expect(
+        screen.getByText(
+          'Failed to save slice order: Database transaction lock conflict',
+        ),
+      ).toBeInTheDocument();
+
+      // Rolls back to original server order
+      const afterRollback = screen.getAllByTestId(/^health-slice-item-/);
+      expect(afterRollback[0]).toHaveTextContent('Alpha');
+      expect(afterRollback[1]).toHaveTextContent('Beta');
+
+      const closeButton = screen.getByRole('button', { name: /close/i });
+      fireEvent.click(closeButton);
+      expect(
+        screen.queryByText(
+          'Failed to save slice order: Database transaction lock conflict',
+        ),
+      ).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('auto-purges stale defaultSliceId when server slices do not contain it', () => {

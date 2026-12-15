@@ -13,37 +13,28 @@
 // limitations under the License.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
-import {
-  safeLocalStorageGet,
-  safeLocalStorageRemove,
-  safeLocalStorageSet,
-} from '@/fleet/utils/storage';
-import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+
+import {
+  useDefaultSliceStorage,
+  useDefaultSliceSyncEffect,
+} from './use_default_slice';
 
 export const HEALTH_SLICES_QUERY_KEY = ['ListHealthSlices'];
 export const DEFAULT_SLICE_STORAGE_KEY =
   'fleet.chromeos.health.default_slice_id';
 
-export const useDefaultSlice = () => {
-  const [defaultSliceId, setDefaultSliceIdState] = useState<string | null>(() =>
-    safeLocalStorageGet(DEFAULT_SLICE_STORAGE_KEY),
-  );
+export const useDefaultSlice = () =>
+  useDefaultSliceStorage(DEFAULT_SLICE_STORAGE_KEY);
 
-  const setDefaultSliceId = useCallback((id: string | null) => {
-    setDefaultSliceIdState(id);
-    if (id === null) {
-      safeLocalStorageRemove(DEFAULT_SLICE_STORAGE_KEY);
-    } else {
-      safeLocalStorageSet(DEFAULT_SLICE_STORAGE_KEY, id);
-    }
-  }, []);
-
-  return { defaultSliceId, setDefaultSliceId };
+export const useHealthSlicesQuery = () => {
+  const client = useFleetConsoleClient();
+  return useQuery({
+    ...client.ListHealthSlices.query({}),
+    queryKey: HEALTH_SLICES_QUERY_KEY,
+  });
 };
 
 /**
@@ -51,58 +42,22 @@ export const useDefaultSlice = () => {
  * lands on the page with no active ?filters= query param.
  */
 export const useDefaultSliceSync = () => {
-  const [searchParams, setSearchParams] = useSyncedSearchParams();
   const { defaultSliceId, setDefaultSliceId } = useDefaultSlice();
-  const { slicesQuery } = useHealthSlices();
-  const hasAppliedDefaultRef = useRef(false);
+  const slicesQuery = useHealthSlicesQuery();
 
-  useEffect(() => {
-    if (hasAppliedDefaultRef.current) return;
-    if (!defaultSliceId) {
-      hasAppliedDefaultRef.current = true;
-      return;
-    }
-    if (!slicesQuery.data) return;
-
-    hasAppliedDefaultRef.current = true;
-    const defaultSlice = slicesQuery.data.healthSlices?.find(
-      (s) => s.id === defaultSliceId,
-    );
-    if (!defaultSlice) {
-      // Auto-purge stale defaultSliceId if the slice was deleted.
-      setDefaultSliceId(null);
-      return;
-    }
-
-    if (!searchParams.has(FILTERS_PARAM_KEY)) {
-      if (defaultSlice.filter.trim()) {
-        setSearchParams(
-          (prev) => {
-            const next = new URLSearchParams(prev);
-            next.set(FILTERS_PARAM_KEY, defaultSlice.filter.trim());
-            return next;
-          },
-          { replace: true },
-        );
-      }
-    }
-  }, [
+  useDefaultSliceSyncEffect({
+    scopeKey: 'chromeos',
+    slices: slicesQuery.data?.healthSlices,
     defaultSliceId,
     setDefaultSliceId,
-    slicesQuery.data,
-    searchParams,
-    setSearchParams,
-  ]);
+  });
 };
 
 export const useHealthSlices = () => {
   const client = useFleetConsoleClient();
   const queryClient = useQueryClient();
 
-  const slicesQuery = useQuery({
-    ...client.ListHealthSlices.query({}),
-    queryKey: HEALTH_SLICES_QUERY_KEY,
-  });
+  const slicesQuery = useHealthSlicesQuery();
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: HEALTH_SLICES_QUERY_KEY });
