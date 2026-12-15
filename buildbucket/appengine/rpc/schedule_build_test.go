@@ -42,7 +42,6 @@ import (
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/logging/memlogger"
 	luciCmProto "go.chromium.org/luci/common/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -82,19 +81,19 @@ func TestScheduleBuild(t *testing.T) {
 	// Note: request deduplication IDs depend on a hash of this value.
 	const userID = identity.Identity("user:caller@example.com")
 
-	ftt.Run("builderMatches", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("builderMatches", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			assert.Loosely(t, builderMatches("", nil), should.BeTrue)
 			assert.Loosely(t, builderMatches("project/bucket/builder", nil), should.BeTrue)
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			p := &pb.BuilderPredicate{}
 			assert.Loosely(t, builderMatches("", p), should.BeTrue)
 			assert.Loosely(t, builderMatches("project/bucket/builder", p), should.BeTrue)
 		})
 
-		t.Run("regex", func(t *ftt.Test) {
+		t.Run("regex", func(t *testing.T) {
 			p := &pb.BuilderPredicate{
 				Regex: []string{
 					"project/bucket/.+",
@@ -105,7 +104,7 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, builderMatches("project/other/builder", p), should.BeFalse)
 		})
 
-		t.Run("regex exclude", func(t *ftt.Test) {
+		t.Run("regex exclude", func(t *testing.T) {
 			p := &pb.BuilderPredicate{
 				RegexExclude: []string{
 					"project/bucket/.+",
@@ -116,7 +115,7 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, builderMatches("project/other/builder", p), should.BeTrue)
 		})
 
-		t.Run("regex exclude > regex", func(t *ftt.Test) {
+		t.Run("regex exclude > regex", func(t *testing.T) {
 			p := &pb.BuilderPredicate{
 				Regex: []string{
 					"project/bucket/.+",
@@ -131,13 +130,17 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("generateBuildNumbers", t, func(t *ftt.Test) {
-		ctx := metrics.WithServiceInfo(memory.Use(context.Background()), "svc", "job", "ins")
-		ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("generateBuildNumbers", func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := metrics.WithServiceInfo(memory.Use(context.Background()), "svc", "job", "ins")
+			ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			return ctx
+		}
 
-		t.Run("one", func(t *ftt.Test) {
+		t.Run("one", func(t *testing.T) {
+			ctx := setup()
 			blds := []*model.Build{
 				{
 					Proto: &pb.Build{
@@ -168,7 +171,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("many", func(t *ftt.Test) {
+		t.Run("many", func(t *testing.T) {
+			ctx := setup()
 			blds := []*model.Build{
 				{
 					Proto: &pb.Build{
@@ -244,26 +248,31 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("scheduleRequestFromTemplate", t, func(t *ftt.Test) {
-		ctx := metrics.WithServiceInfo(memory.Use(context.Background()), "svc", "job", "ins")
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-			FakeDB: authtest.NewFakeDB(
-				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
-			),
-		})
+	t.Run("scheduleRequestFromTemplate", func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := metrics.WithServiceInfo(memory.Use(context.Background()), "svc", "job", "ins")
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB: authtest.NewFakeDB(
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
+				),
+			})
 
-		testutil.PutBucket(ctx, "project", "bucket", nil)
+			testutil.PutBucket(ctx, "project", "bucket", nil)
+			return ctx
+		}
 
-		t.Run("nil", func(t *ftt.Test) {
+		t.Run("nil", func(t *testing.T) {
+			ctx := setup()
 			ret, err := scheduleRequestFromTemplate(ctx, nil)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, ret, should.BeNil)
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{}
 			ret, err := scheduleRequestFromTemplate(ctx, req)
 			assert.Loosely(t, err, should.BeNil)
@@ -271,7 +280,8 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, ret, should.Resemble(&pb.ScheduleBuildRequest{}))
 		})
 
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				TemplateBuildId: 1,
 			}
@@ -283,7 +293,8 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, ret, should.BeNil)
 		})
 
-		t.Run("permission denied", func(t *ftt.Test) {
+		t.Run("permission denied", func(t *testing.T) {
+			ctx := setup()
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: "user:unauthorized@example.com",
 			})
@@ -308,23 +319,29 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, ret, should.BeNil)
 		})
 
-		t.Run("canary", func(t *ftt.Test) {
-			t.Run("false default", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, &model.Build{
-					Proto: &pb.Build{
-						Id: 1,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
+		t.Run("canary", func(t *testing.T) {
+			t.Run("false default", func(t *testing.T) {
+				setupBuild := func(t *testing.T) context.Context {
+					t.Helper()
+					ctx := setup()
+					assert.Loosely(t, datastore.Put(ctx, &model.Build{
+						Proto: &pb.Build{
+							Id: 1,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
 						},
-					},
-					Experiments: []string{
-						"-" + bb.ExperimentBBCanarySoftware,
-					},
-				}), should.BeNil)
+						Experiments: []string{
+							"-" + bb.ExperimentBBCanarySoftware,
+						},
+					}), should.BeNil)
+					return ctx
+				}
 
-				t.Run("merge", func(t *ftt.Test) {
+				t.Run("merge", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Experiments:     map[string]bool{bb.ExperimentBBCanarySoftware: true},
@@ -348,7 +365,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 					}
@@ -371,22 +389,28 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("true default", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, &model.Build{
-					Proto: &pb.Build{
-						Id: 1,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
+			t.Run("true default", func(t *testing.T) {
+				setupBuild := func(t *testing.T) context.Context {
+					t.Helper()
+					ctx := setup()
+					assert.Loosely(t, datastore.Put(ctx, &model.Build{
+						Proto: &pb.Build{
+							Id: 1,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
 						},
-					},
-					Experiments: []string{
-						"+" + bb.ExperimentBBCanarySoftware,
-					},
-				}), should.BeNil)
+						Experiments: []string{
+							"+" + bb.ExperimentBBCanarySoftware,
+						},
+					}), should.BeNil)
+					return ctx
+				}
 
-				t.Run("merge", func(t *ftt.Test) {
+				t.Run("merge", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Experiments: map[string]bool{
@@ -414,7 +438,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 					}
@@ -438,21 +463,27 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("critical", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("critical", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Critical: pb.Trinary_YES,
 					},
-					Critical: pb.Trinary_YES,
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("merge", func(t *ftt.Test) {
+			t.Run("merge", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Critical:        pb.Trinary_NO,
@@ -477,7 +508,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -501,25 +533,31 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("exe", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("exe", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Exe: &pb.Executable{
+							CipdPackage: "package",
+							CipdVersion: "version",
+						},
 					},
-					Exe: &pb.Executable{
-						CipdPackage: "package",
-						CipdVersion: "version",
-					},
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("merge", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("merge", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Exe:             &pb.Executable{},
@@ -544,7 +582,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("non-empty", func(t *ftt.Test) {
+				t.Run("non-empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Exe: &pb.Executable{
@@ -579,7 +618,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -606,31 +646,37 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("gerrit changes", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-					Input: &pb.Build_Input{
-						GerritChanges: []*pb.GerritChange{
-							{
-								Host:     "example.com",
-								Project:  "project",
-								Change:   1,
-								Patchset: 1,
+		t.Run("gerrit changes", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+						Input: &pb.Build_Input{
+							GerritChanges: []*pb.GerritChange{
+								{
+									Host:     "example.com",
+									Project:  "project",
+									Change:   1,
+									Patchset: 1,
+								},
 							},
 						},
 					},
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("merge", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("merge", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						GerritChanges:   []*pb.GerritChange{},
@@ -662,7 +708,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("non-empty", func(t *ftt.Test) {
+				t.Run("non-empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						GerritChanges: []*pb.GerritChange{
@@ -709,7 +756,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -740,7 +788,8 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("gitiles commit", func(t *ftt.Test) {
+		t.Run("gitiles commit", func(t *testing.T) {
+			ctx := setup()
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -785,25 +834,36 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("input properties", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("input properties", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
 					},
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
-
-			t.Run("empty", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
-					Build: datastore.MakeKey(ctx, "Build", 1),
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
 				}), should.BeNil)
+				return ctx
+			}
 
-				t.Run("merge", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
+				setupEmpty := func(t *testing.T) context.Context {
+					t.Helper()
+					ctx := setupBuild(t)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
+						Build: datastore.MakeKey(ctx, "Build", 1),
+					}), should.BeNil)
+					return ctx
+				}
+
+				t.Run("merge", func(t *testing.T) {
+					ctx := setupEmpty(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Properties: &structpb.Struct{
@@ -852,7 +912,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setupEmpty(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 					}
@@ -875,22 +936,28 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("non-empty", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
-					Build: datastore.MakeKey(ctx, "Build", 1),
-					Proto: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"input": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "input value",
+			t.Run("non-empty", func(t *testing.T) {
+				setupNonEmpty := func(t *testing.T) context.Context {
+					t.Helper()
+					ctx := setupBuild(t)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
+						Build: datastore.MakeKey(ctx, "Build", 1),
+						Proto: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"input": {
+									Kind: &structpb.Value_StringValue{
+										StringValue: "input value",
+									},
 								},
 							},
 						},
-					},
-				}), should.BeNil)
+					}), should.BeNil)
+					return ctx
+				}
 
-				t.Run("merge", func(t *ftt.Test) {
-					t.Run("empty", func(t *ftt.Test) {
+				t.Run("merge", func(t *testing.T) {
+					t.Run("empty", func(t *testing.T) {
+						ctx := setupNonEmpty(t)
 						req := &pb.ScheduleBuildRequest{
 							TemplateBuildId: 1,
 							Properties:      &structpb.Struct{},
@@ -915,7 +982,8 @@ func TestScheduleBuild(t *testing.T) {
 						}))
 					})
 
-					t.Run("non-empty", func(t *ftt.Test) {
+					t.Run("non-empty", func(t *testing.T) {
+						ctx := setupNonEmpty(t)
 						req := &pb.ScheduleBuildRequest{
 							TemplateBuildId: 1,
 							Properties: &structpb.Struct{
@@ -965,7 +1033,8 @@ func TestScheduleBuild(t *testing.T) {
 					})
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setupNonEmpty(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 					}
@@ -998,24 +1067,30 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("tags", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("tags", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
 					},
-				},
-				Tags: []string{
-					"key:value",
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
+					Tags: []string{
+						"key:value",
+					},
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("merge", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("merge", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Tags:            []*pb.StringPair{},
@@ -1045,7 +1120,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("non-empty", func(t *ftt.Test) {
+				t.Run("non-empty", func(t *testing.T) {
+					ctx := setupBuild(t)
 					req := &pb.ScheduleBuildRequest{
 						TemplateBuildId: 1,
 						Tags: []*pb.StringPair{
@@ -1086,7 +1162,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -1115,31 +1192,37 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("requested dimensions", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
-				Build: datastore.MakeKey(ctx, "Build", 1),
-				Proto: &pb.BuildInfra{
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
-						RequestedDimensions: []*pb.RequestedDimension{
-							{Key: "key_in_db", Value: "value_in_db"},
+		t.Run("requested dimensions", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
 						},
 					},
-				},
-			}), should.BeNil)
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
+					Build: datastore.MakeKey(ctx, "Build", 1),
+					Proto: &pb.BuildInfra{
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+							RequestedDimensions: []*pb.RequestedDimension{
+								{Key: "key_in_db", Value: "value_in_db"},
+							},
+						},
+					},
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -1161,7 +1244,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("override", func(t *ftt.Test) {
+			t.Run("override", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Dimensions: []*pb.RequestedDimension{
@@ -1187,28 +1271,34 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("priority", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("priority", func(t *testing.T) {
+			setupBuild := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
 					},
-				},
-				Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
-				Build: datastore.MakeKey(ctx, "Build", 1),
-				Proto: &pb.BuildInfra{
-					Swarming: &pb.BuildInfra_Swarming{
-						Priority: int32(30),
+					Experiments: []string{"-" + bb.ExperimentBBCanarySoftware},
+				}), should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
+					Build: datastore.MakeKey(ctx, "Build", 1),
+					Proto: &pb.BuildInfra{
+						Swarming: &pb.BuildInfra_Swarming{
+							Priority: int32(30),
+						},
 					},
-				},
-			}), should.BeNil)
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 				}
@@ -1228,7 +1318,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("override", func(t *ftt.Test) {
+			t.Run("override", func(t *testing.T) {
+				ctx := setupBuild(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Priority:        int32(25),
@@ -1250,7 +1341,8 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
+			ctx := setup()
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -1284,9 +1376,9 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setDimensions", t, func(t *ftt.Test) {
-		t.Run("config", func(t *ftt.Test) {
-			t.Run("omit", func(t *ftt.Test) {
+	t.Run("setDimensions", func(t *testing.T) {
+		t.Run("config", func(t *testing.T) {
+			t.Run("omit", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Dimensions: []string{
 						"key:",
@@ -1302,7 +1394,7 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, b.Infra.Backend, should.Resemble(&pb.BuildInfra_Backend{}))
 			})
 
-			t.Run("simple", func(t *ftt.Test) {
+			t.Run("simple", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Dimensions: []string{
 						"key:value",
@@ -1325,7 +1417,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("expiration", func(t *ftt.Test) {
+			t.Run("expiration", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Dimensions: []string{
 						"1:key:value",
@@ -1351,7 +1443,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("many", func(t *ftt.Test) {
+			t.Run("many", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Dimensions: []string{
 						"key:",
@@ -1428,7 +1520,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("auto builder", func(t *ftt.Test) {
+			t.Run("auto builder", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					AutoBuilderDimension: pb.Toggle_YES,
 					Name:                 "builder",
@@ -1450,7 +1542,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("builder > auto builder", func(t *ftt.Test) {
+			t.Run("builder > auto builder", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					AutoBuilderDimension: pb.Toggle_YES,
 					Dimensions: []string{
@@ -1478,7 +1570,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("omit builder > auto builder", func(t *ftt.Test) {
+			t.Run("omit builder > auto builder", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					AutoBuilderDimension: pb.Toggle_YES,
 					Dimensions: []string{
@@ -1497,7 +1589,7 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("request", func(t *ftt.Test) {
+		t.Run("request", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Dimensions: []*pb.RequestedDimension{
 					{
@@ -1529,7 +1621,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("request > config", func(t *ftt.Test) {
+		t.Run("request > config", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Dimensions: []*pb.RequestedDimension{
 					{
@@ -1608,15 +1700,15 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setExecutable", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("setExecutable", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			b := &pb.Build{}
 
 			setExecutable(nil, nil, b)
 			assert.Loosely(t, b.Exe, should.Resemble(&pb.Executable{}))
 		})
 
-		t.Run("request only", func(t *ftt.Test) {
+		t.Run("request only", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Exe: &pb.Executable{
 					CipdPackage: "package",
@@ -1632,8 +1724,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("config only", func(t *ftt.Test) {
-			t.Run("exe", func(t *ftt.Test) {
+		t.Run("config only", func(t *testing.T) {
+			t.Run("exe", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Exe: &pb.Executable{
 						CipdPackage: "package",
@@ -1651,7 +1743,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("recipe", func(t *ftt.Test) {
+			t.Run("recipe", func(t *testing.T) {
 				cfg := &pb.BuilderConfig{
 					Exe: &pb.Executable{
 						CipdPackage: "package 1",
@@ -1674,7 +1766,7 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("request > config", func(t *ftt.Test) {
+		t.Run("request > config", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Exe: &pb.Executable{
 					CipdPackage: "package 1",
@@ -1700,305 +1792,338 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setExperiments", t, func(t *ftt.Test) {
-		ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-
-		// settings.cfg
-		gCfg := &pb.SettingsCfg{
-			Experiment: &pb.ExperimentSettings{},
+	t.Run("setExperiments", func(t *testing.T) {
+		type expFixture struct {
+			gCfg        *pb.SettingsCfg
+			cfg         *pb.BuilderConfig
+			ent         *model.Build
+			expect      *model.Build
+			req         *pb.ScheduleBuildRequest
+			setExps     func(params *scheduleBuildsParams)
+			initReasons func() map[string]pb.BuildInfra_Buildbucket_ExperimentReason
 		}
 
-		// builder config
-		cfg := &pb.BuilderConfig{
-			Experiments: map[string]int32{},
-		}
+		setup := func() *expFixture {
+			ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
+			ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
 
-		// base datastore entity (and embedded Build Proto)
-		ent := &model.Build{
-			Proto: &pb.Build{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Exe: &pb.Executable{},
-				Infra: &pb.BuildInfra{
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
+			// settings.cfg
+			gCfg := &pb.SettingsCfg{
+				Experiment: &pb.ExperimentSettings{},
+			}
+
+			// builder config
+			cfg := &pb.BuilderConfig{
+				Experiments: map[string]int32{},
+			}
+
+			// base datastore entity (and embedded Build Proto)
+			ent := &model.Build{
+				Proto: &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
 					},
-				},
-				Input: &pb.Build_Input{},
-			},
-		}
-
-		expect := &model.Build{
-			Proto: &pb.Build{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Exe: &pb.Executable{
-					Cmd: []string{"recipes"},
-				},
-				Infra: &pb.BuildInfra{
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
+					Exe: &pb.Executable{},
+					Infra: &pb.BuildInfra{
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+						},
 					},
+					Input: &pb.Build_Input{},
 				},
-				Input: &pb.Build_Input{},
-			},
+			}
+
+			expect := &model.Build{
+				Proto: &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
+					},
+					Exe: &pb.Executable{
+						Cmd: []string{"recipes"},
+					},
+					Infra: &pb.BuildInfra{
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+						},
+					},
+					Input: &pb.Build_Input{},
+				},
+			}
+
+			req := &pb.ScheduleBuildRequest{
+				Experiments: map[string]bool{},
+			}
+
+			return &expFixture{
+				gCfg:   gCfg,
+				cfg:    cfg,
+				ent:    ent,
+				expect: expect,
+				req:    req,
+				setExps: func(params *scheduleBuildsParams) {
+					normalizeSchedule(req)
+					setExperiments(ctx, req, cfg, gCfg, ent.Proto, params)
+					setExperimentsFromProto(ent)
+				},
+				initReasons: func() map[string]pb.BuildInfra_Buildbucket_ExperimentReason {
+					er := make(map[string]pb.BuildInfra_Buildbucket_ExperimentReason)
+					expect.Proto.Infra.Buildbucket.ExperimentReasons = er
+					return er
+				},
+			}
 		}
 
-		req := &pb.ScheduleBuildRequest{
-			Experiments: map[string]bool{},
-		}
-
-		setExps := func(params *scheduleBuildsParams) {
-			normalizeSchedule(req)
-			setExperiments(ctx, req, cfg, gCfg, ent.Proto, params)
-			setExperimentsFromProto(ent)
-		}
-		initReasons := func() map[string]pb.BuildInfra_Buildbucket_ExperimentReason {
-			er := make(map[string]pb.BuildInfra_Buildbucket_ExperimentReason)
-			expect.Proto.Infra.Buildbucket.ExperimentReasons = er
-			return er
-		}
-
-		t.Run("nil", func(t *ftt.Test) {
-			setExps(nil)
-			assert.Loosely(t, ent, should.Resemble(expect))
+		t.Run("nil", func(t *testing.T) {
+			f := setup()
+			f.setExps(nil)
+			assert.Loosely(t, f.ent, should.Resemble(f.expect))
 		})
 
-		t.Run("dice rolling works", func(t *ftt.Test) {
+		t.Run("dice rolling works", func(t *testing.T) {
+			f := setup()
 			for i := 0; i < 100; i += 10 {
-				cfg.Experiments["exp"+strconv.Itoa(i)] = int32(i)
+				f.cfg.Experiments["exp"+strconv.Itoa(i)] = int32(i)
 			}
-			setExps(nil)
+			f.setExps(nil)
 
-			assert.Loosely(t, ent.Proto.Input.Experiments, should.Resemble([]string{
+			assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Resemble([]string{
 				"exp60", "exp70", "exp80", "exp90",
 			}))
 		})
 
-		t.Run("command", func(t *ftt.Test) {
-			t.Run("recipes", func(t *ftt.Test) {
-				req.Experiments[bb.ExperimentBBAgent] = false
-				setExps(nil)
+		t.Run("command", func(t *testing.T) {
+			t.Run("recipes", func(t *testing.T) {
+				f := setup()
+				f.req.Experiments[bb.ExperimentBBAgent] = false
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Exe, should.Resemble(&pb.Executable{
+				assert.Loosely(t, f.ent.Proto.Exe, should.Resemble(&pb.Executable{
 					Cmd: []string{"recipes"},
 				}))
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
 					should.Equal(pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED))
 			})
 
-			t.Run("recipes (explicit)", func(t *ftt.Test) {
-				ent.Proto.Exe.Cmd = []string{"recipes"}
-				req.Experiments[bb.ExperimentBBAgent] = false
-				setExps(nil)
+			t.Run("recipes (explicit)", func(t *testing.T) {
+				f := setup()
+				f.ent.Proto.Exe.Cmd = []string{"recipes"}
+				f.req.Experiments[bb.ExperimentBBAgent] = false
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Exe, should.Resemble(&pb.Executable{
+				assert.Loosely(t, f.ent.Proto.Exe, should.Resemble(&pb.Executable{
 					Cmd: []string{"recipes"},
 				}))
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.BeEmpty)
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.BeEmpty)
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
 					should.Equal(pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_BUILDER_CONFIG))
 			})
 
-			t.Run("luciexe (experiment)", func(t *ftt.Test) {
-				req.Experiments[bb.ExperimentBBAgent] = true
-				setExps(nil)
+			t.Run("luciexe (experiment)", func(t *testing.T) {
+				f := setup()
+				f.req.Experiments[bb.ExperimentBBAgent] = true
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Exe, should.Resemble(&pb.Executable{
+				assert.Loosely(t, f.ent.Proto.Exe, should.Resemble(&pb.Executable{
 					Cmd: []string{"luciexe"},
 				}))
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
-				assert.Loosely(t, ent.Experiments, should.Contain("+"+bb.ExperimentBBAgent))
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
+				assert.Loosely(t, f.ent.Experiments, should.Contain("+"+bb.ExperimentBBAgent))
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
 					should.Equal(pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED))
 			})
 
-			t.Run("luciexe (explicit)", func(t *ftt.Test) {
-				ent.Proto.Exe.Cmd = []string{"luciexe"}
-				setExps(nil)
+			t.Run("luciexe (explicit)", func(t *testing.T) {
+				f := setup()
+				f.ent.Proto.Exe.Cmd = []string{"luciexe"}
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Exe, should.Resemble(&pb.Executable{
+				assert.Loosely(t, f.ent.Proto.Exe, should.Resemble(&pb.Executable{
 					Cmd: []string{"luciexe"},
 				}))
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
 					should.Equal(pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_BUILDER_CONFIG))
 			})
 
-			t.Run("cmd > experiment", func(t *ftt.Test) {
-				req.Experiments[bb.ExperimentBBAgent] = false
-				ent.Proto.Exe.Cmd = []string{"command"}
-				setExps(nil)
+			t.Run("cmd > experiment", func(t *testing.T) {
+				f := setup()
+				f.req.Experiments[bb.ExperimentBBAgent] = false
+				f.ent.Proto.Exe.Cmd = []string{"command"}
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Exe, should.Resemble(&pb.Executable{
+				assert.Loosely(t, f.ent.Proto.Exe, should.Resemble(&pb.Executable{
 					Cmd: []string{"command"},
 				}))
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Contain(bb.ExperimentBBAgent))
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons[bb.ExperimentBBAgent],
 					should.Equal(pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_BUILDER_CONFIG))
 			})
 		})
 
-		t.Run("request only", func(t *ftt.Test) {
-			req.Experiments["experiment1"] = true
-			req.Experiments["experiment2"] = false
-			setExps(nil)
+		t.Run("request only", func(t *testing.T) {
+			f := setup()
+			f.req.Experiments["experiment1"] = true
+			f.req.Experiments["experiment2"] = false
+			f.setExps(nil)
 
-			expect.Experiments = []string{
+			f.expect.Experiments = []string{
 				"+experiment1",
 				"-experiment2",
 			}
-			expect.Proto.Input.Experiments = []string{"experiment1"}
-			er := initReasons()
+			f.expect.Proto.Input.Experiments = []string{"experiment1"}
+			er := f.initReasons()
 			er["experiment1"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 			er["experiment2"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-			assert.Loosely(t, ent, should.Resemble(expect))
+			assert.Loosely(t, f.ent, should.Resemble(f.expect))
 		})
 
-		t.Run("legacy only", func(t *ftt.Test) {
-			req.Canary = pb.Trinary_YES
-			req.Experimental = pb.Trinary_NO
-			setExps(nil)
+		t.Run("legacy only", func(t *testing.T) {
+			f := setup()
+			f.req.Canary = pb.Trinary_YES
+			f.req.Experimental = pb.Trinary_NO
+			f.setExps(nil)
 
-			expect.Canary = true
-			expect.Experiments = []string{
+			f.expect.Canary = true
+			f.expect.Experiments = []string{
 				"+" + bb.ExperimentBBCanarySoftware,
 				"-" + bb.ExperimentNonProduction,
 			}
-			expect.Proto.Canary = true
-			expect.Proto.Input.Experiments = []string{bb.ExperimentBBCanarySoftware}
-			er := initReasons()
+			f.expect.Proto.Canary = true
+			f.expect.Proto.Input.Experiments = []string{bb.ExperimentBBCanarySoftware}
+			er := f.initReasons()
 			er[bb.ExperimentBBCanarySoftware] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 			er[bb.ExperimentNonProduction] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-			assert.Loosely(t, ent, should.Resemble(expect))
+			assert.Loosely(t, f.ent, should.Resemble(f.expect))
 		})
 
-		t.Run("config only", func(t *ftt.Test) {
-			cfg.Experiments["experiment1"] = 100
-			cfg.Experiments["experiment2"] = 0
-			setExps(nil)
+		t.Run("config only", func(t *testing.T) {
+			f := setup()
+			f.cfg.Experiments["experiment1"] = 100
+			f.cfg.Experiments["experiment2"] = 0
+			f.setExps(nil)
 
-			expect.Experiments = []string{
+			f.expect.Experiments = []string{
 				"+experiment1",
 				"-experiment2",
 			}
-			expect.Proto.Input.Experiments = []string{"experiment1"}
-			er := initReasons()
+			f.expect.Proto.Input.Experiments = []string{"experiment1"}
+			er := f.initReasons()
 			er["experiment1"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_BUILDER_CONFIG
 			er["experiment2"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_BUILDER_CONFIG
 
-			assert.Loosely(t, ent, should.Resemble(expect))
+			assert.Loosely(t, f.ent, should.Resemble(f.expect))
 		})
 
-		t.Run("override", func(t *ftt.Test) {
-			t.Run("request > legacy", func(t *ftt.Test) {
-				req.Canary = pb.Trinary_YES
-				req.Experimental = pb.Trinary_NO
-				req.Experiments[bb.ExperimentBBCanarySoftware] = false
-				req.Experiments[bb.ExperimentNonProduction] = true
-				setExps(nil)
+		t.Run("override", func(t *testing.T) {
+			t.Run("request > legacy", func(t *testing.T) {
+				f := setup()
+				f.req.Canary = pb.Trinary_YES
+				f.req.Experimental = pb.Trinary_NO
+				f.req.Experiments[bb.ExperimentBBCanarySoftware] = false
+				f.req.Experiments[bb.ExperimentNonProduction] = true
+				f.setExps(nil)
 
-				expect.Experiments = []string{
+				f.expect.Experiments = []string{
 					"+" + bb.ExperimentNonProduction,
 					"-" + bb.ExperimentBBCanarySoftware,
 				}
-				expect.Experimental = true
-				expect.Proto.Input.Experimental = true
-				expect.Proto.Input.Experiments = []string{bb.ExperimentNonProduction}
-				er := initReasons()
+				f.expect.Experimental = true
+				f.expect.Proto.Input.Experimental = true
+				f.expect.Proto.Input.Experiments = []string{bb.ExperimentNonProduction}
+				er := f.initReasons()
 				er[bb.ExperimentNonProduction] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er[bb.ExperimentBBCanarySoftware] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-				assert.Loosely(t, ent, should.Resemble(expect))
+				assert.Loosely(t, f.ent, should.Resemble(f.expect))
 			})
 
-			t.Run("legacy > config", func(t *ftt.Test) {
-				req.Canary = pb.Trinary_YES
-				req.Experimental = pb.Trinary_NO
-				cfg.Experiments[bb.ExperimentBBCanarySoftware] = 0
-				cfg.Experiments[bb.ExperimentNonProduction] = 100
-				setExps(nil)
+			t.Run("legacy > config", func(t *testing.T) {
+				f := setup()
+				f.req.Canary = pb.Trinary_YES
+				f.req.Experimental = pb.Trinary_NO
+				f.cfg.Experiments[bb.ExperimentBBCanarySoftware] = 0
+				f.cfg.Experiments[bb.ExperimentNonProduction] = 100
+				f.setExps(nil)
 
-				expect.Experiments = []string{
+				f.expect.Experiments = []string{
 					"+" + bb.ExperimentBBCanarySoftware,
 					"-" + bb.ExperimentNonProduction,
 				}
-				expect.Canary = true
-				expect.Proto.Canary = true
-				expect.Proto.Input.Experiments = []string{bb.ExperimentBBCanarySoftware}
-				er := initReasons()
+				f.expect.Canary = true
+				f.expect.Proto.Canary = true
+				f.expect.Proto.Input.Experiments = []string{bb.ExperimentBBCanarySoftware}
+				er := f.initReasons()
 				er[bb.ExperimentNonProduction] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er[bb.ExperimentBBCanarySoftware] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-				assert.Loosely(t, ent, should.Resemble(expect))
+				assert.Loosely(t, f.ent, should.Resemble(f.expect))
 			})
 
-			t.Run("request > config", func(t *ftt.Test) {
-				req.Experiments["experiment1"] = true
-				req.Experiments["experiment2"] = false
-				cfg.Experiments["experiment1"] = 0
-				cfg.Experiments["experiment2"] = 100
-				setExps(nil)
+			t.Run("request > config", func(t *testing.T) {
+				f := setup()
+				f.req.Experiments["experiment1"] = true
+				f.req.Experiments["experiment2"] = false
+				f.cfg.Experiments["experiment1"] = 0
+				f.cfg.Experiments["experiment2"] = 100
+				f.setExps(nil)
 
-				expect.Experiments = []string{
+				f.expect.Experiments = []string{
 					"+experiment1",
 					"-experiment2",
 				}
-				expect.Proto.Input.Experiments = []string{"experiment1"}
-				er := initReasons()
+				f.expect.Proto.Input.Experiments = []string{"experiment1"}
+				er := f.initReasons()
 				er["experiment1"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er["experiment2"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-				assert.Loosely(t, ent, should.Resemble(expect))
+				assert.Loosely(t, f.ent, should.Resemble(f.expect))
 			})
 
-			t.Run("request > legacy > config", func(t *ftt.Test) {
-				req.Canary = pb.Trinary_YES
-				req.Experimental = pb.Trinary_NO
-				req.Experiments[bb.ExperimentBBCanarySoftware] = false
-				req.Experiments[bb.ExperimentNonProduction] = true
-				req.Experiments["experiment1"] = true
-				req.Experiments["experiment2"] = false
-				cfg.Experiments[bb.ExperimentBBCanarySoftware] = 100
-				cfg.Experiments[bb.ExperimentNonProduction] = 100
-				cfg.Experiments["experiment1"] = 0
-				cfg.Experiments["experiment2"] = 0
-				setExps(nil)
+			t.Run("request > legacy > config", func(t *testing.T) {
+				f := setup()
+				f.req.Canary = pb.Trinary_YES
+				f.req.Experimental = pb.Trinary_NO
+				f.req.Experiments[bb.ExperimentBBCanarySoftware] = false
+				f.req.Experiments[bb.ExperimentNonProduction] = true
+				f.req.Experiments["experiment1"] = true
+				f.req.Experiments["experiment2"] = false
+				f.cfg.Experiments[bb.ExperimentBBCanarySoftware] = 100
+				f.cfg.Experiments[bb.ExperimentNonProduction] = 100
+				f.cfg.Experiments["experiment1"] = 0
+				f.cfg.Experiments["experiment2"] = 0
+				f.setExps(nil)
 
-				expect.Experiments = []string{
+				f.expect.Experiments = []string{
 					"+experiment1",
 					"+" + bb.ExperimentNonProduction,
 					"-experiment2",
 					"-" + bb.ExperimentBBCanarySoftware,
 				}
-				expect.Experimental = true
-				expect.Proto.Input.Experimental = true
-				expect.Proto.Input.Experiments = []string{
+				f.expect.Experimental = true
+				f.expect.Proto.Input.Experimental = true
+				f.expect.Proto.Input.Experiments = []string{
 					"experiment1",
 					bb.ExperimentNonProduction,
 				}
-				er := initReasons()
+				er := f.initReasons()
 				er["experiment1"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er["experiment2"] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er[bb.ExperimentBBCanarySoftware] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 				er[bb.ExperimentNonProduction] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED
 
-				assert.Loosely(t, ent, should.Resemble(expect))
+				assert.Loosely(t, f.ent, should.Resemble(f.expect))
 			})
 		})
 
-		t.Run("global configuration", func(t *ftt.Test) {
-			addExp := func(name string, dflt, min int32, inactive bool, b *pb.BuilderPredicate) {
-				gCfg.Experiment.Experiments = append(gCfg.Experiment.Experiments, &pb.ExperimentSettings_Experiment{
+		t.Run("global configuration", func(t *testing.T) {
+			addExp := func(f *expFixture, name string, dflt, min int32, inactive bool, b *pb.BuilderPredicate) {
+				f.gCfg.Experiment.Experiments = append(f.gCfg.Experiment.Experiments, &pb.ExperimentSettings_Experiment{
 					Name:         name,
 					DefaultValue: dflt,
 					MinimumValue: min,
@@ -2007,80 +2132,94 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			}
 
-			t.Run("default always", func(t *ftt.Test) {
-				addExp("always", 100, 0, false, nil)
+			t.Run("default always", func(t *testing.T) {
+				setupAlways := func() *expFixture {
+					f := setup()
+					addExp(f, "always", 100, 0, false, nil)
+					return f
+				}
 
-				t.Run("will fill in if unset", func(t *ftt.Test) {
-					setExps(nil)
+				t.Run("will fill in if unset", func(t *testing.T) {
+					f := setupAlways()
+					f.setExps(nil)
 
-					assert.Loosely(t, ent.Proto.Input.Experiments, should.Resemble([]string{"always"}))
-					assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+					assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Resemble([]string{"always"}))
+					assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 						"always": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_GLOBAL_DEFAULT,
 					}))
 				})
 
-				t.Run("can be overridden from request", func(t *ftt.Test) {
-					req.Experiments["always"] = false
-					setExps(nil)
+				t.Run("can be overridden from request", func(t *testing.T) {
+					f := setupAlways()
+					f.req.Experiments["always"] = false
+					f.setExps(nil)
 
-					assert.Loosely(t, ent.Proto.Input.Experiments, should.BeEmpty)
-					assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+					assert.Loosely(t, f.ent.Proto.Input.Experiments, should.BeEmpty)
+					assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 						"always": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED,
 					}))
 				})
 			})
 
-			t.Run("per builder", func(t *ftt.Test) {
-				addExp("per.builder", 100, 0, false, &pb.BuilderPredicate{
+			t.Run("per builder", func(t *testing.T) {
+				f := setup()
+				addExp(f, "per.builder", 100, 0, false, &pb.BuilderPredicate{
 					Regex: []string{"project/bucket/builder"},
 				})
-				addExp("other.builder", 100, 0, false, &pb.BuilderPredicate{
+				addExp(f, "other.builder", 100, 0, false, &pb.BuilderPredicate{
 					Regex: []string{"project/bucket/other"},
 				})
-				setExps(nil)
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.Resemble([]string{"per.builder"}))
-				assert.Loosely(t, ent.Experiments, should.Contain("-other.builder"))
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Resemble([]string{"per.builder"}))
+				assert.Loosely(t, f.ent.Experiments, should.Contain("-other.builder"))
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 					"per.builder":   pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_GLOBAL_DEFAULT,
 					"other.builder": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_GLOBAL_DEFAULT,
 				}))
 			})
 
-			t.Run("min value", func(t *ftt.Test) {
-				// note that default == 0, min == 100 is a bit silly, but works for this
-				// test.
-				addExp("min.value", 0, 100, false, nil)
+			t.Run("min value", func(t *testing.T) {
+				setupMin := func() *expFixture {
+					f := setup()
+					// note that default == 0, min == 100 is a bit silly, but works for this
+					// test.
+					addExp(f, "min.value", 0, 100, false, nil)
+					return f
+				}
 
-				t.Run("overrides builder config", func(t *ftt.Test) {
-					cfg.Experiments["min.value"] = 0
-					setExps(nil)
+				t.Run("overrides builder config", func(t *testing.T) {
+					f := setupMin()
+					f.cfg.Experiments["min.value"] = 0
+					f.setExps(nil)
 
-					assert.Loosely(t, ent.Proto.Input.Experiments, should.Resemble([]string{"min.value"}))
-					assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+					assert.Loosely(t, f.ent.Proto.Input.Experiments, should.Resemble([]string{"min.value"}))
+					assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 						"min.value": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_GLOBAL_MINIMUM,
 					}))
 				})
 
-				t.Run("can be overridden from request", func(t *ftt.Test) {
-					req.Experiments["min.value"] = false
-					setExps(nil)
+				t.Run("can be overridden from request", func(t *testing.T) {
+					f := setupMin()
+					f.req.Experiments["min.value"] = false
+					f.setExps(nil)
 
-					assert.Loosely(t, ent.Proto.Input.Experiments, should.BeEmpty)
-					assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+					assert.Loosely(t, f.ent.Proto.Input.Experiments, should.BeEmpty)
+					assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 						"min.value": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_REQUESTED,
 					}))
 				})
 			})
 
-			t.Run("inactive", func(t *ftt.Test) {
-				addExp("inactive", 30, 30, true, nil)
-				addExp("other_inactive", 30, 30, true, nil)
-				cfg.Experiments["inactive"] = 100
-				setExps(nil)
+			t.Run("inactive", func(t *testing.T) {
+				f := setup()
+				addExp(f, "inactive", 30, 30, true, nil)
+				addExp(f, "other_inactive", 30, 30, true, nil)
+				f.cfg.Experiments["inactive"] = 100
+				f.setExps(nil)
 
-				assert.Loosely(t, ent.Proto.Input.Experiments, should.BeEmpty)
-				assert.Loosely(t, ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
+				assert.Loosely(t, f.ent.Proto.Input.Experiments, should.BeEmpty)
+				assert.Loosely(t, f.ent.Proto.Infra.Buildbucket.ExperimentReasons, should.Resemble(map[string]pb.BuildInfra_Buildbucket_ExperimentReason{
 					"inactive": pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_GLOBAL_INACTIVE,
 					// Note that other_inactive wasn't requested in the build so it's
 					// absent here.
@@ -2088,26 +2227,27 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("turboci", func(t *ftt.Test) {
-			req.Experiments[bb.ExperimentRunInTurboCI] = false
-			setExps(&scheduleBuildsParams{
+		t.Run("turboci", func(t *testing.T) {
+			f := setup()
+			f.req.Experiments[bb.ExperimentRunInTurboCI] = false
+			f.setExps(&scheduleBuildsParams{
 				TurboCIHost: "host",
 			})
 
-			expect.Experiments = []string{
+			f.expect.Experiments = []string{
 				fmt.Sprintf("+%s", bb.ExperimentRunInTurboCI),
 			}
-			expect.Proto.Input.Experiments = []string{bb.ExperimentRunInTurboCI}
-			er := initReasons()
+			f.expect.Proto.Input.Experiments = []string{bb.ExperimentRunInTurboCI}
+			er := f.initReasons()
 			er[bb.ExperimentRunInTurboCI] = pb.BuildInfra_Buildbucket_EXPERIMENT_REASON_TURBO_CI
 
-			assert.Loosely(t, ent, should.Resemble(expect))
+			assert.Loosely(t, f.ent, should.Resemble(f.expect))
 		})
 	})
 
-	ftt.Run("buildFromScheduleRequest", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		t.Run("backend is enabled", func(t *ftt.Test) {
+	t.Run("buildFromScheduleRequest", func(t *testing.T) {
+		t.Run("backend is enabled", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			s := &pb.SettingsCfg{
 				Backends: []*pb.BackendSetting{
 					{
@@ -2185,10 +2325,14 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setInfra", t, func(t *ftt.Test) {
-		ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("setInfra", func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
+			return metrics.WithServiceInfo(ctx, "svc", "job", "ins")
+		}
+
+		t.Run("nil", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -2213,7 +2357,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("bbagent", func(t *ftt.Test) {
+		t.Run("bbagent", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -2246,7 +2391,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("logdog", func(t *ftt.Test) {
+		t.Run("logdog", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -2277,7 +2423,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("resultdb", func(t *ftt.Test) {
+		t.Run("resultdb", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -2321,8 +2468,9 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("config", func(t *ftt.Test) {
-			t.Run("recipe", func(t *ftt.Test) {
+		t.Run("config", func(t *testing.T) {
+			t.Run("recipe", func(t *testing.T) {
+				ctx := setup()
 				cfg := &pb.BuilderConfig{
 					Recipe: &pb.BuilderConfig_Recipe{
 						CipdPackage: "package",
@@ -2358,8 +2506,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("request", func(t *ftt.Test) {
-			t.Run("dimensions", func(t *ftt.Test) {
+		t.Run("request", func(t *testing.T) {
+			t.Run("dimensions", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Dimensions: []*pb.RequestedDimension{
 						{
@@ -2404,7 +2553,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("properties", func(t *ftt.Test) {
+			t.Run("properties", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -2451,10 +2601,14 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setBackend", t, func(t *ftt.Test) {
-		ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("setBackend", func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := mathrand.Set(memory.Use(context.Background()), rand.New(rand.NewSource(1)))
+			return metrics.WithServiceInfo(ctx, "svc", "job", "ins")
+		}
+
+		t.Run("nil", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -2481,59 +2635,67 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike(`swarming_host "" is not in global config swarming_backends`))
 		})
 
-		t.Run("priority", func(t *ftt.Test) {
-			b := &pb.Build{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Infra: &pb.BuildInfra{
-					Bbagent: &pb.BuildInfra_BBAgent{
-						CacheDir:    "cache",
-						PayloadPath: "kitchen-checkout",
+		t.Run("priority", func(t *testing.T) {
+			setupPriority := func() (context.Context, *pb.Build, *pb.SettingsCfg, *pb.BuilderConfig) {
+				ctx := setup()
+				b := &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
 					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
+					Infra: &pb.BuildInfra{
+						Bbagent: &pb.BuildInfra_BBAgent{
+							CacheDir:    "cache",
+							PayloadPath: "kitchen-checkout",
+						},
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+						},
+						Logdog: &pb.BuildInfra_LogDog{
+							Hostname: "host",
+							Project:  "project",
+						},
+						Resultdb: &pb.BuildInfra_ResultDB{},
 					},
-					Logdog: &pb.BuildInfra_LogDog{
-						Hostname: "host",
-						Project:  "project",
+					Input: &pb.Build_Input{
+						Experiments: []string{},
 					},
-					Resultdb: &pb.BuildInfra_ResultDB{},
-				},
-				Input: &pb.Build_Input{
-					Experiments: []string{},
-				},
+				}
+				s := &pb.SettingsCfg{
+					SwarmingBackends: map[string]string{
+						"host": "swarming://chromium-swarm",
+					},
+					Backends: []*pb.BackendSetting{
+						{
+							Target:   "swarming://chromium-swarm",
+							Hostname: "chromium-swarm.appspot.com",
+						},
+					},
+				}
+				cfg := &pb.BuilderConfig{
+					SwarmingHost: "host",
+				}
+				return ctx, b, s, cfg
 			}
-			s := &pb.SettingsCfg{
-				SwarmingBackends: map[string]string{
-					"host": "swarming://chromium-swarm",
-				},
-				Backends: []*pb.BackendSetting{
-					{
-						Target:   "swarming://chromium-swarm",
-						Hostname: "chromium-swarm.appspot.com",
-					},
-				},
-			}
-			cfg := &pb.BuilderConfig{
-				SwarmingHost: "host",
-			}
-			t.Run("default production", func(t *ftt.Test) {
+
+			t.Run("default production", func(t *testing.T) {
+				ctx, b, s, cfg := setupPriority()
 				assert.Loosely(t, SetInfraBackend(ctx, nil, cfg, b, s), should.BeNil)
 				assert.Loosely(t, b.Infra.Backend.Config.Fields["priority"].GetNumberValue(), should.Equal(float64(30)))
 				assert.Loosely(t, b.Input.Experimental, should.BeFalse)
 			})
 
-			t.Run("non-production", func(t *ftt.Test) {
+			t.Run("non-production", func(t *testing.T) {
+				ctx, b, s, cfg := setupPriority()
 				b.Input.Experiments = append(b.Input.Experiments, bb.ExperimentNonProduction)
 				assert.Loosely(t, SetInfraBackend(ctx, nil, cfg, b, s), should.BeNil)
 				assert.Loosely(t, b.Infra.Backend.Config.Fields["priority"].GetNumberValue(), should.Equal(float64(255)))
 				assert.Loosely(t, b.Input.Experimental, should.BeFalse)
 			})
 
-			t.Run("req > experiment", func(t *ftt.Test) {
+			t.Run("req > experiment", func(t *testing.T) {
+				ctx, b, s, cfg := setupPriority()
 				b.Input.Experiments = append(b.Input.Experiments, bb.ExperimentNonProduction)
 				req := &pb.ScheduleBuildRequest{
 					Priority: 1,
@@ -2543,8 +2705,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("swarming", func(t *ftt.Test) {
-			t.Run("unregistered host", func(t *ftt.Test) {
+		t.Run("swarming", func(t *testing.T) {
+			t.Run("unregistered host", func(t *testing.T) {
+				ctx := setup()
 				cfg := &pb.BuilderConfig{
 					Priority:       1,
 					ServiceAccount: "account",
@@ -2574,7 +2737,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`swarming_host "unregistered-host" is not in global config swarming_backends`))
 			})
 
-			t.Run("no dimensions", func(t *ftt.Test) {
+			t.Run("no dimensions", func(t *testing.T) {
+				ctx := setup()
 				cfg := &pb.BuilderConfig{
 					Priority:       1,
 					ServiceAccount: "account",
@@ -2637,22 +2801,28 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("caches", func(t *ftt.Test) {
-				s := &pb.SettingsCfg{
-					SwarmingBackends: map[string]string{
-						"host": "swarming://host",
-					},
-					Backends: []*pb.BackendSetting{
-						{
-							Target:   "swarming://host",
-							Hostname: "host",
+			t.Run("caches", func(t *testing.T) {
+				setupCaches := func() (context.Context, *pb.SettingsCfg, *pb.BuilderConfig) {
+					ctx := setup()
+					s := &pb.SettingsCfg{
+						SwarmingBackends: map[string]string{
+							"host": "swarming://host",
 						},
-					},
+						Backends: []*pb.BackendSetting{
+							{
+								Target:   "swarming://host",
+								Hostname: "host",
+							},
+						},
+					}
+					cfg := &pb.BuilderConfig{
+						SwarmingHost: "host",
+					}
+					return ctx, s, cfg
 				}
-				cfg := &pb.BuilderConfig{
-					SwarmingHost: "host",
-				}
-				t.Run("nil", func(t *ftt.Test) {
+
+				t.Run("nil", func(t *testing.T) {
+					ctx, s, cfg := setupCaches()
 					b := &pb.Build{
 						Builder: &pb.BuilderID{
 							Project: "project",
@@ -2698,7 +2868,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("global", func(t *ftt.Test) {
+				t.Run("global", func(t *testing.T) {
+					ctx, s, cfg := setupCaches()
 					b := &pb.Build{
 						Builder: &pb.BuilderID{
 							Project: "project",
@@ -2756,7 +2927,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("config", func(t *ftt.Test) {
+				t.Run("config", func(t *testing.T) {
+					ctx, s, _ := setupCaches()
 					cfgWithCaches := &pb.BuilderConfig{
 						SwarmingHost: "host",
 						Caches: []*pb.BuilderConfig_CacheEntry{
@@ -2814,7 +2986,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("config > global", func(t *ftt.Test) {
+				t.Run("config > global", func(t *testing.T) {
+					ctx, s, _ := setupCaches()
 					cfgWithCaches := &pb.BuilderConfig{
 						SwarmingHost: "host",
 						Caches: []*pb.BuilderConfig_CacheEntry{
@@ -2924,7 +3097,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("priority", func(t *ftt.Test) {
+			t.Run("priority", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Priority: 1,
 				}
@@ -2968,53 +3142,59 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("backend", func(t *ftt.Test) {
-			b := &pb.Build{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Infra: &pb.BuildInfra{
-					Bbagent: &pb.BuildInfra_BBAgent{
-						CacheDir:    "cache",
-						PayloadPath: "kitchen-checkout",
+		t.Run("backend", func(t *testing.T) {
+			setupBackend := func(t *testing.T) (context.Context, *pb.Build, *pb.SettingsCfg, *pb.BuilderConfig) {
+				t.Helper()
+				ctx := setup()
+				b := &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
 					},
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
+					Infra: &pb.BuildInfra{
+						Bbagent: &pb.BuildInfra_BBAgent{
+							CacheDir:    "cache",
+							PayloadPath: "kitchen-checkout",
+						},
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+						},
+						Logdog: &pb.BuildInfra_LogDog{
+							Hostname: "host",
+							Project:  "project",
+						},
+						Resultdb: &pb.BuildInfra_ResultDB{},
 					},
-					Logdog: &pb.BuildInfra_LogDog{
-						Hostname: "host",
-						Project:  "project",
+				}
+				s := &pb.SettingsCfg{
+					Backends: []*pb.BackendSetting{
+						{
+							Target:   "swarming://chromium-swarm",
+							Hostname: "chromium-swarm.appspot.com",
+						},
 					},
-					Resultdb: &pb.BuildInfra_ResultDB{},
-				},
-			}
-			s := &pb.SettingsCfg{
-				Backends: []*pb.BackendSetting{
-					{
-						Target:   "swarming://chromium-swarm",
-						Hostname: "chromium-swarm.appspot.com",
+				}
+				bldrCfg := &pb.BuilderConfig{
+					ServiceAccount: "account",
+					Priority:       200,
+					Backend: &pb.BuilderConfig_Backend{
+						Target: "swarming://chromium-swarm",
 					},
-				},
-			}
-			bldrCfg := &pb.BuilderConfig{
-				ServiceAccount: "account",
-				Priority:       200,
-				Backend: &pb.BuilderConfig_Backend{
-					Target: "swarming://chromium-swarm",
-				},
-				Experiments: map[string]int32{
-					bb.ExperimentBackendAlt: 100,
-				},
+					Experiments: map[string]int32{
+						bb.ExperimentBackendAlt: 100,
+					},
+				}
+
+				// Need these to be set so that setBackend can be set.
+				setExecutable(nil, bldrCfg, b)
+				assert.NoErr(t, setInput(ctx, nil, bldrCfg, b))
+				setExperiments(ctx, nil, bldrCfg, s, b, nil)
+				return ctx, b, s, bldrCfg
 			}
 
-			// Need these to be set so that setBackend can be set.
-			setExecutable(nil, bldrCfg, b)
-			assert.NoErr(t, setInput(ctx, nil, bldrCfg, b))
-			setExperiments(ctx, nil, bldrCfg, s, b, nil)
-
-			t.Run("use builder Priority and ServiceAccount", func(t *ftt.Test) {
+			t.Run("use builder Priority and ServiceAccount", func(t *testing.T) {
+				ctx, b, s, bldrCfg := setupBackend(t)
 				SetInfraBackend(ctx, nil, bldrCfg, b, s)
 
 				expectedBackendConfig := &structpb.Struct{}
@@ -3040,7 +3220,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("use backend priority and ServiceAccount", func(t *ftt.Test) {
+			t.Run("use backend priority and ServiceAccount", func(t *testing.T) {
+				ctx, b, s, bldrCfg := setupBackend(t)
 				bldrCfg.Backend.ConfigJson = "{\"priority\": 2, \"service_account\": \"service_account\"}"
 				SetInfraBackend(ctx, nil, bldrCfg, b, s)
 
@@ -3067,7 +3248,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("use user requested priority", func(t *ftt.Test) {
+			t.Run("use user requested priority", func(t *testing.T) {
+				ctx, b, s, bldrCfg := setupBackend(t)
 				req := &pb.ScheduleBuildRequest{Priority: 22}
 				SetInfraBackend(ctx, req, bldrCfg, b, s)
 
@@ -3094,7 +3276,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("backend alt is used", func(t *ftt.Test) {
+			t.Run("backend alt is used", func(t *testing.T) {
+				ctx, b, s, bldrCfg := setupBackend(t)
 				bldrCfg.BackendAlt = &pb.BuilderConfig_Backend{
 					Target: "swarming://chromium-swarm-alt",
 				}
@@ -3123,7 +3306,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("backend_alt exp is true, derive backend from swarming", func(t *ftt.Test) {
+			t.Run("backend_alt exp is true, derive backend from swarming", func(t *testing.T) {
+				ctx, b, s, _ := setupBackend(t)
 				bldrCfg := &pb.BuilderConfig{
 					ServiceAccount: "account",
 					Priority:       200,
@@ -3162,7 +3346,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("backend_alt exp is true but no swarming to backend mapping, fails closed", func(t *ftt.Test) {
+			t.Run("backend_alt exp is true but no swarming to backend mapping, fails closed", func(t *testing.T) {
+				ctx, b, s, _ := setupBackend(t)
 				bldrCfg := &pb.BuilderConfig{
 					ServiceAccount: "account",
 					Priority:       200,
@@ -3175,7 +3360,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`swarming_host "" is not in global config swarming_backends`))
 			})
 
-			t.Run("no swarming to backend mapping fails closed", func(t *ftt.Test) {
+			t.Run("no swarming to backend mapping fails closed", func(t *testing.T) {
+				ctx, b, s, _ := setupBackend(t)
 				bldrCfg := &pb.BuilderConfig{
 					ServiceAccount: "account",
 					Priority:       200,
@@ -3187,10 +3373,13 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setInput", t, func(t *ftt.Test) {
-		ctx := memlogger.Use(context.Background())
+	t.Run("setInput", func(t *testing.T) {
+		setup := func() context.Context {
+			return memlogger.Use(context.Background())
+		}
 
-		t.Run("nil", func(t *ftt.Test) {
+		t.Run("nil", func(t *testing.T) {
+			ctx := setup()
 			b := &pb.Build{}
 
 			assert.NoErr(t, setInput(ctx, nil, nil, b))
@@ -3199,9 +3388,10 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("request", func(t *ftt.Test) {
-			t.Run("properties", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+		t.Run("request", func(t *testing.T) {
+			t.Run("properties", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{}
 					b := &pb.Build{}
 
@@ -3211,7 +3401,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("non-empty", func(t *ftt.Test) {
+				t.Run("non-empty", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Properties: &structpb.Struct{
 							Fields: map[string]*structpb.Value{
@@ -3251,8 +3442,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("config", func(t *ftt.Test) {
-			t.Run("properties", func(t *ftt.Test) {
+		t.Run("config", func(t *testing.T) {
+			t.Run("properties", func(t *testing.T) {
+				ctx := setup()
 				cfg := &pb.BuilderConfig{
 					Properties: "{\"int\": 1, \"str\": \"value\"}",
 				}
@@ -3283,8 +3475,9 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("recipe", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("recipe", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{},
 					}
@@ -3308,7 +3501,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("properties", func(t *ftt.Test) {
+				t.Run("properties", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							Properties: []string{
@@ -3343,7 +3537,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("properties json", func(t *ftt.Test) {
+				t.Run("properties json", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							PropertiesJ: []string{
@@ -3382,7 +3577,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("recipe", func(t *ftt.Test) {
+				t.Run("recipe", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							Name: "recipe",
@@ -3410,7 +3606,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("properties json > properties", func(t *ftt.Test) {
+				t.Run("properties json > properties", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							Properties: []string{
@@ -3448,7 +3645,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("recipe > properties", func(t *ftt.Test) {
+				t.Run("recipe > properties", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							Name: "recipe",
@@ -3479,7 +3677,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("recipe > properties json", func(t *ftt.Test) {
+				t.Run("recipe > properties json", func(t *testing.T) {
+					ctx := setup()
 					cfg := &pb.BuilderConfig{
 						Recipe: &pb.BuilderConfig_Recipe{
 							Name: "recipe",
@@ -3512,7 +3711,8 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("disallowed overrides", func(t *ftt.Test) {
+		t.Run("disallowed overrides", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				Properties: &structpb.Struct{
 					Fields: map[string]*structpb.Value{
@@ -3554,7 +3754,8 @@ func TestScheduleBuild(t *testing.T) {
 			assert.ErrIsLike(t, setInput(ctx, req, cfg, b), `property "override": invalid property override`)
 		})
 
-		t.Run("request > config", func(t *ftt.Test) {
+		t.Run("request > config", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				Properties: &structpb.Struct{
 					Fields: map[string]*structpb.Value{
@@ -3623,15 +3824,15 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setTags", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("setTags", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			b := &pb.Build{}
 
 			setTags(nil, b, "")
 			assert.Loosely(t, b.Tags, should.Resemble([]*pb.StringPair{}))
 		})
 
-		t.Run("request", func(t *ftt.Test) {
+		t.Run("request", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Tags: []*pb.StringPair{
 					{
@@ -3660,7 +3861,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("builder", func(t *ftt.Test) {
+		t.Run("builder", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -3680,7 +3881,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("gitiles commit", func(t *ftt.Test) {
+		t.Run("gitiles commit", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				GitilesCommit: &pb.GitilesCommit{
 					Host:    "host",
@@ -3705,7 +3906,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("partial gitiles commit", func(t *ftt.Test) {
+		t.Run("partial gitiles commit", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				GitilesCommit: &pb.GitilesCommit{
 					Host:    "host",
@@ -3725,8 +3926,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("gerrit changes", func(t *ftt.Test) {
-			t.Run("one", func(t *ftt.Test) {
+		t.Run("gerrit changes", func(t *testing.T) {
+			t.Run("one", func(t *testing.T) {
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -3748,7 +3949,7 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("many", func(t *ftt.Test) {
+			t.Run("many", func(t *testing.T) {
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -3780,7 +3981,7 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("various", func(t *ftt.Test) {
+		t.Run("various", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -3853,8 +4054,8 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setTimeouts", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("setTimeouts", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			b := &pb.Build{}
 
 			setTimeouts(nil, nil, b)
@@ -3869,7 +4070,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("request only", func(t *ftt.Test) {
+		t.Run("request only", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				ExecutionTimeout: &durationpb.Duration{
 					Seconds: 1,
@@ -3896,7 +4097,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("config only", func(t *ftt.Test) {
+		t.Run("config only", func(t *testing.T) {
 			cfg := &pb.BuilderConfig{
 				ExecutionTimeoutSecs: 1,
 				ExpirationSecs:       3,
@@ -3918,7 +4119,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("override", func(t *ftt.Test) {
+		t.Run("override", func(t *testing.T) {
 			req := &pb.ScheduleBuildRequest{
 				ExecutionTimeout: &durationpb.Duration{
 					Seconds: 1,
@@ -3953,48 +4154,53 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("scheduleBuilds, one build", t, func(t *ftt.Test) {
-		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-		ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
-		ctx = mathrand.Set(ctx, rand.New(rand.NewSource(0)))
-		ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-		})
+	t.Run("scheduleBuilds, one build", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx := txndefer.FilterRDS(memory.Use(context.Background()))
+			ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
+			ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
+			ctx = mathrand.Set(ctx, rand.New(rand.NewSource(0)))
+			ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+			})
 
-		assert.Loosely(t, config.SetTestSettingsCfg(ctx, &pb.SettingsCfg{
-			SwarmingBackends: map[string]string{
-				"host":                 "swarming://host",
-				"swarming.appspot.com": "swarming://swarming.appspot.com",
-			},
-			Resultdb: &pb.ResultDBSettings{
-				Hostname: "rdbHost",
-			},
-			Swarming: &pb.SwarmingSettings{
-				BbagentPackage: &pb.SwarmingSettings_Package{
-					PackageName: "bbagent/${platform}",
-					Version:     "bbagent-version",
+			assert.Loosely(t, config.SetTestSettingsCfg(ctx, &pb.SettingsCfg{
+				SwarmingBackends: map[string]string{
+					"host":                 "swarming://host",
+					"swarming.appspot.com": "swarming://swarming.appspot.com",
 				},
-				KitchenPackage: &pb.SwarmingSettings_Package{
-					PackageName: "kitchen",
-					Version:     "kitchen-version",
+				Resultdb: &pb.ResultDBSettings{
+					Hostname: "rdbHost",
 				},
-			},
-			Backends: []*pb.BackendSetting{
-				{
-					Target:   "lite://foo-lite",
-					Hostname: "foo_hostname",
-					Mode:     &pb.BackendSetting_LiteMode_{},
+				Swarming: &pb.SwarmingSettings{
+					BbagentPackage: &pb.SwarmingSettings_Package{
+						PackageName: "bbagent/${platform}",
+						Version:     "bbagent-version",
+					},
+					KitchenPackage: &pb.SwarmingSettings_Package{
+						PackageName: "kitchen",
+						Version:     "kitchen-version",
+					},
 				},
-			},
-		}), should.BeNil)
+				Backends: []*pb.BackendSetting{
+					{
+						Target:   "lite://foo-lite",
+						Hostname: "foo_hostname",
+						Mode:     &pb.BackendSetting_LiteMode_{},
+					},
+				},
+			}), should.BeNil)
+			return ctx, sch
+		}
 
-		t.Run("builder", func(t *ftt.Test) {
-			t.Run("not found", func(t *ftt.Test) {
+		t.Run("builder", func(t *testing.T) {
+			t.Run("not found", func(t *testing.T) {
+				ctx, sch := setup(t)
 				req := &pb.ScheduleBuildRequest{
 					Builder: &pb.BuilderID{
 						Project: "project",
@@ -4008,7 +4214,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 			})
 
-			t.Run("permission denied", func(t *ftt.Test) {
+			t.Run("permission denied", func(t *testing.T) {
+				ctx, sch := setup(t)
 				assert.Loosely(t, datastore.Put(ctx, &model.Build{
 					Proto: &pb.Build{
 						Id: 1,
@@ -4032,16 +4239,22 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 			})
 
-			t.Run("directly from dynamic", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
-					),
-				})
+			t.Run("directly from dynamic", func(t *testing.T) {
+				setupDynamic := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+					t.Helper()
+					ctx, sch := setup(t)
+					ctx = auth.WithState(ctx, &authtest.FakeState{
+						Identity: userID,
+						FakeDB: authtest.NewFakeDB(
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
+						),
+					})
+					return ctx, sch
+				}
 
-				t.Run("no template in dynamic_builder_template", func(t *ftt.Test) {
+				t.Run("no template in dynamic_builder_template", func(t *testing.T) {
+					ctx, sch := setupDynamic(t)
 					testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{}})
 					req := &pb.ScheduleBuildRequest{
 						Builder: &pb.BuilderID{
@@ -4056,7 +4269,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 				})
 
-				t.Run("has template in dynamic_builder_template", func(t *ftt.Test) {
+				t.Run("has template in dynamic_builder_template", func(t *testing.T) {
+					ctx, sch := setupDynamic(t)
 					testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
 						DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{
 							Template: &pb.BuilderConfig{
@@ -4130,34 +4344,41 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("static", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
-					),
-				})
+			t.Run("static", func(t *testing.T) {
+				setupStatic := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *pb.ScheduleBuildRequest) {
+					t.Helper()
+					ctx, sch := setup(t)
+					ctx = auth.WithState(ctx, &authtest.FakeState{
+						Identity: userID,
+						FakeDB: authtest.NewFakeDB(
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
+						),
+					})
 
-				testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
-					Swarming: &pb.Swarming{},
-				})
-				req := &pb.ScheduleBuildRequest{
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					},
+					testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+						Swarming: &pb.Swarming{},
+					})
+					req := &pb.ScheduleBuildRequest{
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
+					}
+					return ctx, sch, req
 				}
 
-				t.Run("not found", func(t *ftt.Test) {
+				t.Run("not found", func(t *testing.T) {
+					ctx, sch, req := setupStatic(t)
 					rsp, err := scheduleBuilds(ctx, []*pb.ScheduleBuildRequest{req}, nil)
 					assert.Loosely(t, err[0], should.ErrLike("builder not found: \"builder\""))
 					assert.Loosely(t, rsp[0], should.BeNil)
 					assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 				})
 
-				t.Run("exists", func(t *ftt.Test) {
+				t.Run("exists", func(t *testing.T) {
+					ctx, sch, req := setupStatic(t)
 					testutil.PutBuilder(ctx, "project", "bucket", "builder")
 					assert.Loosely(t, datastore.Put(ctx, &model.Build{
 						ID: 9021868963221667745,
@@ -4177,7 +4398,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 				})
 
-				t.Run("ok with backend_go exp", func(t *ftt.Test) {
+				t.Run("ok with backend_go exp", func(t *testing.T) {
+					ctx, sch, req := setupStatic(t)
 					assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 						Parent: model.BucketKey(ctx, "project", "bucket"),
 						ID:     "builder",
@@ -4248,7 +4470,8 @@ func TestScheduleBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("dry_run", func(t *ftt.Test) {
+				t.Run("dry_run", func(t *testing.T) {
+					ctx, sch, req := setupStatic(t)
 					assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 						Parent: model.BucketKey(ctx, "project", "bucket"),
 						ID:     "builder",
@@ -4340,31 +4563,43 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 				})
 
-				t.Run("request ID", func(t *ftt.Test) {
-					req := &pb.ScheduleBuildRequest{
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
-						},
-						RequestId: "id",
+				t.Run("request ID", func(t *testing.T) {
+					setupReqID := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *pb.ScheduleBuildRequest) {
+						t.Helper()
+						ctx, sch, _ := setupStatic(t)
+						req := &pb.ScheduleBuildRequest{
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							RequestId: "id",
+						}
+						testutil.PutBuilder(ctx, "project", "bucket", "builder")
+						return ctx, sch, req
 					}
-					testutil.PutBuilder(ctx, "project", "bucket", "builder")
 
-					t.Run("deduplication", func(t *ftt.Test) {
-						assert.Loosely(t, datastore.Put(ctx, &model.RequestID{
-							ID:      "6d03f5c780125e74ac6cb0f25c5e0b6467ff96c96d98bfb41ba382863ba7707a",
-							BuildID: 1,
-						}), should.BeNil)
+					t.Run("deduplication", func(t *testing.T) {
+						setupDedup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *pb.ScheduleBuildRequest) {
+							t.Helper()
+							ctx, sch, req := setupReqID(t)
+							assert.Loosely(t, datastore.Put(ctx, &model.RequestID{
+								ID:      "6d03f5c780125e74ac6cb0f25c5e0b6467ff96c96d98bfb41ba382863ba7707a",
+								BuildID: 1,
+							}), should.BeNil)
+							return ctx, sch, req
+						}
 
-						t.Run("not found", func(t *ftt.Test) {
+						t.Run("not found", func(t *testing.T) {
+							ctx, sch, req := setupDedup(t)
 							rsp, err := scheduleBuilds(ctx, []*pb.ScheduleBuildRequest{req}, nil)
 							assert.Loosely(t, err[0], should.ErrLike("no such entity"))
 							assert.Loosely(t, rsp[0], should.BeNil)
 							assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 						})
 
-						t.Run("ok", func(t *ftt.Test) {
+						t.Run("ok", func(t *testing.T) {
+							ctx, sch, req := setupDedup(t)
 							// Set the Build status to CANCELED to intentionally
 							// fail the scheduleBuilds call if it doesn't dedup before
 							// returning the parent has ended error as expected.
@@ -4414,7 +4649,8 @@ func TestScheduleBuild(t *testing.T) {
 						})
 					})
 
-					t.Run("ok", func(t *ftt.Test) {
+					t.Run("ok", func(t *testing.T) {
+						ctx, sch, req := setupReqID(t)
 						rsp, err := scheduleBuilds(ctx, []*pb.ScheduleBuildRequest{req}, nil)
 						assert.Loosely(t, err[0], should.BeNil)
 						assert.Loosely(t, rsp[0], should.Resemble(&pb.Build{
@@ -4445,7 +4681,8 @@ func TestScheduleBuild(t *testing.T) {
 						}))
 					})
 
-					t.Run("builder description", func(t *ftt.Test) {
+					t.Run("builder description", func(t *testing.T) {
+						ctx, _, req := setupReqID(t)
 						assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 							Parent: model.BucketKey(ctx, "project", "bucket"),
 							ID:     "builder",
@@ -4471,8 +4708,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("template build ID", func(t *ftt.Test) {
-			t.Run("not found", func(t *ftt.Test) {
+		t.Run("template build ID", func(t *testing.T) {
+			t.Run("not found", func(t *testing.T) {
+				ctx, sch := setup(t)
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1000,
 				}
@@ -4482,7 +4720,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 			})
 
-			t.Run("permission denied", func(t *ftt.Test) {
+			t.Run("permission denied", func(t *testing.T) {
+				ctx, sch := setup(t)
 				assert.Loosely(t, datastore.Put(ctx, &model.Build{
 					ID: 1000,
 					Proto: &pb.Build{
@@ -4503,7 +4742,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 			})
 
-			t.Run("not retriable", func(t *ftt.Test) {
+			t.Run("not retriable", func(t *testing.T) {
+				ctx, sch := setup(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -4546,41 +4786,48 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-					),
-				})
-				testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
-					Name:     "bucket",
-					Swarming: &pb.Swarming{},
-				})
-				assert.Loosely(t, datastore.Put(ctx, &model.Build{
-					ID: 1000,
-					Proto: &pb.Build{
-						Id: 1000,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
+			t.Run("ok", func(t *testing.T) {
+				setupTemplateOK := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *pb.ScheduleBuildRequest) {
+					t.Helper()
+					ctx, sch := setup(t)
+					ctx = auth.WithState(ctx, &authtest.FakeState{
+						Identity: userID,
+						FakeDB: authtest.NewFakeDB(
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+						),
+					})
+					testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+						Name:     "bucket",
+						Swarming: &pb.Swarming{},
+					})
+					assert.Loosely(t, datastore.Put(ctx, &model.Build{
+						ID: 1000,
+						Proto: &pb.Build{
+							Id: 1000,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
 						},
-					},
-				}), should.BeNil)
-				req := &pb.ScheduleBuildRequest{
-					TemplateBuildId: 1000,
+					}), should.BeNil)
+					req := &pb.ScheduleBuildRequest{
+						TemplateBuildId: 1000,
+					}
+					return ctx, sch, req
 				}
 
-				t.Run("not found", func(t *ftt.Test) {
+				t.Run("not found", func(t *testing.T) {
+					ctx, sch, req := setupTemplateOK(t)
 					rsp, err := scheduleBuilds(ctx, []*pb.ScheduleBuildRequest{req}, nil)
 					assert.Loosely(t, err[0], should.ErrLike("builder not found: \"builder\""))
 					assert.Loosely(t, rsp[0], should.BeNil)
 					assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx, sch, req := setupTemplateOK(t)
 					assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 						Parent: model.BucketKey(ctx, "project", "bucket"),
 						ID:     "builder",
@@ -4612,93 +4859,98 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("scheduleBuilds, many builds", t, func(t *ftt.Test) {
-		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
-		ctx, _ = tsmon.WithDummyInMemory(ctx)
-		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
-		ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
-		ctx = mathrand.Set(ctx, rand.New(rand.NewSource(0)))
-		ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
-		ctx, sch := tq.TestingContext(ctx, nil)
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-			FakeDB: authtest.NewFakeDB(
-				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
-				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-				// Needed to set tags other than user_agent.
-				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
-			),
-		})
-		globalCfg := &pb.SettingsCfg{
-			SwarmingBackends: map[string]string{
-				"host":                 "swarming://host",
-				"swarming.appspot.com": "swarming://swarming.appspot.com",
-			},
-			Resultdb: &pb.ResultDBSettings{
-				Hostname: "rdbHost",
-			},
-			Swarming: &pb.SwarmingSettings{
-				BbagentPackage: &pb.SwarmingSettings_Package{
-					PackageName: "bbagent/${platform}",
-					Version:     "bbagent-version",
+	t.Run("scheduleBuilds, many builds", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx := txndefer.FilterRDS(memory.Use(context.Background()))
+			ctx, _ = tsmon.WithDummyInMemory(ctx)
+			ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
+			ctx, _ = metrics.WithCustomMetrics(ctx, &pb.SettingsCfg{})
+			ctx = mathrand.Set(ctx, rand.New(rand.NewSource(0)))
+			ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
+			ctx, sch := tq.TestingContext(ctx, nil)
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB: authtest.NewFakeDB(
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+					// Needed to set tags other than user_agent.
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
+				),
+			})
+			globalCfg := &pb.SettingsCfg{
+				SwarmingBackends: map[string]string{
+					"host":                 "swarming://host",
+					"swarming.appspot.com": "swarming://swarming.appspot.com",
 				},
-				KitchenPackage: &pb.SwarmingSettings_Package{
-					PackageName: "kitchen",
-					Version:     "kitchen-version",
+				Resultdb: &pb.ResultDBSettings{
+					Hostname: "rdbHost",
 				},
-			},
+				Swarming: &pb.SwarmingSettings{
+					BbagentPackage: &pb.SwarmingSettings_Package{
+						PackageName: "bbagent/${platform}",
+						Version:     "bbagent-version",
+					},
+					KitchenPackage: &pb.SwarmingSettings_Package{
+						PackageName: "kitchen",
+						Version:     "kitchen-version",
+					},
+				},
+			}
+			assert.NoErr(t, config.SetTestSettingsCfg(ctx, globalCfg))
+
+			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+				Name:     "bucket",
+				Swarming: &pb.Swarming{},
+			})
+			assert.Loosely(t, datastore.Put(ctx, &model.Build{
+				ID: 1000,
+				Proto: &pb.Build{
+					Id: 1000,
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
+					},
+				},
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(ctx, &model.Build{
+				ID: 9999,
+				Proto: &pb.Build{
+					Id: 1001,
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "maxConc",
+					},
+				},
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "builder",
+				Config: &pb.BuilderConfig{
+					BuildNumbers: pb.Toggle_YES,
+					Name:         "builder",
+					SwarmingHost: "host",
+				},
+			}), should.BeNil)
+			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "maxConc",
+				Config: &pb.BuilderConfig{
+					BuildNumbers:        pb.Toggle_YES,
+					Name:                "maxConc",
+					SwarmingHost:        "host",
+					MaxConcurrentBuilds: 2,
+				},
+			}), should.BeNil)
+			return ctx, sch
 		}
-		assert.NoErr(t, config.SetTestSettingsCfg(ctx, globalCfg))
 
-		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
-			Name:     "bucket",
-			Swarming: &pb.Swarming{},
-		})
-		assert.Loosely(t, datastore.Put(ctx, &model.Build{
-			ID: 1000,
-			Proto: &pb.Build{
-				Id: 1000,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			},
-		}), should.BeNil)
-		assert.Loosely(t, datastore.Put(ctx, &model.Build{
-			ID: 9999,
-			Proto: &pb.Build{
-				Id: 1001,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "maxConc",
-				},
-			},
-		}), should.BeNil)
-		assert.Loosely(t, datastore.Put(ctx, &model.Builder{
-			Parent: model.BucketKey(ctx, "project", "bucket"),
-			ID:     "builder",
-			Config: &pb.BuilderConfig{
-				BuildNumbers: pb.Toggle_YES,
-				Name:         "builder",
-				SwarmingHost: "host",
-			},
-		}), should.BeNil)
-		assert.Loosely(t, datastore.Put(ctx, &model.Builder{
-			Parent: model.BucketKey(ctx, "project", "bucket"),
-			ID:     "maxConc",
-			Config: &pb.BuilderConfig{
-				BuildNumbers:        pb.Toggle_YES,
-				Name:                "maxConc",
-				SwarmingHost:        "host",
-				MaxConcurrentBuilds: 2,
-			},
-		}), should.BeNil)
-
-		t.Run("mixed", func(t *ftt.Test) {
+		t.Run("mixed", func(t *testing.T) {
+			ctx, sch := setup(t)
 			reqs := []*pb.ScheduleBuildRequest{
 				{
 					Builder: &pb.BuilderID{
@@ -4735,7 +4987,8 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks(), should.BeEmpty)
 		})
 
-		t.Run("one", func(t *ftt.Test) {
+		t.Run("one", func(t *testing.T) {
+			ctx, sch := setup(t)
 			reqs := []*pb.ScheduleBuildRequest{
 				{
 					TemplateBuildId: 1000,
@@ -4779,7 +5032,8 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("one with max_concurrent_builds", func(t *ftt.Test) {
+		t.Run("one with max_concurrent_builds", func(t *testing.T) {
+			ctx, sch := setup(t)
 			reqs := []*pb.ScheduleBuildRequest{
 				{
 					Builder: &pb.BuilderID{
@@ -4813,7 +5067,8 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, sch.Tasks()[1].Payload.(*taskdefs.PushPendingBuildTask).GetBuildId(), should.Equal(9021868963221667745))
 		})
 
-		t.Run("one with custom metrics", func(t *ftt.Test) {
+		t.Run("one with custom metrics", func(t *testing.T) {
+			ctx, sch := setup(t)
 			globalCfg := &pb.SettingsCfg{
 				SwarmingBackends: map[string]string{
 					"host":                 "swarming://host",
@@ -4944,8 +5199,9 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, bld.CustomBuilderMaxAgeMetrics, should.Resemble([]string{"chrome/infra/custom/builds/max_age"}))
 		})
 
-		t.Run("many", func(t *ftt.Test) {
-			t.Run("one of TemplateBuildId builds not found", func(t *ftt.Test) {
+		t.Run("many", func(t *testing.T) {
+			t.Run("one of TemplateBuildId builds not found", func(t *testing.T) {
+				ctx, _ := setup(t)
 				reqs := []*pb.ScheduleBuildRequest{
 					{
 						TemplateBuildId: 1000,
@@ -5006,7 +5262,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("one of builds missing builderCfg", func(t *ftt.Test) {
+			t.Run("one of builds missing builderCfg", func(t *testing.T) {
+				ctx, _ := setup(t)
 				assert.Loosely(t, datastore.Put(ctx, &model.Build{
 					ID: 1010,
 					Proto: &pb.Build{
@@ -5073,7 +5330,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("one of builds failed in `createBuilds` part", func(t *ftt.Test) {
+			t.Run("one of builds failed in `createBuilds` part", func(t *testing.T) {
+				ctx, _ := setup(t)
 				assert.Loosely(t, datastore.Put(ctx, &model.Build{
 					ID: 1011,
 					Proto: &pb.Build{
@@ -5179,75 +5437,82 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("scheduleBuilds with parent_build_id", func(t *ftt.Test) {
-				testutil.PutBucket(ctx, "project", "bucket1", &pb.Bucket{
-					Name:     "bucket1",
-					Swarming: &pb.Swarming{},
-				})
-				testutil.PutBuilder(ctx, "project", "bucket1", "builder")
-				testutil.PutBucket(ctx, "project", "parent_bucket", &pb.Bucket{
-					Name:     "parent_bucket",
-					Swarming: &pb.Swarming{},
-				})
-				p1 := &model.Build{
-					ID: 1,
-					Proto: &pb.Build{
-						Id: 1,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "parent_bucket",
-							Builder: "builder",
+			t.Run("scheduleBuilds with parent_build_id", func(t *testing.T) {
+				setupWithParent := func(t *testing.T) (context.Context, []*pb.ScheduleBuildRequest) {
+					t.Helper()
+					ctx, _ := setup(t)
+					testutil.PutBucket(ctx, "project", "bucket1", &pb.Bucket{
+						Name:     "bucket1",
+						Swarming: &pb.Swarming{},
+					})
+					testutil.PutBuilder(ctx, "project", "bucket1", "builder")
+					testutil.PutBucket(ctx, "project", "parent_bucket", &pb.Bucket{
+						Name:     "parent_bucket",
+						Swarming: &pb.Swarming{},
+					})
+					p1 := &model.Build{
+						ID: 1,
+						Proto: &pb.Build{
+							Id: 1,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "parent_bucket",
+								Builder: "builder",
+							},
+							Status: pb.Status_STARTED,
 						},
-						Status: pb.Status_STARTED,
-					},
-				}
-				pi1 := &model.BuildInfra{
-					Build: datastore.KeyForObj(ctx, p1),
-				}
-				p2 := &model.Build{
-					ID: 2,
-					Proto: &pb.Build{
-						Id: 2,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "parent_bucket",
-							Builder: "builder",
+					}
+					pi1 := &model.BuildInfra{
+						Build: datastore.KeyForObj(ctx, p1),
+					}
+					p2 := &model.Build{
+						ID: 2,
+						Proto: &pb.Build{
+							Id: 2,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "parent_bucket",
+								Builder: "builder",
+							},
+							Status: pb.Status_STARTED,
 						},
-						Status: pb.Status_STARTED,
-					},
-				}
-				pi2 := &model.BuildInfra{
-					Build: datastore.KeyForObj(ctx, p2),
-				}
-				assert.Loosely(t, datastore.Put(ctx, p1, p2, pi1, pi2), should.BeNil)
+					}
+					pi2 := &model.BuildInfra{
+						Build: datastore.KeyForObj(ctx, p2),
+					}
+					assert.Loosely(t, datastore.Put(ctx, p1, p2, pi1, pi2), should.BeNil)
 
-				reqs := []*pb.ScheduleBuildRequest{
-					{
-						TemplateBuildId: 1000,
-						Tags: []*pb.StringPair{
-							{
-								Key:   "buildset",
-								Value: "buildset",
+					reqs := []*pb.ScheduleBuildRequest{
+						{
+							TemplateBuildId: 1000,
+							Tags: []*pb.StringPair{
+								{
+									Key:   "buildset",
+									Value: "buildset",
+								},
 							},
+							ParentBuildId: 1,
 						},
-						ParentBuildId: 1,
-					},
-					{
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket1",
-							Builder: "builder",
-						},
-						Tags: []*pb.StringPair{
-							{
-								Key:   "buildset",
-								Value: "buildset",
+						{
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket1",
+								Builder: "builder",
 							},
+							Tags: []*pb.StringPair{
+								{
+									Key:   "buildset",
+									Value: "buildset",
+								},
+							},
+							ParentBuildId: 2,
 						},
-						ParentBuildId: 2,
-					},
+					}
+					return ctx, reqs
 				}
-				t.Run("no permission to update parent to include children", func(t *ftt.Test) {
+
+				t.Run("no permission to update parent to include children", func(t *testing.T) {
+					ctx, reqs := setupWithParent(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -5268,7 +5533,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, merr[1], grpccode.ShouldBe(codes.PermissionDenied))
 				})
 
-				t.Run("one of builds doesn't have permission to set parent_build_id", func(t *ftt.Test) {
+				t.Run("one of builds doesn't have permission to set parent_build_id", func(t *testing.T) {
+					ctx, reqs := setupWithParent(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -5286,7 +5552,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, merr[0], should.BeNil)
 					assert.Loosely(t, merr[1], grpccode.ShouldBe(codes.PermissionDenied))
 				})
-				t.Run("OK", func(t *ftt.Test) {
+				t.Run("OK", func(t *testing.T) {
+					ctx, reqs := setupWithParent(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -5303,7 +5570,8 @@ func TestScheduleBuild(t *testing.T) {
 					_, merr := scheduleBuilds(ctx, reqs, nil)
 					assert.Loosely(t, merr.First(), should.BeNil)
 				})
-				t.Run("resultdb is_export_root", func(t *ftt.Test) {
+				t.Run("resultdb is_export_root", func(t *testing.T) {
+					ctx, _ := setupWithParent(t)
 					bqExports := []*rdbPb.BigQueryExport{}
 					assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 						Parent: model.BucketKey(ctx, "project", "bucket1"),
@@ -5399,7 +5667,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx, sch := setup(t)
 				reqs := []*pb.ScheduleBuildRequest{
 					{
 						TemplateBuildId: 1000,
@@ -5514,30 +5783,36 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("schedule in shadow", func(t *ftt.Test) {
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}, Shadow: "bucket.shadow"})
-			testutil.PutBucket(ctx, "project", "bucket.shadow", &pb.Bucket{DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{}})
-			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
-				Parent: model.BucketKey(ctx, "project", "bucket"),
-				ID:     "builder",
-				Config: &pb.BuilderConfig{
-					Name:           "builder",
-					ServiceAccount: "sa@chops-service-accounts.iam.gserviceaccount.com",
-					SwarmingHost:   "swarming.appspot.com",
-					Dimensions:     []string{"pool:pool1"},
-					Properties:     `{"a":"b","b":"b"}`,
-					ShadowBuilderAdjustments: &pb.BuilderConfig_ShadowBuilderAdjustments{
-						ServiceAccount: "shadow@chops-service-accounts.iam.gserviceaccount.com",
-						Pool:           "pool2",
-						Properties:     `{"a":"b2","c":"c"}`,
-						Dimensions: []string{
-							"pool:pool2",
+		t.Run("schedule in shadow", func(t *testing.T) {
+			setupShadow := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx, _ := setup(t)
+				testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}, Shadow: "bucket.shadow"})
+				testutil.PutBucket(ctx, "project", "bucket.shadow", &pb.Bucket{DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{}})
+				assert.Loosely(t, datastore.Put(ctx, &model.Builder{
+					Parent: model.BucketKey(ctx, "project", "bucket"),
+					ID:     "builder",
+					Config: &pb.BuilderConfig{
+						Name:           "builder",
+						ServiceAccount: "sa@chops-service-accounts.iam.gserviceaccount.com",
+						SwarmingHost:   "swarming.appspot.com",
+						Dimensions:     []string{"pool:pool1"},
+						Properties:     `{"a":"b","b":"b"}`,
+						ShadowBuilderAdjustments: &pb.BuilderConfig_ShadowBuilderAdjustments{
+							ServiceAccount: "shadow@chops-service-accounts.iam.gserviceaccount.com",
+							Pool:           "pool2",
+							Properties:     `{"a":"b2","c":"c"}`,
+							Dimensions: []string{
+								"pool:pool2",
+							},
 						},
 					},
-				},
-			}), should.BeNil)
+				}), should.BeNil)
+				return ctx
+			}
 
-			t.Run("no permission", func(t *ftt.Test) {
+			t.Run("no permission", func(t *testing.T) {
+				ctx := setupShadow(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -5560,7 +5835,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike(`does not have permission "buildbucket.builds.add"`))
 			})
 
-			t.Run("inherit from parent", func(t *ftt.Test) {
+			t.Run("inherit from parent", func(t *testing.T) {
+				ctx := setupShadow(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -5667,7 +5943,8 @@ func TestScheduleBuild(t *testing.T) {
 				}))
 			})
 
-			t.Run("one shadow, one original, and one with no shadow bucket", func(t *ftt.Test) {
+			t.Run("one shadow, one original, and one with no shadow bucket", func(t *testing.T) {
+				ctx := setupShadow(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -5714,22 +5991,22 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("structContains", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("structContains", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			assert.Loosely(t, structContains(nil, nil), should.BeTrue)
 		})
 
-		t.Run("nil struct", func(t *ftt.Test) {
+		t.Run("nil struct", func(t *testing.T) {
 			path := []string{"path"}
 			assert.Loosely(t, structContains(nil, path), should.BeFalse)
 		})
 
-		t.Run("nil path", func(t *ftt.Test) {
+		t.Run("nil path", func(t *testing.T) {
 			s := &structpb.Struct{}
 			assert.Loosely(t, structContains(s, nil), should.BeTrue)
 		})
 
-		t.Run("one component", func(t *ftt.Test) {
+		t.Run("one component", func(t *testing.T) {
 			s := &structpb.Struct{
 				Fields: map[string]*structpb.Value{
 					"key": {
@@ -5743,7 +6020,7 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, structContains(s, path), should.BeTrue)
 		})
 
-		t.Run("many components", func(t *ftt.Test) {
+		t.Run("many components", func(t *testing.T) {
 			s := &structpb.Struct{
 				Fields: map[string]*structpb.Value{
 					"key1": {
@@ -5773,7 +6050,7 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, structContains(s, path), should.BeTrue)
 		})
 
-		t.Run("excess component", func(t *ftt.Test) {
+		t.Run("excess component", func(t *testing.T) {
 			s := &structpb.Struct{
 				Fields: map[string]*structpb.Value{
 					"key1": {
@@ -5796,22 +6073,27 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validateSchedule", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		ctx = installTestSecret(ctx)
+	t.Run("validateSchedule", func(t *testing.T) {
+		setup := func() context.Context {
+			ctx := memory.Use(context.Background())
+			return installTestSecret(ctx)
+		}
 
-		t.Run("nil", func(t *ftt.Test) {
+		t.Run("nil", func(t *testing.T) {
+			ctx := setup()
 			err := validateSchedule(ctx, nil, nil, nil)
 			assert.Loosely(t, err, should.ErrLike("builder or template_build_id is required"))
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{}
 			err := validateSchedule(ctx, req, nil, nil)
 			assert.Loosely(t, err, should.ErrLike("builder or template_build_id is required"))
 		})
 
-		t.Run("builder ID", func(t *ftt.Test) {
+		t.Run("builder ID", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				Builder: &pb.BuilderID{},
 			}
@@ -5819,8 +6101,9 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("project must match"))
 		})
 
-		t.Run("dimensions", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("dimensions", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Dimensions: []*pb.RequestedDimension{
 						{},
@@ -5831,8 +6114,9 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("dimensions"))
 			})
 
-			t.Run("expiration", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("expiration", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5847,7 +6131,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.BeNil)
 				})
 
-				t.Run("nanos", func(t *ftt.Test) {
+				t.Run("nanos", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5864,8 +6149,9 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("nanos must not be specified"))
 				})
 
-				t.Run("seconds", func(t *ftt.Test) {
-					t.Run("negative", func(t *ftt.Test) {
+				t.Run("seconds", func(t *testing.T) {
+					t.Run("negative", func(t *testing.T) {
+						ctx := setup()
 						req := &pb.ScheduleBuildRequest{
 							Dimensions: []*pb.RequestedDimension{
 								{
@@ -5882,7 +6168,8 @@ func TestScheduleBuild(t *testing.T) {
 						assert.Loosely(t, err, should.ErrLike("seconds must not be negative"))
 					})
 
-					t.Run("whole minute", func(t *ftt.Test) {
+					t.Run("whole minute", func(t *testing.T) {
+						ctx := setup()
 						req := &pb.ScheduleBuildRequest{
 							Dimensions: []*pb.RequestedDimension{
 								{
@@ -5900,7 +6187,8 @@ func TestScheduleBuild(t *testing.T) {
 					})
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5918,8 +6206,9 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("key", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("key", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5932,7 +6221,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("the key cannot be empty"))
 				})
 
-				t.Run("caches", func(t *ftt.Test) {
+				t.Run("caches", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5946,7 +6236,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("caches may only be specified in builder configs"))
 				})
 
-				t.Run("pool", func(t *ftt.Test) {
+				t.Run("pool", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5960,7 +6251,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("pool may only be specified in builder configs"))
 				})
 
-				t.Run("ok", func(t *ftt.Test) {
+				t.Run("ok", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -5978,35 +6270,41 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("parent", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-					),
-				})
-				tk, err := buildtoken.GenerateToken(ctx, 1, pb.TokenBody_BUILD)
-				assert.Loosely(t, err, should.BeNil)
-				testutil.PutBucket(ctx, "project", "bucket", nil)
-				pBld := &model.Build{
-					ID: 1,
-					Proto: &pb.Build{
-						Id: 1,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
+			t.Run("parent", func(t *testing.T) {
+				setupParent := func(t *testing.T) (context.Context, string, *model.Build) {
+					t.Helper()
+					ctx := setup()
+					ctx = auth.WithState(ctx, &authtest.FakeState{
+						Identity: userID,
+						FakeDB: authtest.NewFakeDB(
+							authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+						),
+					})
+					tk, err := buildtoken.GenerateToken(ctx, 1, pb.TokenBody_BUILD)
+					assert.Loosely(t, err, should.BeNil)
+					testutil.PutBucket(ctx, "project", "bucket", nil)
+					pBld := &model.Build{
+						ID: 1,
+						Proto: &pb.Build{
+							Id: 1,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Status: pb.Status_STARTED,
 						},
-						Status: pb.Status_STARTED,
-					},
-					UpdateToken: tk,
+						UpdateToken: tk,
+					}
+					pBldInfra := &model.BuildInfra{
+						Build: datastore.KeyForObj(ctx, pBld),
+					}
+					assert.Loosely(t, datastore.Put(ctx, pBld, pBldInfra), should.BeNil)
+					return ctx, tk, pBld
 				}
-				pBldInfra := &model.BuildInfra{
-					Build: datastore.KeyForObj(ctx, pBld),
-				}
-				assert.Loosely(t, datastore.Put(ctx, pBld, pBldInfra), should.BeNil)
 
-				t.Run("missing parent", func(t *ftt.Test) {
+				t.Run("missing parent", func(t *testing.T) {
+					ctx, _, _ := setupParent(t)
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -6021,7 +6319,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("can_outlive_parent is specified without parent"))
 				})
 
-				t.Run("schedule no parent build", func(t *ftt.Test) {
+				t.Run("schedule no parent build", func(t *testing.T) {
+					ctx, _, _ := setupParent(t)
 					req := &pb.ScheduleBuildRequest{
 						Dimensions: []*pb.RequestedDimension{
 							{
@@ -6036,7 +6335,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.BeNil)
 				})
 
-				t.Run("request ID", func(t *ftt.Test) {
+				t.Run("request ID", func(t *testing.T) {
+					ctx, _, _ := setupParent(t)
 					req := &pb.ScheduleBuildRequest{
 						RequestId:       "request/id",
 						TemplateBuildId: 1,
@@ -6048,7 +6348,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("request_id cannot contain"))
 				})
 
-				t.Run("internal request ID", func(t *ftt.Test) {
+				t.Run("internal request ID", func(t *testing.T) {
+					ctx, _, _ := setupParent(t)
 					req := &pb.ScheduleBuildRequest{
 						RequestId:       "__bb__:zz",
 						TemplateBuildId: 1,
@@ -6060,35 +6361,39 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike(`request_id prefix "__bb__:" is reserved for internal use`))
 				})
 
-				t.Run("use parent build token", func(t *ftt.Test) {
-					t.Run("ended parent", func(t *ftt.Test) {
+				t.Run("use parent build token", func(t *testing.T) {
+					t.Run("ended parent", func(t *testing.T) {
+						ctx, tk, pBld := setupParent(t)
 						pBld.Proto.Status = pb.Status_SUCCESS
 						assert.Loosely(t, datastore.Put(ctx, pBld), should.BeNil)
 						assert.Loosely(t, datastore.Put(ctx, pBld), should.BeNil)
-						ctx := metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
+						ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
 						ps, err := validateParents(ctx, nil, nil)
 						assert.Loosely(t, err, should.ErrLike("1 has ended, cannot add child to it"))
 						assert.Loosely(t, ps, should.BeNil)
 					})
 
-					t.Run("OK", func(t *ftt.Test) {
+					t.Run("OK", func(t *testing.T) {
+						ctx, tk, pBld := setupParent(t)
 						pBld.Proto.Status = pb.Status_STARTED
 						assert.Loosely(t, datastore.Put(ctx, pBld), should.BeNil)
-						ctx := metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
+						ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
 						pMap, err := validateParents(ctx, nil, nil)
 						assert.Loosely(t, err, should.BeNil)
 						assert.Loosely(t, pMap.fromToken.bld.Proto.Id, should.Equal(1))
 					})
 
-					t.Run("both token and id are provided", func(t *ftt.Test) {
-						ctx := metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
+					t.Run("both token and id are provided", func(t *testing.T) {
+						ctx, tk, _ := setupParent(t)
+						ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(bb.BuildbucketTokenHeader, tk))
 						_, err := validateParents(ctx, []int64{1}, nil)
 						assert.Loosely(t, err, should.ErrLike("parent buildbucket token and parent_build_id are mutually exclusive"))
 					})
 				})
 
-				t.Run("use parent_build_id", func(t *ftt.Test) {
-					t.Run("no permission to set parent_build_id", func(t *ftt.Test) {
+				t.Run("use parent_build_id", func(t *testing.T) {
+					t.Run("no permission to set parent_build_id", func(t *testing.T) {
+						ctx, _, pBld := setupParent(t)
 						req := &pb.ScheduleBuildRequest{
 							Dimensions: []*pb.RequestedDimension{
 								{
@@ -6112,7 +6417,8 @@ func TestScheduleBuild(t *testing.T) {
 						assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 					})
 
-					t.Run("missing build entities", func(t *ftt.Test) {
+					t.Run("missing build entities", func(t *testing.T) {
+						ctx, _, _ := setupParent(t)
 						assert.Loosely(t, datastore.Put(ctx, &model.Build{
 							Proto: &pb.Build{
 								Id: 333,
@@ -6137,7 +6443,8 @@ func TestScheduleBuild(t *testing.T) {
 						assert.Loosely(t, pMap.fromRequests[444].err, grpccode.ShouldBe(codes.NotFound))
 					})
 
-					t.Run("OK", func(t *ftt.Test) {
+					t.Run("OK", func(t *testing.T) {
+						ctx, _, _ := setupParent(t)
 						ctx = auth.WithState(ctx, &authtest.FakeState{
 							Identity: userID,
 							FakeDB: authtest.NewFakeDB(
@@ -6152,7 +6459,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Dimensions: []*pb.RequestedDimension{
 						{
@@ -6166,7 +6474,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("empty value & non-value", func(t *ftt.Test) {
+			t.Run("empty value & non-value", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Dimensions: []*pb.RequestedDimension{
 						{
@@ -6184,8 +6493,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("exe", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("exe", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Exe:             &pb.Executable{},
 					TemplateBuildId: 1,
@@ -6194,7 +6504,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("package", func(t *ftt.Test) {
+			t.Run("package", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Exe: &pb.Executable{
 						CipdPackage: "package",
@@ -6205,8 +6516,9 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("cipd_package must not be specified"))
 			})
 
-			t.Run("version", func(t *ftt.Test) {
-				t.Run("invalid", func(t *ftt.Test) {
+			t.Run("version", func(t *testing.T) {
+				t.Run("invalid", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Exe: &pb.Executable{
 							CipdVersion: "invalid!",
@@ -6217,7 +6529,8 @@ func TestScheduleBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("cipd_version"))
 				})
 
-				t.Run("valid", func(t *ftt.Test) {
+				t.Run("valid", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						Exe: &pb.Executable{
 							CipdVersion: "valid",
@@ -6230,8 +6543,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("gerrit changes", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("gerrit changes", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges:   []*pb.GerritChange{},
 					TemplateBuildId: 1,
@@ -6240,7 +6554,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("unspecified", func(t *ftt.Test) {
+			t.Run("unspecified", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{},
@@ -6251,7 +6566,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("gerrit_changes"))
 			})
 
-			t.Run("change", func(t *ftt.Test) {
+			t.Run("change", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -6266,8 +6582,9 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("change must be specified"))
 			})
 
-			t.Run("host", func(t *ftt.Test) {
-				t.Run("not specified", func(t *ftt.Test) {
+			t.Run("host", func(t *testing.T) {
+				t.Run("not specified", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						GerritChanges: []*pb.GerritChange{
 							{
@@ -6281,7 +6598,8 @@ func TestScheduleBuild(t *testing.T) {
 					err := validateSchedule(ctx, req, nil, nil)
 					assert.Loosely(t, err, should.ErrLike("host must be specified"))
 				})
-				t.Run("invalid", func(t *ftt.Test) {
+				t.Run("invalid", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						GerritChanges: []*pb.GerritChange{
 							{
@@ -6296,7 +6614,8 @@ func TestScheduleBuild(t *testing.T) {
 					err := validateSchedule(ctx, req, nil, nil)
 					assert.Loosely(t, err, should.ErrLike("host does not match pattern"))
 				})
-				t.Run("too long", func(t *ftt.Test) {
+				t.Run("too long", func(t *testing.T) {
+					ctx := setup()
 					req := &pb.ScheduleBuildRequest{
 						GerritChanges: []*pb.GerritChange{
 							{
@@ -6313,7 +6632,8 @@ func TestScheduleBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("patchset", func(t *ftt.Test) {
+			t.Run("patchset", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -6328,7 +6648,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("patchset must be specified"))
 			})
 
-			t.Run("project", func(t *ftt.Test) {
+			t.Run("project", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -6343,7 +6664,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("project must be specified"))
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					GerritChanges: []*pb.GerritChange{
 						{
@@ -6360,7 +6682,8 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("gitiles commit", func(t *ftt.Test) {
+		t.Run("gitiles commit", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				GitilesCommit: &pb.GitilesCommit{
 					Host: "example.com",
@@ -6371,20 +6694,26 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("gitiles_commit"))
 		})
 
-		t.Run("notify", func(t *ftt.Test) {
-			ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "project")
-			assert.Loosely(t, err, should.BeNil)
-			defer func() {
-				psclient.Close()
-				psserver.Close()
-			}()
-			tpc, err := psclient.CreateTopic(ctx, "topic")
-			tpc.IAM()
-			assert.Loosely(t, err, should.BeNil)
-			ctx = cachingtest.WithGlobalCache(ctx, map[string]caching.BlobCache{
-				"has_perm_on_pubsub_callback_topic": cachingtest.NewBlobCache(),
-			})
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("notify", func(t *testing.T) {
+			setupNotify := func(t *testing.T) context.Context {
+				t.Helper()
+				ctx := setup()
+				ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "project")
+				assert.Loosely(t, err, should.BeNil)
+				t.Cleanup(func() {
+					psclient.Close()
+					psserver.Close()
+				})
+				tpc, err := psclient.CreateTopic(ctx, "topic")
+				tpc.IAM()
+				assert.Loosely(t, err, should.BeNil)
+				return cachingtest.WithGlobalCache(ctx, map[string]caching.BlobCache{
+					"has_perm_on_pubsub_callback_topic": cachingtest.NewBlobCache(),
+				})
+			}
+
+			t.Run("empty", func(t *testing.T) {
+				ctx := setupNotify(t)
 				req := &pb.ScheduleBuildRequest{
 					Notify:          &pb.NotificationConfig{},
 					TemplateBuildId: 1,
@@ -6393,7 +6722,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("notify"))
 			})
 
-			t.Run("pubsub topic", func(t *ftt.Test) {
+			t.Run("pubsub topic", func(t *testing.T) {
+				ctx := setupNotify(t)
 				req := &pb.ScheduleBuildRequest{
 					Notify: &pb.NotificationConfig{
 						UserData: []byte("user data"),
@@ -6404,7 +6734,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("pubsub_topic"))
 			})
 
-			t.Run("user data", func(t *ftt.Test) {
+			t.Run("user data", func(t *testing.T) {
+				ctx := setupNotify(t)
 				req := &pb.ScheduleBuildRequest{
 					Notify: &pb.NotificationConfig{
 						PubsubTopic: "projects/project/topics/topic",
@@ -6416,7 +6747,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("user_data"))
 			})
 
-			t.Run("ok - pubsub topic perm cached", func(t *ftt.Test) {
+			t.Run("ok - pubsub topic perm cached", func(t *testing.T) {
+				ctx := setupNotify(t)
 				cache := caching.GlobalCache(ctx, "has_perm_on_pubsub_callback_topic")
 				err := cache.Set(ctx, "projects/project/topics/topic", []byte{1}, 10*time.Hour)
 				assert.Loosely(t, err, should.BeNil)
@@ -6431,7 +6763,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 			})
 
-			t.Run("ok - pubsub topic perm not cached", func(t *ftt.Test) {
+			t.Run("ok - pubsub topic perm not cached", func(t *testing.T) {
+				ctx := setupNotify(t)
 				req := &pb.ScheduleBuildRequest{
 					Notify: &pb.NotificationConfig{
 						PubsubTopic: "projects/project/topics/topic",
@@ -6452,8 +6785,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("priority", func(t *ftt.Test) {
-			t.Run("negative", func(t *ftt.Test) {
+		t.Run("priority", func(t *testing.T) {
+			t.Run("negative", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Priority:        -1,
 					TemplateBuildId: 1,
@@ -6462,7 +6796,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("priority must be in"))
 			})
 
-			t.Run("excessive", func(t *ftt.Test) {
+			t.Run("excessive", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Priority:        256,
 					TemplateBuildId: 1,
@@ -6472,8 +6807,9 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("properties", func(t *ftt.Test) {
-			t.Run("prohibited", func(t *ftt.Test) {
+		t.Run("properties", func(t *testing.T) {
+			t.Run("prohibited", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -6488,7 +6824,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("must not be specified"))
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -6504,7 +6841,8 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("tags", func(t *ftt.Test) {
+		t.Run("tags", func(t *testing.T) {
+			ctx := setup()
 			req := &pb.ScheduleBuildRequest{
 				Tags: []*pb.StringPair{
 					{
@@ -6517,8 +6855,9 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("tags"))
 		})
 
-		t.Run("experiments", func(t *ftt.Test) {
-			t.Run("ok", func(t *ftt.Test) {
+		t.Run("experiments", func(t *testing.T) {
+			t.Run("ok", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Experiments: map[string]bool{
@@ -6529,7 +6868,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, validateSchedule(ctx, req, stringset.NewFromSlice(bb.ExperimentBBAgent), nil), should.BeNil)
 			})
 
-			t.Run("bad name", func(t *ftt.Test) {
+			t.Run("bad name", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Experiments: map[string]bool{
@@ -6539,7 +6879,8 @@ func TestScheduleBuild(t *testing.T) {
 				assert.Loosely(t, validateSchedule(ctx, req, nil, nil), should.ErrLike("does not match"))
 			})
 
-			t.Run("bad reserved", func(t *ftt.Test) {
+			t.Run("bad reserved", func(t *testing.T) {
+				ctx := setup()
 				req := &pb.ScheduleBuildRequest{
 					TemplateBuildId: 1,
 					Experiments: map[string]bool{
@@ -6551,8 +6892,8 @@ func TestScheduleBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("setInfraAgent", t, func(t *ftt.Test) {
-		t.Run("bbagent+userpackages", func(t *ftt.Test) {
+	t.Run("setInfraAgent", func(t *testing.T) {
+		t.Run("bbagent+userpackages", func(t *testing.T) {
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -6712,7 +7053,7 @@ func TestScheduleBuild(t *testing.T) {
 			}))
 		})
 
-		t.Run("bad bbagent cfg", func(t *ftt.Test) {
+		t.Run("bad bbagent cfg", func(t *testing.T) {
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -6749,7 +7090,7 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, b.Infra.Buildbucket.Agent.Source, should.BeNil)
 		})
 
-		t.Run("empty settings", func(t *ftt.Test) {
+		t.Run("empty settings", func(t *testing.T) {
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
@@ -6768,24 +7109,28 @@ func TestScheduleBuild(t *testing.T) {
 			assert.Loosely(t, b.Infra.Buildbucket.Agent.Input.Data, should.BeEmpty)
 		})
 
-		t.Run("bbagent alternative", func(t *ftt.Test) {
-			b := &pb.Build{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-				Canary: true,
-				Infra: &pb.BuildInfra{
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "app.appspot.com",
+		t.Run("bbagent alternative", func(t *testing.T) {
+			setupBuild := func() *pb.Build {
+				return &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
 					},
-				},
-				Input: &pb.Build_Input{
-					Experiments: []string{"omit", "include"},
-				},
+					Canary: true,
+					Infra: &pb.BuildInfra{
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "app.appspot.com",
+						},
+					},
+					Input: &pb.Build_Input{
+						Experiments: []string{"omit", "include"},
+					},
+				}
 			}
-			t.Run("cannot decide bbagent", func(t *ftt.Test) {
+
+			t.Run("cannot decide bbagent", func(t *testing.T) {
+				b := setupBuild()
 				cfg := &pb.SettingsCfg{
 					Swarming: &pb.SwarmingSettings{
 						BbagentPackage: &pb.SwarmingSettings_Package{
@@ -6813,7 +7158,8 @@ func TestScheduleBuild(t *testing.T) {
 				err := setInfraAgent(b, cfg)
 				assert.Loosely(t, err, should.ErrLike("cannot decide buildbucket agent source"))
 			})
-			t.Run("pass", func(t *ftt.Test) {
+			t.Run("pass", func(t *testing.T) {
+				b := setupBuild()
 				cfg := &pb.SettingsCfg{
 					Swarming: &pb.SwarmingSettings{
 						BbagentPackage: &pb.SwarmingSettings_Package{
@@ -6878,7 +7224,7 @@ func TestScheduleBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("bbagent_utilility_packages", func(t *ftt.Test) {
+		t.Run("bbagent_utilility_packages", func(t *testing.T) {
 			b := &pb.Build{
 				Builder: &pb.BuilderID{
 					Project: "project",
