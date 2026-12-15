@@ -22,12 +22,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/buildbucket/appengine/internal/buildid"
 	"go.chromium.org/luci/buildbucket/appengine/model"
@@ -85,42 +85,46 @@ func newEntities(ctx context.Context, bldrNames []string, t time.Time) ([]*model
 func TestScanBuilderQueues(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ScanBuilderQueues", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *tqtesting.Scheduler, time.Time) {
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
 		ctx, sch := tq.TestingContext(ctx, nil)
 		now := testclock.TestRecentTimeLocal
 		ctx, _ = testclock.UseTime(ctx, now)
+		return ctx, sch, now
+	}
 
-		t.Run("nothing_to_update", func(t *ftt.Test) {
-			bldrNames := []string{"builder1", "builder2"}
-			bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
-			assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
-			assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-		})
+	t.Run("nothing_to_update", func(t *testing.T) {
+		ctx, sch, now := setup()
+		bldrNames := []string{"builder1", "builder2"}
+		bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
+		assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
+		assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+	})
 
-		t.Run("nothing_to_update-recently_ended", func(t *ftt.Test) {
-			bldrNames := []string{"builder1", "builder2"}
-			bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
-			triggeredBuilds[0].Proto.Status = pb.Status_FAILURE
-			triggeredBuilds[0].Proto.EndTime = timestamppb.New(now)
-			assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
-			assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-		})
+	t.Run("nothing_to_update-recently_ended", func(t *testing.T) {
+		ctx, sch, now := setup()
+		bldrNames := []string{"builder1", "builder2"}
+		bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
+		triggeredBuilds[0].Proto.Status = pb.Status_FAILURE
+		triggeredBuilds[0].Proto.EndTime = timestamppb.New(now)
+		assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
+		assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+	})
 
-		t.Run("send_pop_pending_build_tasks", func(t *ftt.Test) {
-			bldrNames := []string{"builder1", "builder2"}
-			bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
-			pendingBuilds[0].Proto.Status = pb.Status_CANCELED
-			pendingBuilds[0].Proto.EndTime = timestamppb.New(now.Add(-10 * time.Minute))
-			triggeredBuilds[0].Proto.Status = pb.Status_FAILURE
-			triggeredBuilds[0].Proto.EndTime = timestamppb.New(now.Add(-10 * time.Minute))
-			assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
-			assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(2))
-		})
+	t.Run("send_pop_pending_build_tasks", func(t *testing.T) {
+		ctx, sch, now := setup()
+		bldrNames := []string{"builder1", "builder2"}
+		bldrQs, bldrs, pendingBuilds, triggeredBuilds := newEntities(ctx, bldrNames, now)
+		pendingBuilds[0].Proto.Status = pb.Status_CANCELED
+		pendingBuilds[0].Proto.EndTime = timestamppb.New(now.Add(-10 * time.Minute))
+		triggeredBuilds[0].Proto.Status = pb.Status_FAILURE
+		triggeredBuilds[0].Proto.EndTime = timestamppb.New(now.Add(-10 * time.Minute))
+		assert.Loosely(t, datastore.Put(ctx, bldrQs, bldrs, pendingBuilds, triggeredBuilds), should.BeNil)
+		assert.Loosely(t, ScanBuilderQueues(ctx), should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(2))
 	})
 }

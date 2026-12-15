@@ -23,7 +23,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,98 +42,107 @@ func mkToken(ctx context.Context, t testing.TB, buildID int64, purpose pb.TokenB
 func TestBuildToken(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("build token", t, func(t *ftt.Test) {
+	setup := func() context.Context {
 		secretStore := &testsecrets.Store{
 			Secrets: map[string]secrets.Secret{
 				"somekey": {Active: []byte("i r key")},
 			},
 		}
 		ctx := secrets.Use(context.Background(), secretStore)
-		ctx = secrets.GeneratePrimaryTinkAEADForTest(ctx)
+		return secrets.GeneratePrimaryTinkAEADForTest(ctx)
+	}
 
-		t.Run("success (encrypted)", func(t *ftt.Test) {
-			bID := int64(123)
-			token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
-			tBody, err := parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody.BuildId, should.Equal(bID))
-			assert.Loosely(t, tBody.Purpose, should.Equal(pb.TokenBody_BUILD))
-			assert.Loosely(t, len(tBody.State), should.NotEqual(0))
-		})
+	t.Run("success (encrypted)", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
+		tBody, err := parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody.BuildId, should.Equal(bID))
+		assert.Loosely(t, tBody.Purpose, should.Equal(pb.TokenBody_BUILD))
+		assert.Loosely(t, len(tBody.State), should.NotEqual(0))
+	})
 
-		t.Run("wrong build", func(t *ftt.Test) {
-			bID := int64(123)
-			token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
-			_, err := parseToTokenBodyImpl(ctx, token, 321, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.ErrLike("token is for build 123"))
-		})
+	t.Run("wrong build", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
+		_, err := parseToTokenBodyImpl(ctx, token, 321, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.ErrLike("token is for build 123"))
+	})
 
-		t.Run("skip build check", func(t *ftt.Test) {
-			bID := int64(123)
-			token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
-			tBody, err := parseToTokenBodyImpl(ctx, token, 0, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody, should.NotBeNil)
-		})
+	t.Run("skip build check", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
+		tBody, err := parseToTokenBodyImpl(ctx, token, 0, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody, should.NotBeNil)
+	})
 
-		t.Run("skip purpose check", func(t *ftt.Test) {
-			bID := int64(123)
-			tBody, err := parseToTokenBodyImpl(ctx, mkToken(ctx, t, bID, pb.TokenBody_BUILD), bID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody, should.NotBeNil)
+	t.Run("skip purpose check", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		tBody, err := parseToTokenBodyImpl(ctx, mkToken(ctx, t, bID, pb.TokenBody_BUILD), bID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody, should.NotBeNil)
 
-			tBody, err = parseToTokenBodyImpl(ctx, mkToken(ctx, t, bID, pb.TokenBody_TASK), bID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody, should.NotBeNil)
-		})
+		tBody, err = parseToTokenBodyImpl(ctx, mkToken(ctx, t, bID, pb.TokenBody_TASK), bID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody, should.NotBeNil)
+	})
 
-		t.Run("multi purpose check", func(t *ftt.Test) {
-			bID := int64(123)
-			token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
-			tBody, err := parseToTokenBodyImpl(ctx, token, bID, pb.TokenBody_TASK, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody, should.NotBeNil)
+	t.Run("multi purpose check", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
+		tBody, err := parseToTokenBodyImpl(ctx, token, bID, pb.TokenBody_TASK, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody, should.NotBeNil)
 
-			tBody, err = parseToTokenBodyImpl(ctx, token, bID, pb.TokenBody_BUILD, pb.TokenBody_TASK)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tBody, should.NotBeNil)
-		})
+		tBody, err = parseToTokenBodyImpl(ctx, token, bID, pb.TokenBody_BUILD, pb.TokenBody_TASK)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tBody, should.NotBeNil)
+	})
 
-		t.Run("wrong purpose", func(t *ftt.Test) {
-			bID := int64(123)
-			token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
-			_, err := parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_TASK)
-			assert.Loosely(t, err, should.ErrLike("token is for purpose BUILD"))
+	t.Run("wrong purpose", func(t *testing.T) {
+		ctx := setup()
+		bID := int64(123)
+		token := mkToken(ctx, t, bID, pb.TokenBody_BUILD)
+		_, err := parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_TASK)
+		assert.Loosely(t, err, should.ErrLike("token is for purpose BUILD"))
 
-			_, err = parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_START_BUILD, pb.TokenBody_TASK)
-			assert.Loosely(t, err, should.ErrLike("token is for purpose BUILD"))
-		})
+		_, err = parseToTokenBodyImpl(ctx, token, 123, pb.TokenBody_START_BUILD, pb.TokenBody_TASK)
+		assert.Loosely(t, err, should.ErrLike("token is for purpose BUILD"))
+	})
 
-		t.Run("not base64 encoded token", func(t *ftt.Test) {
-			_, err := parseToTokenBodyImpl(ctx, "invalid token", 123, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.ErrLike("error decoding token"))
-		})
+	t.Run("not base64 encoded token", func(t *testing.T) {
+		ctx := setup()
+		_, err := parseToTokenBodyImpl(ctx, "invalid token", 123, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.ErrLike("error decoding token"))
+	})
 
-		t.Run("bad base64 encoded token", func(t *ftt.Test) {
-			_, err := parseToTokenBodyImpl(ctx, "abckish", 123, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.ErrLike("error unmarshalling token"))
-		})
+	t.Run("bad base64 encoded token", func(t *testing.T) {
+		ctx := setup()
+		_, err := parseToTokenBodyImpl(ctx, "abckish", 123, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.ErrLike("error unmarshalling token"))
+	})
 
-		t.Run("unsupported token version", func(t *ftt.Test) {
-			tkBody := &pb.TokenBody{
-				BuildId: 1,
-				State:   []byte("random"),
-			}
-			tkBytes, err := proto.Marshal(tkBody)
-			assert.Loosely(t, err, should.BeNil)
-			tkEnvelop := &pb.TokenEnvelope{
-				Version: pb.TokenEnvelope_VERSION_UNSPECIFIED,
-				Payload: tkBytes,
-			}
-			tkeBytes, err := proto.Marshal(tkEnvelop)
-			assert.Loosely(t, err, should.BeNil)
-			_, err = parseToTokenBodyImpl(ctx, base64.RawURLEncoding.EncodeToString(tkeBytes), 123, pb.TokenBody_BUILD)
-			assert.Loosely(t, err, should.ErrLike("token with version 0 is not supported"))
-		})
+	t.Run("unsupported token version", func(t *testing.T) {
+		ctx := setup()
+		tkBody := &pb.TokenBody{
+			BuildId: 1,
+			State:   []byte("random"),
+		}
+		tkBytes, err := proto.Marshal(tkBody)
+		assert.Loosely(t, err, should.BeNil)
+		tkEnvelop := &pb.TokenEnvelope{
+			Version: pb.TokenEnvelope_VERSION_UNSPECIFIED,
+			Payload: tkBytes,
+		}
+		tkeBytes, err := proto.Marshal(tkEnvelop)
+		assert.Loosely(t, err, should.BeNil)
+		_, err = parseToTokenBodyImpl(ctx, base64.RawURLEncoding.EncodeToString(tkeBytes), 123, pb.TokenBody_BUILD)
+		assert.Loosely(t, err, should.ErrLike("token with version 0 is not supported"))
 	})
 }

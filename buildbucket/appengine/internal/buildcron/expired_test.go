@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -95,181 +94,181 @@ func newInfraFromBuild(ctx context.Context, b *model.Build) *model.BuildInfra {
 func TestTimeoutExpiredBuilds(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("TimeoutExpiredBuilds", t, func(t *ftt.Test) {
+	t.Run("skips young, running builds", func(t *testing.T) {
+		ctx, _, _ := setUp()
+		b1, bs1 := newBuildAndStatus(ctx, pb.Status_SCHEDULED, now.Add(-model.BuildMaxCompletionTime))
+		b2, bs2 := newBuildAndStatus(ctx, pb.Status_STARTED, now.Add(-model.BuildMaxCompletionTime))
+		assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2), should.BeNil)
+		assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
+
+		b := &model.Build{ID: b1.ID}
+		bs := &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
+		assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
+		assert.Loosely(t, b.Proto, should.Match(b1.Proto))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
+
+		b = &model.Build{ID: b2.ID}
+		bs = &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
+		assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
+		assert.Loosely(t, b.Proto, should.Match(b2.Proto))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_STARTED))
+	})
+
+	t.Run("skips old, completed builds", func(t *testing.T) {
+		ctx, _, _ := setUp()
+		b1, bs1 := newBuildAndStatus(ctx, pb.Status_SUCCESS, now.Add(-model.BuildMaxCompletionTime))
+		b2, bs2 := newBuildAndStatus(ctx, pb.Status_FAILURE, now.Add(-model.BuildMaxCompletionTime))
+		assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2), should.BeNil)
+		assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
+
+		b := &model.Build{ID: b1.ID}
+		assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
+		assert.Loosely(t, b.Proto, should.Match(b1.Proto))
+
+		b = &model.Build{ID: b2.ID}
+		assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
+		assert.Loosely(t, b.Proto, should.Match(b2.Proto))
+	})
+
+	t.Run("works w/ a large number of expired builds", func(t *testing.T) {
+		ctx, _, _ := setUp()
+		bs := make([]*model.Build, 128)
+		bss := make([]*model.BuildStatus, len(bs))
+		infs := make([]*model.BuildInfra, len(bs))
+		createTime := now.Add(-model.BuildMaxCompletionTime - time.Minute)
+		for i := range bs {
+			bs[i], bss[i] = newBuildAndStatus(ctx, pb.Status_SCHEDULED, createTime)
+			infs[i] = newInfraFromBuild(ctx, bs[i])
+		}
+		bldr := &model.Builder{
+			ID:     "builder",
+			Parent: model.BucketKey(ctx, "project", "bucket"),
+		}
+		assert.Loosely(t, datastore.Put(ctx, bs), should.BeNil)
+		assert.Loosely(t, datastore.Put(ctx, bss), should.BeNil)
+		assert.Loosely(t, datastore.Put(ctx, infs), should.BeNil)
+		assert.Loosely(t, datastore.Put(ctx, bldr), should.BeNil)
+		assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
+	})
+
+	t.Run("marks old, running builds w/ infra_failure", func(t *testing.T) {
 		ctx, store, sch := setUp()
+		base := pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED
+		name := "/chrome/infra/custom/builds/completed"
+		cm := &pb.CustomMetricDefinition{
+			Name:       name,
+			Predicates: []string{`build.status.to_string()=="INFRA_FAILURE"`},
+			ExtraFields: map[string]string{
+				"experiments": `build.input.experiments.to_string()`,
+			},
+		}
+		cms := []model.CustomMetric{
+			{
+				Base:   base,
+				Metric: cm,
+			},
+		}
+		b1, bs1 := newBuildAndStatus(ctx, pb.Status_SCHEDULED, now.Add(-model.BuildMaxCompletionTime-time.Minute))
+		inf1 := newInfraFromBuild(ctx, b1)
+		b1.LegacyProperties.LeaseProperties.IsLeased = true
+		b1.CustomMetrics = cms
+		b2, bs2 := newBuildAndStatus(ctx, pb.Status_STARTED, now.Add(-model.BuildMaxCompletionTime-time.Minute))
+		inf2 := newInfraFromBuild(ctx, b2)
+		b2.CustomMetrics = cms
+		bldr := &model.Builder{
+			ID:     "builder",
+			Parent: model.BucketKey(ctx, "project", "bucket"),
+			Config: &pb.BuilderConfig{
+				MaxConcurrentBuilds: 2,
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2, inf1, inf2, bldr), should.BeNil)
 
-		t.Run("skips young, running builds", func(t *ftt.Test) {
-			b1, bs1 := newBuildAndStatus(ctx, pb.Status_SCHEDULED, now.Add(-model.BuildMaxCompletionTime))
-			b2, bs2 := newBuildAndStatus(ctx, pb.Status_STARTED, now.Add(-model.BuildMaxCompletionTime))
-			assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2), should.BeNil)
-			assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
-
-			b := &model.Build{ID: b1.ID}
-			bs := &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
-			assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
-			assert.Loosely(t, b.Proto, should.Match(b1.Proto))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
-
-			b = &model.Build{ID: b2.ID}
-			bs = &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
-			assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
-			assert.Loosely(t, b.Proto, should.Match(b2.Proto))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_STARTED))
-		})
-
-		t.Run("skips old, completed builds", func(t *ftt.Test) {
-			b1, bs1 := newBuildAndStatus(ctx, pb.Status_SUCCESS, now.Add(-model.BuildMaxCompletionTime))
-			b2, bs2 := newBuildAndStatus(ctx, pb.Status_FAILURE, now.Add(-model.BuildMaxCompletionTime))
-			assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2), should.BeNil)
-			assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
-
-			b := &model.Build{ID: b1.ID}
-			assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
-			assert.Loosely(t, b.Proto, should.Match(b1.Proto))
-
-			b = &model.Build{ID: b2.ID}
-			assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
-			assert.Loosely(t, b.Proto, should.Match(b2.Proto))
-		})
-
-		t.Run("works w/ a large number of expired builds", func(t *ftt.Test) {
-			bs := make([]*model.Build, 128)
-			bss := make([]*model.BuildStatus, len(bs))
-			infs := make([]*model.BuildInfra, len(bs))
-			createTime := now.Add(-model.BuildMaxCompletionTime - time.Minute)
-			for i := range bs {
-				bs[i], bss[i] = newBuildAndStatus(ctx, pb.Status_SCHEDULED, createTime)
-				infs[i] = newInfraFromBuild(ctx, bs[i])
-			}
-			bldr := &model.Builder{
-				ID:     "builder",
-				Parent: model.BucketKey(ctx, "project", "bucket"),
-			}
-			assert.Loosely(t, datastore.Put(ctx, bs), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, bss), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, infs), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, bldr), should.BeNil)
-			assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
-		})
-
-		t.Run("marks old, running builds w/ infra_failure", func(t *ftt.Test) {
-			base := pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED
-			name := "/chrome/infra/custom/builds/completed"
-			cm := &pb.CustomMetricDefinition{
-				Name:       name,
-				Predicates: []string{`build.status.to_string()=="INFRA_FAILURE"`},
-				ExtraFields: map[string]string{
-					"experiments": `build.input.experiments.to_string()`,
-				},
-			}
-			cms := []model.CustomMetric{
+		globalCfg := &pb.SettingsCfg{
+			CustomMetrics: []*pb.CustomMetric{
 				{
-					Base:   base,
-					Metric: cm,
-				},
-			}
-			b1, bs1 := newBuildAndStatus(ctx, pb.Status_SCHEDULED, now.Add(-model.BuildMaxCompletionTime-time.Minute))
-			inf1 := newInfraFromBuild(ctx, b1)
-			b1.LegacyProperties.LeaseProperties.IsLeased = true
-			b1.CustomMetrics = cms
-			b2, bs2 := newBuildAndStatus(ctx, pb.Status_STARTED, now.Add(-model.BuildMaxCompletionTime-time.Minute))
-			inf2 := newInfraFromBuild(ctx, b2)
-			b2.CustomMetrics = cms
-			bldr := &model.Builder{
-				ID:     "builder",
-				Parent: model.BucketKey(ctx, "project", "bucket"),
-				Config: &pb.BuilderConfig{
-					MaxConcurrentBuilds: 2,
-				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, b1, b2, bs1, bs2, inf1, inf2, bldr), should.BeNil)
-
-			globalCfg := &pb.SettingsCfg{
-				CustomMetrics: []*pb.CustomMetric{
-					{
-						Name: name,
-						Class: &pb.CustomMetric_MetricBase{
-							MetricBase: base,
-						},
-						ExtraFields: []string{"experiments"},
+					Name: name,
+					Class: &pb.CustomMetric_MetricBase{
+						MetricBase: base,
 					},
+					ExtraFields: []string{"experiments"},
 				},
+			},
+		}
+		ctx, _ = metrics.WithCustomMetrics(ctx, globalCfg)
+
+		assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
+
+		b := &model.Build{ID: b1.ID}
+		bs := &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
+		assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
+		assert.Loosely(t, b.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, b.LegacyProperties.LeaseProperties.IsLeased, should.BeFalse)
+		assert.Loosely(t, b.Proto.StatusDetails.GetTimeout(), should.NotBeNil)
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+
+		b = &model.Build{ID: b2.ID}
+		bs = &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
+		assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
+		assert.Loosely(t, b.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, b.Proto.StatusDetails.GetTimeout(), should.NotBeNil)
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+
+		t.Run("reports metrics", func(t *testing.T) {
+			fv := []any{
+				"INFRA_FAILURE", /* metric:status */
+				"None",          /* metric:experiments */
 			}
-			ctx, _ = metrics.WithCustomMetrics(ctx, globalCfg)
+			assert.Loosely(t, store.Get(ctx, metrics.V2.BuildCountCompleted, fv), should.Equal(2))
 
-			assert.Loosely(t, TimeoutExpiredBuilds(ctx), should.BeNil)
+			// Custom metrics
+			res, err := metrics.GetCustomMetricsData(ctx, base, name, fv)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Equal(2))
+		})
 
-			b := &model.Build{ID: b1.ID}
-			bs := &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
-			assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
-			assert.Loosely(t, b.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, b.LegacyProperties.LeaseProperties.IsLeased, should.BeFalse)
-			assert.Loosely(t, b.Proto.StatusDetails.GetTimeout(), should.NotBeNil)
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		t.Run("adds TQ tasks", func(t *testing.T) {
+			// TQ tasks for pubsub-notification, bq-export, and invocation-finalization.
+			tasks := sch.Tasks()
+			bqIDs := []int64{}
+			rdbIDs := []int64{}
+			expected := []int64{b1.ID, b2.ID}
+			notifyGoIDs := []int64{}
+			popPendingIDs := []int64{}
 
-			b = &model.Build{ID: b2.ID}
-			bs = &model.BuildStatus{Build: datastore.KeyForObj(ctx, b)}
-			assert.Loosely(t, datastore.Get(ctx, b, bs), should.BeNil)
-			assert.Loosely(t, b.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, b.Proto.StatusDetails.GetTimeout(), should.NotBeNil)
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+			for _, task := range tasks {
+				switch v := task.Payload.(type) {
+				case *taskdefs.ExportBigQueryGo:
+					bqIDs = append(bqIDs, v.GetBuildId())
+				case *taskdefs.FinalizeResultDBGo:
+					rdbIDs = append(rdbIDs, v.GetBuildId())
+				case *taskdefs.NotifyPubSubGoProxy:
+					notifyGoIDs = append(notifyGoIDs, v.GetBuildId())
+				case *taskdefs.PopPendingBuildTask:
+					popPendingIDs = append(popPendingIDs, v.GetBuildId())
 
-			t.Run("reports metrics", func(t *ftt.Test) {
-				fv := []any{
-					"INFRA_FAILURE", /* metric:status */
-					"None",          /* metric:experiments */
+				default:
+					panic("invalid task payload")
 				}
-				assert.Loosely(t, store.Get(ctx, metrics.V2.BuildCountCompleted, fv), should.Equal(2))
+			}
 
-				// Custom metrics
-				res, err := metrics.GetCustomMetricsData(ctx, base, name, fv)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Equal(2))
-			})
+			sortIDs := func(ids []int64) {
+				sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			}
+			sortIDs(bqIDs)
+			sortIDs(rdbIDs)
+			sortIDs(expected)
+			sortIDs(notifyGoIDs)
+			sortIDs(popPendingIDs)
 
-			t.Run("adds TQ tasks", func(t *ftt.Test) {
-				// TQ tasks for pubsub-notification, bq-export, and invocation-finalization.
-				tasks := sch.Tasks()
-				bqIDs := []int64{}
-				rdbIDs := []int64{}
-				expected := []int64{b1.ID, b2.ID}
-				notifyGoIDs := []int64{}
-				popPendingIDs := []int64{}
-
-				for _, task := range tasks {
-					switch v := task.Payload.(type) {
-					case *taskdefs.ExportBigQueryGo:
-						bqIDs = append(bqIDs, v.GetBuildId())
-					case *taskdefs.FinalizeResultDBGo:
-						rdbIDs = append(rdbIDs, v.GetBuildId())
-					case *taskdefs.NotifyPubSubGoProxy:
-						notifyGoIDs = append(notifyGoIDs, v.GetBuildId())
-					case *taskdefs.PopPendingBuildTask:
-						popPendingIDs = append(popPendingIDs, v.GetBuildId())
-
-					default:
-						panic("invalid task payload")
-					}
-				}
-
-				sortIDs := func(ids []int64) {
-					sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-				}
-				sortIDs(bqIDs)
-				sortIDs(rdbIDs)
-				sortIDs(expected)
-				sortIDs(notifyGoIDs)
-				sortIDs(popPendingIDs)
-
-				assert.Loosely(t, bqIDs, should.HaveLength(2))
-				assert.Loosely(t, bqIDs, should.Match(expected))
-				assert.Loosely(t, rdbIDs, should.HaveLength(2))
-				assert.Loosely(t, rdbIDs, should.Match(expected))
-				assert.Loosely(t, notifyGoIDs, should.HaveLength(2))
-				assert.Loosely(t, notifyGoIDs, should.Match(expected))
-				assert.Loosely(t, popPendingIDs, should.HaveLength(2))
-				assert.Loosely(t, popPendingIDs, should.Match(expected))
-			})
+			assert.Loosely(t, bqIDs, should.HaveLength(2))
+			assert.Loosely(t, bqIDs, should.Match(expected))
+			assert.Loosely(t, rdbIDs, should.HaveLength(2))
+			assert.Loosely(t, rdbIDs, should.Match(expected))
+			assert.Loosely(t, notifyGoIDs, should.HaveLength(2))
+			assert.Loosely(t, notifyGoIDs, should.Match(expected))
+			assert.Loosely(t, popPendingIDs, should.HaveLength(2))
+			assert.Loosely(t, popPendingIDs, should.Match(expected))
 		})
 	})
 }

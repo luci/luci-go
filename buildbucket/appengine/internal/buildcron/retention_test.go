@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,10 +33,11 @@ import (
 func TestDeleteOldBuilds(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("DeleteOldBuilds", t, func(t *ftt.Test) {
-		// now needs to be further fresh enough from buildid.beginningOfTheWorld
-		now := time.Date(2020, 01, 01, 0, 0, 0, 0, time.UTC)
+	// now needs to be further fresh enough from buildid.beginningOfTheWorld
+	now := time.Date(2020, 01, 01, 0, 0, 0, 0, time.UTC)
 
+	setup := func(t *testing.T) (context.Context, *model.Build, func(*model.Build, time.Time)) {
+		t.Helper()
 		ctx, _ := testclock.UseTime(memory.Use(context.Background()), now)
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -52,6 +52,7 @@ func TestDeleteOldBuilds(t *testing.T) {
 			},
 		}
 		setID := func(b *model.Build, ts time.Time) {
+			t.Helper()
 			b.ID = buildid.NewBuildIDs(ctx, ts, 1)[0]
 			assert.Loosely(t, datastore.Put(ctx, b), should.BeNil)
 			assert.Loosely(t, datastore.Put(ctx, &model.BuildSteps{
@@ -59,47 +60,52 @@ func TestDeleteOldBuilds(t *testing.T) {
 				Build: datastore.KeyForObj(ctx, b),
 			}), should.BeNil)
 		}
+		return ctx, b, setID
+	}
 
-		t.Run("keeps builds", func(t *ftt.Test) {
-			t.Run("as old as BuildStorageDuration", func(t *ftt.Test) {
-				setID(b, now.Add(-model.BuildStorageDuration))
-				assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
-				assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
-				count, err := datastore.Count(ctx, datastore.NewQuery(""))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, count, should.Match(int64(2)))
-			})
-			t.Run("younger than BuildStorageDuration", func(t *ftt.Test) {
-				setID(b, now.Add(-model.BuildStorageDuration+time.Minute))
-				assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
-				count, err := datastore.Count(ctx, datastore.NewQuery(""))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, count, should.Match(int64(2)))
-			})
-		})
-
-		t.Run("deletes builds older than BuildStorageDuration", func(t *ftt.Test) {
-			setID(b, now.Add(-model.BuildStorageDuration-time.Minute))
+	t.Run("keeps builds", func(t *testing.T) {
+		t.Run("as old as BuildStorageDuration", func(t *testing.T) {
+			ctx, b, setID := setup(t)
+			setID(b, now.Add(-model.BuildStorageDuration))
 			assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, b), should.Equal(datastore.ErrNoSuchEntity))
+			assert.Loosely(t, datastore.Get(ctx, b), should.BeNil)
 			count, err := datastore.Count(ctx, datastore.NewQuery(""))
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, count, should.Match(int64(0)))
+			assert.Loosely(t, count, should.Match(int64(2)))
 		})
-
-		t.Run("removes many builds", func(t *ftt.Test) {
-			bs := make([]model.Build, 234)
-			old := now.Add(-model.BuildStorageDuration - time.Minute)
-			for i := range bs {
-				bs[i] = *b
-				setID(&bs[i], old)
-			}
+		t.Run("younger than BuildStorageDuration", func(t *testing.T) {
+			ctx, b, setID := setup(t)
+			setID(b, now.Add(-model.BuildStorageDuration+time.Minute))
 			assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
 			count, err := datastore.Count(ctx, datastore.NewQuery(""))
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, count, should.Match(int64(0)))
-			assert.Loosely(t, datastore.Get(ctx, bs), should.ErrLike(
-				"err[19]: datastore: no such entity\nerr[20:234] <omitted>"))
+			assert.Loosely(t, count, should.Match(int64(2)))
 		})
+	})
+
+	t.Run("deletes builds older than BuildStorageDuration", func(t *testing.T) {
+		ctx, b, setID := setup(t)
+		setID(b, now.Add(-model.BuildStorageDuration-time.Minute))
+		assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, b), should.Equal(datastore.ErrNoSuchEntity))
+		count, err := datastore.Count(ctx, datastore.NewQuery(""))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, count, should.Match(int64(0)))
+	})
+
+	t.Run("removes many builds", func(t *testing.T) {
+		ctx, b, setID := setup(t)
+		bs := make([]model.Build, 234)
+		old := now.Add(-model.BuildStorageDuration - time.Minute)
+		for i := range bs {
+			bs[i] = *b
+			setID(&bs[i], old)
+		}
+		assert.Loosely(t, DeleteOldBuilds(ctx), should.BeNil)
+		count, err := datastore.Count(ctx, datastore.NewQuery(""))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, count, should.Match(int64(0)))
+		assert.Loosely(t, datastore.Get(ctx, bs), should.ErrLike(
+			"err[19]: datastore: no such entity\nerr[20:234] <omitted>"))
 	})
 }

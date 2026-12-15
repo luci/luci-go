@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -33,17 +32,23 @@ import (
 func TestResetExpiredLeases(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RemoveInactiveBuilderStats", t, func(t *ftt.Test) {
+	now := testclock.TestTimeUTC
+	newCtx := func() context.Context {
 		ctx := memory.Use(context.Background())
-		now := testclock.TestTimeUTC
 		ctx, _ = testclock.UseTime(ctx, now)
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
+		return ctx
+	}
 
-		t.Run("works when the world is empty", func(t *ftt.Test) {
-			assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
-		})
+	t.Run("works when the world is empty", func(t *testing.T) {
+		ctx := newCtx()
+		assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
+	})
 
+	setup := func(t *testing.T) (context.Context, []*model.Build, func() bool) {
+		t.Helper()
+		ctx := newCtx()
 		builds := []*model.Build{
 			{
 				ID: 1,
@@ -63,43 +68,50 @@ func TestResetExpiredLeases(t *testing.T) {
 			ConfigHash: "deadbeef",
 		}
 		statExist := func() bool {
+			t.Helper()
 			r, err := datastore.Exists(ctx, model.BuilderStatKey(ctx, "prj", "bkt", "bld"))
 			assert.Loosely(t, err, should.BeNil)
 			return r.Any()
 		}
 
-		var (
-			fresh = now.Add(-1 * time.Hour)
-			old   = now.Add(-1 * model.BuilderExpirationDuration)
-		)
 		assert.Loosely(t, datastore.Put(ctx, builder), should.BeNil)
 		assert.Loosely(t, statExist(), should.BeFalse)
+		return ctx, builds, statExist
+	}
 
-		t.Run("leaves Active Stats", func(t *ftt.Test) {
-			assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, fresh), should.BeNil)
-			assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
-			assert.Loosely(t, statExist(), should.BeTrue)
-		})
+	var (
+		fresh = now.Add(-1 * time.Hour)
+		old   = now.Add(-1 * model.BuilderExpirationDuration)
+	)
 
-		t.Run("removes BuilderStat for an inactive Builder", func(t *ftt.Test) {
-			assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, old), should.BeNil)
-			assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
-			assert.Loosely(t, statExist(), should.BeFalse)
-		})
+	t.Run("leaves Active Stats", func(t *testing.T) {
+		ctx, builds, statExist := setup(t)
+		assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, fresh), should.BeNil)
+		assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
+		assert.Loosely(t, statExist(), should.BeTrue)
+	})
 
-		t.Run("leaves young zombie BuilderStat", func(t *ftt.Test) {
-			assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, fresh), should.BeNil)
-			assert.Loosely(t, datastore.Delete(ctx, model.BuilderKey(ctx, "prj", "bkt", "bld")), should.BeNil)
-			assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
-			assert.Loosely(t, statExist(), should.BeTrue)
-		})
+	t.Run("removes BuilderStat for an inactive Builder", func(t *testing.T) {
+		ctx, builds, statExist := setup(t)
+		assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, old), should.BeNil)
+		assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
+		assert.Loosely(t, statExist(), should.BeFalse)
+	})
 
-		t.Run("removes old zombie BuilderStat", func(t *ftt.Test) {
-			old := now.Add(-1 * model.BuilderStatZombieDuration)
-			assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, old), should.BeNil)
-			assert.Loosely(t, datastore.Delete(ctx, model.BuilderKey(ctx, "prj", "bkt", "bld")), should.BeNil)
-			assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
-			assert.Loosely(t, statExist(), should.BeFalse)
-		})
+	t.Run("leaves young zombie BuilderStat", func(t *testing.T) {
+		ctx, builds, statExist := setup(t)
+		assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, fresh), should.BeNil)
+		assert.Loosely(t, datastore.Delete(ctx, model.BuilderKey(ctx, "prj", "bkt", "bld")), should.BeNil)
+		assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
+		assert.Loosely(t, statExist(), should.BeTrue)
+	})
+
+	t.Run("removes old zombie BuilderStat", func(t *testing.T) {
+		ctx, builds, statExist := setup(t)
+		old := now.Add(-1 * model.BuilderStatZombieDuration)
+		assert.Loosely(t, model.UpdateBuilderStat(ctx, builds, old), should.BeNil)
+		assert.Loosely(t, datastore.Delete(ctx, model.BuilderKey(ctx, "prj", "bkt", "bld")), should.BeNil)
+		assert.Loosely(t, RemoveInactiveBuilderStats(ctx), should.BeNil)
+		assert.Loosely(t, statExist(), should.BeFalse)
 	})
 }
