@@ -324,10 +324,13 @@ type Options struct {
 	Audience string
 
 	// RestrictToHosts is a list of hostnames for which we will authenticate
-	// requests.
+	// requests over HTTPS. Matching is case-insensitive. Non-HTTPS requests
+	// (such as "http://") are never authenticated, and redirects are only
+	// authenticated if the entire redirect chain stays on HTTPS and the same
+	// host.
 	//
-	// If this is empty, then we will authenticate any non-redirect request, or
-	// any redirects to the same host as the original request.
+	// If this is empty, any HTTPS host is allowed (subject to the same-host
+	// HTTPS redirect chain requirement).
 	RestrictToHosts []string
 
 	// ActAsServiceAccount is used to act as a specified service account email.
@@ -563,6 +566,101 @@ type Options struct {
 	testingTokenInfoEndpoint func(context.Context, googleoauth.TokenInfoParams) (*googleoauth.TokenInfo, error)
 }
 
+// HostRestrictor restricts which HTTP requests may carry authentication
+// credentials.
+//
+// Construct this with [NewHostRestrictor].
+//
+// A zero-value HostRestrictor applies no explicit host allowlist: it allows
+// any non-redirect HTTPS request, or any HTTPS redirect chain that remains on
+// the same hostname. A non-empty HostRestrictor additionally requires the
+// hostname to be in the allowlist.
+//
+// TODO: In theory, the auth tokens we send are meant to authorize RPCs, which
+// *shouldn't* be returning redirects (rather, they should *do something*).
+// Given this, we probably could make this refuse to authorize ANY redirects.
+// However, there are a couple existing users of LUCI Auth which can redirect
+// e.g. Gitiles, so for now we just restrict redirects to the same host.
+type HostRestrictor struct {
+	// A set of lower-cased hostnames.
+	hosts stringset.Set
+}
+
+// NewHostRestrictor makes a [HostRestrictor] which can check if a given request
+// should be authorized.
+//
+// Passing an empty set of hosts (or empty strings) is the same as making a
+// zero [HostRestrictor].
+func NewHostRestrictor(hosts []string) HostRestrictor {
+	var set stringset.Set
+	for _, h := range hosts {
+		// To normalize IPv6 addresses, e.g. `[::1]`.
+		h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+		if h == "" {
+			continue
+		}
+		if set == nil {
+			set = stringset.New(len(hosts))
+		}
+		set.Add(strings.ToLower(h))
+	}
+	return HostRestrictor{hosts: set}
+}
+
+// CanAuthenticate returns an error if any of the following occur:
+//   - `req.URL.Scheme` is not "https".
+//   - `req.URL.Hostname()` is empty.
+//   - The HostRestrictor has a set of allowed hosts and `req.URL.Hostname()`
+//     is not in the set.
+//   - The request is the result of a redirect from a non-https scheme.
+//   - The request is the result of a redirect from a different host.
+//   - Any field is `nil` which was not expected (e.g. `req.URL`)
+//
+// Otherwise returns nil.
+func (h HostRestrictor) CanAuthenticate(req *http.Request) error {
+	if req == nil || req.URL == nil {
+		return errors.New("missing request URL")
+	}
+	scheme := req.URL.Scheme
+	host := req.URL.Hostname()
+
+	// We *always* require https to send auth.
+	if scheme != "https" {
+		return errors.Fmt("`%s://%s`: bad scheme", scheme, host)
+	}
+	if host == "" {
+		return errors.Fmt("`%s://`: missing hostname", scheme)
+	}
+
+	// Do we have an explicit host list? Reject this if the host is not on
+	// the list.
+	if len(h.hosts) > 0 {
+		if !h.hosts.Has(strings.ToLower(host)) {
+			return errors.Fmt("`%s://%s`: host not in allowlist", scheme, host)
+		}
+	}
+
+	// Finally, follow the redirect chain to make sure this is sticky for
+	// the host and scheme.
+	for prev := req.Response; prev != nil; prev = prev.Request.Response {
+		if prev.Request == nil || prev.Request.URL == nil {
+			return errors.Fmt("`%s://%s`: malformed redirect chain (missing previous request URL)", scheme, host)
+		}
+		pscheme := prev.Request.URL.Scheme
+		phost := prev.Request.URL.Hostname()
+
+		if pscheme != "https" {
+			return errors.Fmt("`%s://%s`: bad origin scheme (redirect to `%s://%s`)", pscheme, phost, scheme, host)
+		}
+
+		if !strings.EqualFold(phost, host) {
+			return errors.Fmt("`%s://%s`: redirected to different host (redirect to `%s://%s`)", pscheme, phost, scheme, host)
+		}
+	}
+
+	return nil
+}
+
 // PopulateDefaults populates empty fields of `opts` with default values.
 //
 // It is called automatically by NewAuthenticator. Use it only if you need to
@@ -728,7 +826,7 @@ type Authenticator struct {
 	loginMode       LoginMode
 	transport       http.RoundTripper
 	ctx             context.Context
-	restrictToHosts stringset.Set
+	restrictToHosts HostRestrictor
 
 	// Mutable members.
 	lock sync.RWMutex
@@ -784,9 +882,7 @@ func NewAuthenticator(ctx context.Context, loginMode LoginMode, opts Options) *A
 		loginMode: loginMode,
 		opts:      &opts,
 	}
-	if len(opts.RestrictToHosts) > 0 {
-		auth.restrictToHosts = stringset.NewFromSlice(opts.RestrictToHosts...)
-	}
+	auth.restrictToHosts = NewHostRestrictor(opts.RestrictToHosts)
 	auth.transport = NewModifyingTransport(opts.Transport, auth.authTokenInjector)
 
 	// Include the token refresh time into the monitored request time.
@@ -1606,16 +1702,13 @@ func (a *Authenticator) authTokenInjector(req *http.Request) error {
 	case err != nil:
 		return err
 
-	case a.restrictToHosts != nil:
-		if a.restrictToHosts.Has(req.URL.Hostname()) {
-			tok.SetAuthHeader(req)
+	default:
+		if err := a.restrictToHosts.CanAuthenticate(req); err != nil {
+			logging.Warningf(a.ctx, "luci/auth: skipping authentication: %s", err)
 		} else {
-			logging.Warningf(a.ctx, "luci/auth: skipping authentication for %q",
-				req.URL.Hostname())
+			tok.SetAuthHeader(req)
 		}
 
-	case req.Response == nil || req.Response.Request.URL.Hostname() == req.URL.Hostname():
-		tok.SetAuthHeader(req)
 	}
 	return nil
 }

@@ -2551,7 +2551,7 @@ func (s *Server) initAuthStart() error {
 		FrontendOAuthScopes:   func(context.Context) ([]string, error) { return s.Options.FrontendOAuthScopes, nil },
 		EndUserIP:             endUserIP,
 		IsDevMode:             !s.Options.Prod,
-		RestrictToHosts:       opts.RestrictToHosts,
+		RestrictToHosts:       clientauth.NewHostRestrictor(opts.RestrictToHosts),
 		AllowDelegationTokens: s.Options.AuthAllowDelegationTokens,
 	})
 

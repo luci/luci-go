@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/clock"
@@ -667,8 +668,8 @@ func TestRPCTransportHostRestriction(t *testing.T) {
 		})
 	}
 
-	t.Run("Allowed host gets auth header", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Run("Allowed request gets auth header", func(t *testing.T) {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer as-self-token:"+scopes.Email))
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -679,76 +680,28 @@ func TestRPCTransportHostRestriction(t *testing.T) {
 
 		ctx := setupCtx()
 		ctx = ModifyConfig(ctx, func(cfg Config) Config {
-			cfg.RestrictToHosts = []string{u.Hostname()}
-			return cfg
-		})
-		transp, err := GetRPCTransport(ctx, AsSelf)
-		assert.NoErr(t, err)
-
-		client := &http.Client{Transport: transp}
-		resp, err := client.Get(ts.URL)
-		assert.NoErr(t, err)
-		defer resp.Body.Close()
-
-		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/server/auth: skipping authentication for %q", u.Hostname()), nil), should.BeNil)
-	})
-
-	t.Run("Unlisted host skips auth header and logs warning", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.That(t, r.Header.Get("Authorization"), should.Equal(""))
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer ts.Close()
-
-		u, err := url.Parse(ts.URL)
-		assert.NoErr(t, err)
-
-		ctx := setupCtx()
-		ctx = ModifyConfig(ctx, func(cfg Config) Config {
-			cfg.RestrictToHosts = []string{"other.example.com"}
-			return cfg
-		})
-		transp, err := GetRPCTransport(ctx, AsSelf)
-		assert.NoErr(t, err)
-
-		client := &http.Client{Transport: transp}
-		resp, err := client.Get(ts.URL)
-		assert.NoErr(t, err)
-		defer resp.Body.Close()
-
-		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/server/auth: skipping authentication for %q", u.Hostname()), nil), should.NotBeNil)
-	})
-}
-
-func TestRPCTransportRedirectStickyHosts(t *testing.T) {
-	t.Parallel()
-
-	mock := &clientRPCTransportMock{}
-	setupCtx := func() context.Context {
-		ctx := memlogger.Use(context.Background())
-		return ModifyConfig(ctx, func(cfg Config) Config {
-			cfg.AccessTokenProvider = mock.getAccessToken
+			cfg.RestrictToHosts = auth.NewHostRestrictor([]string{u.Hostname()})
 			cfg.AnonymousTransport = func(context.Context) http.RoundTripper {
-				return http.DefaultTransport
+				return ts.Client().Transport
 			}
 			return cfg
 		})
-	}
+		transp, err := GetRPCTransport(ctx, AsSelf)
+		assert.NoErr(t, err)
 
-	t.Run("Redirect to same host preserves auth header and logs debug", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/initial":
-				assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer as-self-token:"+scopes.Email))
-				http.Redirect(w, r, "/redirected", http.StatusFound)
-			case "/redirected":
-				assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer as-self-token:"+scopes.Email))
-				w.WriteHeader(http.StatusOK)
-			default:
-				http.NotFound(w, r)
-			}
+		client := &http.Client{Transport: transp}
+		resp, err := client.Get(ts.URL)
+		assert.NoErr(t, err)
+		defer resp.Body.Close()
+
+		ml := logging.Get(ctx).(*memlogger.MemLogger)
+		assert.Loosely(t, ml.Get(logging.Debug, fmt.Sprintf("luci/server/auth: authenticating request for %q", u.Hostname()), nil), should.NotBeNil)
+	})
+
+	t.Run("Rejected request skips auth header and logs warning", func(t *testing.T) {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.That(t, r.Header.Get("Authorization"), should.Equal(""))
+			w.WriteHeader(http.StatusOK)
 		}))
 		defer ts.Close()
 
@@ -756,51 +709,22 @@ func TestRPCTransportRedirectStickyHosts(t *testing.T) {
 		assert.NoErr(t, err)
 
 		ctx := setupCtx()
-		transp, err := GetRPCTransport(ctx, AsSelf)
-		assert.NoErr(t, err)
-
-		client := &http.Client{Transport: transp}
-		resp, err := client.Get(ts.URL + "/initial")
-		assert.NoErr(t, err)
-		defer resp.Body.Close()
-
-		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		debugLogs := 0
-		for _, entry := range ml.Messages() {
-			if entry.Level == logging.Debug && entry.Msg == fmt.Sprintf("luci/server/auth: authenticating request for %q", u.Hostname()) {
-				debugLogs++
+		ctx = ModifyConfig(ctx, func(cfg Config) Config {
+			cfg.RestrictToHosts = auth.NewHostRestrictor([]string{"other.example.com"})
+			cfg.AnonymousTransport = func(context.Context) http.RoundTripper {
+				return ts.Client().Transport
 			}
-		}
-		assert.That(t, debugLogs, should.Equal(2))
-	})
-
-	t.Run("Redirect to different host strips auth header", func(t *testing.T) {
-		targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.That(t, r.Header.Get("Authorization"), should.Equal(""))
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer targetServer.Close()
-
-		targetRedirectURL := strings.Replace(targetServer.URL, "127.0.0.1", "localhost", 1)
-		targetURL, err := url.Parse(targetRedirectURL)
-		assert.NoErr(t, err)
-
-		initialServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer as-self-token:"+scopes.Email))
-			http.Redirect(w, r, targetRedirectURL+"/redirected", http.StatusFound)
-		}))
-		defer initialServer.Close()
-
-		ctx := setupCtx()
+			return cfg
+		})
 		transp, err := GetRPCTransport(ctx, AsSelf)
 		assert.NoErr(t, err)
 
 		client := &http.Client{Transport: transp}
-		resp, err := client.Get(initialServer.URL + "/initial")
+		resp, err := client.Get(ts.URL)
 		assert.NoErr(t, err)
 		defer resp.Body.Close()
 
 		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Debug, fmt.Sprintf("luci/server/auth: authenticating request for %q", targetURL.Hostname()), nil), should.BeNil)
+		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/server/auth: skipping authentication: `https://%s`: host not in allowlist", u.Hostname()), nil), should.NotBeNil)
 	})
 }

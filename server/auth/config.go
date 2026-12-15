@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"go.chromium.org/luci/auth"
+
 	"go.chromium.org/luci/server/auth/authdb"
 	"go.chromium.org/luci/server/auth/signing"
 )
@@ -145,10 +147,12 @@ type Config struct {
 	// environment are too limiting.
 	IsDevMode bool
 
-	// RestrictToHosts is a list of hostnames for which we will attach
-	// authentication headers when using GetRPCTransport or GetPerRPCCredentials.
-	// If empty, auth headers are sent to any host.
-	RestrictToHosts []string
+	// RestrictToHosts restricts which outbound requests may carry authentication
+	// headers when using GetRPCTransport or GetPerRPCCredentials. Non-HTTPS
+	// requests (such as "http://") are never authenticated, and redirects are
+	// only authenticated if the entire redirect chain stays on HTTPS and the
+	// same host. If zero-valued, any HTTPS host is allowed.
+	RestrictToHosts auth.HostRestrictor
 
 	// AllowDelegationTokens indicates if the server should accept LUCI delegation
 	// tokens addressed to it (in "X-Delegation-Token-V1" header).

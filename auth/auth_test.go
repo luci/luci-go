@@ -23,7 +23,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -530,7 +529,7 @@ func TestTransport(t *testing.T) {
 	t.Parallel()
 
 	calls := 0
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		switch r.URL.Path {
 		case "/1":
@@ -556,7 +555,7 @@ func TestTransport(t *testing.T) {
 		},
 	}
 
-	auth, ctx := newAuth(SilentLogin, tokenProvider, nil, "")
+	auth, ctx := newAuthWithTransport(SilentLogin, tokenProvider, nil, "", ts.Client().Transport)
 	client, err := auth.Client()
 	assert.Loosely(t, err, should.BeNil)
 	assert.Loosely(t, client, should.NotBeNil)
@@ -644,7 +643,7 @@ func TestOptionalLogin(t *testing.T) {
 	//   3. Refresh fails with ErrBadRefreshToken (refresh token is revoked).
 	//   4. Authenticator switches to anonymous calls.
 	calls := 0
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		switch r.URL.Path {
 		case "/1":
@@ -662,7 +661,7 @@ func TestOptionalLogin(t *testing.T) {
 		interactive:  true,
 		revokedToken: true,
 	}
-	auth, ctx := newAuth(OptionalLogin, tokenProvider, nil, "")
+	auth, ctx := newAuthWithTransport(OptionalLogin, tokenProvider, nil, "", ts.Client().Transport)
 	cacheToken(auth, tokenProvider, &internal.Token{
 		Token: oauth2.Token{
 			AccessToken: "cached",
@@ -1031,6 +1030,10 @@ func TestSelectBestMethod(t *testing.T) {
 }
 
 func newAuth(loginMode LoginMode, base, iam internal.TokenProvider, actAs string) (*Authenticator, context.Context) {
+	return newAuthWithTransport(loginMode, base, iam, actAs, nil)
+}
+
+func newAuthWithTransport(loginMode LoginMode, base, iam internal.TokenProvider, actAs string, transport http.RoundTripper) (*Authenticator, context.Context) {
 	// Use auto-advancing fake time.
 	ctx := mathrand.Set(context.Background(), rand.New(rand.NewSource(123)))
 	ctx, tc := testclock.UseTime(ctx, now)
@@ -1038,6 +1041,7 @@ func newAuth(loginMode LoginMode, base, iam internal.TokenProvider, actAs string
 		tc.Add(d)
 	})
 	a := NewAuthenticator(ctx, loginMode, Options{
+		Transport:                transport,
 		ActAsServiceAccount:      actAs,
 		testingCache:             &internal.MemoryTokenCache{},
 		testingBaseTokenProvider: base,
@@ -1162,6 +1166,95 @@ func (p *fakeTokenProvider) RefreshToken(ctx context.Context, prev, base *intern
 	}, nil
 }
 
+func TestHostRestrictor(t *testing.T) {
+	t.Parallel()
+
+	mkReq := func(rawURL string, prev ...string) *http.Request {
+		t.Helper()
+		var last *http.Request
+		for _, u := range append(prev, rawURL) {
+			parsed, err := url.Parse(u)
+			assert.NoErr(t, err)
+			req := &http.Request{URL: parsed}
+			if last != nil {
+				req.Response = &http.Response{Request: last}
+			}
+			last = req
+		}
+		return last
+	}
+
+	t.Run("Malformed requests", func(t *testing.T) {
+		t.Parallel()
+		hr := NewHostRestrictor(nil)
+		assert.ErrIsLike(t, hr.CanAuthenticate(nil), "missing request URL")
+		assert.ErrIsLike(t, hr.CanAuthenticate(&http.Request{}), "missing request URL")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https:///only-path")), "missing hostname")
+
+		badRedirect := mkReq("https://example.com/2")
+		badRedirect.Response = &http.Response{} // nil Request
+		assert.ErrIsLike(t, hr.CanAuthenticate(badRedirect), "malformed redirect chain")
+
+		badRedirectURL := mkReq("https://example.com/2")
+		badRedirectURL.Response = &http.Response{Request: &http.Request{}} // nil URL
+		assert.ErrIsLike(t, hr.CanAuthenticate(badRedirectURL), "malformed redirect chain")
+	})
+
+	t.Run("Explicit allowlist", func(t *testing.T) {
+		t.Parallel()
+		hr := NewHostRestrictor([]string{"Allowed.Example.COM", "allowed2.example.com", "[::1]", ""})
+
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/path")))
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://ALLOWED.example.com:8443/path")))
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://[::1]:8443/path")))
+		// Same-host HTTPS redirects to an allowed host are permitted.
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/2", "https://allowed.example.com/1")))
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://ALLOWED.example.com/2", "https://allowed.example.com/1")))
+
+		// Cross-host and scheme-changing redirects are rejected even when targeting an allowed host.
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://allowed2.example.com/2", "https://allowed.example.com/1")), "redirected to different host")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/2", "https://other.example.com/1")), "redirected to different host")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/2", "https://allowed.example.com/1", "https://allowed2.example.com/1")), "redirected to different host")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/2", "http://allowed.example.com/1")), "bad origin scheme")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://allowed.example.com/2", "http://other.example.com/1")), "bad origin scheme")
+
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("http://allowed.example.com/path")), "bad scheme")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("ftp://allowed.example.com/path")), "bad scheme")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://other.example.com/path")), "host not in allowlist")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://evil.example.com/2", "https://allowed.example.com/1", "https://evil.example.com/1")), "host not in allowlist")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https:///path")), "missing hostname")
+	})
+
+	t.Run("Empty allowlist only empty entries treated as empty", func(t *testing.T) {
+		t.Parallel()
+		hr := NewHostRestrictor([]string{""})
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://any.example.com/path")))
+	})
+
+	t.Run("Empty allowlist sticky host and HTTPS enforcement", func(t *testing.T) {
+		t.Parallel()
+		hr := HostRestrictor{}
+
+		// Initial requests.
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://a.example.com/1")))
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("http://a.example.com/1")), "bad scheme")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("http://127.0.0.1:8080/1")), "bad scheme")
+
+		// Same-host HTTPS redirects (case-insensitive).
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://a.example.com/2", "https://a.example.com/1")))
+		assert.NoErr(t, hr.CanAuthenticate(mkReq("https://A.example.com/3", "https://a.example.com/1", "https://a.EXAMPLE.com/2")))
+
+		// Cross-host redirects (single-hop, multi-hop A->B->B, and bounce-back A->B->A).
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://b.example.com/1", "https://a.example.com/1")), "redirected to different host")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://b.example.com/2", "https://a.example.com/1", "https://b.example.com/1")), "redirected to different host")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://a.example.com/2", "https://a.example.com/1", "https://b.example.com/1")), "redirected to different host")
+
+		// Scheme changes across redirects (downgrade and upgrade).
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("http://a.example.com/2", "https://a.example.com/1")), "bad scheme")
+		assert.ErrIsLike(t, hr.CanAuthenticate(mkReq("https://a.example.com/2", "http://a.example.com/1")), "bad origin scheme")
+	})
+}
+
 func TestRestrictToHosts(t *testing.T) {
 	t.Parallel()
 
@@ -1172,8 +1265,8 @@ func TestRestrictToHosts(t *testing.T) {
 		},
 	}
 
-	t.Run("Allowed host gets auth header", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Run("Allowed request gets auth header", func(t *testing.T) {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -1184,6 +1277,7 @@ func TestRestrictToHosts(t *testing.T) {
 
 		ctx := memlogger.Use(context.Background())
 		auth := NewAuthenticator(ctx, SilentLogin, Options{
+			Transport:                ts.Client().Transport,
 			RestrictToHosts:          []string{u.Hostname()},
 			testingCache:             &internal.MemoryTokenCache{},
 			testingBaseTokenProvider: tokenProvider,
@@ -1197,11 +1291,13 @@ func TestRestrictToHosts(t *testing.T) {
 		defer resp.Body.Close()
 
 		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/auth: skipping authentication for %q", u.Hostname()), nil), should.BeNil)
+		assert.That(t, ml.HasFunc(func(m *memlogger.LogEntry) bool {
+			return m.Level >= logging.Warning
+		}), should.BeFalse)
 	})
 
-	t.Run("Unlisted host skips auth header and logs warning", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Run("Rejected request skips auth header and logs warning", func(t *testing.T) {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.That(t, r.Header.Get("Authorization"), should.Equal(""))
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -1212,6 +1308,7 @@ func TestRestrictToHosts(t *testing.T) {
 
 		ctx := memlogger.Use(context.Background())
 		auth := NewAuthenticator(ctx, SilentLogin, Options{
+			Transport:                ts.Client().Transport,
 			RestrictToHosts:          []string{"other.example.com"},
 			testingCache:             &internal.MemoryTokenCache{},
 			testingBaseTokenProvider: tokenProvider,
@@ -1225,80 +1322,6 @@ func TestRestrictToHosts(t *testing.T) {
 		defer resp.Body.Close()
 
 		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/auth: skipping authentication for %q", u.Hostname()), nil), should.NotBeNil)
-	})
-}
-
-func TestRedirectStickyHosts(t *testing.T) {
-	t.Parallel()
-
-	tokenProvider := &fakeTokenProvider{
-		interactive: false,
-		tokenToMint: &internal.Token{
-			Token: oauth2.Token{AccessToken: "minted", Expiry: time.Now().Add(time.Hour)},
-		},
-	}
-
-	t.Run("Redirect to same host preserves auth header", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/initial":
-				assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
-				http.Redirect(w, r, "/redirected", http.StatusFound)
-			case "/redirected":
-				assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
-				w.WriteHeader(http.StatusOK)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-		defer ts.Close()
-
-		ctx := memlogger.Use(context.Background())
-		auth := NewAuthenticator(ctx, SilentLogin, Options{
-			testingCache:             &internal.MemoryTokenCache{},
-			testingBaseTokenProvider: tokenProvider,
-		})
-
-		client, err := auth.Client()
-		assert.NoErr(t, err)
-
-		resp, err := client.Get(ts.URL + "/initial")
-		assert.NoErr(t, err)
-		defer resp.Body.Close()
-	})
-
-	t.Run("Redirect to different host strips auth header", func(t *testing.T) {
-		targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.That(t, r.Header.Get("Authorization"), should.Equal(""))
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer targetServer.Close()
-
-		targetRedirectURL := strings.Replace(targetServer.URL, "127.0.0.1", "localhost", 1)
-		targetURL, err := url.Parse(targetRedirectURL)
-		assert.NoErr(t, err)
-
-		initialServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.That(t, r.Header.Get("Authorization"), should.Equal("Bearer minted"))
-			http.Redirect(w, r, targetRedirectURL+"/redirected", http.StatusFound)
-		}))
-		defer initialServer.Close()
-
-		ctx := memlogger.Use(context.Background())
-		auth := NewAuthenticator(ctx, SilentLogin, Options{
-			testingCache:             &internal.MemoryTokenCache{},
-			testingBaseTokenProvider: tokenProvider,
-		})
-
-		client, err := auth.Client()
-		assert.NoErr(t, err)
-
-		resp, err := client.Get(initialServer.URL + "/initial")
-		assert.NoErr(t, err)
-		defer resp.Body.Close()
-
-		ml := logging.Get(ctx).(*memlogger.MemLogger)
-		assert.Loosely(t, ml.Get(logging.Debug, fmt.Sprintf("luci/auth: authenticating request for %q", targetURL.Hostname()), nil), should.BeNil)
+		assert.Loosely(t, ml.Get(logging.Warning, fmt.Sprintf("luci/auth: skipping authentication: `https://%s`: host not in allowlist", u.Hostname()), nil), should.NotBeNil)
 	})
 }

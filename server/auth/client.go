@@ -33,7 +33,6 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/auth/scopes"
-	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/tsmon/metric"
@@ -1030,8 +1029,9 @@ func renderAudHost(req *http.Request) string {
 // a full-featured LUCI context that at the same time has the same deadline and
 // cancellation as `ctx`.
 //
-// This will refuse to return RPC headers if Config.RestrictToHosts is populated
-// and`req` is destined for a host not in that list.
+// This will refuse to return RPC headers if Config.RestrictToHosts's
+// CanAuthenticate method returns an error. In that case, the error is logged
+// and this returns nil.
 func getRPCHeaders(ctx, transportCtx context.Context, opts *rpcOptions, req *http.Request) (*oauth2.Token, map[string]string, error) {
 	merged := &internal.MergedContext{
 		Root:     ctx,
@@ -1050,20 +1050,15 @@ func getRPCHeaders(ctx, transportCtx context.Context, opts *rpcOptions, req *htt
 	}
 
 	if req != nil {
-		hostname := req.URL.Hostname()
-		if config := getConfig(merged); config != nil && len(config.RestrictToHosts) > 0 {
-			if !stringset.NewFromSlice(config.RestrictToHosts...).Has(hostname) {
-				logging.Warningf(merged, "luci/server/auth: skipping authentication for %q", hostname)
-				return nil, nil, nil
-			}
-		} else {
-			if req.Response != nil && req.Response.Request.URL.Hostname() != hostname {
-				logging.Warningf(merged, "luci/server/auth: skipping authentication for redirect to %q", hostname)
-				return nil, nil, nil
-			}
-
-			logging.Debugf(merged, "luci/server/auth: authenticating request for %q", hostname)
+		var restrictor auth.HostRestrictor
+		if config := getConfig(merged); config != nil {
+			restrictor = config.RestrictToHosts
 		}
+		if err := restrictor.CanAuthenticate(req); err != nil {
+			logging.Warningf(merged, "luci/server/auth: skipping authentication: %s", err)
+			return nil, nil, nil
+		}
+		logging.Debugf(merged, "luci/server/auth: authenticating request for %q", req.URL.Hostname())
 	}
 
 	return opts.getRPCHeaders(merged, opts, req)

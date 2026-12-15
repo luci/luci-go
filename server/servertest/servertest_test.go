@@ -17,7 +17,6 @@ package servertest
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 
 	"go.chromium.org/luci/auth"
@@ -90,15 +89,15 @@ func TestFakeRPCAuth(t *testing.T) {
 	clientCtx := lucictx.SetLocalAuth(context.Background(), srv.FakeClientRPCAuth())
 
 	testClient := func(opts auth.Options) (testpb.TestClient, error) {
-		tr, err := auth.NewAuthenticator(clientCtx, auth.SilentLogin, opts).Transport()
+		creds, err := auth.NewAuthenticator(clientCtx, auth.SilentLogin, opts).PerRPCCredentials()
 		if err != nil {
 			return nil, err
 		}
 		return testpb.NewTestClient(&prpc.Client{
-			C:    &http.Client{Transport: tr},
 			Host: srv.HTTPAddr(),
 			Options: &prpc.Options{
-				Insecure: true,
+				Insecure:          true,
+				PerRPCCredentials: creds,
 			},
 		}), nil
 	}
