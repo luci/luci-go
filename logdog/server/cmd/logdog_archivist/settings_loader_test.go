@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/gcloud/gs"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -35,7 +34,8 @@ import (
 func TestGetSettingsLoader(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetSettingsLoader", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *bytes.Buffer, func(context.Context, string) *archivist.Settings) {
+		t.Helper()
 		project := "test-project"
 		lucicfg := map[config.Set]cfgmem.Files{
 			"services/${appid}": {
@@ -46,6 +46,7 @@ func TestGetSettingsLoader(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		ctx = srvcfg.WithStore(ctx, &srvcfg.Store{})
 		getSettings := func(ctx context.Context, s string) *archivist.Settings {
+			t.Helper()
 			lucicfg[config.Set("projects/"+project)]["${appid}.cfg"] = s
 			ctx = cfgclient.Use(ctx, cfgmem.New(lucicfg))
 			assert.Loosely(t, srvcfg.Sync(ctx), should.BeNil)
@@ -58,32 +59,35 @@ func TestGetSettingsLoader(t *testing.T) {
 
 		var buf bytes.Buffer
 		buf.WriteString(`archive_gs_bucket: "a"`)
+		return ctx, &buf, getSettings
+	}
 
-		t.Run("works with ArchiveIndexConfig", func(t *ftt.Test) {
-			buf.WriteString(`
-				archive_index_config: {
-					stream_range: 3,
-					prefix_range: 2,
-					byte_range: 1,
-				},`)
-			assert.Loosely(t, getSettings(ctx, buf.String()), should.Match(&archivist.Settings{
-				GSBase:           gs.Path("gs://a"),
-				IndexStreamRange: 3,
-				IndexPrefixRange: 2,
-				IndexByteRange:   1,
-			}))
-		})
+	t.Run("works with ArchiveIndexConfig", func(t *testing.T) {
+		ctx, buf, getSettings := setup(t)
+		buf.WriteString(`
+			archive_index_config: {
+				stream_range: 3,
+				prefix_range: 2,
+				byte_range: 1,
+			},`)
+		assert.Loosely(t, getSettings(ctx, buf.String()), should.Match(&archivist.Settings{
+			GSBase:           gs.Path("gs://a"),
+			IndexStreamRange: 3,
+			IndexPrefixRange: 2,
+			IndexByteRange:   1,
+		}))
+	})
 
-		t.Run("works with CloudLoggingConfig", func(t *ftt.Test) {
-			buf.WriteString(`
-				cloud_logging_config: {
-					destination: "foo",
-				},
-			`)
-			assert.Loosely(t, getSettings(ctx, buf.String()), should.Match(&archivist.Settings{
-				GSBase:                gs.Path("gs://a"),
-				CloudLoggingProjectID: "foo",
-			}))
-		})
+	t.Run("works with CloudLoggingConfig", func(t *testing.T) {
+		ctx, buf, getSettings := setup(t)
+		buf.WriteString(`
+			cloud_logging_config: {
+				destination: "foo",
+			},
+		`)
+		assert.Loosely(t, getSettings(ctx, buf.String()), should.Match(&archivist.Settings{
+			GSBase:                gs.Path("gs://a"),
+			CloudLoggingProjectID: "foo",
+		}))
 	})
 }

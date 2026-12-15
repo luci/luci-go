@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config"
@@ -33,7 +32,15 @@ import (
 func TestSync(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With initial configs", t, func(t *ftt.Test) {
+	type syncFixture struct {
+		configs    map[config.Set]cfgmem.Files
+		sync       func(expectedErr string)
+		serviceCfg func() (string, error)
+		projectCfg func(proj string) (string, error)
+	}
+
+	setup := func(t *testing.T) *syncFixture {
+		t.Helper()
 		configs := map[config.Set]cfgmem.Files{
 			"services/${appid}": {
 				"services.cfg": `coordinator { admin_auth_group: "a" }`,
@@ -47,140 +54,152 @@ func TestSync(t *testing.T) {
 		ctx = memory.Use(ctx)
 		ctx = cfgclient.Use(ctx, cfgmem.New(configs))
 
-		sync := func(expectedErr string) {
-			if expectedErr == "" {
-				assert.Loosely(t, Sync(ctx), should.BeNil)
-			} else {
-				assert.Loosely(t, Sync(ctx), should.ErrLike(expectedErr))
-			}
-			datastore.GetTestable(ctx).CatchupIndexes()
+		fx := &syncFixture{
+			configs: configs,
+			sync: func(expectedErr string) {
+				t.Helper()
+				if expectedErr == "" {
+					assert.Loosely(t, Sync(ctx), should.BeNil)
+				} else {
+					assert.Loosely(t, Sync(ctx), should.ErrLike(expectedErr))
+				}
+				datastore.GetTestable(ctx).CatchupIndexes()
+			},
+			serviceCfg: func() (string, error) {
+				var cfg svcconfig.Config
+				err := fromDatastore(ctx, serviceConfigKind, serviceConfigPath, &cfg)
+				return cfg.Coordinator.AdminAuthGroup, err
+			},
+			projectCfg: func(proj string) (string, error) {
+				var cfg svcconfig.ProjectConfig
+				err := fromDatastore(ctx, projectConfigKind, proj, &cfg)
+				return cfg.ArchiveGsBucket, err
+			},
 		}
 
-		serviceCfg := func() (string, error) {
-			var cfg svcconfig.Config
-			err := fromDatastore(ctx, serviceConfigKind, serviceConfigPath, &cfg)
-			return cfg.Coordinator.AdminAuthGroup, err
-		}
+		fx.sync("")
 
-		projectCfg := func(proj string) (string, error) {
-			var cfg svcconfig.ProjectConfig
-			err := fromDatastore(ctx, projectConfigKind, proj, &cfg)
-			return cfg.ArchiveGsBucket, err
-		}
-
-		sync("")
-
-		svc, err := serviceCfg()
+		svc, err := fx.serviceCfg()
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, svc, should.Equal("a"))
 
-		prj, err := projectCfg("proj1")
+		prj, err := fx.projectCfg("proj1")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, prj, should.Equal("a"))
 
-		t.Run("No changes", func(t *ftt.Test) {
-			sync("")
+		return fx
+	}
 
-			svc, err := serviceCfg()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, svc, should.Equal("a"))
+	t.Run("No changes", func(t *testing.T) {
+		fx := setup(t)
+		fx.sync("")
 
-			prj, err := projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj, should.Equal("a"))
-		})
+		svc, err := fx.serviceCfg()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, svc, should.Equal("a"))
 
-		t.Run("Service config change", func(t *ftt.Test) {
-			configs["services/${appid}"]["services.cfg"] = `coordinator { admin_auth_group: "b" }`
+		prj, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj, should.Equal("a"))
+	})
 
-			sync("")
+	t.Run("Service config change", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["services/${appid}"]["services.cfg"] = `coordinator { admin_auth_group: "b" }`
 
-			svc, err := serviceCfg()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, svc, should.Equal("b"))
-		})
+		fx.sync("")
 
-		t.Run("Broken service config", func(t *ftt.Test) {
-			configs["services/${appid}"]["services.cfg"] = `wat`
+		svc, err := fx.serviceCfg()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, svc, should.Equal("b"))
+	})
 
-			sync("bad service config")
+	t.Run("Broken service config", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["services/${appid}"]["services.cfg"] = `wat`
 
-			svc, err := serviceCfg()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, svc, should.Equal("a")) // unchanged
-		})
+		fx.sync("bad service config")
 
-		t.Run("Project config change", func(t *ftt.Test) {
-			configs["projects/proj1"]["${appid}.cfg"] = `archive_gs_bucket: "b"`
+		svc, err := fx.serviceCfg()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, svc, should.Equal("a")) // unchanged
+	})
 
-			sync("")
+	t.Run("Project config change", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["projects/proj1"]["${appid}.cfg"] = `archive_gs_bucket: "b"`
 
-			prj, err := projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj, should.Equal("b"))
-		})
+		fx.sync("")
 
-		t.Run("Broken project config", func(t *ftt.Test) {
-			configs["projects/proj1"]["${appid}.cfg"] = `wat`
+		prj, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj, should.Equal("b"))
+	})
 
-			sync("bad project config")
+	t.Run("Broken project config", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["projects/proj1"]["${appid}.cfg"] = `wat`
 
-			prj, err := projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj, should.Equal("a")) // unchanged
-		})
+		fx.sync("bad project config")
 
-		t.Run("New project", func(t *ftt.Test) {
-			configs["projects/proj2"] = cfgmem.Files{
-				"${appid}.cfg": `archive_gs_bucket: "new"`,
-			}
+		prj, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj, should.Equal("a")) // unchanged
+	})
 
-			sync("")
+	t.Run("New project", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["projects/proj2"] = cfgmem.Files{
+			"${appid}.cfg": `archive_gs_bucket: "new"`,
+		}
 
-			prj1, err := projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj1, should.Equal("a")) // still there
+		fx.sync("")
 
-			prj2, err := projectCfg("proj2")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj2, should.Equal("new"))
-		})
+		prj1, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj1, should.Equal("a")) // still there
 
-		t.Run("Removed project", func(t *ftt.Test) {
-			delete(configs, "projects/proj1")
+		prj2, err := fx.projectCfg("proj2")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj2, should.Equal("new"))
+	})
 
-			sync("")
+	t.Run("Removed project", func(t *testing.T) {
+		fx := setup(t)
+		delete(fx.configs, "projects/proj1")
 
-			_, err = projectCfg("proj1")
-			assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
-		})
+		fx.sync("")
 
-		t.Run("Broken project doesn't block updated", func(t *ftt.Test) {
-			configs["projects/proj1"]["${appid}.cfg"] = `wat`
-			configs["projects/proj2"] = cfgmem.Files{
-				"${appid}.cfg": `archive_gs_bucket: "new"`,
-			}
+		_, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
+	})
 
-			sync("bad project config")
+	t.Run("Broken project doesn't block updated", func(t *testing.T) {
+		fx := setup(t)
+		fx.configs["projects/proj1"]["${appid}.cfg"] = `wat`
+		fx.configs["projects/proj2"] = cfgmem.Files{
+			"${appid}.cfg": `archive_gs_bucket: "new"`,
+		}
 
-			prj1, err := projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj1, should.Equal("a")) // unchanged
+		fx.sync("bad project config")
 
-			prj2, err := projectCfg("proj2")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj2, should.Equal("new"))
+		prj1, err := fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj1, should.Equal("a")) // unchanged
 
-			delete(configs, "projects/proj2")
+		prj2, err := fx.projectCfg("proj2")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj2, should.Equal("new"))
 
-			sync("bad project config")
+		delete(fx.configs, "projects/proj2")
 
-			prj1, err = projectCfg("proj1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, prj1, should.Equal("a")) // still unchanged
+		fx.sync("bad project config")
 
-			_, err = projectCfg("proj2")
-			assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
-		})
+		prj1, err = fx.projectCfg("proj1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, prj1, should.Equal("a")) // still unchanged
+
+		_, err = fx.projectCfg("proj2")
+		assert.Loosely(t, err, should.Equal(datastore.ErrNoSuchEntity))
 	})
 }
