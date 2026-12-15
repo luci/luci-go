@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"iter"
+	"maps"
 	"os"
 	"strings"
 
@@ -196,6 +198,9 @@ func (c *cipdSubcommand) printError(err error) {
 
 // writeJSONOutput writes result to JSON output file. It returns original error
 // if it is non-nil.
+//
+// TODO: This can change `result any` to `result T` where `T` is comparable
+// once we use Go 1.27, which would avoid the awkwardness in doneWithBarePins.
 func (c *cipdSubcommand) writeJSONOutput(result any, err error) error {
 	// -json-output flag wasn't specified.
 	if c.jsonOutput == "" {
@@ -253,9 +258,40 @@ func (c *cipdSubcommand) done(result any, err error) int {
 // doneWithPins is a handy shortcut that prints a pinInfo slice and
 // deduces process exit code based on presence of errors there.
 //
-// This just calls through to doneWithPinMap.
+// This just calls through to doneWithPinMap (emitting `{"": [...]}` in JSON).
 func (c *cipdSubcommand) doneWithPins(pins []pinInfo, err error) int {
 	return c.doneWithPinMap(map[string][]pinInfo{"": pins}, err)
+}
+
+// doneWithBarePins is like doneWithPins, except it preserves the flat
+// []pinInfo JSON result shape (used exclusively by `set-tag`).
+//
+// This is an historical accident. Don't use this for anything new.
+func (c *cipdSubcommand) doneWithBarePins(pins []pinInfo, err error) int {
+	// If have an overall (not pin-specific error), print it before pin errors.
+	if err != nil {
+		c.printError(err)
+	}
+	printPinsAndError(1, func(yield func(string, []pinInfo) bool) {
+		yield("", pins)
+	})
+
+	err = c.extractError(func(yield func([]pinInfo) bool) {
+		yield(pins)
+	}, err)
+
+	// Yay, typed nil. See note on writeJSONOutput re: Go 1.27.
+	var result any
+	if pins != nil {
+		result = pins
+	}
+
+	// Dump all this to JSON. Note we don't use done(...) to avoid printing the
+	// error again.
+	if c.writeJSONOutput(result, err) != nil {
+		return 1
+	}
+	return 0
 }
 
 // doneWithPinMap is a handy shortcut that prints the subdir->pinInfo map and
@@ -265,24 +301,8 @@ func (c *cipdSubcommand) doneWithPinMap(pins map[string][]pinInfo, err error) in
 	if err != nil {
 		c.printError(err)
 	}
-	printPinsAndError(pins)
-
-	// If have no overall error, hoist all pin errors up top, so we have a final
-	// overall error for writeJSONOutput, otherwise it may look as if the call
-	// succeeded.
-	if err == nil {
-		var merr errors.MultiError
-		for _, pinSlice := range pins {
-			for _, pin := range pinSlice {
-				if pin.err != nil {
-					merr = append(merr, pin.err)
-				}
-			}
-		}
-		if len(merr) != 0 {
-			err = merr
-		}
-	}
+	printPinsAndError(len(pins), maps.All(pins))
+	err = c.extractError(maps.Values(pins), err)
 
 	// Dump all this to JSON. Note we don't use done(...) to avoid printing the
 	// error again.
@@ -290,6 +310,25 @@ func (c *cipdSubcommand) doneWithPinMap(pins map[string][]pinInfo, err error) in
 		return 1
 	}
 	return 0
+}
+
+func (c *cipdSubcommand) extractError(pinLists iter.Seq[[]pinInfo], err error) error {
+	if err != nil {
+		return err
+	}
+
+	// If have no overall error, hoist all pin errors up top, so we have a final
+	// overall error for writeJSONOutput, otherwise it may look as if the call
+	// succeeded.
+	var merr errors.MultiError
+	for pinSlice := range pinLists {
+		for _, pin := range pinSlice {
+			if pin.err != nil {
+				merr = append(merr, pin.err)
+			}
+		}
+	}
+	return merr.AsError()
 }
 
 // cliErrorTag is used to tag errors related to CLI.

@@ -56,7 +56,9 @@ func visitPins(ctx context.Context, args *visitPinsArgs) ([]pinInfo, error) {
 		return nil, err
 	}
 	if hasErrors(pins) {
-		printPinsAndError(map[string][]pinInfo{"": pins})
+		printPinsAndError(1, func(yield func(string, []pinInfo) bool) {
+			yield("", pins)
+		})
 		return nil,
 			cipderr.InvalidVersion.WithDetails(cipderr.Details{
 				Version: args.version,

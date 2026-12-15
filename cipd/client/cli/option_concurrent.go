@@ -17,6 +17,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"iter"
 	"os"
 	"strings"
 
@@ -119,8 +120,8 @@ func callConcurrently(pkgs []string, callback func(pkg string) pinInfo) []pinInf
 	return pins
 }
 
-func printPinsAndError(pinMap map[string][]pinInfo) {
-	for subdir, pins := range pinMap {
+func printPinsAndError(N int, pinsBySubdir iter.Seq2[string, []pinInfo]) {
+	for subdir, pins := range pinsBySubdir {
 		hasPins := false
 		hasErrors := false
 		for _, p := range pins {
@@ -131,7 +132,7 @@ func printPinsAndError(pinMap map[string][]pinInfo) {
 			}
 		}
 		subdirString := ""
-		if (hasPins || hasErrors) && (len(pinMap) > 1 || subdir != "") {
+		if (hasPins || hasErrors) && (N > 1 || subdir != "") {
 			// only print this if it's not the root subdir, or there's more than one
 			// subdir in pinMap.
 			subdirString = fmt.Sprintf(" (subdir %q)", subdir)

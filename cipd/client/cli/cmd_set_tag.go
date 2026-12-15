@@ -64,7 +64,7 @@ func (c *setTagRun) Run(a subcommands.Application, args []string, env subcommand
 	}
 
 	ctx := cli.GetContext(a, c, env)
-	return c.done(visitPins(ctx, &visitPinsArgs{
+	return c.doneWithBarePins(visitPins(ctx, &visitPinsArgs{
 		clientOptions: c.clientOptions,
 		packagePrefix: pkgPrefix,
 		version:       c.version,
