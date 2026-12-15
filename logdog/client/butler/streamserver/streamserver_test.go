@@ -27,7 +27,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -96,7 +95,7 @@ func (c *testListenerConn) Close() error { return nil }
 func TestListenerStreamServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A stream server using a testing Listener`, t, func(t *ftt.Test) {
+	setup := func() (*StreamServer, func() *testListener, *streamproto.Flags) {
 		var tl *testListener
 		s := &StreamServer{
 			log:     logging.Get(context.Background()),
@@ -109,113 +108,123 @@ func TestListenerStreamServer(t *testing.T) {
 				return tl, nil
 			},
 		}
+		return s, func() *testListener { return tl }, &streamproto.Flags{}
+	}
 
-		f := &streamproto.Flags{}
+	t.Run(`Will panic if closed without listening.`, func(t *testing.T) {
+		s, _, _ := setup()
+		assert.Loosely(t, func() { s.Close() }, should.Panic)
+	})
 
-		t.Run(`Will panic if closed without listening.`, func(t *ftt.Test) {
-			assert.Loosely(t, func() { s.Close() }, should.Panic)
-		})
+	t.Run(`Will fail to Listen if the Listener could not be created.`, func(t *testing.T) {
+		s, _, _ := setup()
+		s.gen = func() (listener, error) {
+			return nil, errors.New("test error")
+		}
+		assert.Loosely(t, s.Listen(), should.NotBeNil)
+	})
 
-		t.Run(`Will fail to Listen if the Listener could not be created.`, func(t *ftt.Test) {
-			s.gen = func() (listener, error) {
-				return nil, errors.New("test error")
-			}
-			assert.Loosely(t, s.Listen(), should.NotBeNil)
-		})
-
-		t.Run(`Can Listen for connections.`, func(t *ftt.Test) {
+	t.Run(`Can Listen for connections.`, func(t *testing.T) {
+		setupListening := func(t *testing.T) (*StreamServer, *testListener, *streamproto.Flags, *testListenerConn, *bool) {
+			t.Helper()
+			s, getTL, f := setup()
 			shouldClose := true
 			assert.Loosely(t, s.Listen(), should.BeNil)
-			defer func() {
+			t.Cleanup(func() {
 				if shouldClose {
 					s.Close()
 				}
+			})
+			return s, getTL(), f, &testListenerConn{}, &shouldClose
+		}
+
+		t.Run(`Can close, and will panic if double-closed.`, func(t *testing.T) {
+			s, _, _, _, shouldClose := setupListening(t)
+			s.Close()
+			*shouldClose = false
+
+			assert.Loosely(t, func() { s.Close() }, should.Panic)
+		})
+
+		t.Run(`Client with an invalid handshake is rejected.`, func(t *testing.T) {
+			s, tl, _, tc, _ := setupListening(t)
+			s.discardC = make(chan *streamClient)
+			tc.Write([]byte(`NOT A HANDSHAKE MAGIC`))
+
+			tl.connect(tc)
+			assert.Loosely(t, <-s.discardC, should.NotBeNil)
+		})
+
+		t.Run(`Client handshake panics are contained and rejected.`, func(t *testing.T) {
+			s, tl, f, tc, _ := setupListening(t)
+			s.discardC = make(chan *streamClient)
+
+			tc.panicOnRead = true
+			f.WriteHandshake(tc)
+
+			tl.connect(tc)
+			assert.Loosely(t, <-s.discardC, should.NotBeNil)
+		})
+
+		t.Run(`Can receive stream data.`, func(t *testing.T) {
+			s, tl, f, tc, _ := setupListening(t)
+			f.Name = "test"
+			f.ContentType = "application/octet-stream"
+			f.WriteHandshake(tc)
+			content := bytes.Repeat([]byte("THIS IS A TEST STREAM "), 100)
+			tc.Write(content)
+
+			// Retrieve the ensuing stream.
+			tl.connect(tc)
+			stream, props := s.Next()
+			assert.Loosely(t, stream, should.NotBeNil)
+			defer stream.Close()
+			assert.Loosely(t, props, should.NotBeNil)
+
+			// Consume all of the data in the stream.
+			recvData, _ := io.ReadAll(stream)
+			assert.Loosely(t, recvData, should.Match(content))
+		})
+
+		t.Run(`Will exit Next if closed.`, func(t *testing.T) {
+			s, tl, _, tc, shouldClose := setupListening(t)
+			streamC := make(chan *streamParams)
+			defer close(streamC)
+
+			// Get the stream.
+			go func() {
+				rc, props := s.Next()
+				streamC <- &streamParams{rc, props}
 			}()
 
-			tc := &testListenerConn{}
+			// Begin a client connection, but no handshake.
+			tl.connect(tc)
 
-			t.Run(`Can close, and will panic if double-closed.`, func(t *ftt.Test) {
-				s.Close()
-				shouldClose = false
+			// Close the stream server.
+			s.Close()
+			*shouldClose = false
 
-				assert.Loosely(t, func() { s.Close() }, should.Panic)
-			})
+			// Next must exit with nil.
+			bundle := <-streamC
+			assert.Loosely(t, bundle.rc, should.BeNil)
+			assert.Loosely(t, bundle.descriptor, should.BeNil)
+		})
 
-			t.Run(`Client with an invalid handshake is rejected.`, func(t *ftt.Test) {
-				s.discardC = make(chan *streamClient)
-				tc.Write([]byte(`NOT A HANDSHAKE MAGIC`))
+		t.Run(`Will refrain from outputting clients whose handshakes finish after the server is closed.`, func(t *testing.T) {
+			s, tl, f, tc, shouldClose := setupListening(t)
+			s.discardC = make(chan *streamClient, 1)
 
-				tl.connect(tc)
-				assert.Loosely(t, <-s.discardC, should.NotBeNil)
-			})
+			f.Name = "test"
+			f.ContentType = "application/octet-stream"
+			content := bytes.Repeat([]byte("THIS IS A TEST STREAM "), 100)
+			f.WriteHandshake(tc)
+			tc.Write(content)
 
-			t.Run(`Client handshake panics are contained and rejected.`, func(t *ftt.Test) {
-				s.discardC = make(chan *streamClient)
+			tl.connect(tc)
+			s.Close()
+			*shouldClose = false
 
-				tc.panicOnRead = true
-				f.WriteHandshake(tc)
-
-				tl.connect(tc)
-				assert.Loosely(t, <-s.discardC, should.NotBeNil)
-			})
-
-			t.Run(`Can receive stream data.`, func(t *ftt.Test) {
-				f.Name = "test"
-				f.ContentType = "application/octet-stream"
-				f.WriteHandshake(tc)
-				content := bytes.Repeat([]byte("THIS IS A TEST STREAM "), 100)
-				tc.Write(content)
-
-				// Retrieve the ensuing stream.
-				tl.connect(tc)
-				stream, props := s.Next()
-				assert.Loosely(t, stream, should.NotBeNil)
-				defer stream.Close()
-				assert.Loosely(t, props, should.NotBeNil)
-
-				// Consume all of the data in the stream.
-				recvData, _ := io.ReadAll(stream)
-				assert.Loosely(t, recvData, should.Match(content))
-			})
-
-			t.Run(`Will exit Next if closed.`, func(t *ftt.Test) {
-				streamC := make(chan *streamParams)
-				defer close(streamC)
-
-				// Get the stream.
-				go func() {
-					rc, props := s.Next()
-					streamC <- &streamParams{rc, props}
-				}()
-
-				// Begin a client connection, but no handshake.
-				tl.connect(tc)
-
-				// Close the stream server.
-				s.Close()
-				shouldClose = false
-
-				// Next must exit with nil.
-				bundle := <-streamC
-				assert.Loosely(t, bundle.rc, should.BeNil)
-				assert.Loosely(t, bundle.descriptor, should.BeNil)
-			})
-
-			t.Run(`Will refrain from outputting clients whose handshakes finish after the server is closed.`, func(t *ftt.Test) {
-				s.discardC = make(chan *streamClient, 1)
-
-				f.Name = "test"
-				f.ContentType = "application/octet-stream"
-				content := bytes.Repeat([]byte("THIS IS A TEST STREAM "), 100)
-				f.WriteHandshake(tc)
-				tc.Write(content)
-
-				tl.connect(tc)
-				s.Close()
-				shouldClose = false
-
-				assert.Loosely(t, <-s.discardC, should.NotBeNil)
-			})
+			assert.Loosely(t, <-s.discardC, should.NotBeNil)
 		})
 	})
 }

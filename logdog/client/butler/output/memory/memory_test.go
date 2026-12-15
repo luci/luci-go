@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,88 +28,93 @@ import (
 )
 
 func TestMemory(t *testing.T) {
-	ftt.Run(`Test Memory Output`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Output, *streamclient.Client, func()) {
+		t.Helper()
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		t.Cleanup(cancel)
 
 		m := &Output{}
-		defer m.Close() // noop
+		t.Cleanup(func() { m.Close() }) // noop
 
-		butler, err := butler.New(ctx, butler.Config{Output: m})
+		b, err := butler.New(ctx, butler.Config{Output: m})
 		assert.Loosely(t, err, should.BeNil)
 
 		didStop := false
 		butlerStop := func() {
 			if !didStop {
 				didStop = true
-				butler.Activate()
-				assert.Loosely(t, butler.Wait(), should.BeNil)
+				b.Activate()
+				assert.Loosely(t, b.Wait(), should.BeNil)
 			}
 		}
-		defer butlerStop()
+		t.Cleanup(butlerStop)
 
-		sc := streamclient.NewLoopback(butler, "ns")
+		sc := streamclient.NewLoopback(b, "ns")
+		return ctx, m, sc, butlerStop
+	}
 
-		t.Run(`text`, func(t *ftt.Test) {
-			stream, err := sc.NewStream(ctx, "hello", streamclient.WithTags("neat", "thingy"))
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`text`, func(t *testing.T) {
+		ctx, m, sc, butlerStop := setup(t)
+		stream, err := sc.NewStream(ctx, "hello", streamclient.WithTags("neat", "thingy"))
+		assert.Loosely(t, err, should.BeNil)
 
-			_, err = fmt.Fprintln(stream, "hello world!")
-			assert.Loosely(t, err, should.BeNil)
-			_, err = fmt.Fprintln(stream, "this is pretty cool.")
-			assert.Loosely(t, err, should.BeNil)
+		_, err = fmt.Fprintln(stream, "hello world!")
+		assert.Loosely(t, err, should.BeNil)
+		_, err = fmt.Fprintln(stream, "this is pretty cool.")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, stream.Close(), should.BeNil)
-			butlerStop()
+		assert.Loosely(t, stream.Close(), should.BeNil)
+		butlerStop()
 
-			outStream := m.GetStream("", "ns/hello")
-			assert.Loosely(t, outStream, should.NotBeNil)
+		outStream := m.GetStream("", "ns/hello")
+		assert.Loosely(t, outStream, should.NotBeNil)
 
-			assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
-			assert.Loosely(t, outStream.LastData(), should.Equal("hello world!\nthis is pretty cool.\n"))
-			assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_TEXT))
-		})
+		assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
+		assert.Loosely(t, outStream.LastData(), should.Equal("hello world!\nthis is pretty cool.\n"))
+		assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_TEXT))
+	})
 
-		t.Run(`binary`, func(t *ftt.Test) {
-			stream, err := sc.NewStream(ctx, "hello", streamclient.WithTags("neat", "thingy"), streamclient.Binary())
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`binary`, func(t *testing.T) {
+		ctx, m, sc, butlerStop := setup(t)
+		stream, err := sc.NewStream(ctx, "hello", streamclient.WithTags("neat", "thingy"), streamclient.Binary())
+		assert.Loosely(t, err, should.BeNil)
 
-			_, err = fmt.Fprintln(stream, "hello world!")
-			assert.Loosely(t, err, should.BeNil)
-			_, err = fmt.Fprintln(stream, "this is pretty cool.")
-			assert.Loosely(t, err, should.BeNil)
+		_, err = fmt.Fprintln(stream, "hello world!")
+		assert.Loosely(t, err, should.BeNil)
+		_, err = fmt.Fprintln(stream, "this is pretty cool.")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, stream.Close(), should.BeNil)
-			butlerStop()
+		assert.Loosely(t, stream.Close(), should.BeNil)
+		butlerStop()
 
-			outStream := m.GetStream("", "ns/hello")
-			assert.Loosely(t, outStream, should.NotBeNil)
+		outStream := m.GetStream("", "ns/hello")
+		assert.Loosely(t, outStream, should.NotBeNil)
 
-			assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
-			assert.Loosely(t, outStream.LastData(), should.Equal("hello world!\nthis is pretty cool.\n"))
-			assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_BINARY))
-		})
+		assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
+		assert.Loosely(t, outStream.LastData(), should.Equal("hello world!\nthis is pretty cool.\n"))
+		assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_BINARY))
+	})
 
-		t.Run(`datagram`, func(t *ftt.Test) {
-			stream, err := sc.NewDatagramStream(ctx, "hello", streamclient.WithTags("neat", "thingy"))
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`datagram`, func(t *testing.T) {
+		ctx, m, sc, butlerStop := setup(t)
+		stream, err := sc.NewDatagramStream(ctx, "hello", streamclient.WithTags("neat", "thingy"))
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, stream.WriteDatagram([]byte("hello world")), should.BeNil)
-			assert.Loosely(t, stream.WriteDatagram([]byte("this is pretty cool")), should.BeNil)
+		assert.Loosely(t, stream.WriteDatagram([]byte("hello world")), should.BeNil)
+		assert.Loosely(t, stream.WriteDatagram([]byte("this is pretty cool")), should.BeNil)
 
-			assert.Loosely(t, stream.Close(), should.BeNil)
-			butlerStop()
+		assert.Loosely(t, stream.Close(), should.BeNil)
+		butlerStop()
 
-			outStream := m.GetStream("", "ns/hello")
-			assert.Loosely(t, outStream, should.NotBeNil)
+		outStream := m.GetStream("", "ns/hello")
+		assert.Loosely(t, outStream, should.NotBeNil)
 
-			assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
-			assert.Loosely(t, outStream.LastData(), should.Equal("this is pretty cool"))
-			assert.Loosely(t, outStream.AllData(), should.Match([]string{
-				"hello world",
-				"this is pretty cool",
-			}))
-			assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_DATAGRAM))
-		})
+		assert.Loosely(t, outStream.Tags(), should.Match(map[string]string{"neat": "thingy"}))
+		assert.Loosely(t, outStream.LastData(), should.Equal("this is pretty cool"))
+		assert.Loosely(t, outStream.AllData(), should.Match([]string{
+			"hello world",
+			"this is pretty cool",
+		}))
+		assert.Loosely(t, outStream.StreamType(), should.Equal(logpb.StreamType_DATAGRAM))
 	})
 }

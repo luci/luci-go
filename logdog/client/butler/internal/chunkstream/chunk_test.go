@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -61,21 +60,24 @@ func (c *testChunk) Release() {
 }
 
 func TestChunkNode(t *testing.T) {
-	ftt.Run(`A chunkNode wrapping a testing Chunk implementation`, t, func(t *ftt.Test) {
+	setup := func() (*testChunk, *chunkNode) {
 		c := tc(0, 1, 2)
 		n := newChunkNode(c)
+		return c, n
+	}
 
-		t.Run(`Should call Chunk methods.`, func(t *ftt.Test) {
-			assert.Loosely(t, n.Bytes(), should.Match([]byte{0, 1, 2}))
-		})
+	t.Run(`Should call Chunk methods.`, func(t *testing.T) {
+		_, n := setup()
+		assert.Loosely(t, n.Bytes(), should.Match([]byte{0, 1, 2}))
+	})
 
-		t.Run(`When released, releases the wrapped Chunk.`, func(t *ftt.Test) {
-			n.release()
-			assert.Loosely(t, c.released, should.BeTrue)
+	t.Run(`When released, releases the wrapped Chunk.`, func(t *testing.T) {
+		c, n := setup()
+		n.release()
+		assert.Loosely(t, c.released, should.BeTrue)
 
-			t.Run(`If released again, panics.`, func(t *ftt.Test) {
-				assert.Loosely(t, func() { n.release() }, should.Panic)
-			})
+		t.Run(`If released again, panics.`, func(t *testing.T) {
+			assert.Loosely(t, func() { n.release() }, should.Panic)
 		})
 	})
 }

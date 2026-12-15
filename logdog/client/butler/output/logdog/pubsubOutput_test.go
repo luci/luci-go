@@ -36,7 +36,6 @@ import (
 	gcps "go.chromium.org/luci/common/gcloud/pubsub"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -127,7 +126,8 @@ func deconstructMessage(msg *pubsub.Message) (*logpb.ButlerMetadata, *logpb.Butl
 }
 
 func TestOutput(t *testing.T) {
-	ftt.Run(`An Output using a test Pub/Sub instance`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (testclock.TestClock, *testTopic, *pubSubOutput, *logpb.ButlerLogBundle) {
+		t.Helper()
 		ctx, tc := testclock.UseTime(context.Background(), time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
 		ctx = gologger.StdConfig.Use(ctx)
 		ctx = logging.SetLevel(ctx, logging.Debug)
@@ -139,7 +139,7 @@ func TestOutput(t *testing.T) {
 		}
 		o := newPubsub(ctx, conf).(*pubSubOutput)
 		assert.Loosely(t, o, should.NotBeNil)
-		defer o.Close()
+		t.Cleanup(func() { o.Close() })
 
 		bundle := &logpb.ButlerLogBundle{
 			Timestamp: timestamppb.New(clock.Now(ctx)),
@@ -147,91 +147,96 @@ func TestOutput(t *testing.T) {
 				{},
 			},
 		}
+		return tc, tt, o, bundle
+	}
 
-		t.Run(`Can send/receive a bundle.`, func(t *ftt.Test) {
-			errC := make(chan error)
-			go func() {
-				errC <- o.SendBundle(bundle)
-			}()
-			msg := <-tt.msgC
-			assert.Loosely(t, <-errC, should.BeNil)
+	t.Run(`Can send/receive a bundle.`, func(t *testing.T) {
+		_, tt, o, bundle := setup(t)
+		errC := make(chan error)
+		go func() {
+			errC <- o.SendBundle(bundle)
+		}()
+		msg := <-tt.msgC
+		assert.Loosely(t, <-errC, should.BeNil)
 
-			h, b, err := deconstructMessage(msg)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, h.Compression, should.Equal(logpb.ButlerMetadata_NONE))
-			assert.Loosely(t, b, should.Match(bundle))
+		h, b, err := deconstructMessage(msg)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, h.Compression, should.Equal(logpb.ButlerMetadata_NONE))
+		assert.Loosely(t, b, should.Match(bundle))
 
-			t.Run(`And records stats.`, func(t *ftt.Test) {
-				st := o.Stats()
-				assert.Loosely(t, st.Errors(), should.BeZero)
-				assert.Loosely(t, st.SentBytes(), should.BeGreaterThan(0))
-				assert.Loosely(t, st.SentMessages(), should.Equal(1))
-				assert.Loosely(t, st.DiscardedMessages(), should.BeZero)
-			})
+		t.Run(`And records stats.`, func(t *testing.T) {
+			st := o.Stats()
+			assert.Loosely(t, st.Errors(), should.BeZero)
+			assert.Loosely(t, st.SentBytes(), should.BeGreaterThan(0))
+			assert.Loosely(t, st.SentMessages(), should.Equal(1))
+			assert.Loosely(t, st.DiscardedMessages(), should.BeZero)
 		})
+	})
 
-		t.Run(`Will return an error if Publish failed non-transiently.`, func(t *ftt.Test) {
-			err := status.Error(codes.InvalidArgument, "boom")
-			tt.err = func() error { return err }
-			assert.Loosely(t, o.SendBundle(bundle), should.Equal(err))
-		})
+	t.Run(`Will return an error if Publish failed non-transiently.`, func(t *testing.T) {
+		_, tt, o, bundle := setup(t)
+		err := status.Error(codes.InvalidArgument, "boom")
+		tt.err = func() error { return err }
+		assert.Loosely(t, o.SendBundle(bundle), should.Equal(err))
+	})
 
-		t.Run(`Will retry indefinitely if Publish fails transiently (Context deadline).`, func(t *ftt.Test) {
-			const retries = 30
+	t.Run(`Will retry indefinitely if Publish fails transiently (Context deadline).`, func(t *testing.T) {
+		tc, tt, o, bundle := setup(t)
+		const retries = 30
 
-			stopErr := status.Error(codes.InvalidArgument, "boom")
+		stopErr := status.Error(codes.InvalidArgument, "boom")
 
-			// Advance our clock each time there is a delay up until count.
-			count := 0
-			tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
-				switch {
-				case !testclock.HasTags(t, clock.ContextDeadlineTag):
-					// Other timer (probably retry sleep), advance time.
-					tc.Add(d)
-
-				case count < retries:
-					// Still retrying, advance time.
-					count++
-					tc.Add(d)
-
-				default:
-					// Done retrying, don't expire Contexts anymore. Consume the message
-					// when it is sent.
-					tt.err = func() error { return stopErr }
-				}
-			})
-
-			// Time our our RPC. Because of our timer callback, this will always be
-			// hit.
-			o.RPCTimeout = 30 * time.Second
-			assert.Loosely(t, o.SendBundle(bundle), should.Equal(stopErr))
-			assert.Loosely(t, count, should.Equal(retries))
-		})
-
-		t.Run(`Will retry indefinitely if Publish fails transiently (gRPC).`, func(t *ftt.Test) {
-			const retries = 30
-
-			// Advance our clock each time there is a delay up until count.
-			tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
+		// Advance our clock each time there is a delay up until count.
+		count := 0
+		tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
+			switch {
+			case !testclock.HasTags(t, clock.ContextDeadlineTag):
+				// Other timer (probably retry sleep), advance time.
 				tc.Add(d)
-			})
 
-			stopErr := status.Error(codes.NotFound, "boom")
-
-			count := 0
-			tt.msgC = nil
-			tt.err = func() error {
+			case count < retries:
+				// Still retrying, advance time.
 				count++
-				if count < retries {
-					return status.Error(codes.Internal, "internal server error")
-				}
-				return stopErr // Non-transient.
-			}
+				tc.Add(d)
 
-			// Time our our RPC. Because of our timer callback, this will always be
-			// hit.
-			assert.Loosely(t, o.SendBundle(bundle), should.Equal(stopErr))
-			assert.Loosely(t, count, should.Equal(retries))
+			default:
+				// Done retrying, don't expire Contexts anymore. Consume the message
+				// when it is sent.
+				tt.err = func() error { return stopErr }
+			}
 		})
+
+		// Time our our RPC. Because of our timer callback, this will always be
+		// hit.
+		o.RPCTimeout = 30 * time.Second
+		assert.Loosely(t, o.SendBundle(bundle), should.Equal(stopErr))
+		assert.Loosely(t, count, should.Equal(retries))
+	})
+
+	t.Run(`Will retry indefinitely if Publish fails transiently (gRPC).`, func(t *testing.T) {
+		tc, tt, o, bundle := setup(t)
+		const retries = 30
+
+		// Advance our clock each time there is a delay up until count.
+		tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
+			tc.Add(d)
+		})
+
+		stopErr := status.Error(codes.NotFound, "boom")
+
+		count := 0
+		tt.msgC = nil
+		tt.err = func() error {
+			count++
+			if count < retries {
+				return status.Error(codes.Internal, "internal server error")
+			}
+			return stopErr // Non-transient.
+		}
+
+		// Time our our RPC. Because of our timer callback, this will always be
+		// hit.
+		assert.Loosely(t, o.SendBundle(bundle), should.Equal(stopErr))
+		assert.Loosely(t, count, should.Equal(retries))
 	})
 }

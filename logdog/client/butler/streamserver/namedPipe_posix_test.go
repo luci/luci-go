@@ -24,7 +24,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -49,32 +48,30 @@ func shortTempDir(t testing.TB) string {
 func TestUNIXDomainSocketServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A UNIX domain socket server`, t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run(`Will create a temporary name if given an empty path`, func(t *ftt.Test) {
-			s, err := newStreamServer(ctx, "")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, s.Address(), should.HavePrefix("unix:"+os.TempDir()))
-		})
+	t.Run(`Will create a temporary name if given an empty path`, func(t *testing.T) {
+		s, err := newStreamServer(ctx, "")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, s.Address(), should.HavePrefix("unix:"+os.TempDir()))
+	})
 
-		t.Run(`Will refuse to create if longer than maximum length.`, func(t *ftt.Test) {
-			_, err := newStreamServer(ctx, strings.Repeat("A", maxPOSIXNamedSocketLength+1))
-			assert.Loosely(t, err, should.ErrLike("path exceeds maximum length"))
-		})
+	t.Run(`Will refuse to create if longer than maximum length.`, func(t *testing.T) {
+		_, err := newStreamServer(ctx, strings.Repeat("A", maxPOSIXNamedSocketLength+1))
+		assert.Loosely(t, err, should.ErrLike("path exceeds maximum length"))
+	})
 
-		t.Run(`When created and listening.`, func(t *ftt.Test) {
-			tdir := shortTempDir(t)
-			svr, err := newStreamServer(ctx, filepath.Join(tdir, "butler.sock"))
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`When created and listening.`, func(t *testing.T) {
+		tdir := shortTempDir(t)
+		svr, err := newStreamServer(ctx, filepath.Join(tdir, "butler.sock"))
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, svr.Listen(), should.BeNil)
-			defer svr.Close()
+		assert.Loosely(t, svr.Listen(), should.BeNil)
+		defer svr.Close()
 
-			client, err := streamclient.New(svr.Address(), "")
-			assert.Loosely(t, err, should.BeNil)
+		client, err := streamclient.New(svr.Address(), "")
+		assert.Loosely(t, err, should.BeNil)
 
-			testClientServer(t, svr, client)
-		})
+		testClientServer(t, svr, client)
 	})
 }
