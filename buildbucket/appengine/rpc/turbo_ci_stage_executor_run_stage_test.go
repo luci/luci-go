@@ -29,7 +29,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/auth/scopes"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -40,6 +39,7 @@ import (
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 	stagepb "go.chromium.org/turboci/proto/go/data/stage/v1"
 	executorpb "go.chromium.org/turboci/proto/go/graph/executor/v1"
 	idspb "go.chromium.org/turboci/proto/go/graph/ids/v1"
@@ -68,7 +68,10 @@ func makeStageArgs(req proto.Message, realm string) *orchestratorpb.ValueRef {
 func TestRunStage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RunStage", t, func(t *ftt.Test) {
+	const requestedExecutionTimeout = 123 * time.Second
+
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *executorpb.RunStageRequest, *idspb.StageAttempt, *turboci.FakeOrchestratorClient, *TurboCIStageExecutor) {
+		t.Helper()
 		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -100,289 +103,286 @@ func TestRunStage(t *testing.T) {
 			),
 		})
 
-		const requestedExecutionTimeout = 123 * time.Second
+		schReq := &pb.ScheduleBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		}
+		ctx = context.WithValue(ctx, &turboCICallKey, &TurboCICallInfo{ScheduleBuild: schReq})
 
-		setup := func() (context.Context, *executorpb.RunStageRequest, *idspb.StageAttempt, *turboci.FakeOrchestratorClient, *TurboCIStageExecutor) {
-			schReq := &pb.ScheduleBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			}
-			ctx = context.WithValue(ctx, &turboCICallKey, &TurboCICallInfo{ScheduleBuild: schReq})
+		aID, err := ids.FromString("Lplan-id:Sstage-id:A1")
+		assert.NoErr(t, err)
+		attemptID := aID.GetStageAttempt()
 
-			aID, err := ids.FromString("Lplan-id:Sstage-id:A1")
-			assert.NoErr(t, err)
-			attemptID := aID.GetStageAttempt()
-
-			stage := orchestratorpb.Stage_builder{
-				Identifier: attemptID.GetStage(),
-				Args:       makeStageArgs(schReq, "project:bucket"),
-				Attempts: []*orchestratorpb.Stage_Attempt{
-					orchestratorpb.Stage_Attempt_builder{
-						Identifier: attemptID,
-						State:      orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_PENDING.Enum(),
-					}.Build(),
-				},
-				ExecutionPolicy: orchestratorpb.Stage_ExecutionPolicyState_builder{
-					Requested: orchestratorpb.StageExecutionPolicy_builder{
-						AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
-							Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
-								Running: durationpb.New(requestedExecutionTimeout),
-							}.Build(),
+		stage := orchestratorpb.Stage_builder{
+			Identifier: attemptID.GetStage(),
+			Args:       makeStageArgs(schReq, "project:bucket"),
+			Attempts: []*orchestratorpb.Stage_Attempt{
+				orchestratorpb.Stage_Attempt_builder{
+					Identifier: attemptID,
+					State:      orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_PENDING.Enum(),
+				}.Build(),
+			},
+			ExecutionPolicy: orchestratorpb.Stage_ExecutionPolicyState_builder{
+				Requested: orchestratorpb.StageExecutionPolicy_builder{
+					AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
+						Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
+							Running: durationpb.New(requestedExecutionTimeout),
 						}.Build(),
 					}.Build(),
 				}.Build(),
-			}.Build()
+			}.Build(),
+		}.Build()
 
-			req := executorpb.RunStageRequest_builder{
-				Stage:             stage,
-				Attempt:           attemptID,
-				StageAttemptToken: proto.String("secret-token"),
-			}.Build()
+		req := executorpb.RunStageRequest_builder{
+			Stage:             stage,
+			Attempt:           attemptID,
+			StageAttemptToken: proto.String("secret-token"),
+		}.Build()
 
-			mockOrch := &turboci.FakeOrchestratorClient{}
-			ctx = turboci.WithTurboCIOrchestratorClient(ctx, mockOrch)
-			se := &TurboCIStageExecutor{
-				TurboCIHost: "turbocihost",
-			}
-			return ctx, req, attemptID, mockOrch, se
+		mockOrch := &turboci.FakeOrchestratorClient{}
+		ctx = turboci.WithTurboCIOrchestratorClient(ctx, mockOrch)
+		se := &TurboCIStageExecutor{
+			TurboCIHost: "turbocihost",
 		}
-		t.Run("OK", func(t *ftt.Test) {
-			ctx, req, attemptID, mockOrch, se := setup()
-			attemptIDStr := ids.ToString(attemptID)
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+		return ctx, sch, req, attemptID, mockOrch, se
+	}
 
-			resp, err := se.RunStage(ctx, req)
+	t.Run("OK", func(t *testing.T) {
+		ctx, _, req, attemptID, mockOrch, se := setup(t)
+		attemptIDStr := ids.ToString(attemptID)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
+
+		resp, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&executorpb.RunStageResponse{}))
+
+		reqID := &model.RequestID{
+			ID: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s", auth.CurrentIdentity(ctx), generateRequestID(attemptIDStr))))),
+		}
+		assert.NoErr(t, datastore.Get(ctx, reqID))
+
+		bld := &model.Build{
+			ID: reqID.BuildID,
+		}
+		infra := &model.BuildInfra{
+			Build: datastore.KeyForObj(ctx, bld),
+		}
+		assert.NoErr(t, datastore.Get(ctx, bld, infra))
+		assert.That(t, bld.StageAttemptID, should.Equal(attemptIDStr))
+		assert.That(t, bld.StageAttemptToken, should.Equal("secret-token"))
+		assert.That(t, infra.Proto.Turboci, should.Match(&pb.BuildInfra_TurboCI{
+			Hostname:       "turbocihost",
+			StageAttemptId: attemptIDStr,
+		}))
+		assert.That(t, bld.Proto.ExecutionTimeout, should.Match(durationpb.New(requestedExecutionTimeout)))
+
+		assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
+
+		reason := mockOrch.LastWriteNodesCall.GetReason()
+		assert.That(t, reason.GetMessage(), should.Equal(`Buildbucket build scheduled`))
+		assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasScheduled(), should.BeTrue)
+		assert.That(t, len(mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()), should.Equal(2))
+
+		bldDetails := &pb.BuildStageDetails{}
+		assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[0].GetData().UnmarshalTo(bldDetails))
+		assert.That(t, bldDetails.GetId(), should.Equal(bld.ID))
+
+		commonDetails := &stagepb.CommonStageAttemptDetails{}
+		assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[1].GetData().UnmarshalTo(commonDetails))
+		assert.That(t, commonDetails.GetViewUrls()["Buildbucket"].GetUrl(), should.Equal(fmt.Sprintf("https://app.appspot.com/build/%d", bld.ID)))
+
+		policy := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().GetScheduled().GetAttemptExecutionPolicy()
+		assert.That(t, policy.GetTimeout().GetRunning(), should.Match(durationpb.New(requestedExecutionTimeout+timeoutMargin)))
+	})
+
+	t.Run("validation failures", func(t *testing.T) {
+		t.Run("attempt not found", func(t *testing.T) {
+			ctx, _, req, _, _, se := setup(t)
+			missingAttemptID, err := ids.FromString("Lplan-id:Sstage-id:A3")
 			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&executorpb.RunStageResponse{}))
-
-			reqID := &model.RequestID{
-				ID: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s", auth.CurrentIdentity(ctx), generateRequestID(attemptIDStr))))),
-			}
-			assert.NoErr(t, datastore.Get(ctx, reqID))
-
-			bld := &model.Build{
-				ID: reqID.BuildID,
-			}
-			infra := &model.BuildInfra{
-				Build: datastore.KeyForObj(ctx, bld),
-			}
-			assert.NoErr(t, datastore.Get(ctx, bld, infra))
-			assert.That(t, bld.StageAttemptID, should.Equal(attemptIDStr))
-			assert.That(t, bld.StageAttemptToken, should.Equal("secret-token"))
-			assert.That(t, infra.Proto.Turboci, should.Match(&pb.BuildInfra_TurboCI{
-				Hostname:       "turbocihost",
-				StageAttemptId: attemptIDStr,
-			}))
-			assert.That(t, bld.Proto.ExecutionTimeout, should.Match(durationpb.New(requestedExecutionTimeout)))
-
-			assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
-
-			reason := mockOrch.LastWriteNodesCall.GetReason()
-			assert.That(t, reason.GetMessage(), should.Equal(`Buildbucket build scheduled`))
-			assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasScheduled(), should.BeTrue)
-			assert.That(t, len(mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()), should.Equal(2))
-
-			bldDetails := &pb.BuildStageDetails{}
-			assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[0].GetData().UnmarshalTo(bldDetails))
-			assert.That(t, bldDetails.GetId(), should.Equal(bld.ID))
-
-			commonDetails := &stagepb.CommonStageAttemptDetails{}
-			assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[1].GetData().UnmarshalTo(commonDetails))
-			assert.That(t, commonDetails.GetViewUrls()["Buildbucket"].GetUrl(), should.Equal(fmt.Sprintf("https://app.appspot.com/build/%d", bld.ID)))
-
-			policy := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().GetScheduled().GetAttemptExecutionPolicy()
-			assert.That(t, policy.GetTimeout().GetRunning(), should.Match(durationpb.New(requestedExecutionTimeout+timeoutMargin)))
-		})
-
-		t.Run("validation failures", func(t *ftt.Test) {
-			t.Run("attempt not found", func(t *ftt.Test) {
-				ctx, req, _, _, se := setup()
-				missingAttemptID, err := ids.FromString("Lplan-id:Sstage-id:A3")
-				assert.NoErr(t, err)
-				req.SetAttempt(missingAttemptID.GetStageAttempt())
-
-				_, err = se.RunStage(ctx, req)
-				assert.That(t, err, should.ErrLike(`attempt Lplan-id:Sstage-id:A3 not found`))
-			})
-
-			t.Run("attempt not pending", func(t *ftt.Test) {
-				ctx, req, _, _, se := setup()
-				req.GetStage().GetAttempts()[0].SetState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_RUNNING)
-				_, err := se.RunStage(ctx, req)
-				assert.That(t, err, should.ErrLike("is in state STAGE_ATTEMPT_STATE_RUNNING, expecting PENDING"))
-			})
-
-			t.Run("missing token", func(t *ftt.Test) {
-				ctx, req, _, _, se := setup()
-				req.ClearStageAttemptToken()
-				_, err := se.RunStage(ctx, req)
-				assert.That(t, err, should.ErrLike("missing stage_attempt_token"))
-			})
-		})
-
-		t.Run("get parent failure", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
-			pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
-			assert.NoErr(t, err)
-			req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{
-				StageAttempt: pStageAttemptID.GetStageAttempt(),
-			}.Build())
+			req.SetAttempt(missingAttemptID.GetStageAttempt())
 
 			_, err = se.RunStage(ctx, req)
-			assert.NoErr(t, err)
-
-			// Check that failCurrentStage was called.
-			assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
-			assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasIncomplete(), should.BeTrue)
-			progress := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetProgress()
-			assert.That(t, len(progress), should.Equal(1))
-			assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = FailedPrecondition desc = expect 1 build by stage_attempt_id "Lplan-id:Sparent-stage-id:A1", but got 0`))
+			assert.That(t, err, should.ErrLike(`attempt Lplan-id:Sstage-id:A3 not found`))
 		})
 
-		t.Run("get parent transient failure", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
-			pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
-			assert.NoErr(t, err)
-			req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{
-				StageAttempt: pStageAttemptID.GetStageAttempt(),
-			}.Build())
-
-			// Inject a datastore filter to simulate a transient error.
-			ctx, fb := featureBreaker.FilterRDS(ctx, nil)
-			fb.BreakFeatures(appstatus.Error(codes.Internal, "transient internal error"), "Run", "RunQuery")
-
-			_, err = se.RunStage(ctx, req)
-			assert.That(t, err, should.ErrLike("failed to query builds by stage_attempt_id"))
-
-			// Check that failCurrentStage was not called.
-			assert.Loosely(t, mockOrch.LastWriteNodesCall, should.BeNil)
-		})
-
-		t.Run("scheduleBuilds failure", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			// No bucket or builder in datastore, so scheduleBuilds will fail.
+		t.Run("attempt not pending", func(t *testing.T) {
+			ctx, _, req, _, _, se := setup(t)
+			req.GetStage().GetAttempts()[0].SetState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_RUNNING)
 			_, err := se.RunStage(ctx, req)
-			assert.NoErr(t, err)
-
-			// Check that failCurrentStage was called.
-			assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
-			reason := mockOrch.LastWriteNodesCall.GetReason()
-			assert.That(t, reason.GetMessage(), should.Equal(`Setting the stage attempt to INCOMPLETE: rpc error: code = NotFound desc = requested resource not found or "user:test@example.com" does not have permission to view it`))
-			assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasIncomplete(), should.BeTrue)
-			progress := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetProgress()
-			assert.That(t, len(progress), should.Equal(1))
-			assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = NotFound desc = requested resource not found or "user:test@example.com" does not have permission to view it`))
+			assert.That(t, err, should.ErrLike("is in state STAGE_ATTEMPT_STATE_RUNNING, expecting PENDING"))
 		})
 
-		t.Run("updateStageAttemptToScheduled failure", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
-
-			mockOrch.Err = status.Error(codes.Internal, "update failed")
-
+		t.Run("missing token", func(t *testing.T) {
+			ctx, _, req, _, _, se := setup(t)
+			req.ClearStageAttemptToken()
 			_, err := se.RunStage(ctx, req)
-			assert.That(t, err, should.ErrLike("update failed"))
+			assert.That(t, err, should.ErrLike("missing stage_attempt_token"))
 		})
+	})
 
-		t.Run("attempt is already running", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+	t.Run("get parent failure", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
+		pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
+		assert.NoErr(t, err)
+		req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{
+			StageAttempt: pStageAttemptID.GetStageAttempt(),
+		}.Build())
 
-			mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_RUNNING.Enum(), t)
+		_, err = se.RunStage(ctx, req)
+		assert.NoErr(t, err)
 
-			_, err := se.RunStage(ctx, req)
-			assert.NoErr(t, err)
-		})
+		// Check that failCurrentStage was called.
+		assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
+		assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasIncomplete(), should.BeTrue)
+		progress := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetProgress()
+		assert.That(t, len(progress), should.Equal(1))
+		assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = FailedPrecondition desc = expect 1 build by stage_attempt_id "Lplan-id:Sparent-stage-id:A1", but got 0`))
+	})
 
-		t.Run("attempt is cancelling", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+	t.Run("get parent transient failure", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		pStageAttemptIDStr := "Lplan-id:Sparent-stage-id:A1"
+		pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
+		assert.NoErr(t, err)
+		req.GetStage().SetCreatedBy(orchestratorpb.Actor_builder{
+			StageAttempt: pStageAttemptID.GetStageAttempt(),
+		}.Build())
 
-			mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_CANCELLING.Enum(), t)
+		// Inject a datastore filter to simulate a transient error.
+		ctx, fb := featureBreaker.FilterRDS(ctx, nil)
+		fb.BreakFeatures(appstatus.Error(codes.Internal, "transient internal error"), "Run", "RunQuery")
 
-			_, err := se.RunStage(ctx, req)
-			assert.NoErr(t, err)
+		_, err = se.RunStage(ctx, req)
+		assert.That(t, err, should.ErrLike("failed to query builds by stage_attempt_id"))
 
-			tasks := sch.Tasks()
-			// CreateBackendBuildTask, NotifyPubSubGoProxy for schedule build.
-			// Cancellation state is ignored. Cancellation will be performed by
-			// CancelStage RPC.
-			assert.That(t, len(tasks), should.Equal(2))
-		})
+		// Check that failCurrentStage was not called.
+		assert.Loosely(t, mockOrch.LastWriteNodesCall, should.BeNil)
+	})
 
-		t.Run("attempt is incomplete", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+	t.Run("scheduleBuilds failure", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		// No bucket or builder in datastore, so scheduleBuilds will fail.
+		_, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
 
-			mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_INCOMPLETE.Enum(), t)
+		// Check that failCurrentStage was called.
+		assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
+		reason := mockOrch.LastWriteNodesCall.GetReason()
+		assert.That(t, reason.GetMessage(), should.Equal(`Setting the stage attempt to INCOMPLETE: rpc error: code = NotFound desc = requested resource not found or "user:test@example.com" does not have permission to view it`))
+		assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasIncomplete(), should.BeTrue)
+		progress := mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetProgress()
+		assert.That(t, len(progress), should.Equal(1))
+		assert.That(t, progress[0].GetMessage(), should.Equal(`rpc error: code = NotFound desc = requested resource not found or "user:test@example.com" does not have permission to view it`))
+	})
 
-			_, err := se.RunStage(ctx, req)
-			assert.NoErr(t, err)
+	t.Run("updateStageAttemptToScheduled failure", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
 
-			tasks := sch.Tasks()
-			// CreateBackendBuildTask, NotifyPubSubGoProxy for schedule build
-			// CancelBuildTask for handling status mismatch from TurboCI
-			assert.That(t, len(tasks), should.Equal(3))
-			var hasCancel bool
-			for _, task := range tasks.Payloads() {
-				if _, ok := task.(*taskdefs.CancelBuildTask); ok {
-					hasCancel = true
-					break
-				}
+		mockOrch.Err = status.Error(codes.Internal, "update failed")
+
+		_, err := se.RunStage(ctx, req)
+		assert.That(t, err, should.ErrLike("update failed"))
+	})
+
+	t.Run("attempt is already running", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
+
+		mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_RUNNING.Enum(), t)
+
+		_, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
+	})
+
+	t.Run("attempt is cancelling", func(t *testing.T) {
+		ctx, sch, req, _, mockOrch, se := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
+
+		mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_CANCELLING.Enum(), t)
+
+		_, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
+
+		tasks := sch.Tasks()
+		// CreateBackendBuildTask, NotifyPubSubGoProxy for schedule build.
+		// Cancellation state is ignored. Cancellation will be performed by
+		// CancelStage RPC.
+		assert.That(t, len(tasks), should.Equal(2))
+	})
+
+	t.Run("attempt is incomplete", func(t *testing.T) {
+		ctx, sch, req, _, mockOrch, se := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
+
+		mockOrch.Err = turboci.ErrorWithStageAttemptCurrentState(orchestratorpb.StageAttemptState_STAGE_ATTEMPT_STATE_INCOMPLETE.Enum(), t)
+
+		_, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
+
+		tasks := sch.Tasks()
+		// CreateBackendBuildTask, NotifyPubSubGoProxy for schedule build
+		// CancelBuildTask for handling status mismatch from TurboCI
+		assert.That(t, len(tasks), should.Equal(3))
+		var hasCancel bool
+		for _, task := range tasks.Payloads() {
+			if _, ok := task.(*taskdefs.CancelBuildTask); ok {
+				hasCancel = true
+				break
 			}
-			assert.That(t, hasCancel, should.BeTrue)
-		})
+		}
+		assert.That(t, hasCancel, should.BeTrue)
+	})
 
-		t.Run("failCurrentStage failure", func(t *ftt.Test) {
-			ctx, req, _, mockOrch, se := setup()
-			mockOrch.Err = status.Error(codes.Internal, "fail stage failed")
+	t.Run("failCurrentStage failure", func(t *testing.T) {
+		ctx, _, req, _, mockOrch, se := setup(t)
+		mockOrch.Err = status.Error(codes.Internal, "fail stage failed")
 
-			_, err := se.RunStage(ctx, req)
-			assert.That(t, err, should.ErrLike("fail stage failed"))
-		})
+		_, err := se.RunStage(ctx, req)
+		assert.That(t, err, should.ErrLike("fail stage failed"))
+	})
 
-		t.Run("dedup request id - OK", func(t *ftt.Test) {
-			ctx, req, attemptID, mockOrch, se := setup()
-			attemptIDStr := ids.ToString(attemptID)
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder")
+	t.Run("dedup request id - OK", func(t *testing.T) {
+		ctx, _, req, attemptID, mockOrch, se := setup(t)
+		attemptIDStr := ids.ToString(attemptID)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{Swarming: &pb.Swarming{}})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder")
 
-			// First RunStage.
-			mockOrch.Err = status.Error(codes.Internal, "update failed")
-			se.RunStage(ctx, req)
+		// First RunStage.
+		mockOrch.Err = status.Error(codes.Internal, "update failed")
+		se.RunStage(ctx, req)
 
-			reqID := &model.RequestID{
-				ID: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s", auth.CurrentIdentity(ctx), generateRequestID(attemptIDStr))))),
-			}
-			assert.NoErr(t, datastore.Get(ctx, reqID))
+		reqID := &model.RequestID{
+			ID: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s", auth.CurrentIdentity(ctx), generateRequestID(attemptIDStr))))),
+		}
+		assert.NoErr(t, datastore.Get(ctx, reqID))
 
-			bld := &model.Build{
-				ID: reqID.BuildID,
-			}
-			assert.NoErr(t, datastore.Get(ctx, bld))
-			assert.That(t, bld.StageAttemptID, should.Equal(attemptIDStr))
-			assert.That(t, bld.StageAttemptToken, should.Equal("secret-token"))
+		bld := &model.Build{
+			ID: reqID.BuildID,
+		}
+		assert.NoErr(t, datastore.Get(ctx, bld))
+		assert.That(t, bld.StageAttemptID, should.Equal(attemptIDStr))
+		assert.That(t, bld.StageAttemptToken, should.Equal("secret-token"))
 
-			// Second RunStage.
-			mockOrch.Err = nil
-			_, err := se.RunStage(ctx, req)
-			assert.NoErr(t, err)
+		// Second RunStage.
+		mockOrch.Err = nil
+		_, err := se.RunStage(ctx, req)
+		assert.NoErr(t, err)
 
-			assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
-			assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasScheduled(), should.BeTrue)
-			bldDetails := &pb.BuildStageDetails{}
-			assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[0].GetData().UnmarshalTo(bldDetails))
-			assert.That(t, bldDetails.GetId(), should.Equal(bld.ID))
-		})
+		assert.That(t, mockOrch.LastWriteNodesCall.GetToken(), should.Equal("secret-token"))
+		assert.That(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetStateTransition().HasScheduled(), should.BeTrue)
+		bldDetails := &pb.BuildStageDetails{}
+		assert.NoErr(t, mockOrch.LastWriteNodesCall.GetCurrentAttempt().GetDetails()[0].GetData().UnmarshalTo(bldDetails))
+		assert.That(t, bldDetails.GetId(), should.Equal(bld.ID))
 	})
 }

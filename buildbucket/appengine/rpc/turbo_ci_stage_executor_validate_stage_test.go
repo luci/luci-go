@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -45,7 +44,8 @@ import (
 func TestValidateStage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validateStage", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -58,138 +58,149 @@ func TestValidateStage(t *testing.T) {
 				},
 			},
 		}))
+		return ctx
+	}
 
-		t.Run("with template_build_id", func(t *ftt.Test) {
-			req := &pb.ScheduleBuildRequest{
-				TemplateBuildId: 1,
-			}
-			_, _, err := validateStage(ctx, nil, req)
-			assert.That(t, err, should.ErrLike("Buildbucket stage with template_build_id is not supported"))
+	t.Run("with template_build_id", func(t *testing.T) {
+		ctx := setup(t)
+		req := &pb.ScheduleBuildRequest{
+			TemplateBuildId: 1,
+		}
+		_, _, err := validateStage(ctx, nil, req)
+		assert.That(t, err, should.ErrLike("Buildbucket stage with template_build_id is not supported"))
+	})
+
+	t.Run("with parent_build_id", func(t *testing.T) {
+		ctx := setup(t)
+		req := &pb.ScheduleBuildRequest{
+			ParentBuildId: 1,
+		}
+		_, _, err := validateStage(ctx, nil, req)
+		assert.That(t, err, should.ErrLike("Buildbucket stage with parent_build_id is not supported"))
+	})
+
+	t.Run("invalid schedule build request", func(t *testing.T) {
+		ctx := setup(t)
+		req := &pb.ScheduleBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "",
+			},
+		}
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:test@example.com",
 		})
+		_, _, err := validateStage(ctx, nil, req)
+		assert.That(t, err, should.ErrLike("builder is required"))
+	})
 
-		t.Run("with parent_build_id", func(t *ftt.Test) {
-			req := &pb.ScheduleBuildRequest{
-				ParentBuildId: 1,
-			}
-			_, _, err := validateStage(ctx, nil, req)
-			assert.That(t, err, should.ErrLike("Buildbucket stage with parent_build_id is not supported"))
-		})
-
-		t.Run("invalid schedule build request", func(t *ftt.Test) {
-			req := &pb.ScheduleBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "",
-				},
-			}
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:test@example.com",
+	t.Run("unset timeouts", func(t *testing.T) {
+		testcases := []struct {
+			name        string
+			timeoutType string
+		}{
+			{name: "execution_timeout", timeoutType: "execution_timeout"},
+			{name: "scheduling_timeout", timeoutType: "scheduling_timeout"},
+			{name: "grace_period", timeoutType: "grace_period"},
+		}
+		for _, tc := range testcases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := setup(t)
+				req := &pb.ScheduleBuildRequest{
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
+					},
+				}
+				switch tc.timeoutType {
+				case "execution_timeout":
+					req.ExecutionTimeout = &durationpb.Duration{Seconds: 1}
+				case "scheduling_timeout":
+					req.SchedulingTimeout = &durationpb.Duration{Seconds: 1}
+				case "grace_period":
+					req.GracePeriod = &durationpb.Duration{Seconds: 1}
+				}
+				_, _, err := validateStage(ctx, nil, req)
+				assert.That(t, err, should.ErrLike(fmt.Sprintf("Buildbucket stage args must unset %s", tc.timeoutType)))
 			})
-			_, _, err := validateStage(ctx, nil, req)
-			assert.That(t, err, should.ErrLike("builder is required"))
+		}
+	})
+
+	t.Run("no permission", func(t *testing.T) {
+		ctx := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", nil)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: identity.Identity("user:another-caller@example.com"),
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(identity.Identity("user:caller@example.com"), "project:bucket", bbperms.BuildsAdd),
+			),
 		})
 
-		t.Run("unset timeouts", func(t *ftt.Test) {
-			testcases := []struct {
-				name        string
-				timeoutType string
-			}{
-				{name: "execution_timeout", timeoutType: "execution_timeout"},
-				{name: "scheduling_timeout", timeoutType: "scheduling_timeout"},
-				{name: "grace_period", timeoutType: "grace_period"},
-			}
-			for _, tc := range testcases {
-				t.Run(tc.name, func(t *ftt.Test) {
-					req := &pb.ScheduleBuildRequest{
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
-						},
-					}
-					switch tc.timeoutType {
-					case "execution_timeout":
-						req.ExecutionTimeout = &durationpb.Duration{Seconds: 1}
-					case "scheduling_timeout":
-						req.SchedulingTimeout = &durationpb.Duration{Seconds: 1}
-					case "grace_period":
-						req.GracePeriod = &durationpb.Duration{Seconds: 1}
-					}
-					_, _, err := validateStage(ctx, nil, req)
-					assert.That(t, err, should.ErrLike(fmt.Sprintf("Buildbucket stage args must unset %s", tc.timeoutType)))
-				})
-			}
+		req := &pb.ScheduleBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		}
+		_, _, err := validateStage(ctx, nil, req)
+		assert.That(t, err, should.ErrLike(`requested resource not found or "user:another-caller@example.com" does not have permission to view it`))
+	})
+
+	t.Run("valid", func(t *testing.T) {
+		ctx := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+			Swarming: &pb.Swarming{},
+		})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder", testutil.WithServiceAccount("account@example.com"))
+		userID := identity.Identity("user:caller@example.com")
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: userID,
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+			),
 		})
 
-		t.Run("no permission", func(t *ftt.Test) {
-			testutil.PutBucket(ctx, "project", "bucket", nil)
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: identity.Identity("user:another-caller@example.com"),
-				FakeDB: authtest.NewFakeDB(
-					authtest.MockPermission(identity.Identity("user:caller@example.com"), "project:bucket", bbperms.BuildsAdd),
-				),
-			})
-
-			req := &pb.ScheduleBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			}
-			_, _, err := validateStage(ctx, nil, req)
-			assert.That(t, err, should.ErrLike(`requested resource not found or "user:another-caller@example.com" does not have permission to view it`))
-		})
-
-		t.Run("valid", func(t *ftt.Test) {
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
-				Swarming: &pb.Swarming{},
-			})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder", testutil.WithServiceAccount("account@example.com"))
-			userID := identity.Identity("user:caller@example.com")
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: userID,
-				FakeDB: authtest.NewFakeDB(
-					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-				),
-			})
-
-			req := &pb.ScheduleBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			}
-			stg, err := makeStage(req, nil)
-			assert.NoErr(t, err)
-			policy, taskAccount, err := validateStage(ctx, stg, req)
-			assert.NoErr(t, err)
-			// Use default values
-			expectedPolicy := orchestratorpb.StageExecutionPolicy_builder{
-				AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
-					// Service defaults with margin applied.
-					Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
-						Scheduled: &durationpb.Duration{
-							Seconds: 6*60*60 + 30,
-						},
-						Running: &durationpb.Duration{
-							Seconds: 3*60*60 + 30,
-						},
-						TearingDown: &durationpb.Duration{
-							Seconds: 30 + 30 + 30,
-						},
-						Cancelling: durationpb.New(cancellingTimeout),
-					}.Build(),
+		req := &pb.ScheduleBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		}
+		stg, err := makeStage(req, nil)
+		assert.NoErr(t, err)
+		policy, taskAccount, err := validateStage(ctx, stg, req)
+		assert.NoErr(t, err)
+		// Use default values
+		expectedPolicy := orchestratorpb.StageExecutionPolicy_builder{
+			AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
+				// Service defaults with margin applied.
+				Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
+					Scheduled: &durationpb.Duration{
+						Seconds: 6*60*60 + 30,
+					},
+					Running: &durationpb.Duration{
+						Seconds: 3*60*60 + 30,
+					},
+					TearingDown: &durationpb.Duration{
+						Seconds: 30 + 30 + 30,
+					},
+					Cancelling: durationpb.New(cancellingTimeout),
 				}.Build(),
-			}.Build()
-			assert.That(t, policy, should.Match(expectedPolicy))
-			assert.That(t, taskAccount, should.Equal("account@example.com"))
-		})
+			}.Build(),
+		}.Build()
+		assert.That(t, policy, should.Match(expectedPolicy))
+		assert.That(t, taskAccount, should.Equal("account@example.com"))
+	})
 
-		t.Run("with_parent", func(t *ftt.Test) {
-			pStageAttemptIDStr := "L123456789:Sstage-id:A1"
+	t.Run("with_parent", func(t *testing.T) {
+		const pStageAttemptIDStr = "L123456789:Sstage-id:A1"
+		setupParent := func(t *testing.T) (context.Context, *model.Build, *model.BuildInfra, *orchestratorpb.Stage, *pb.ScheduleBuildRequest) {
+			t.Helper()
+			ctx := setup(t)
 			pStageAttemptID, err := ids.FromString(pStageAttemptIDStr)
 			assert.NoErr(t, err)
 
@@ -224,115 +235,121 @@ func TestValidateStage(t *testing.T) {
 				Swarming: &pb.Swarming{},
 			})
 			testutil.PutBuilder(ctx, "project", "bucket", "builder", testutil.WithServiceAccount("account@example.com"))
+			return ctx, pBld, pInfra, stg, req
+		}
 
-			t.Run("parent not found", func(t *ftt.Test) {
-				_, _, err := validateStage(ctx, stg, req)
-				assert.That(t, err, should.ErrLike(`expect 1 build by stage_attempt_id "L123456789:Sstage-id:A1", but got 0`))
-			})
-
-			t.Run("multiple builds with the same stage attempt ID", func(t *ftt.Test) {
-				another := &model.Build{
-					ID:             98765432,
-					StageAttemptID: pStageAttemptIDStr,
-					Proto: &pb.Build{
-						Id: 98765432,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "parent-builder",
-						},
-						Status: pb.Status_STARTED,
-					},
-				}
-				assert.NoErr(t, datastore.Put(ctx, pBld, another))
-				_, _, err := validateStage(ctx, stg, req)
-				assert.That(t, err, should.ErrLike(`expect 1 build by stage_attempt_id "L123456789:Sstage-id:A1", but got 2`))
-			})
-
-			t.Run("parent ended", func(t *ftt.Test) {
-				pBld.Proto.Status = pb.Status_SUCCESS
-				assert.NoErr(t, datastore.Put(ctx, pBld, pInfra))
-				_, _, err := validateStage(ctx, stg, req)
-				assert.That(t, err, should.ErrLike("has ended, cannot add child to it"))
-			})
-
-			t.Run("valid parent", func(t *ftt.Test) {
-				pBld.Proto.Status = pb.Status_STARTED
-				assert.NoErr(t, datastore.Put(ctx, pBld, pInfra))
-				userID := identity.Identity("user:caller@example.com")
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-					),
-				})
-				_, _, err := validateStage(ctx, stg, req)
-				assert.NoErr(t, err)
-			})
+		t.Run("parent not found", func(t *testing.T) {
+			ctx, _, _, stg, req := setupParent(t)
+			_, _, err := validateStage(ctx, stg, req)
+			assert.That(t, err, should.ErrLike(`expect 1 build by stage_attempt_id "L123456789:Sstage-id:A1", but got 0`))
 		})
 
-		t.Run("with stage execution policy", func(t *ftt.Test) {
-			testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
-				Swarming: &pb.Swarming{},
-			})
-			testutil.PutBuilder(ctx, "project", "bucket", "builder",
-				testutil.WithServiceAccount("account@example.com"),
-				func(cfg *pb.BuilderConfig) {
-					cfg.ExpirationSecs = 1800
-					cfg.ExecutionTimeoutSecs = 3600
-					cfg.GracePeriod = durationpb.New(120 * time.Second)
+		t.Run("multiple builds with the same stage attempt ID", func(t *testing.T) {
+			ctx, pBld, _, stg, req := setupParent(t)
+			another := &model.Build{
+				ID:             98765432,
+				StageAttemptID: pStageAttemptIDStr,
+				Proto: &pb.Build{
+					Id: 98765432,
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "parent-builder",
+					},
+					Status: pb.Status_STARTED,
 				},
-			)
+			}
+			assert.NoErr(t, datastore.Put(ctx, pBld, another))
+			_, _, err := validateStage(ctx, stg, req)
+			assert.That(t, err, should.ErrLike(`expect 1 build by stage_attempt_id "L123456789:Sstage-id:A1", but got 2`))
+		})
 
+		t.Run("parent ended", func(t *testing.T) {
+			ctx, pBld, pInfra, stg, req := setupParent(t)
+			pBld.Proto.Status = pb.Status_SUCCESS
+			assert.NoErr(t, datastore.Put(ctx, pBld, pInfra))
+			_, _, err := validateStage(ctx, stg, req)
+			assert.That(t, err, should.ErrLike("has ended, cannot add child to it"))
+		})
+
+		t.Run("valid parent", func(t *testing.T) {
+			ctx, pBld, pInfra, stg, req := setupParent(t)
+			pBld.Proto.Status = pb.Status_STARTED
+			assert.NoErr(t, datastore.Put(ctx, pBld, pInfra))
 			userID := identity.Identity("user:caller@example.com")
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: userID,
 				FakeDB: authtest.NewFakeDB(
 					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
-					authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
 				),
 			})
-
-			req := &pb.ScheduleBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
-				},
-			}
-
-			stg, err := makeStage(req, nil)
+			_, _, err := validateStage(ctx, stg, req)
 			assert.NoErr(t, err)
+		})
+	})
 
-			policy := orchestratorpb.Stage_ExecutionPolicyState_builder{
-				Requested: orchestratorpb.StageExecutionPolicy_builder{
-					AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
-						Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
-							Running:     durationpb.New(200 * time.Second),
-							TearingDown: durationpb.New(10 * time.Second),
-						}.Build(),
-					}.Build(),
-				}.Build(),
-			}.Build()
-			stg.SetExecutionPolicy(policy)
+	t.Run("with stage execution policy", func(t *testing.T) {
+		ctx := setup(t)
+		testutil.PutBucket(ctx, "project", "bucket", &pb.Bucket{
+			Swarming: &pb.Swarming{},
+		})
+		testutil.PutBuilder(ctx, "project", "bucket", "builder",
+			testutil.WithServiceAccount("account@example.com"),
+			func(cfg *pb.BuilderConfig) {
+				cfg.ExpirationSecs = 1800
+				cfg.ExecutionTimeoutSecs = 3600
+				cfg.GracePeriod = durationpb.New(120 * time.Second)
+			},
+		)
 
-			updatedPolicy, _, err := validateStage(ctx, stg, req)
-			assert.NoErr(t, err)
+		userID := identity.Identity("user:caller@example.com")
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: userID,
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAdd),
+				authtest.MockPermission(userID, "project:bucket", bbperms.BuildsAddWithParams),
+			),
+		})
 
-			// The returned policy should have the requested running timeout, and
-			// other timeouts filled from the builder config.
-			expectedPolicy := orchestratorpb.StageExecutionPolicy_builder{
+		req := &pb.ScheduleBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+				Builder: "builder",
+			},
+		}
+
+		stg, err := makeStage(req, nil)
+		assert.NoErr(t, err)
+
+		policy := orchestratorpb.Stage_ExecutionPolicyState_builder{
+			Requested: orchestratorpb.StageExecutionPolicy_builder{
 				AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
 					Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
-						Scheduled:   durationpb.New(1830 * time.Second),
-						Running:     durationpb.New(230 * time.Second),
-						TearingDown: durationpb.New(70 * time.Second),
-						Cancelling:  durationpb.New(cancellingTimeout),
+						Running:     durationpb.New(200 * time.Second),
+						TearingDown: durationpb.New(10 * time.Second),
 					}.Build(),
 				}.Build(),
-			}.Build()
-			assert.That(t, updatedPolicy, should.Match(expectedPolicy))
-		})
+			}.Build(),
+		}.Build()
+		stg.SetExecutionPolicy(policy)
+
+		updatedPolicy, _, err := validateStage(ctx, stg, req)
+		assert.NoErr(t, err)
+
+		// The returned policy should have the requested running timeout, and
+		// other timeouts filled from the builder config.
+		expectedPolicy := orchestratorpb.StageExecutionPolicy_builder{
+			AttemptExecutionPolicyTemplate: orchestratorpb.StageAttemptExecutionPolicy_builder{
+				Timeout: orchestratorpb.StageAttemptExecutionPolicy_Timeout_builder{
+					Scheduled:   durationpb.New(1830 * time.Second),
+					Running:     durationpb.New(230 * time.Second),
+					TearingDown: durationpb.New(70 * time.Second),
+					Cancelling:  durationpb.New(cancellingTimeout),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		assert.That(t, updatedPolicy, should.Match(expectedPolicy))
 	})
 }
 
