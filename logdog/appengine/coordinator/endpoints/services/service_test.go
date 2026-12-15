@@ -15,11 +15,11 @@
 package services
 
 import (
+	"context"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -32,40 +32,48 @@ import (
 func TestServiceAuth(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`With a testing configuration`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *ct.Environment, *logdog.DecoratedServices) {
+		t.Helper()
 		c, env := ct.Install(t.Context())
-
 		svr := New(ServerSettings{NumQueues: 2}).(*logdog.DecoratedServices)
+		return c, env, svr
+	}
 
-		t.Run(`With an application config installed`, func(t *ftt.Test) {
-			t.Run(`Will reject users if there is an authentication error (no state).`, func(t *ftt.Test) {
-				c = auth.WithState(c, nil)
+	t.Run(`Will reject users if there is an authentication error (no state).`, func(t *testing.T) {
+		c, _, svr := setup(t)
+		c = auth.WithState(c, nil)
 
+		_, err := svr.Prelude(c, "test", nil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+	})
+
+	t.Run(`With an authentication state`, func(t *testing.T) {
+		t.Run(`Will reject users who are not logged in.`, func(t *testing.T) {
+			c, _, svr := setup(t)
+			_, err := svr.Prelude(c, "test", nil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		})
+
+		t.Run(`When a user is logged in`, func(t *testing.T) {
+			setupLoggedIn := func(t *testing.T) (context.Context, *ct.Environment, *logdog.DecoratedServices) {
+				t.Helper()
+				c, env, svr := setup(t)
+				env.AuthState.Identity = "user:user@example.com"
+				return c, env, svr
+			}
+
+			t.Run(`Will reject users who are not members of the service group.`, func(t *testing.T) {
+				c, _, svr := setupLoggedIn(t)
 				_, err := svr.Prelude(c, "test", nil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 
-			t.Run(`With an authentication state`, func(t *ftt.Test) {
-				t.Run(`Will reject users who are not logged in.`, func(t *ftt.Test) {
-					_, err := svr.Prelude(c, "test", nil)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				})
+			t.Run(`Will allow users who are members of the service group.`, func(t *testing.T) {
+				c, env, svr := setupLoggedIn(t)
+				env.ActAsService()
 
-				t.Run(`When a user is logged in`, func(t *ftt.Test) {
-					env.AuthState.Identity = "user:user@example.com"
-
-					t.Run(`Will reject users who are not members of the service group.`, func(t *ftt.Test) {
-						_, err := svr.Prelude(c, "test", nil)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-					})
-
-					t.Run(`Will allow users who are members of the service group.`, func(t *ftt.Test) {
-						env.ActAsService()
-
-						_, err := svr.Prelude(c, "test", nil)
-						assert.Loosely(t, err, should.BeNil)
-					})
-				})
+				_, err := svr.Prelude(c, "test", nil)
+				assert.Loosely(t, err, should.BeNil)
 			})
 		})
 	})

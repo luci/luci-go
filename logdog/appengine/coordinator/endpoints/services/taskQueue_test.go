@@ -15,6 +15,7 @@
 package services
 
 import (
+	"context"
 	"math/rand"
 	"sort"
 	"testing"
@@ -24,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.chromium.org/luci/common/data/rand/mathrand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -36,7 +36,16 @@ import (
 )
 
 func TestTaskQueue(t *testing.T) {
-	ftt.Run(`With a testing configuration`, t, func(t *ftt.Test) {
+	type testFixture struct {
+		c           context.Context
+		svr         logdog.ServicesServer
+		ts          taskqueue.Testable
+		mustAddTask func(t testing.TB, tsk *logdog.ArchiveTask)
+	}
+
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
+
 		c, env := ct.Install(t.Context())
 		c = mathrand.Set(c, rand.New(rand.NewSource(1234)))
 
@@ -59,103 +68,117 @@ func TestTaskQueue(t *testing.T) {
 			assert.Loosely(t, taskqueue.Add(c, queueName, task), should.BeNil, truth.LineContext())
 		}
 
-		t.Run(`Lease a task with empty taskqueue`, func(t *ftt.Test) {
-			tasks, err := svr.LeaseArchiveTasks(c, &logdog.LeaseRequest{
+		return &testFixture{
+			c:           c,
+			svr:         svr,
+			ts:          ts,
+			mustAddTask: mustAddTask,
+		}
+	}
+
+	t.Run(`Lease a task with empty taskqueue`, func(t *testing.T) {
+		f := setup(t)
+		tasks, err := f.svr.LeaseArchiveTasks(f.c, &logdog.LeaseRequest{
+			MaxTasks:  10,
+			LeaseTime: durationpb.New(10 * time.Minute),
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(tasks.Tasks), should.BeZero)
+	})
+
+	t.Run(`Lease a task without lease_time returns InvalidArgument`, func(t *testing.T) {
+		f := setup(t)
+		_, err := f.svr.LeaseArchiveTasks(f.c, &logdog.LeaseRequest{
+			MaxTasks: 10,
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+	})
+
+	t.Run(`Delete a task with invalid TaskName returns InvalidArgument`, func(t *testing.T) {
+		f := setup(t)
+		_, err := f.svr.DeleteArchiveTasks(f.c, &logdog.DeleteRequest{
+			Tasks: []*logdog.ArchiveTask{{}},
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+
+		_, err = f.svr.DeleteArchiveTasks(f.c, &logdog.DeleteRequest{
+			Tasks: []*logdog.ArchiveTask{{TaskName: "not-a-number:task1"}},
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+
+		_, err = f.svr.DeleteArchiveTasks(f.c, &logdog.DeleteRequest{
+			Tasks: []*logdog.ArchiveTask{{TaskName: "0:task1:extra"}},
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+	})
+
+	task1 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef1", Realm: "foo:bar"}
+	task2 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef2", Realm: "foo:bar"}
+	task3 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef3", Realm: "foo:bar"}
+	task4 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef4", Realm: "foo:bar"}
+
+	t.Run(`Two tasks`, func(t *testing.T) {
+		f := setup(t)
+		f.mustAddTask(t, task1)
+		f.mustAddTask(t, task2)
+
+		var leasedTasks []*logdog.ArchiveTask
+		// We have to retry a couple times to collect all the tasks b/c
+		// randomness. This is sensitive to the math.NewSource() value above.
+		for range 3 {
+			tasks, err := f.svr.LeaseArchiveTasks(f.c, &logdog.LeaseRequest{
 				MaxTasks:  10,
 				LeaseTime: durationpb.New(10 * time.Minute),
 			})
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(tasks.Tasks), should.BeZero)
+			leasedTasks = append(leasedTasks, tasks.Tasks...)
+		}
+
+		assert.Loosely(t, len(leasedTasks), should.Equal(2))
+		// No order is guaranteed in the returned slice
+		sort.Slice(leasedTasks, func(i, j int) bool {
+			return leasedTasks[i].Id < leasedTasks[j].Id
 		})
+		assert.Loosely(t, leasedTasks[0].Project, should.Equal("foo"))
+		assert.Loosely(t, leasedTasks[0].Id, should.Equal(task1.Id))
+		assert.Loosely(t, leasedTasks[1].Id, should.Equal(task2.Id))
 
-		t.Run(`Lease a task without lease_time returns InvalidArgument`, func(t *ftt.Test) {
-			_, err := svr.LeaseArchiveTasks(c, &logdog.LeaseRequest{
-				MaxTasks: 10,
+		t.Run(`And delete one of the tasks`, func(t *testing.T) {
+			_, err := f.svr.DeleteArchiveTasks(f.c, &logdog.DeleteRequest{
+				// leasedTasks[0] has TaskName filled, but task1 does not.
+				Tasks: []*logdog.ArchiveTask{leasedTasks[0]},
 			})
-			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-		})
+			assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Delete a task with invalid TaskName returns InvalidArgument`, func(t *ftt.Test) {
-			_, err := svr.DeleteArchiveTasks(c, &logdog.DeleteRequest{
-				Tasks: []*logdog.ArchiveTask{{}},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-
-			_, err = svr.DeleteArchiveTasks(c, &logdog.DeleteRequest{
-				Tasks: []*logdog.ArchiveTask{{TaskName: "not-a-number:task1"}},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-
-			_, err = svr.DeleteArchiveTasks(c, &logdog.DeleteRequest{
-				Tasks: []*logdog.ArchiveTask{{TaskName: "0:task1:extra"}},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-		})
-		task1 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef1", Realm: "foo:bar"}
-		task2 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef2", Realm: "foo:bar"}
-		task3 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef3", Realm: "foo:bar"}
-		task4 := &logdog.ArchiveTask{Project: "foo", Id: "deadbeef4", Realm: "foo:bar"}
-
-		t.Run(`Two tasks`, func(t *ftt.Test) {
-			mustAddTask(t, task1)
-			mustAddTask(t, task2)
-
-			var leasedTasks []*logdog.ArchiveTask
-			// We have to retry a couple times to collect all the tasks b/c
-			// randomness. This is sensitive to the math.NewSource() value above.
-			for range 3 {
-				tasks, err := svr.LeaseArchiveTasks(c, &logdog.LeaseRequest{
-					MaxTasks:  10,
-					LeaseTime: durationpb.New(10 * time.Minute),
-				})
-				assert.Loosely(t, err, should.BeNil)
-				leasedTasks = append(leasedTasks, tasks.Tasks...)
+			// there should only be one scheduled task remaining.
+			numScheduled := 0
+			for _, tasks := range f.ts.GetScheduledTasks() {
+				numScheduled += len(tasks)
 			}
 
-			assert.Loosely(t, len(leasedTasks), should.Equal(2))
-			// No order is guaranteed in the returned slice
-			sort.Slice(leasedTasks, func(i, j int) bool {
-				return leasedTasks[i].Id < leasedTasks[j].Id
-			})
-			assert.Loosely(t, leasedTasks[0].Project, should.Equal("foo"))
-			assert.Loosely(t, leasedTasks[0].Id, should.Equal(task1.Id))
-			assert.Loosely(t, leasedTasks[1].Id, should.Equal(task2.Id))
-			t.Run(`And delete one of the tasks`, func(t *ftt.Test) {
-				_, err := svr.DeleteArchiveTasks(c, &logdog.DeleteRequest{
-					// leasedTasks[0] has TaskName filled, but task1 does not.
-					Tasks: []*logdog.ArchiveTask{leasedTasks[0]},
-				})
-				assert.Loosely(t, err, should.BeNil)
-
-				// there should only be one scheduled task remaining.
-				numScheduled := 0
-				for _, tasks := range ts.GetScheduledTasks() {
-					numScheduled += len(tasks)
-				}
-
-				assert.Loosely(t, numScheduled, should.Equal(1))
-			})
+			assert.Loosely(t, numScheduled, should.Equal(1))
 		})
+	})
 
-		t.Run(`Many tasks`, func(t *ftt.Test) {
-			mustAddTask(t, task1)
-			mustAddTask(t, task2)
-			mustAddTask(t, task3)
-			mustAddTask(t, task4)
+	t.Run(`Many tasks`, func(t *testing.T) {
+		f := setup(t)
+		f.mustAddTask(t, task1)
+		f.mustAddTask(t, task2)
+		f.mustAddTask(t, task3)
+		f.mustAddTask(t, task4)
 
-			var leasedTasks []*logdog.ArchiveTask
-			// We have to retry a couple times to collect all the tasks b/c
-			// randomness. This is sensitive to the math.NewSource() value above.
-			for range 3 {
-				tasks, err := svr.LeaseArchiveTasks(c, &logdog.LeaseRequest{
-					MaxTasks:  1,
-					LeaseTime: durationpb.New(10 * time.Minute),
-				})
-				assert.Loosely(t, err, should.BeNil)
-				leasedTasks = append(leasedTasks, tasks.Tasks...)
-			}
+		var leasedTasks []*logdog.ArchiveTask
+		// We have to retry a couple times to collect all the tasks b/c
+		// randomness. This is sensitive to the math.NewSource() value above.
+		for range 3 {
+			tasks, err := f.svr.LeaseArchiveTasks(f.c, &logdog.LeaseRequest{
+				MaxTasks:  1,
+				LeaseTime: durationpb.New(10 * time.Minute),
+			})
+			assert.Loosely(t, err, should.BeNil)
+			leasedTasks = append(leasedTasks, tasks.Tasks...)
+		}
 
-			assert.Loosely(t, len(leasedTasks), should.Equal(3))
-		})
+		assert.Loosely(t, len(leasedTasks), should.Equal(3))
 	})
 }

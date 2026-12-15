@@ -15,6 +15,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -23,7 +24,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -37,7 +37,17 @@ import (
 func TestLoadStream(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`With a testing configuration`, t, func(t *ftt.Test) {
+	type testFixture struct {
+		c   context.Context
+		env *ct.Environment
+		svr logdog.ServicesServer
+		tls *ct.TestStream
+		req *logdog.LoadStreamRequest
+	}
+
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
+
 		c, env := ct.Install(t.Context())
 
 		svr := New(ServerSettings{NumQueues: 2})
@@ -55,94 +65,114 @@ func TestLoadStream(t *testing.T) {
 			Id:      string(tls.Stream.ID),
 		}
 
-		t.Run(`Returns Forbidden error if not a service.`, func(t *ftt.Test) {
-			_, err := svr.LoadStream(c, &logdog.LoadStreamRequest{})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		return &testFixture{
+			c:   c,
+			env: env,
+			svr: svr,
+			tls: tls,
+			req: req,
+		}
+	}
+
+	t.Run(`Returns Forbidden error if not a service.`, func(t *testing.T) {
+		f := setup(t)
+		_, err := f.svr.LoadStream(f.c, &logdog.LoadStreamRequest{})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+	})
+
+	t.Run(`When logged in as a service`, func(t *testing.T) {
+		setupService := func(t *testing.T) *testFixture {
+			t.Helper()
+			f := setup(t)
+			f.env.ActAsService()
+			return f
+		}
+
+		t.Run(`Will succeed.`, func(t *testing.T) {
+			f := setupService(t)
+			resp, err := f.svr.LoadStream(f.c, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
+				State: &logdog.InternalLogStreamState{
+					ProtoVersion:  "1",
+					TerminalIndex: -1,
+					Secret:        f.tls.State.Secret,
+				},
+				Age: durationpb.New(0),
+			}))
 		})
 
-		t.Run(`When logged in as a service`, func(t *ftt.Test) {
-			env.ActAsService()
+		t.Run(`Will return archival properties.`, func(t *testing.T) {
+			f := setupService(t)
+			// Add an hour to the clock. Created is +0, Updated is +1hr.
+			f.env.Clock.Add(1 * time.Hour)
+			f.tls.State.ArchivalKey = []byte("archival key")
+			f.tls.Reload(f.c)
+			if err := f.tls.Put(f.c); err != nil {
+				panic(err)
+			}
 
-			t.Run(`Will succeed.`, func(t *ftt.Test) {
-				resp, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
-					State: &logdog.InternalLogStreamState{
-						ProtoVersion:  "1",
-						TerminalIndex: -1,
-						Secret:        tls.State.Secret,
-					},
-					Age: durationpb.New(0),
-				}))
-			})
+			// Set time to +2hr, age should now be 1hr.
+			f.env.Clock.Add(1 * time.Hour)
+			resp, err := f.svr.LoadStream(f.c, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
+				State: &logdog.InternalLogStreamState{
+					ProtoVersion:  "1",
+					TerminalIndex: -1,
+					Secret:        f.tls.State.Secret,
+				},
+				ArchivalKey: []byte("archival key"),
+				Age:         durationpb.New(1 * time.Hour),
+			}))
+		})
 
-			t.Run(`Will return archival properties.`, func(t *ftt.Test) {
-				// Add an hour to the clock. Created is +0, Updated is +1hr.
-				env.Clock.Add(1 * time.Hour)
-				tls.State.ArchivalKey = []byte("archival key")
-				tls.Reload(c)
-				if err := tls.Put(c); err != nil {
-					panic(err)
-				}
+		t.Run(`Will succeed, and return the descriptor when requested.`, func(t *testing.T) {
+			f := setupService(t)
+			f.req.Desc = true
 
-				// Set time to +2hr, age should now be 1hr.
-				env.Clock.Add(1 * time.Hour)
-				resp, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
-					State: &logdog.InternalLogStreamState{
-						ProtoVersion:  "1",
-						TerminalIndex: -1,
-						Secret:        tls.State.Secret,
-					},
-					ArchivalKey: []byte("archival key"),
-					Age:         durationpb.New(1 * time.Hour),
-				}))
-			})
+			d, err := proto.Marshal(f.tls.Desc)
+			if err != nil {
+				panic(err)
+			}
 
-			t.Run(`Will succeed, and return the descriptor when requested.`, func(t *ftt.Test) {
-				req.Desc = true
+			resp, err := f.svr.LoadStream(f.c, f.req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
+				State: &logdog.InternalLogStreamState{
+					ProtoVersion:  "1",
+					TerminalIndex: -1,
+					Secret:        f.tls.State.Secret,
+				},
+				Desc: d,
+				Age:  durationpb.New(0),
+			}))
+		})
 
-				d, err := proto.Marshal(tls.Desc)
-				if err != nil {
-					panic(err)
-				}
+		t.Run(`Will return InvalidArgument if the stream hash is not valid.`, func(t *testing.T) {
+			f := setupService(t)
+			f.req.Id = string("!!! not a hash !!!")
 
-				resp, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&logdog.LoadStreamResponse{
-					State: &logdog.InternalLogStreamState{
-						ProtoVersion:  "1",
-						TerminalIndex: -1,
-						Secret:        tls.State.Secret,
-					},
-					Desc: d,
-					Age:  durationpb.New(0),
-				}))
-			})
+			_, err := f.svr.LoadStream(f.c, f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("Invalid ID"))
+		})
 
-			t.Run(`Will return InvalidArgument if the stream hash is not valid.`, func(t *ftt.Test) {
-				req.Id = string("!!! not a hash !!!")
+		t.Run(`Will return NotFound for non-existent streams.`, func(t *testing.T) {
+			f := setupService(t)
+			f.req.Id = string(coordinator.LogStreamID("this/stream/+/does/not/exist"))
 
-				_, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("Invalid ID"))
-			})
+			_, err := f.svr.LoadStream(f.c, f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		})
 
-			t.Run(`Will return NotFound for non-existent streams.`, func(t *ftt.Test) {
-				req.Id = string(coordinator.LogStreamID("this/stream/+/does/not/exist"))
+		t.Run(`Will return Internal for random datastore failures.`, func(t *testing.T) {
+			f := setupService(t)
+			c, fb := featureBreaker.FilterRDS(f.c, nil)
+			fb.BreakFeatures(errors.New("test error"), "GetMulti")
 
-				_, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			})
-
-			t.Run(`Will return Internal for random datastore failures.`, func(t *ftt.Test) {
-				c, fb := featureBreaker.FilterRDS(c, nil)
-				fb.BreakFeatures(errors.New("test error"), "GetMulti")
-
-				_, err := svr.LoadStream(c, req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			})
+			_, err := f.svr.LoadStream(c, f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
 		})
 	})
 }

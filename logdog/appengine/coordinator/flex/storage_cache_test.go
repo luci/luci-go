@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/caching"
@@ -31,7 +30,14 @@ import (
 func testStorageCache(t *testing.T, compress bool) {
 	t.Parallel()
 
-	ftt.Run(`Testing storage cache in a testing environment`, t, func(t *ftt.Test) {
+	type cacheItem struct {
+		k storage.CacheKey
+		v []byte
+	}
+
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, StorageCache, []cacheItem) {
+		t.Helper()
+
 		c, tc := testclock.UseTime(context.Background(), testclock.TestTimeLocal)
 		c = caching.WithEmptyProcessCache(c)
 		cache := StorageCache{}
@@ -39,67 +45,70 @@ func testStorageCache(t *testing.T, compress bool) {
 			cache.compressionThreshold = 1
 		}
 
-		items := []struct {
-			k storage.CacheKey
-			v []byte
-		}{
+		items := []cacheItem{
 			{storage.CacheKey{"test", "type", "foo"}, []byte("foo")},
 			{storage.CacheKey{"test", "type", "bar"}, []byte("bar")},
 			{storage.CacheKey{"test", "othertype", "foo"}, []byte("foo2")},
 			{storage.CacheKey{"otherschema", "othertype", "foo"}, []byte("foo3")},
 		}
 
-		t.Run(`Can load those items into cache`, func(t *ftt.Test) {
-			for _, it := range items {
-				cache.Put(c, it.k, it.v, time.Minute)
-			}
-			assert.Loosely(t, storageCache.LRU(c).Len(), should.Equal(4))
+		return c, tc, cache, items
+	}
 
-			for _, it := range items {
-				v, ok := cache.Get(c, it.k)
-				assert.Loosely(t, ok, should.BeTrue)
-				assert.Loosely(t, v, should.Match(it.v))
-			}
-		})
+	t.Run(`Can load those items into cache`, func(t *testing.T) {
+		c, _, cache, items := setup(t)
+		for _, it := range items {
+			cache.Put(c, it.k, it.v, time.Minute)
+		}
+		assert.Loosely(t, storageCache.LRU(c).Len(), should.Equal(4))
 
-		t.Run(`Get on missing item returns false.`, func(t *ftt.Test) {
-			_, ok := cache.Get(c, items[0].k)
-			assert.Loosely(t, ok, should.BeFalse)
-		})
-
-		t.Run(`Will replace existing item value.`, func(t *ftt.Test) {
-			cache.Put(c, items[0].k, items[0].v, time.Minute)
-			v, ok := cache.Get(c, items[0].k)
+		for _, it := range items {
+			v, ok := cache.Get(c, it.k)
 			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, v, should.Match(items[0].v))
+			assert.Loosely(t, v, should.Match(it.v))
+		}
+	})
 
-			cache.Put(c, items[0].k, []byte("ohai"), time.Minute)
-			v, ok = cache.Get(c, items[0].k)
-			assert.Loosely(t, ok, should.BeTrue)
-			assert.Loosely(t, v, should.Match([]byte("ohai")))
-		})
+	t.Run(`Get on missing item returns false.`, func(t *testing.T) {
+		c, _, cache, items := setup(t)
+		_, ok := cache.Get(c, items[0].k)
+		assert.Loosely(t, ok, should.BeFalse)
+	})
 
-		t.Run(`Applies expiration (or lack thereof).`, func(t *ftt.Test) {
-			cache.Put(c, items[0].k, items[0].v, time.Minute)
-			cache.Put(c, items[1].k, items[1].v, -1)
+	t.Run(`Will replace existing item value.`, func(t *testing.T) {
+		c, _, cache, items := setup(t)
+		cache.Put(c, items[0].k, items[0].v, time.Minute)
+		v, ok := cache.Get(c, items[0].k)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, v, should.Match(items[0].v))
 
-			v, has := cache.Get(c, items[0].k)
-			assert.Loosely(t, has, should.BeTrue)
-			assert.Loosely(t, v, should.Match(items[0].v))
+		cache.Put(c, items[0].k, []byte("ohai"), time.Minute)
+		v, ok = cache.Get(c, items[0].k)
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, v, should.Match([]byte("ohai")))
+	})
 
-			v, has = cache.Get(c, items[1].k)
-			assert.Loosely(t, has, should.BeTrue)
-			assert.Loosely(t, v, should.Match(items[1].v))
+	t.Run(`Applies expiration (or lack thereof).`, func(t *testing.T) {
+		c, tc, cache, items := setup(t)
+		cache.Put(c, items[0].k, items[0].v, time.Minute)
+		cache.Put(c, items[1].k, items[1].v, -1)
 
-			tc.Add(time.Minute + 1) // Expires items[0].
+		v, has := cache.Get(c, items[0].k)
+		assert.Loosely(t, has, should.BeTrue)
+		assert.Loosely(t, v, should.Match(items[0].v))
 
-			v, has = cache.Get(c, items[0].k)
-			assert.Loosely(t, has, should.BeFalse)
+		v, has = cache.Get(c, items[1].k)
+		assert.Loosely(t, has, should.BeTrue)
+		assert.Loosely(t, v, should.Match(items[1].v))
 
-			v, has = cache.Get(c, items[1].k)
-			assert.Loosely(t, has, should.BeTrue)
-			assert.Loosely(t, v, should.Match(items[1].v))
-		})
+		tc.Add(time.Minute + 1) // Expires items[0].
+
+		v, has = cache.Get(c, items[0].k)
+		assert.Loosely(t, has, should.BeFalse)
+
+		v, has = cache.Get(c, items[1].k)
+		assert.Loosely(t, has, should.BeTrue)
+		assert.Loosely(t, v, should.Match(items[1].v))
 	})
 }
 
