@@ -24,12 +24,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/swarming/server/bq/taskspb"
 )
@@ -40,118 +40,125 @@ func TestScheduleExportTasks(t *testing.T) {
 	// TODO(jonahhooper) Add custom error handler to test failure to schedule
 	// a task.
 	// See: https://crrev.com/c/5054492/11..14/swarming/server/bq/export.go#b97
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		var testTime = testclock.TestRecentTimeUTC.Truncate(time.Microsecond)
+	var testTime = testclock.TestRecentTimeUTC.Truncate(time.Microsecond)
 
+	setup := func(t *testing.T) (context.Context, *tq.Dispatcher, *tqtesting.Scheduler) {
+		t.Helper()
 		disp := &tq.Dispatcher{}
 		registerTQTasks(disp, nil)
 
 		ctx, _ := testclock.UseTime(context.Background(), testTime)
 		ctx = memory.Use(ctx)
 		ctx, tasks := tq.TestingContext(ctx, disp)
+		return ctx, disp, tasks
+	}
 
-		t.Run("Creates 4 export tasks", func(t *ftt.Test) {
-			start := testTime.Add(-minEventAge - time.Minute - time.Second)
-			schedule := ExportSchedule{
-				ID:         TaskRequests,
-				NextExport: start,
-			}
-			err := datastore.Put(ctx, &schedule)
-			assert.NoErr(t, err)
-			err = scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
-			assert.NoErr(t, err)
-			expected := []*taskspb.ExportInterval{
-				{
-					OperationId:  "task_requests:1454472125:15",
-					CloudProject: "foo",
-					Dataset:      "bar",
-					TableName:    TaskRequests,
-					Start:        timestamppb.New(start),
-					Duration:     durationpb.New(exportDuration),
-				},
-				{
-					OperationId:  "task_requests:1454472140:15",
-					CloudProject: "foo",
-					Dataset:      "bar",
-					TableName:    TaskRequests,
-					Start:        timestamppb.New(start.Add(1 * exportDuration)),
-					Duration:     durationpb.New(exportDuration),
-				},
-				{
-					OperationId:  "task_requests:1454472155:15",
-					CloudProject: "foo",
-					Dataset:      "bar",
-					TableName:    TaskRequests,
-					Start:        timestamppb.New(start.Add(2 * exportDuration)),
-					Duration:     durationpb.New(exportDuration),
-				},
-				{
-					OperationId:  "task_requests:1454472170:15",
-					CloudProject: "foo",
-					Dataset:      "bar",
-					TableName:    TaskRequests,
-					Start:        timestamppb.New(start.Add(3 * exportDuration)),
-					Duration:     durationpb.New(exportDuration),
-				},
-			}
-			assert.Loosely(t, tasks.Tasks(), should.HaveLength(len(expected)))
-			payloads := make([]*taskspb.ExportInterval, len(expected))
-			for idx, tsk := range tasks.Tasks().Payloads() {
-				payloads[idx] = tsk.(*taskspb.ExportInterval)
-			}
-			// We don't care about order and the test scheduler doesn't appear
-			// to return results in order all the time so sort results by time
-			sort.Slice(payloads, func(i, j int) bool {
-				return payloads[i].Start.AsTime().Before(payloads[j].Start.AsTime())
-			})
-			assert.Loosely(t, payloads, should.Match(expected))
-			err = datastore.Get(ctx, &schedule)
-			assert.NoErr(t, err)
-			assert.Loosely(t, schedule.NextExport, should.Match(start.Add(4*exportDuration)))
+	t.Run("Creates 4 export tasks", func(t *testing.T) {
+		ctx, disp, tasks := setup(t)
+		start := testTime.Add(-minEventAge - time.Minute - time.Second)
+		schedule := ExportSchedule{
+			ID:         TaskRequests,
+			NextExport: start,
+		}
+		err := datastore.Put(ctx, &schedule)
+		assert.NoErr(t, err)
+		err = scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
+		assert.NoErr(t, err)
+		expected := []*taskspb.ExportInterval{
+			{
+				OperationId:  "task_requests:1454472125:15",
+				CloudProject: "foo",
+				Dataset:      "bar",
+				TableName:    TaskRequests,
+				Start:        timestamppb.New(start),
+				Duration:     durationpb.New(exportDuration),
+			},
+			{
+				OperationId:  "task_requests:1454472140:15",
+				CloudProject: "foo",
+				Dataset:      "bar",
+				TableName:    TaskRequests,
+				Start:        timestamppb.New(start.Add(1 * exportDuration)),
+				Duration:     durationpb.New(exportDuration),
+			},
+			{
+				OperationId:  "task_requests:1454472155:15",
+				CloudProject: "foo",
+				Dataset:      "bar",
+				TableName:    TaskRequests,
+				Start:        timestamppb.New(start.Add(2 * exportDuration)),
+				Duration:     durationpb.New(exportDuration),
+			},
+			{
+				OperationId:  "task_requests:1454472170:15",
+				CloudProject: "foo",
+				Dataset:      "bar",
+				TableName:    TaskRequests,
+				Start:        timestamppb.New(start.Add(3 * exportDuration)),
+				Duration:     durationpb.New(exportDuration),
+			},
+		}
+		assert.Loosely(t, tasks.Tasks(), should.HaveLength(len(expected)))
+		payloads := make([]*taskspb.ExportInterval, len(expected))
+		for idx, tsk := range tasks.Tasks().Payloads() {
+			payloads[idx] = tsk.(*taskspb.ExportInterval)
+		}
+		// We don't care about order and the test scheduler doesn't appear
+		// to return results in order all the time so sort results by time
+		sort.Slice(payloads, func(i, j int) bool {
+			return payloads[i].Start.AsTime().Before(payloads[j].Start.AsTime())
 		})
+		assert.Loosely(t, payloads, should.Match(expected))
+		err = datastore.Get(ctx, &schedule)
+		assert.NoErr(t, err)
+		assert.Loosely(t, schedule.NextExport, should.Match(start.Add(4*exportDuration)))
+	})
 
-		t.Run("Creates 0 export tasks if ExportSchedule doesn't exist", func(t *ftt.Test) {
-			err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
-			assert.NoErr(t, err)
-			assert.Loosely(t, tasks.Tasks(), should.BeEmpty)
-			schedule := ExportSchedule{ID: TaskRequests}
-			err = datastore.Get(ctx, &schedule)
-			assert.NoErr(t, err)
-			assert.Loosely(t, schedule.NextExport, should.Match(testTime.Add(-minEventAge).Truncate(time.Minute)))
-		})
+	t.Run("Creates 0 export tasks if ExportSchedule doesn't exist", func(t *testing.T) {
+		ctx, disp, tasks := setup(t)
+		err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
+		assert.NoErr(t, err)
+		assert.Loosely(t, tasks.Tasks(), should.BeEmpty)
+		schedule := ExportSchedule{ID: TaskRequests}
+		err = datastore.Get(ctx, &schedule)
+		assert.NoErr(t, err)
+		assert.Loosely(t, schedule.NextExport, should.Match(testTime.Add(-minEventAge).Truncate(time.Minute)))
+	})
 
-		t.Run("We cannot create more than 20 tasks at a time", func(t *ftt.Test) {
-			start := testTime.Add(-(2 + 10) * time.Minute).Truncate(time.Minute)
-			assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
-				ID:         TaskRequests,
-				NextExport: start,
-			}))
-			err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
-			assert.NoErr(t, err)
-			assert.Loosely(t, tasks.Tasks(), should.HaveLength(20))
-		})
+	t.Run("We cannot create more than 20 tasks at a time", func(t *testing.T) {
+		ctx, disp, tasks := setup(t)
+		start := testTime.Add(-(2 + 10) * time.Minute).Truncate(time.Minute)
+		assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
+			ID:         TaskRequests,
+			NextExport: start,
+		}))
+		err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
+		assert.NoErr(t, err)
+		assert.Loosely(t, tasks.Tasks(), should.HaveLength(20))
+	})
 
-		t.Run("We cannot schedule an exportTask in the future", func(t *ftt.Test) {
-			start := testTime.Add(5 * time.Minute)
-			assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
-				ID:         TaskRequests,
-				NextExport: start,
-			}))
-			err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
-			assert.NoErr(t, err)
-			assert.Loosely(t, tasks.Tasks(), should.HaveLength(0))
-		})
+	t.Run("We cannot schedule an exportTask in the future", func(t *testing.T) {
+		ctx, disp, tasks := setup(t)
+		start := testTime.Add(5 * time.Minute)
+		assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
+			ID:         TaskRequests,
+			NextExport: start,
+		}))
+		err := scheduleExportTasks(ctx, disp, "", maxTasksToSchedule, "foo", "bar", TaskRequests)
+		assert.NoErr(t, err)
+		assert.Loosely(t, tasks.Tasks(), should.HaveLength(0))
+	})
 
-		t.Run("Custom key prefix and max tasks to schedule", func(t *ftt.Test) {
-			assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
-				ID:         "key-prefix:" + TaskRequests,
-				NextExport: testTime.Add(-minEventAge - time.Minute),
-			}))
-			err := scheduleExportTasks(ctx, disp, "key-prefix:", 1, "foo", "bar", TaskRequests)
-			assert.NoErr(t, err)
-			assert.Loosely(t, tasks.Tasks(), should.HaveLength(1))
-			task := tasks.Tasks().Payloads()[0].(*taskspb.ExportInterval)
-			assert.Loosely(t, task.OperationId, should.Equal("key-prefix:task_requests:1454472126:15"))
-		})
+	t.Run("Custom key prefix and max tasks to schedule", func(t *testing.T) {
+		ctx, disp, tasks := setup(t)
+		assert.NoErr(t, datastore.Put(ctx, &ExportSchedule{
+			ID:         "key-prefix:" + TaskRequests,
+			NextExport: testTime.Add(-minEventAge - time.Minute),
+		}))
+		err := scheduleExportTasks(ctx, disp, "key-prefix:", 1, "foo", "bar", TaskRequests)
+		assert.NoErr(t, err)
+		assert.Loosely(t, tasks.Tasks(), should.HaveLength(1))
+		task := tasks.Tasks().Payloads()[0].(*taskspb.ExportInterval)
+		assert.Loosely(t, task.OperationId, should.Equal("key-prefix:task_requests:1454472126:15"))
 	})
 }

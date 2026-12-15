@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/data/packedintset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -468,7 +467,7 @@ func TestTaskRequestConversion(t *testing.T) {
 	t.Parallel()
 	var testTime = time.Date(2023, time.January, 1, 2, 3, 4, 0, time.UTC)
 
-	ftt.Run("Convert TaskRequest with empty parent task", t, func(t *ftt.Test) {
+	t.Run("Convert TaskRequest with empty parent task", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		taskID := "65aba3a3e6b99310"
 		key, err := model.TaskIDToRequestKey(ctx, taskID)
@@ -479,7 +478,7 @@ func TestTaskRequestConversion(t *testing.T) {
 		assert.Loosely(t, actual, should.Match(expected))
 	})
 
-	ftt.Run("Converting empty EnvPrefixes works", t, func(t *ftt.Test) {
+	t.Run("Converting empty EnvPrefixes works", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		taskID := "65aba3a3e6b99310"
 		key, err := model.TaskIDToRequestKey(ctx, taskID)
@@ -500,11 +499,9 @@ func TestTaskRequestConversion(t *testing.T) {
 func TestPerformanceStatsConversion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		got := performanceStats(createPerformanceStats(), 123.456)
-		want := createBQPerformanceStats(123.456)
-		assert.Loosely(t, got, should.Match(want))
-	})
+	got := performanceStats(createPerformanceStats(), 123.456)
+	want := createBQPerformanceStats(123.456)
+	assert.Loosely(t, got, should.Match(want))
 }
 
 func TestTaskResultCommonConversion(t *testing.T) {
@@ -519,14 +516,14 @@ func TestTaskResultCommonConversion(t *testing.T) {
 		panic(err)
 	}
 
-	ftt.Run("Full", t, func(t *ftt.Test) {
+	t.Run("Full", func(t *testing.T) {
 		res := createTaskResultCommon(testTime)
 		got := taskResultCommon(res, createTaskRequest(key, testTime))
 		want := createBQTaskResultBase(taskID, testTime)
 		assert.Loosely(t, got, should.Match(want))
 	})
 
-	ftt.Run("Internal error", t, func(t *ftt.Test) {
+	t.Run("Internal error", func(t *testing.T) {
 		res := createTaskResultCommon(testTime)
 		res.InternalFailure = true
 		got := taskResultCommon(res, createTaskRequest(key, testTime))
@@ -551,7 +548,7 @@ func TestTaskResultSummaryConversion(t *testing.T) {
 		panic(err)
 	}
 
-	ftt.Run("Not dedupped", t, func(t *ftt.Test) {
+	t.Run("Not dedupped", func(t *testing.T) {
 		summary := &model.TaskResultSummary{
 			Created:          testTime,
 			TaskResultCommon: *createTaskResultCommon(testTime),
@@ -573,7 +570,7 @@ func TestTaskResultSummaryConversion(t *testing.T) {
 		assert.Loosely(t, got, should.Match(want))
 	})
 
-	ftt.Run("Dedupped", t, func(t *ftt.Test) {
+	t.Run("Dedupped", func(t *testing.T) {
 		const dedupedFrom = "65aba3a3e6b00001"
 
 		summary := &model.TaskResultSummary{
@@ -614,25 +611,23 @@ func TestTaskRunResultConversion(t *testing.T) {
 		panic(err)
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		res := &model.TaskRunResult{
-			TaskResultCommon: *createTaskResultCommon(testTime),
-			CostUSD:          123.456,
-		}
+	res := &model.TaskRunResult{
+		TaskResultCommon: *createTaskResultCommon(testTime),
+		CostUSD:          123.456,
+	}
 
-		got := taskRunResult(
-			res,
-			createTaskRequest(key, testTime),
-			createPerformanceStats(),
-		)
+	got := taskRunResult(
+		res,
+		createTaskRequest(key, testTime),
+		createPerformanceStats(),
+	)
 
-		want := createBQTaskResultBase(taskID, testTime)
-		want.RunId = taskID[:len(taskID)-1] + "1"
-		want.TryNumber = 1
-		want.Performance = createBQPerformanceStats(123.456)
+	want := createBQTaskResultBase(taskID, testTime)
+	want.RunId = taskID[:len(taskID)-1] + "1"
+	want.TryNumber = 1
+	want.Performance = createBQPerformanceStats(123.456)
 
-		assert.Loosely(t, got, should.Match(want))
-	})
+	assert.Loosely(t, got, should.Match(want))
 }
 
 func TestBotEventConversion(t *testing.T) {
@@ -704,36 +699,34 @@ func TestBotEventConversion(t *testing.T) {
 		}
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			botEvent(event(model.BotEventMissing, false, "", `{}`)),
-			should.Match(
-				expected(bqpb.BotEventType_BOT_MISSING, bqpb.BotStatusType_MISSING, "", `{}`),
-			))
+	assert.Loosely(t,
+		botEvent(event(model.BotEventMissing, false, "", `{}`)),
+		should.Match(
+			expected(bqpb.BotEventType_BOT_MISSING, bqpb.BotStatusType_MISSING, "", `{}`),
+		))
 
-		assert.Loosely(t,
-			botEvent(event(model.BotEventSleep, false, "", `{}`)),
-			should.Match(
-				expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_IDLE, "", `{}`),
-			))
+	assert.Loosely(t,
+		botEvent(event(model.BotEventSleep, false, "", `{}`)),
+		should.Match(
+			expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_IDLE, "", `{}`),
+		))
 
-		state := `{"quarantined": "broke"}`
-		assert.Loosely(t,
-			botEvent(event(model.BotEventSleep, true, "ignored", state)),
-			should.Match(
-				expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_QUARANTINED_BY_BOT, "broke", state),
-			))
+	state := `{"quarantined": "broke"}`
+	assert.Loosely(t,
+		botEvent(event(model.BotEventSleep, true, "ignored", state)),
+		should.Match(
+			expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_QUARANTINED_BY_BOT, "broke", state),
+		))
 
-		assert.Loosely(t,
-			botEvent(event(model.BotEventSleep, false, "maintenance", `{}`)),
-			should.Match(
-				expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_OVERHEAD_MAINTENANCE_EXTERNAL, "maintenance", `{}`),
-			))
+	assert.Loosely(t,
+		botEvent(event(model.BotEventSleep, false, "maintenance", `{}`)),
+		should.Match(
+			expected(bqpb.BotEventType_INSTRUCT_IDLE, bqpb.BotStatusType_OVERHEAD_MAINTENANCE_EXTERNAL, "maintenance", `{}`),
+		))
 
-		assert.Loosely(t,
-			botEvent(event(model.BotEventTask, false, "", `{}`)),
-			should.Match(
-				expected(bqpb.BotEventType_INSTRUCT_START_TASK, bqpb.BotStatusType_BUSY, "", `{}`),
-			))
-	})
+	assert.Loosely(t,
+		botEvent(event(model.BotEventTask, false, "", `{}`)),
+		should.Match(
+			expected(bqpb.BotEventType_INSTRUCT_START_TASK, bqpb.BotStatusType_BUSY, "", `{}`),
+		))
 }

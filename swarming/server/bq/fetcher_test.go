@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -40,18 +39,31 @@ import (
 func TestFetcher(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
-		const queryBatchSize = 3
-		const flushThreshold = 7
+	var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
+	const queryBatchSize = 3
+	const flushThreshold = 7
 
+	type entity struct {
+		ID int64 `gae:"$id"`
+		TS time.Time
+	}
+
+	type testEnv struct {
+		ctx          context.Context
+		fetcher      *Fetcher[entity, *wrapperspb.Int64Value]
+		flusher      *Flusher
+		convertErr   error
+		convertCalls []int
+		flushErr     func(batchSize int) error
+		flushCalls   []int
+		collected    []int64
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		// Create a bunch of test entities to export.
-		type entity struct {
-			ID int64 `gae:"$id"`
-			TS time.Time
-		}
 		for i := 1; i < 20; i++ {
 			assert.NoErr(t, datastore.Put(ctx, &entity{
 				ID: int64(i),
@@ -60,18 +72,17 @@ func TestFetcher(t *testing.T) {
 		}
 		datastore.GetTestable(ctx).CatchupIndexes()
 
-		var convertErr error
-		var convertCalls []int
+		env := &testEnv{ctx: ctx}
 
-		fetcher := &Fetcher[entity, *wrapperspb.Int64Value]{
+		env.fetcher = &Fetcher[entity, *wrapperspb.Int64Value]{
 			entityKind:     "entity",
 			timestampField: "TS",
 			queryBatchSize: queryBatchSize,
 			// Converts entity IDs to Int64Value protos.
 			convert: func(_ context.Context, ents []*entity) ([]*wrapperspb.Int64Value, error) {
-				convertCalls = append(convertCalls, len(ents))
-				if convertErr != nil {
-					return nil, convertErr
+				env.convertCalls = append(env.convertCalls, len(ents))
+				if env.convertErr != nil {
+					return nil, env.convertErr
 				}
 				out := make([]*wrapperspb.Int64Value, len(ents))
 				for i, ent := range ents {
@@ -81,12 +92,8 @@ func TestFetcher(t *testing.T) {
 			},
 		}
 
-		var flushErr func(batchSize int) error
-		var flushCalls []int
-		var collected []int64
-
 		// Takes Int64Value protos and appends values in them to `collected`.
-		flusher := &Flusher{
+		env.flusher = &Flusher{
 			CountThreshold: 1000, // unlimited
 			ByteThreshold:  flushThreshold,
 			Marshal:        proto.Marshal,
@@ -95,9 +102,9 @@ func TestFetcher(t *testing.T) {
 				for _, row := range rows {
 					total += len(row)
 				}
-				flushCalls = append(flushCalls, total)
-				if flushErr != nil {
-					if err := flushErr(total); err != nil {
+				env.flushCalls = append(env.flushCalls, total)
+				if env.flushErr != nil {
+					if err := env.flushErr(total); err != nil {
 						return err
 					}
 				}
@@ -106,61 +113,68 @@ func TestFetcher(t *testing.T) {
 					if err := proto.Unmarshal(row, &wrapper); err != nil {
 						panic(err)
 					}
-					collected = append(collected, wrapper.Value)
+					env.collected = append(env.collected, wrapper.Value)
 				}
 				return nil
 			},
 		}
 
-		t.Run("Visits correct time range", func(t *ftt.Test) {
-			err := fetcher.Fetch(ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{flusher})
-			assert.NoErr(t, err)
-			assert.Loosely(t, collected, should.Match([]int64{3, 4, 5, 6, 7, 8, 9, 10, 11, 12}))
+		return env
+	}
 
-			// Respects queryBatchSize (== 3 entities).
-			assert.Loosely(t, convertCalls, should.Match([]int{3, 3, 3, 1}))
+	t.Run("Visits correct time range", func(t *testing.T) {
+		env := setup(t)
+		err := env.fetcher.Fetch(env.ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{env.flusher})
+		assert.NoErr(t, err)
+		assert.Loosely(t, env.collected, should.Match([]int64{3, 4, 5, 6, 7, 8, 9, 10, 11, 12}))
 
-			// Respects flushThreshold (== 7 bytes). Each message is 2 bytes long. It
-			// takes 4 messages (== 8 bytes) to trigger the flush. The last flush
-			// sends the remaining 2 messages.
-			assert.Loosely(t, flushCalls, should.Match([]int{8, 8, 4}))
-		})
+		// Respects queryBatchSize (== 3 entities).
+		assert.Loosely(t, env.convertCalls, should.Match([]int{3, 3, 3, 1}))
 
-		t.Run("Convert error", func(t *ftt.Test) {
-			wantErr := errors.New("BOOM")
-			convertErr = wantErr
-			gotErr := fetcher.Fetch(ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{flusher})
-			assert.Loosely(t, gotErr, should.Equal(wantErr))
-			assert.Loosely(t, collected, should.BeEmpty)
-		})
+		// Respects flushThreshold (== 7 bytes). Each message is 2 bytes long. It
+		// takes 4 messages (== 8 bytes) to trigger the flush. The last flush
+		// sends the remaining 2 messages.
+		assert.Loosely(t, env.flushCalls, should.Match([]int{8, 8, 4}))
+	})
 
-		t.Run("Flush error", func(t *ftt.Test) {
-			wantErr := errors.New("BOOM")
-			flushErr = func(int) error { return wantErr }
-			gotErr := fetcher.Fetch(ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{flusher})
-			assert.Loosely(t, gotErr, should.Equal(wantErr))
-			assert.Loosely(t, collected, should.BeEmpty)
-		})
+	t.Run("Convert error", func(t *testing.T) {
+		env := setup(t)
+		wantErr := errors.New("BOOM")
+		env.convertErr = wantErr
+		gotErr := env.fetcher.Fetch(env.ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{env.flusher})
+		assert.Loosely(t, gotErr, should.Equal(wantErr))
+		assert.Loosely(t, env.collected, should.BeEmpty)
+	})
 
-		t.Run("Final flush error", func(t *ftt.Test) {
-			wantErr := errors.New("BOOM")
-			flushErr = func(size int) error {
-				if size == 4 {
-					return wantErr
-				}
-				return nil
+	t.Run("Flush error", func(t *testing.T) {
+		env := setup(t)
+		wantErr := errors.New("BOOM")
+		env.flushErr = func(int) error { return wantErr }
+		gotErr := env.fetcher.Fetch(env.ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{env.flusher})
+		assert.Loosely(t, gotErr, should.Equal(wantErr))
+		assert.Loosely(t, env.collected, should.BeEmpty)
+	})
+
+	t.Run("Final flush error", func(t *testing.T) {
+		env := setup(t)
+		wantErr := errors.New("BOOM")
+		env.flushErr = func(size int) error {
+			if size == 4 {
+				return wantErr
 			}
-			gotErr := fetcher.Fetch(ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{flusher})
-			assert.Loosely(t, gotErr, should.Equal(wantErr))
-			assert.Loosely(t, collected, should.Match([]int64{3, 4, 5, 6, 7, 8, 9, 10})) // doesn't have the last 2
-		})
+			return nil
+		}
+		gotErr := env.fetcher.Fetch(env.ctx, testTime.Add(3*time.Second), 10*time.Second, []*Flusher{env.flusher})
+		assert.Loosely(t, gotErr, should.Equal(wantErr))
+		assert.Loosely(t, env.collected, should.Match([]int64{3, 4, 5, 6, 7, 8, 9, 10})) // doesn't have the last 2
 	})
 }
 
 func TestConvertTaskResults(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, []*model.TaskRunResult) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		// TaskRunResult that has both TaskRequest and PerformanceStats.
@@ -215,47 +229,51 @@ func TestConvertTaskResults(t *testing.T) {
 			},
 		}
 
-		t.Run("Works", func(t *ftt.Test) {
-			out, err := convertTaskResults(ctx,
-				[]*model.TaskRunResult{res1, res2, res3, res4},
-				func(res *model.TaskRunResult, req *model.TaskRequest, perf *model.PerformanceStats) *bqpb.TaskResult {
-					perfInfo := "none"
-					if perf != nil {
-						perfInfo = fmt.Sprintf("%d", int(perf.BotOverheadSecs))
-					}
-					return &bqpb.TaskResult{
-						TaskId: model.RequestKeyToTaskID(res.TaskRequestKey(), model.AsRequest),
-						ServerVersions: []string{
-							req.Name,
-							perfInfo,
-						},
-					}
-				},
-			)
-			assert.NoErr(t, err)
+		return ctx, []*model.TaskRunResult{res1, res2, res3, res4}
+	}
 
-			assert.Loosely(t, out, should.Match([]*bqpb.TaskResult{
-				{TaskId: "692b33d4feb00010", ServerVersions: []string{"req-1", "123"}},
-				{TaskId: "692b33d4feb00030", ServerVersions: []string{"req-3", "none"}},
-				{TaskId: "692b33d4feb00040", ServerVersions: []string{"req-4", "none"}},
-			}))
-		})
+	t.Run("Works", func(t *testing.T) {
+		ctx, results := setup(t)
+		out, err := convertTaskResults(ctx,
+			results,
+			func(res *model.TaskRunResult, req *model.TaskRequest, perf *model.PerformanceStats) *bqpb.TaskResult {
+				perfInfo := "none"
+				if perf != nil {
+					perfInfo = fmt.Sprintf("%d", int(perf.BotOverheadSecs))
+				}
+				return &bqpb.TaskResult{
+					TaskId: model.RequestKeyToTaskID(res.TaskRequestKey(), model.AsRequest),
+					ServerVersions: []string{
+						req.Name,
+						perfInfo,
+					},
+				}
+			},
+		)
+		assert.NoErr(t, err)
 
-		t.Run("Transient error", func(t *ftt.Test) {
-			var fb featureBreaker.FeatureBreaker
-			ctx, fb = featureBreaker.FilterRDS(ctx, nil)
-			fb.BreakFeatures(errors.New("BOOM"), "GetMulti")
+		assert.Loosely(t, out, should.Match([]*bqpb.TaskResult{
+			{TaskId: "692b33d4feb00010", ServerVersions: []string{"req-1", "123"}},
+			{TaskId: "692b33d4feb00030", ServerVersions: []string{"req-3", "none"}},
+			{TaskId: "692b33d4feb00040", ServerVersions: []string{"req-4", "none"}},
+		}))
+	})
 
-			_, err := convertTaskResults(ctx,
-				[]*model.TaskRunResult{res1, res2, res3, res4},
-				func(*model.TaskRunResult, *model.TaskRequest, *model.PerformanceStats) *bqpb.TaskResult {
-					panic("should not be called")
-				},
-			)
+	t.Run("Transient error", func(t *testing.T) {
+		ctx, results := setup(t)
+		var fb featureBreaker.FeatureBreaker
+		ctx, fb = featureBreaker.FilterRDS(ctx, nil)
+		fb.BreakFeatures(errors.New("BOOM"), "GetMulti")
 
-			assert.Loosely(t, err, should.ErrLike("BOOM"))
-			assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
-		})
+		_, err := convertTaskResults(ctx,
+			results,
+			func(*model.TaskRunResult, *model.TaskRequest, *model.PerformanceStats) *bqpb.TaskResult {
+				panic("should not be called")
+			},
+		)
+
+		assert.Loosely(t, err, should.ErrLike("BOOM"))
+		assert.Loosely(t, transient.Tag.In(err), should.BeTrue)
 	})
 }
 

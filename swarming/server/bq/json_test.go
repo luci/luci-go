@@ -17,7 +17,6 @@ package bq
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,7 +26,7 @@ import (
 func TestExportToJSON(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("JSON works", t, func(t *ftt.Test) {
+	t.Run("JSON works", func(t *testing.T) {
 		out, err := exportToJSON(&bqpb.BotEvent{
 			Bot: &bqpb.Bot{
 				BotId: "bot-id",
@@ -79,7 +78,7 @@ func TestExportToJSON(t *testing.T) {
 }`))
 	})
 
-	ftt.Run("Duration works", t, func(t *ftt.Test) {
+	t.Run("Duration works", func(t *testing.T) {
 		out, err := exportToJSON(&bqpb.TaskRequest{
 			TaskSlices: []*bqpb.TaskSlice{
 				{
