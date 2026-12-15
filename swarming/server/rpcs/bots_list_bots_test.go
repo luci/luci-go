@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -63,7 +62,7 @@ func TestListBots(t *testing.T) {
 		return ids
 	}
 
-	ftt.Run("Limit is checked", t, func(t *ftt.Test) {
+	t.Run("Limit is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotsRequest{
 			Limit: -10,
 		})
@@ -74,14 +73,14 @@ func TestListBots(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Cursor is checked", t, func(t *ftt.Test) {
+	t.Run("Cursor is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotsRequest{
 			Cursor: "!!!!",
 		})
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Dimensions filter is checked", t, func(t *ftt.Test) {
+	t.Run("Dimensions filter is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotsRequest{
 			Dimensions: []*apipb.StringPair{
 				{Key: "", Value: ""},
@@ -90,8 +89,8 @@ func TestListBots(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("ACLs", t, func(t *ftt.Test) {
-		t.Run("Listing only visible pools: OK", func(t *ftt.Test) {
+	t.Run("ACLs", func(t *testing.T) {
+		t.Run("Listing only visible pools: OK", func(t *testing.T) {
 			_, err := call(&apipb.BotsRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|visible-pool2"},
@@ -100,7 +99,7 @@ func TestListBots(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing visible and invisible pool: permission denied", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.BotsRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|hidden-pool1"},
@@ -109,7 +108,7 @@ func TestListBots(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing visible and invisible pool as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.BotsRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|hidden-pool1"},
@@ -118,19 +117,20 @@ func TestListBots(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing all pools as non-admin: permission denied", func(t *ftt.Test) {
+		t.Run("Listing all pools as non-admin: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.BotsRequest{})
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing all pools as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing all pools as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.BotsRequest{})
 			assert.NoErr(t, err)
 		})
 	})
 
-	ftt.Run("Filtering and cursors", t, func(t *ftt.Test) {
-		checkQuery := func(req *apipb.BotsRequest, expected []string) {
+	t.Run("Filtering and cursors", func(t *testing.T) {
+		checkQuery := func(t *testing.T, req *apipb.BotsRequest, expected []string) {
+			t.Helper()
 			// An unlimited query first.
 			resp, err := callAsAdmin(req)
 			assert.NoErr(t, err)
@@ -154,8 +154,9 @@ func TestListBots(t *testing.T) {
 			assert.Loosely(t, botIDs(out), should.Match(expected))
 		}
 
-		t.Run("No filters", func(t *ftt.Test) {
+		t.Run("No filters", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{},
 				[]string{
 					"busy-0", "busy-1", "busy-2",
@@ -170,8 +171,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Busy only", func(t *ftt.Test) {
+		t.Run("Busy only", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					IsBusy: apipb.NullableBool_TRUE,
 				},
@@ -181,8 +183,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Dead only", func(t *ftt.Test) {
+		t.Run("Dead only", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					IsDead: apipb.NullableBool_TRUE,
 				},
@@ -192,8 +195,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Maintenance only", func(t *ftt.Test) {
+		t.Run("Maintenance only", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					InMaintenance: apipb.NullableBool_TRUE,
 				},
@@ -203,8 +207,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Quarantined only", func(t *ftt.Test) {
+		t.Run("Quarantined only", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Quarantined: apipb.NullableBool_TRUE,
 				},
@@ -217,8 +222,9 @@ func TestListBots(t *testing.T) {
 		// Note: assuming all "positive" filter checks passed, it is sufficient to
 		// test only one "negative" filter. Negative tests are just a tweak in
 		// a code path already tested by "positive" filters.
-		t.Run("Non-busy only", func(t *ftt.Test) {
+		t.Run("Non-busy only", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					IsBusy: apipb.NullableBool_FALSE,
 				},
@@ -234,16 +240,18 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Empty state intersection", func(t *ftt.Test) {
+		t.Run("Empty state intersection", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					IsBusy: apipb.NullableBool_TRUE,
 					IsDead: apipb.NullableBool_TRUE,
 				}, nil)
 		})
 
-		t.Run("Simple dimension filter", func(t *ftt.Test) {
+		t.Run("Simple dimension filter", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Dimensions: []*apipb.StringPair{
 						{Key: "idx", Value: "1"},
@@ -262,8 +270,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Simple dimension filter + state filter", func(t *ftt.Test) {
+		t.Run("Simple dimension filter + state filter", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Dimensions: []*apipb.StringPair{
 						{Key: "idx", Value: "1"},
@@ -276,8 +285,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("AND dimension filter", func(t *ftt.Test) {
+		t.Run("AND dimension filter", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Dimensions: []*apipb.StringPair{
 						{Key: "idx", Value: "1"},
@@ -290,8 +300,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Complex OR dimension filter", func(t *ftt.Test) {
+		t.Run("Complex OR dimension filter", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Dimensions: []*apipb.StringPair{
 						{Key: "idx", Value: "0|2|ignore"},
@@ -310,8 +321,9 @@ func TestListBots(t *testing.T) {
 			)
 		})
 
-		t.Run("Complex OR dimension filter + state filter", func(t *ftt.Test) {
+		t.Run("Complex OR dimension filter + state filter", func(t *testing.T) {
 			checkQuery(
+				t,
 				&apipb.BotsRequest{
 					Dimensions: []*apipb.StringPair{
 						{Key: "idx", Value: "0|2|ignore"},
@@ -326,7 +338,7 @@ func TestListBots(t *testing.T) {
 		})
 	})
 
-	ftt.Run("DeathTimeout", t, func(t *ftt.Test) {
+	t.Run("DeathTimeout", func(t *testing.T) {
 		resp, err := callAsAdmin(&apipb.BotsRequest{})
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.DeathTimeout, should.Equal(state.Configs.Settings.BotDeathTimeoutSecs))

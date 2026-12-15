@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -106,27 +105,27 @@ func TestGetBot(t *testing.T) {
 		})
 	}
 
-	ftt.Run("Bad bot ID", t, func(t *ftt.Test) {
+	t.Run("Bad bot ID", func(t *testing.T) {
 		_, err := call("")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("No permissions", t, func(t *ftt.Test) {
+	t.Run("No permissions", func(t *testing.T) {
 		_, err := call("hidden-bot")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Bot not in a config", t, func(t *ftt.Test) {
+	t.Run("Bot not in a config", func(t *testing.T) {
 		_, err := call("unknown-bot")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Unconnected bot", t, func(t *ftt.Test) {
+	t.Run("Unconnected bot", func(t *testing.T) {
 		_, err := call("unconnected-bot")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 	})
 
-	ftt.Run("Alive bot", t, func(t *ftt.Test) {
+	t.Run("Alive bot", func(t *testing.T) {
 		resp, err := call("alive-bot")
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp, should.Match(&apipb.BotInfo{
@@ -148,7 +147,7 @@ func TestGetBot(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Deleted bot", t, func(t *ftt.Test) {
+	t.Run("Deleted bot", func(t *testing.T) {
 		resp, err := call("deleted-bot")
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp, should.Match(&apipb.BotInfo{

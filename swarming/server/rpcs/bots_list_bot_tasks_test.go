@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -146,7 +145,7 @@ func TestListBotTasks(t *testing.T) {
 		now += 500 * time.Millisecond
 	}
 
-	ftt.Run("Bad bot ID", t, func(t *ftt.Test) {
+	t.Run("Bad bot ID", func(t *testing.T) {
 		_, err := call(&apipb.BotTasksRequest{
 			BotId: "",
 			Limit: 10,
@@ -155,7 +154,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Limit is checked", t, func(t *ftt.Test) {
+	t.Run("Limit is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotTasksRequest{
 			BotId: "doesnt-matter",
 			Limit: -10,
@@ -170,7 +169,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Cursor is checked", t, func(t *ftt.Test) {
+	t.Run("Cursor is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotTasksRequest{
 			BotId:  "doesnt-matter",
 			Cursor: "!!!!",
@@ -179,7 +178,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("No permissions", t, func(t *ftt.Test) {
+	t.Run("No permissions", func(t *testing.T) {
 		_, err := call(&apipb.BotTasksRequest{
 			BotId: "hidden-bot",
 			Limit: 10,
@@ -188,7 +187,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Bot not in a config", t, func(t *ftt.Test) {
+	t.Run("Bot not in a config", func(t *testing.T) {
 		_, err := call(&apipb.BotTasksRequest{
 			BotId: "unknown-bot",
 			Limit: 10,
@@ -197,7 +196,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Unsupported state filters", t, func(t *ftt.Test) {
+	t.Run("Unsupported state filters", func(t *testing.T) {
 		filters := []apipb.StateQuery{
 			apipb.StateQuery_QUERY_PENDING,
 			apipb.StateQuery_QUERY_PENDING_RUNNING,
@@ -217,7 +216,7 @@ func TestListBotTasks(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Unsupported order", t, func(t *ftt.Test) {
+	t.Run("Unsupported order", func(t *testing.T) {
 		pairs := []struct {
 			sort  apipb.SortQuery
 			state apipb.StateQuery
@@ -238,8 +237,8 @@ func TestListBotTasks(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Order by created_ts", t, func(t *ftt.Test) {
-		t.Run("Bad time range", func(t *ftt.Test) {
+	t.Run("Order by created_ts", func(t *testing.T) {
+		t.Run("Bad time range", func(t *testing.T) {
 			_, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				State: apipb.StateQuery_QUERY_ALL,
@@ -249,7 +248,7 @@ func TestListBotTasks(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("invalid start time"))
 		})
 
-		t.Run("Unpaginated, unfiltered, all states", func(t *ftt.Test) {
+		t.Run("Unpaginated, unfiltered, all states", func(t *testing.T) {
 			resp, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				State: apipb.StateQuery_QUERY_ALL,
@@ -269,7 +268,7 @@ func TestListBotTasks(t *testing.T) {
 			}))
 		})
 
-		t.Run("Unpaginated, unfiltered, COMPLETED only", func(t *ftt.Test) {
+		t.Run("Unpaginated, unfiltered, COMPLETED only", func(t *testing.T) {
 			resp, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				State: apipb.StateQuery_QUERY_COMPLETED,
@@ -284,7 +283,7 @@ func TestListBotTasks(t *testing.T) {
 			}))
 		})
 
-		t.Run("Unpaginated, filtered, all states", func(t *ftt.Test) {
+		t.Run("Unpaginated, filtered, all states", func(t *testing.T) {
 			resp, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				Start: timestamppb.New(TestTime.Add(2 * time.Second)), // inclusive
@@ -302,7 +301,7 @@ func TestListBotTasks(t *testing.T) {
 			}))
 		})
 
-		t.Run("Paginated, filtered, all states", func(t *ftt.Test) {
+		t.Run("Paginated, filtered, all states", func(t *testing.T) {
 			resp, err := paginatedCall(&apipb.BotTasksRequest{
 				BotId: botID,
 				Start: timestamppb.New(TestTime.Add(2 * time.Second)), // inclusive
@@ -321,11 +320,11 @@ func TestListBotTasks(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Order by started_ts", t, func(t *ftt.Test) {
+	t.Run("Order by started_ts", func(t *testing.T) {
 		// Note: state filtering is not supported, only StateQuery_QUERY_ALL can be
 		// used.
 
-		t.Run("Unpaginated, unfiltered", func(t *ftt.Test) {
+		t.Run("Unpaginated, unfiltered", func(t *testing.T) {
 			resp, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				Sort:  apipb.SortQuery_QUERY_STARTED_TS,
@@ -346,7 +345,7 @@ func TestListBotTasks(t *testing.T) {
 			}))
 		})
 
-		t.Run("Unpaginated, filtered", func(t *ftt.Test) {
+		t.Run("Unpaginated, filtered", func(t *testing.T) {
 			resp, err := call(&apipb.BotTasksRequest{
 				BotId: botID,
 				Sort:  apipb.SortQuery_QUERY_STARTED_TS,
@@ -365,7 +364,7 @@ func TestListBotTasks(t *testing.T) {
 			}))
 		})
 
-		t.Run("Paginated, filtered", func(t *ftt.Test) {
+		t.Run("Paginated, filtered", func(t *testing.T) {
 			resp, err := paginatedCall(&apipb.BotTasksRequest{
 				BotId: botID,
 				Sort:  apipb.SortQuery_QUERY_STARTED_TS,
@@ -385,7 +384,7 @@ func TestListBotTasks(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Performance stats included", t, func(t *ftt.Test) {
+	t.Run("Performance stats included", func(t *testing.T) {
 		countTasksWithPerf := func(tasks []*apipb.TaskResultResponse) int {
 			tasksWithPerf := 0
 			for _, task := range tasks {
@@ -416,7 +415,7 @@ func TestListBotTasks(t *testing.T) {
 		assert.Loosely(t, countTasksWithPerf(resp.Items), should.BeZero)
 	})
 
-	ftt.Run("Fetches TaskRequest fields", t, func(t *ftt.Test) {
+	t.Run("Fetches TaskRequest fields", func(t *testing.T) {
 		resp, err := call(&apipb.BotTasksRequest{
 			BotId: botID,
 			State: apipb.StateQuery_QUERY_ALL,

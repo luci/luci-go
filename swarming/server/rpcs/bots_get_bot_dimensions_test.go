@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -96,7 +95,7 @@ func TestGetBotDimensions(t *testing.T) {
 		return (&BotsServer{}).GetBotDimensions(ctx, &apipb.BotsDimensionsRequest{Pool: pool})
 	}
 
-	ftt.Run("Concrete pool: visible pool", t, func(t *ftt.Test) {
+	t.Run("Concrete pool: visible pool", func(t *testing.T) {
 		out, err := call("visible-pool1")
 		assert.NoErr(t, err)
 		assert.Loosely(t, out, should.Match(&apipb.BotsDimensions{
@@ -107,17 +106,17 @@ func TestGetBotDimensions(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Concrete pool: no permission", t, func(t *ftt.Test) {
+	t.Run("Concrete pool: no permission", func(t *testing.T) {
 		_, err := call("hidden-pool")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Concrete pool: unknown pool", t, func(t *ftt.Test) {
+	t.Run("Concrete pool: unknown pool", func(t *testing.T) {
 		_, err := call("unknown-pool")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("All pools: admin", t, func(t *ftt.Test) {
+	t.Run("All pools: admin", func(t *testing.T) {
 		out, err := callAsAdmin("")
 		assert.NoErr(t, err)
 		assert.Loosely(t, out, should.Match(&apipb.BotsDimensions{
@@ -131,7 +130,7 @@ func TestGetBotDimensions(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("All pools: non-admin", t, func(t *ftt.Test) {
+	t.Run("All pools: non-admin", func(t *testing.T) {
 		out, err := call("")
 		assert.NoErr(t, err)
 		assert.Loosely(t, out, should.Match(&apipb.BotsDimensions{

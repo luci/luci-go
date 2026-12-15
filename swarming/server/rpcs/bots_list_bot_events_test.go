@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -112,7 +111,7 @@ func TestListBotEvents(t *testing.T) {
 		return (&BotsServer{}).ListBotEvents(ctx, req)
 	}
 
-	ftt.Run("Bad bot ID", t, func(t *ftt.Test) {
+	t.Run("Bad bot ID", func(t *testing.T) {
 		_, err := call(&apipb.BotEventsRequest{
 			BotId: "",
 			Limit: 10,
@@ -120,7 +119,7 @@ func TestListBotEvents(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Limit is checked", t, func(t *ftt.Test) {
+	t.Run("Limit is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotEventsRequest{
 			BotId: "doesnt-matter",
 			Limit: -10,
@@ -133,7 +132,7 @@ func TestListBotEvents(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Cursor is checked", t, func(t *ftt.Test) {
+	t.Run("Cursor is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotEventsRequest{
 			BotId:  "doesnt-matter",
 			Cursor: "!!!!",
@@ -141,7 +140,7 @@ func TestListBotEvents(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("No permissions", t, func(t *ftt.Test) {
+	t.Run("No permissions", func(t *testing.T) {
 		_, err := call(&apipb.BotEventsRequest{
 			BotId: "hidden-bot",
 			Limit: 10,
@@ -149,7 +148,7 @@ func TestListBotEvents(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Bot not in a config", t, func(t *ftt.Test) {
+	t.Run("Bot not in a config", func(t *testing.T) {
 		_, err := call(&apipb.BotEventsRequest{
 			BotId: "unknown-bot",
 			Limit: 10,
@@ -157,7 +156,7 @@ func TestListBotEvents(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("All events", t, func(t *ftt.Test) {
+	t.Run("All events", func(t *testing.T) {
 		resp, err := call(&apipb.BotEventsRequest{
 			BotId: "visible-bot",
 		})
@@ -172,7 +171,7 @@ func TestListBotEvents(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Pagination", t, func(t *ftt.Test) {
+	t.Run("Pagination", func(t *testing.T) {
 		resp, err := call(&apipb.BotEventsRequest{
 			BotId: "visible-bot",
 			Limit: 3,
@@ -197,7 +196,7 @@ func TestListBotEvents(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Time range", t, func(t *ftt.Test) {
+	t.Run("Time range", func(t *testing.T) {
 		resp, err := call(&apipb.BotEventsRequest{
 			BotId: "visible-bot",
 			Start: timestamppb.New(TestTime.Add(time.Hour)),     // inclusive range

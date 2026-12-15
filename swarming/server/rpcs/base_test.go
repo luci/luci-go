@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -359,7 +358,7 @@ func SetupTestTasks(ctx context.Context) (*MockedRequestState, map[string]string
 func TestServerInterceptor(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With config in datastore", t, func(t *ftt.Test) {
+	call := func(method string, handler func(ctx context.Context) error) error {
 		ctx := memory.Use(context.Background())
 		ctx = auth.WithState(ctx, &authtest.FakeState{
 			Identity: identity.AnonymousIdentity,
@@ -369,29 +368,30 @@ func TestServerInterceptor(t *testing.T) {
 		interceptor := ServerInterceptor(cfg, []string{
 			"swarming.v2.Swarming",
 		})
+		return interceptor(ctx, method, handler)
+	}
 
-		t.Run("Sets up state", func(t *ftt.Test) {
-			var state *RequestState
-			err := interceptor(ctx, "/swarming.v2.Swarming/GetPermissions", func(ctx context.Context) error {
-				state = State(ctx)
-				return nil
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, state, should.NotBeNil)
-			assert.Loosely(t, state.Config, should.NotBeNil)
-			assert.Loosely(t, state.ACL, should.NotBeNil)
+	t.Run("Sets up state", func(t *testing.T) {
+		var state *RequestState
+		err := call("/swarming.v2.Swarming/GetPermissions", func(ctx context.Context) error {
+			state = State(ctx)
+			return nil
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, state, should.NotBeNil)
+		assert.Loosely(t, state.Config, should.NotBeNil)
+		assert.Loosely(t, state.ACL, should.NotBeNil)
+	})
 
-		t.Run("Skips unrelated APIs", func(t *ftt.Test) {
-			var called bool
-			err := interceptor(ctx, "/another.Service/GetPermissions", func(ctx context.Context) error {
-				called = true
-				defer func() { assert.Loosely(t, recover(), should.NotBeNilInterface) }()
-				State(ctx) // panics
-				return nil
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, called, should.BeTrue)
+	t.Run("Skips unrelated APIs", func(t *testing.T) {
+		var called bool
+		err := call("/another.Service/GetPermissions", func(ctx context.Context) error {
+			called = true
+			defer func() { assert.Loosely(t, recover(), should.NotBeNilInterface) }()
+			State(ctx) // panics
+			return nil
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, called, should.BeTrue)
 	})
 }

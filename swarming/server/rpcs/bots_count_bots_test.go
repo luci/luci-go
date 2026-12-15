@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -54,7 +53,7 @@ func TestCountBots(t *testing.T) {
 		return callImpl(MockRequestState(ctx, state.SetCaller(AdminFakeCaller)), req)
 	}
 
-	ftt.Run("Dimensions filter is checked", t, func(t *ftt.Test) {
+	t.Run("Dimensions filter is checked", func(t *testing.T) {
 		_, err := call(&apipb.BotsCountRequest{
 			Dimensions: []*apipb.StringPair{
 				{Key: "", Value: ""},
@@ -63,8 +62,8 @@ func TestCountBots(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("ACLs", t, func(t *ftt.Test) {
-		t.Run("Listing only visible pools: OK", func(t *ftt.Test) {
+	t.Run("ACLs", func(t *testing.T) {
+		t.Run("Listing only visible pools: OK", func(t *testing.T) {
 			_, err := call(&apipb.BotsCountRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|visible-pool2"},
@@ -73,7 +72,7 @@ func TestCountBots(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing visible and invisible pool: permission denied", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.BotsCountRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|hidden-pool1"},
@@ -82,7 +81,7 @@ func TestCountBots(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing visible and invisible pool as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.BotsCountRequest{
 				Dimensions: []*apipb.StringPair{
 					{Key: "pool", Value: "visible-pool1|hidden-pool1"},
@@ -91,18 +90,18 @@ func TestCountBots(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing all pools as non-admin: permission denied", func(t *ftt.Test) {
+		t.Run("Listing all pools as non-admin: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.BotsCountRequest{})
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing all pools as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing all pools as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.BotsCountRequest{})
 			assert.NoErr(t, err)
 		})
 	})
 
-	ftt.Run("Filtering", t, func(t *ftt.Test) {
+	t.Run("Filtering", func(t *testing.T) {
 		count := func(dims ...string) *apipb.BotsCount {
 			t.Helper()
 			req := &apipb.BotsCountRequest{}

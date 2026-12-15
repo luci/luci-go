@@ -22,7 +22,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -39,19 +38,24 @@ import (
 func TestDeleteBot(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	const (
+		aliveBotID    = "alive-bot"
+		notFoundBotID = "not-found-bot"
+		hiddenBotID   = "hidden-bot"
+	)
+
+	setup := func(t *testing.T) (context.Context, *model.BotInfo, func(botID string, abandonedTaskID string) (*apipb.DeleteResponse, error)) {
+		t.Helper()
+
 		state := NewMockedRequestState()
 
 		// Bots that should be visible.
-		aliveBotID := "alive-bot"
-		notFoundBotID := "not-found-bot"
 		state.Configs.MockBot(aliveBotID, "visible-pool")
 		state.Configs.MockBot(notFoundBotID, "visible-pool")
 		state.Configs.MockPool("visible-pool", "project:visible-realm")
 		state.MockPerm("project:visible-realm", acls.PermPoolsDeleteBot)
 
 		// A bot the caller has no permissions over.
-		hiddenBotID := "hidden-bot"
 		state.Configs.MockBot(hiddenBotID, "hidden-pool")
 		state.Configs.MockPool("hidden-pool", "project:hidden-realm")
 
@@ -85,6 +89,7 @@ func TestDeleteBot(t *testing.T) {
 		_ = datastore.Put(ctx, aliveBot)
 
 		call := func(botID string, abandonedTaskID string) (*apipb.DeleteResponse, error) {
+			t.Helper()
 			var reqKey *datastore.Key
 			var err error
 			if abandonedTaskID != "" {
@@ -107,41 +112,48 @@ func TestDeleteBot(t *testing.T) {
 			})
 		}
 
-		t.Run("Bad bot ID", func(t *ftt.Test) {
-			_, err := call("", "")
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-		})
+		return ctx, aliveBot, call
+	}
 
-		t.Run("No permissions", func(t *ftt.Test) {
-			_, err := call(hiddenBotID, "")
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-		})
+	t.Run("Bad bot ID", func(t *testing.T) {
+		_, _, call := setup(t)
+		_, err := call("", "")
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+	})
 
-		t.Run("Bot not found", func(t *ftt.Test) {
-			_, err := call(notFoundBotID, "")
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-		})
+	t.Run("No permissions", func(t *testing.T) {
+		_, _, call := setup(t)
+		_, err := call(hiddenBotID, "")
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+	})
 
-		t.Run("Task not found", func(t *ftt.Test) {
-			rps, err := call(aliveBotID, "65aba3a3e6b99200")
-			assert.NoErr(t, err)
-			assert.Loosely(t, rps, should.Match(&apipb.DeleteResponse{Deleted: true}))
-		})
+	t.Run("Bot not found", func(t *testing.T) {
+		_, _, call := setup(t)
+		_, err := call(notFoundBotID, "")
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+	})
 
-		t.Run("OK", func(t *ftt.Test) {
-			taskID := "65aba3a3e6b99200"
-			reqKey, err := model.TaskIDToRequestKey(ctx, taskID)
-			assert.NoErr(t, err)
-			tr := &model.TaskRequest{
-				Key: reqKey,
-			}
-			assert.NoErr(t, datastore.Put(ctx, tr))
+	t.Run("Task not found", func(t *testing.T) {
+		_, _, call := setup(t)
+		rps, err := call(aliveBotID, "65aba3a3e6b99200")
+		assert.NoErr(t, err)
+		assert.Loosely(t, rps, should.Match(&apipb.DeleteResponse{Deleted: true}))
+	})
 
-			rps, err := call(aliveBotID, taskID)
-			assert.NoErr(t, err)
-			assert.Loosely(t, rps, should.Match(&apipb.DeleteResponse{Deleted: true}))
-			err = datastore.Get(ctx, aliveBot)
-			assert.Loosely(t, err, should.ErrLikeError(datastore.ErrNoSuchEntity))
-		})
+	t.Run("OK", func(t *testing.T) {
+		ctx, aliveBot, call := setup(t)
+		taskID := "65aba3a3e6b99200"
+		reqKey, err := model.TaskIDToRequestKey(ctx, taskID)
+		assert.NoErr(t, err)
+		tr := &model.TaskRequest{
+			Key: reqKey,
+		}
+		assert.NoErr(t, datastore.Put(ctx, tr))
+
+		rps, err := call(aliveBotID, taskID)
+		assert.NoErr(t, err)
+		assert.Loosely(t, rps, should.Match(&apipb.DeleteResponse{Deleted: true}))
+		err = datastore.Get(ctx, aliveBot)
+		assert.Loosely(t, err, should.ErrLikeError(datastore.ErrNoSuchEntity))
 	})
 }
