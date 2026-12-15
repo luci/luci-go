@@ -42,7 +42,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -4665,7 +4664,52 @@ func TestDescribeInstance(t *testing.T) {
 func TestDescribeBootstrapBundle(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	defaultRoot := &prefixcfg.Entry{
+		Global: prefixcfg.DefaultGlobalGroups(),
+		Service: &prefixcfg.ServiceEntry{
+			EnableLegacyAclFallback: true,
+		},
+		Realm: "project:realm",
+	}
+
+	expectedFile := func(pkg, extracted string) *repopb.DescribeBootstrapBundleResponse_BootstrapFile {
+		return &repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+			Package: pkg,
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA256,
+				HexDigest: strings.Repeat("1", 64),
+			},
+			File: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA256,
+				HexDigest: strings.Repeat("a", 64),
+			},
+			Name: extracted,
+			Size: 12345,
+		}
+	}
+
+	expectedError := func(pkg string, code codes.Code, msg string) *repopb.DescribeBootstrapBundleResponse_BootstrapFile {
+		return &repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+			Package: pkg,
+			Status: &statuspb.Status{
+				Code:    int32(code),
+				Message: msg,
+			},
+		}
+	}
+
+	type fixture struct {
+		ctx     context.Context
+		as      func(string) context.Context
+		meta    *testutil.MetadataStore
+		cfgTree *prefix.Tree[*prefixcfg.Entry]
+		impl    *repoImpl
+		putInst func(pkg, extracted string)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-resolver-only@example.com", "project:realm", perm.ResolveVersion.Perm()),
 			authtest.MockPermission("user:realm-data-only@example.com", "project:realm", perm.ReadInstanceData.Perm()),
@@ -4678,7 +4722,7 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 		)
 		ctx = as("reader@example.com")
 
-		meta := testutil.MetadataStore{}
+		meta := &testutil.MetadataStore{}
 		meta.Populate("a", &repopb.PrefixMetadata{
 			Acls: []*repopb.PrefixMetadata_ACL{
 				{
@@ -4688,21 +4732,20 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 			},
 		})
 
-		defaultRoot := &prefixcfg.Entry{
-			Global: prefixcfg.DefaultGlobalGroups(),
-			Service: &prefixcfg.ServiceEntry{
-				EnableLegacyAclFallback: true,
-			},
-			Realm: "project:realm",
-		}
-		cfgTree := makeCfgTree(defaultRoot, nil)
-
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return cfgTree.Get(pkg), nil
+		f := &fixture{
+			ctx:     ctx,
+			as:      as,
+			meta:    meta,
+			cfgTree: makeCfgTree(defaultRoot, nil),
 		}
 
-		putInst := func(pkg, extracted string) {
+		f.impl = newMockImpl(meta, nil)
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return f.cfgTree.Get(pkg), nil
+		}
+
+		f.putInst = func(pkg, extracted string) {
+			t.Helper()
 			inst := &model.Instance{
 				InstanceID: common.ObjectRefToInstanceID(&caspb.ObjectRef{
 					HashAlgo:  caspb.HashAlgo_SHA256,
@@ -4739,82 +4782,19 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 			datastore.GetTestable(ctx).CatchupIndexes()
 		}
 
-		expectedFile := func(pkg, extracted string) *repopb.DescribeBootstrapBundleResponse_BootstrapFile {
-			return &repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-				Package: pkg,
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA256,
-					HexDigest: strings.Repeat("1", 64),
-				},
-				File: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA256,
-					HexDigest: strings.Repeat("a", 64),
-				},
-				Name: extracted,
-				Size: 12345,
-			}
-		}
+		return f
+	}
 
-		expectedError := func(pkg string, code codes.Code, msg string) *repopb.DescribeBootstrapBundleResponse_BootstrapFile {
-			return &repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-				Package: pkg,
-				Status: &statuspb.Status{
-					Code:    int32(code),
-					Message: msg,
-				},
-			}
-		}
+	t.Run("Happy path", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "file1")
+		f.putInst("a/pkg/var-2", "file2")
+		f.putInst("a/pkg/var-3", "file3")
+		f.putInst("a/pkg", "")             // will be ignored
+		f.putInst("a/pkg/sun/package", "") // will be ignored
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "file1")
-			putInst("a/pkg/var-2", "file2")
-			putInst("a/pkg/var-3", "file3")
-			putInst("a/pkg", "")             // will be ignored
-			putInst("a/pkg/sun/package", "") // will be ignored
-
-			t.Run("With prefix listing", func(t *ftt.Test) {
-				resp, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-						expectedFile("a/pkg/var-2", "file2"),
-						expectedFile("a/pkg/var-3", "file3"),
-					},
-				}))
-
-				resp2, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp2, should.Match(resp))
-			})
-
-			t.Run("With variants", func(t *ftt.Test) {
-				resp, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-3", "var-1"},
-					Version:  "latest",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-3", "file3"),
-						expectedFile("a/pkg/var-1", "file1"),
-					},
-				}))
-			})
-		})
-
-		t.Run("Partial failure", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "file1")
-			putInst("a/pkg/var-2", "")
-
-			resp, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
+		t.Run("With prefix listing", func(t *testing.T) {
+			resp, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
 				Prefix:  "a/pkg",
 				Version: "latest",
 			})
@@ -4822,303 +4802,358 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
 				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
 					expectedFile("a/pkg/var-1", "file1"),
-					expectedError("a/pkg/var-2", codes.FailedPrecondition, `"a/pkg/var-2" is not a bootstrap package`),
+					expectedFile("a/pkg/var-2", "file2"),
+					expectedFile("a/pkg/var-3", "file3"),
+				},
+			}))
+
+			resp2, err := f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp2, should.Match(resp))
+		})
+
+		t.Run("With variants", func(t *testing.T) {
+			resp, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-3", "var-1"},
+				Version:  "latest",
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-3", "file3"),
+					expectedFile("a/pkg/var-1", "file1"),
 				},
 			}))
 		})
+	})
 
-		t.Run("Total failure", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "")
-			putInst("a/pkg/var-2", "")
-			putInst("a/pkg/var-3", "")
+	t.Run("Partial failure", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "file1")
+		f.putInst("a/pkg/var-2", "")
 
-			_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
+		resp, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+			Prefix:  "a/pkg",
+			Version: "latest",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+			Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+				expectedFile("a/pkg/var-1", "file1"),
+				expectedError("a/pkg/var-2", codes.FailedPrecondition, `"a/pkg/var-2" is not a bootstrap package`),
+			},
+		}))
+	})
+
+	t.Run("Total failure", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "")
+		f.putInst("a/pkg/var-2", "")
+		f.putInst("a/pkg/var-3", "")
+
+		_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+			Prefix:  "a/pkg",
+			Version: "latest",
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
+		assert.Loosely(t, err, should.ErrLike(`"a/pkg/var-1" is not a bootstrap package (and 2 other errors like this)`))
+	})
+
+	t.Run("Empty prefix", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+			Prefix:  "a/pkg",
+			Version: "latest",
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike(`no packages directly under prefix "a/pkg"`))
+	})
+
+	t.Run("Missing version", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "file1")
+		_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+			Prefix:  "a/pkg",
+			Version: "not-latest",
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike(`no such ref`))
+	})
+
+	t.Run("Broken processor", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "BROKEN")
+		_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+			Prefix:  "a/pkg",
+			Version: "latest",
+		})
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
+		assert.Loosely(t, err, should.ErrLike(`some processors failed to process this instance`))
+	})
+
+	t.Run("Request validation", func(t *testing.T) {
+		f := setup(t)
+		f.putInst("a/pkg/var-1", "file1")
+
+		t.Run("Bad prefix format", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "///",
+				Version: "latest",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Variant with /", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"some/thing"},
+				Version:  "latest",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Empty variant", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{""},
+				Version:  "latest",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Malformed variant name", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"BAD"},
+				Version:  "latest",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Duplicate variants", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1", "var-1"},
+				Version:  "latest",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Bad version", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "bad version ID",
+			})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Not a reader", func(t *testing.T) {
+			_, err := f.impl.DescribeBootstrapBundle(f.as("someone@google.com"), &repopb.DescribeBootstrapBundleRequest{
 				Prefix:  "a/pkg",
 				Version: "latest",
 			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.FailedPrecondition))
-			assert.Loosely(t, err, should.ErrLike(`"a/pkg/var-1" is not a bootstrap package (and 2 other errors like this)`))
-		})
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 
-		t.Run("Empty prefix", func(t *ftt.Test) {
-			_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
+			// Missing perm.ListInstances on auto-discovery, but explicit variants succeed.
+			_, err = f.impl.DescribeBootstrapBundle(f.as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
 				Prefix:  "a/pkg",
 				Version: "latest",
 			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike(`no packages directly under prefix "a/pkg"`))
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "is not allowed to see it")
+
+			resp, err := f.impl.DescribeBootstrapBundle(f.as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1"},
+				Version:  "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-1", "file1"),
+				},
+			}))
+
+			// Missing perm.ReadInstanceData on explicit variant.
+			_, err = f.impl.DescribeBootstrapBundle(f.as("realm-resolver-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1"},
+				Version:  "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "is not allowed to see it")
+
+			// Missing perm.ResolveVersion on explicit variant.
+			_, err = f.impl.DescribeBootstrapBundle(f.as("realm-data-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1"},
+				Version:  "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "is not allowed to see it")
 		})
+	})
 
-		t.Run("Missing version", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "file1")
-			_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-				Prefix:  "a/pkg",
-				Version: "not-latest",
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike(`no such ref`))
-		})
+	t.Run("Subprefix realm overrides", func(t *testing.T) {
+		noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
 
-		t.Run("Broken processor", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "BROKEN")
-			_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-				Prefix:  "a/pkg",
-				Version: "latest",
-			})
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Aborted))
-			assert.Loosely(t, err, should.ErrLike(`some processors failed to process this instance`))
-		})
+		setupSubprefix := func(t *testing.T) *fixture {
+			t.Helper()
+			f := setup(t)
+			f.putInst("a/pkg/var-1", "file1")
+			f.putInst("a/pkg/var-2", "file2")
+			f.putInst("a/pkg/var-3", "file3")
+			return f
+		}
 
-		t.Run("Request validation", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "file1")
-
-			t.Run("Bad prefix format", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "///",
-					Version: "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Variant with /", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"some/thing"},
-					Version:  "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Empty variant", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{""},
-					Version:  "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Malformed variant name", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"BAD"},
-					Version:  "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Duplicate variants", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-1", "var-1"},
-					Version:  "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Bad version", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "bad version ID",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("Not a reader", func(t *ftt.Test) {
-				_, err := impl.DescribeBootstrapBundle(as("someone@google.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-
-				// Missing perm.ListInstances on auto-discovery, but explicit variants succeed.
-				_, err = impl.DescribeBootstrapBundle(as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "is not allowed to see it")
-
-				resp, err := impl.DescribeBootstrapBundle(as("realm-no-list@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-1"},
-					Version:  "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-					},
-				}))
-
-				// Missing perm.ReadInstanceData on explicit variant.
-				_, err = impl.DescribeBootstrapBundle(as("realm-resolver-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-1"},
-					Version:  "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "is not allowed to see it")
-
-				// Missing perm.ResolveVersion on explicit variant.
-				_, err = impl.DescribeBootstrapBundle(as("realm-data-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-1"},
-					Version:  "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "is not allowed to see it")
-			})
-		})
-
-		t.Run("Subprefix realm overrides", func(t *ftt.Test) {
-			putInst("a/pkg/var-1", "file1")
-			putInst("a/pkg/var-2", "file2")
-			putInst("a/pkg/var-3", "file3")
-
-			noLegacy := &prefixcfg.ServiceEntry{EnableLegacyAclFallback: false}
-
-			t.Run("Excluded subprefix in auto-discovery and explicit variants", func(t *ftt.Test) {
-				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
-					"a/pkg/var-2": {
-						Service: noLegacy,
-						Realm:   "project:secret",
-					},
-				})
-
-				// Auto-discovery excludes a/pkg/var-2.
-				resp, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-						expectedFile("a/pkg/var-3", "file3"),
-					},
-				}))
-
-				// Explicit variants reports PermissionDenied on the restricted variant.
-				resp, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-1", "var-2"},
-					Version:  "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-						expectedError("a/pkg/var-2", codes.PermissionDenied, `prefix "a/pkg/var-2" doesn't exist or "user:realm-bundle-reader@example.com" is not allowed to see it`),
-					},
-				}))
-
-				// Requesting only the restricted variant fails the RPC with PermissionDenied.
-				_, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-2"},
-					Version:  "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "is not allowed to see it")
-			})
-
-			t.Run("All auto-discovered variants denied returns NotFound", func(t *ftt.Test) {
-				// Caller has ListInstances on prefix, but lacks variant read perms.
-				_, err := impl.DescribeBootstrapBundle(as("realm-list-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
-				assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
-
-				// All child variants overridden to an inaccessible realm.
-				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
-					"a/pkg/var-1": {Service: noLegacy, Realm: "project:secret"},
-					"a/pkg/var-2": {Service: noLegacy, Realm: "project:secret"},
-					"a/pkg/var-3": {Service: noLegacy, Realm: "project:secret"},
-				})
-				_, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
-				assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
-			})
-
-			t.Run("Legacy READER blocked by subprefix fallback disable and cached across variants", func(t *ftt.Test) {
-				cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
-					"a/pkg/var-2": {
-						Service: noLegacy,
-						Realm:   "project:secret",
-					},
-				})
-				countedMeta := &countingMetadataStore{MetadataStore: &meta}
-				impl.meta = countedMeta
-
-				// Auto-discovery for legacy reader excludes a/pkg/var-2 and fetches
-				// metadata at most once across prefix + all variants.
-				resp, err := impl.DescribeBootstrapBundle(ctx, &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-						expectedFile("a/pkg/var-3", "file3"),
-					},
-				}))
-				assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(1)))
-
-				// Realm-satisfied auto-discovery does not touch legacy metadata.
-				countedMeta.getCalls.Store(0)
-				resp, err = impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-1", "file1"),
-						expectedFile("a/pkg/var-3", "file3"),
-					},
-				}))
-				assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(0)))
-			})
-
-			t.Run("Access granted only on child variant", func(t *ftt.Test) {
-				cfgTree = makeCfgTree(&prefixcfg.Entry{
+		t.Run("Excluded subprefix in auto-discovery and explicit variants", func(t *testing.T) {
+			f := setupSubprefix(t)
+			f.cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+				"a/pkg/var-2": {
 					Service: noLegacy,
 					Realm:   "project:secret",
-				}, map[string]*prefixcfg.Entry{
-					"a/pkg/var-2": {
-						Service: noLegacy,
-						Realm:   "project:realm",
-					},
-				})
-
-				// Auto-discovery requires access to the prefix itself.
-				_, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:  "a/pkg",
-					Version: "latest",
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "is not allowed to see it")
-
-				// Explicit variant succeeds for the permitted child variant.
-				resp, err := impl.DescribeBootstrapBundle(as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
-					Prefix:   "a/pkg",
-					Variants: []string{"var-2"},
-					Version:  "latest",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
-					Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
-						expectedFile("a/pkg/var-2", "file2"),
-					},
-				}))
+				},
 			})
+
+			// Auto-discovery excludes a/pkg/var-2.
+			resp, err := f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-1", "file1"),
+					expectedFile("a/pkg/var-3", "file3"),
+				},
+			}))
+
+			// Explicit variants reports PermissionDenied on the restricted variant.
+			resp, err = f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1", "var-2"},
+				Version:  "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-1", "file1"),
+					expectedError("a/pkg/var-2", codes.PermissionDenied, `prefix "a/pkg/var-2" doesn't exist or "user:realm-bundle-reader@example.com" is not allowed to see it`),
+				},
+			}))
+
+			// Requesting only the restricted variant fails the RPC with PermissionDenied.
+			_, err = f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-2"},
+				Version:  "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "is not allowed to see it")
+		})
+
+		t.Run("All auto-discovered variants denied returns NotFound", func(t *testing.T) {
+			f := setupSubprefix(t)
+			// Caller has ListInstances on prefix, but lacks variant read perms.
+			_, err := f.impl.DescribeBootstrapBundle(f.as("realm-list-only@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+			assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
+
+			// All child variants overridden to an inaccessible realm.
+			f.cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+				"a/pkg/var-1": {Service: noLegacy, Realm: "project:secret"},
+				"a/pkg/var-2": {Service: noLegacy, Realm: "project:secret"},
+				"a/pkg/var-3": {Service: noLegacy, Realm: "project:secret"},
+			})
+			_, err = f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
+			assert.ErrIsLike(t, err, `no packages directly under prefix "a/pkg"`)
+		})
+
+		t.Run("Legacy READER blocked by subprefix fallback disable and cached across variants", func(t *testing.T) {
+			f := setupSubprefix(t)
+			f.cfgTree = makeCfgTree(defaultRoot, map[string]*prefixcfg.Entry{
+				"a/pkg/var-2": {
+					Service: noLegacy,
+					Realm:   "project:secret",
+				},
+			})
+			countedMeta := &countingMetadataStore{MetadataStore: f.meta}
+			f.impl.meta = countedMeta
+
+			// Auto-discovery for legacy reader excludes a/pkg/var-2 and fetches
+			// metadata at most once across prefix + all variants.
+			resp, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-1", "file1"),
+					expectedFile("a/pkg/var-3", "file3"),
+				},
+			}))
+			assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(1)))
+
+			// Realm-satisfied auto-discovery does not touch legacy metadata.
+			countedMeta.getCalls.Store(0)
+			resp, err = f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-1", "file1"),
+					expectedFile("a/pkg/var-3", "file3"),
+				},
+			}))
+			assert.That(t, countedMeta.getCalls.Load(), should.Equal(int64(0)))
+		})
+
+		t.Run("Access granted only on child variant", func(t *testing.T) {
+			f := setupSubprefix(t)
+			f.cfgTree = makeCfgTree(&prefixcfg.Entry{
+				Service: noLegacy,
+				Realm:   "project:secret",
+			}, map[string]*prefixcfg.Entry{
+				"a/pkg/var-2": {
+					Service: noLegacy,
+					Realm:   "project:realm",
+				},
+			})
+
+			// Auto-discovery requires access to the prefix itself.
+			_, err := f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:  "a/pkg",
+				Version: "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "is not allowed to see it")
+
+			// Explicit variant succeeds for the permitted child variant.
+			resp, err := f.impl.DescribeBootstrapBundle(f.as("realm-bundle-reader@example.com"), &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-2"},
+				Version:  "latest",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeBootstrapBundleResponse{
+				Files: []*repopb.DescribeBootstrapBundleResponse_BootstrapFile{
+					expectedFile("a/pkg/var-2", "file2"),
+				},
+			}))
 		})
 	})
 }
@@ -5129,7 +5164,38 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 func TestClientBootstrap(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	goodPlat := "linux-amd64"
+	goodDigest := strings.Repeat("f", 64)
+	goodIID := common.ObjectRefToInstanceID(&caspb.ObjectRef{
+		HashAlgo:  caspb.HashAlgo_SHA256,
+		HexDigest: goodDigest,
+	})
+	goodPkg, err := processing.GetClientPackage(goodPlat)
+	assert.Loosely(t, err, should.BeNil)
+
+	res := processing.ClientExtractorResult{}
+	res.ClientBinary.HashAlgo = "SHA256"
+	res.ClientBinary.HashDigest = strings.Repeat("b", 64)
+	res.ClientBinary.AllHashDigests = map[string]string{
+		"SHA1":   strings.Repeat("c", 40),
+		"SHA256": strings.Repeat("b", 64),
+	}
+	res.ClientBinary.Size = 123456789101112
+
+	expectedClientURL := fmt.Sprintf("http://fake/%s/%s?d=cipd&blah=zzz", res.ClientBinary.HashAlgo, res.ClientBinary.HashDigest)
+
+	type fixture struct {
+		ctx   context.Context
+		as    func(string) context.Context
+		impl  *repoImpl
+		inst  *model.Instance
+		proc  *model.ProcessingResult
+		setup func(res *processing.ClientExtractorResult, fail string) (*model.Instance, *model.ProcessingResult)
+	}
+
+	newFixture := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-client-data-only@example.com", "project:realm", perm.ReadInstanceData.Perm()),
 			authtest.MockPermission("user:realm-client-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
@@ -5167,16 +5233,8 @@ func TestClientBootstrap(t *testing.T) {
 			}, nil
 		}
 
-		goodPlat := "linux-amd64"
-		goodDigest := strings.Repeat("f", 64)
-		goodIID := common.ObjectRefToInstanceID(&caspb.ObjectRef{
-			HashAlgo:  caspb.HashAlgo_SHA256,
-			HexDigest: goodDigest,
-		})
-		goodPkg, err := processing.GetClientPackage(goodPlat)
-		assert.Loosely(t, err, should.BeNil)
-
 		setup := func(res *processing.ClientExtractorResult, fail string) (*model.Instance, *model.ProcessingResult) {
+			t.Helper()
 			pkgName, err := processing.GetClientPackage(goodPlat)
 			assert.Loosely(t, err, should.BeNil)
 			pkg := &model.Package{Name: pkgName}
@@ -5200,237 +5258,261 @@ func TestClientBootstrap(t *testing.T) {
 			return inst, proc
 		}
 
-		res := processing.ClientExtractorResult{}
-		res.ClientBinary.HashAlgo = "SHA256"
-		res.ClientBinary.HashDigest = strings.Repeat("b", 64)
-		res.ClientBinary.AllHashDigests = map[string]string{
-			"SHA1":   strings.Repeat("c", 40),
-			"SHA256": strings.Repeat("b", 64),
-		}
-		res.ClientBinary.Size = 123456789101112
 		inst, proc := setup(&res, "")
 
-		expectedClientURL := fmt.Sprintf("http://fake/%s/%s?d=cipd&blah=zzz", res.ClientBinary.HashAlgo, res.ClientBinary.HashDigest)
+		return &fixture{
+			ctx:   ctx,
+			as:    as,
+			impl:  impl,
+			inst:  inst,
+			proc:  proc,
+			setup: setup,
+		}
+	}
 
-		t.Run("Bootstrap endpoint", func(t *ftt.Test) {
-			call := func(plat, ver string) *httptest.ResponseRecorder {
-				form := url.Values{}
-				form.Add("platform", plat)
-				form.Add("version", ver)
-				rr := httptest.NewRecorder()
-				adaptGrpcErr(impl.handleClientBootstrap)(&router.Context{
-					Request: (&http.Request{Form: form}).WithContext(ctx),
-					Writer:  rr,
-				})
-				return rr
-			}
-
-			t.Run("Happy path", func(t *ftt.Test) {
-				rr := call(goodPlat, goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusFound))
-				assert.Loosely(t, rr.Header().Get("Location"), should.Equal(expectedClientURL))
-				assert.Loosely(t, rr.Header().Get(cipdInstanceHeader), should.Equal(goodIID))
+	t.Run("Bootstrap endpoint", func(t *testing.T) {
+		call := func(f *fixture, plat, ver string) *httptest.ResponseRecorder {
+			form := url.Values{}
+			form.Add("platform", plat)
+			form.Add("version", ver)
+			rr := httptest.NewRecorder()
+			adaptGrpcErr(f.impl.handleClientBootstrap)(&router.Context{
+				Request: (&http.Request{Form: form}).WithContext(f.ctx),
+				Writer:  rr,
 			})
+			return rr
+		}
 
-			t.Run("No plat", func(t *ftt.Test) {
-				rr := call("", goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no 'platform' specified"))
-			})
-
-			t.Run("Bad plat", func(t *ftt.Test) {
-				rr := call("...", goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad platform name"))
-			})
-
-			t.Run("No ver", func(t *ftt.Test) {
-				rr := call(goodPlat, "")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no 'version' specified"))
-			})
-
-			t.Run("Bad ver", func(t *ftt.Test) {
-				rr := call(goodPlat, "!!!!")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad version"))
-			})
-
-			t.Run("No access", func(t *ftt.Test) {
-				ctx = as("someone@google.com")
-				rr := call(goodPlat, goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
-
-				// Has permResolveVersion, but lacks permReadInstanceData.
-				ctx = as("realm-resolver-only@example.com")
-				rr = call(goodPlat, goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
-			})
-
-			t.Run("Missing ver", func(t *ftt.Test) {
-				rr := call(goodPlat, "missing")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such ref"))
-			})
-
-			t.Run("Missing instance ID", func(t *ftt.Test) {
-				rr := call(goodPlat, strings.Repeat("b", 40))
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such instance"))
-			})
-
-			t.Run("Not extracted yet", func(t *ftt.Test) {
-				inst.ProcessorsPending = []string{proc.ProcID}
-				datastore.Delete(ctx, proc)
-				datastore.Put(ctx, inst)
-
-				rr := call(goodPlat, goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not extracted yet"))
-			})
-
-			t.Run("Fatal error during extraction", func(t *ftt.Test) {
-				setup(nil, "BOOM")
-
-				rr := call(goodPlat, goodIID)
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("BOOM"))
-			})
+		t.Run("Happy path", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, goodPlat, goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusFound))
+			assert.Loosely(t, rr.Header().Get("Location"), should.Equal(expectedClientURL))
+			assert.Loosely(t, rr.Header().Get(cipdInstanceHeader), should.Equal(goodIID))
 		})
 
-		t.Run("DescribeClient RPC", func(t *ftt.Test) {
-			inst.RegisteredBy = "user:registrar@example.com"
-			inst.RegisteredTs = testutil.TestTime
-			assert.NoErr(t, datastore.Put(ctx, inst))
+		t.Run("No plat", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, "", goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no 'platform' specified"))
+		})
 
-			call := func(pkg, sha256Digest string) (*repopb.DescribeClientResponse, error) {
-				return impl.DescribeClient(ctx, &repopb.DescribeClientRequest{
-					Package: pkg,
+		t.Run("Bad plat", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, "...", goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad platform name"))
+		})
+
+		t.Run("No ver", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, goodPlat, "")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no 'version' specified"))
+		})
+
+		t.Run("Bad ver", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, goodPlat, "!!!!")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad version"))
+		})
+
+		t.Run("No access", func(t *testing.T) {
+			f := newFixture(t)
+			f.ctx = f.as("someone@google.com")
+			rr := call(f, goodPlat, goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+
+			// Has permResolveVersion, but lacks permReadInstanceData.
+			f.ctx = f.as("realm-resolver-only@example.com")
+			rr = call(f, goodPlat, goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+		})
+
+		t.Run("Missing ver", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, goodPlat, "missing")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such ref"))
+		})
+
+		t.Run("Missing instance ID", func(t *testing.T) {
+			f := newFixture(t)
+			rr := call(f, goodPlat, strings.Repeat("b", 40))
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such instance"))
+		})
+
+		t.Run("Not extracted yet", func(t *testing.T) {
+			f := newFixture(t)
+			f.inst.ProcessorsPending = []string{f.proc.ProcID}
+			datastore.Delete(f.ctx, f.proc)
+			datastore.Put(f.ctx, f.inst)
+
+			rr := call(f, goodPlat, goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not extracted yet"))
+		})
+
+		t.Run("Fatal error during extraction", func(t *testing.T) {
+			f := newFixture(t)
+			f.setup(nil, "BOOM")
+
+			rr := call(f, goodPlat, goodIID)
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("BOOM"))
+		})
+	})
+
+	t.Run("DescribeClient RPC", func(t *testing.T) {
+		newDescribeFixture := func(t *testing.T) *fixture {
+			t.Helper()
+			f := newFixture(t)
+			f.inst.RegisteredBy = "user:registrar@example.com"
+			f.inst.RegisteredTs = testutil.TestTime
+			assert.NoErr(t, datastore.Put(f.ctx, f.inst))
+			return f
+		}
+
+		call := func(f *fixture, pkg, sha256Digest string) (*repopb.DescribeClientResponse, error) {
+			return f.impl.DescribeClient(f.ctx, &repopb.DescribeClientRequest{
+				Package: pkg,
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA256,
+					HexDigest: sha256Digest,
+				},
+			})
+		}
+
+		t.Run("Happy path", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			resp, err := call(f, goodPkg, goodDigest)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&repopb.DescribeClientResponse{
+				Instance: &repopb.Instance{
+					Package: goodPkg,
 					Instance: &caspb.ObjectRef{
 						HashAlgo:  caspb.HashAlgo_SHA256,
-						HexDigest: sha256Digest,
+						HexDigest: goodDigest,
 					},
-				})
-			}
-
-			t.Run("Happy path", func(t *ftt.Test) {
-				resp, err := call(goodPkg, goodDigest)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&repopb.DescribeClientResponse{
-					Instance: &repopb.Instance{
-						Package: goodPkg,
-						Instance: &caspb.ObjectRef{
-							HashAlgo:  caspb.HashAlgo_SHA256,
-							HexDigest: goodDigest,
-						},
-						RegisteredBy: "user:registrar@example.com",
-						RegisteredTs: timestamppb.New(testutil.TestTime),
+					RegisteredBy: "user:registrar@example.com",
+					RegisteredTs: timestamppb.New(testutil.TestTime),
+				},
+				ClientRef: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA256,
+					HexDigest: res.ClientBinary.AllHashDigests["SHA256"],
+				},
+				ClientBinary: &caspb.ObjectURL{
+					SignedUrl: expectedClientURL,
+				},
+				ClientSize: res.ClientBinary.Size,
+				LegacySha1: res.ClientBinary.AllHashDigests["SHA1"],
+				ClientRefAliases: []*caspb.ObjectRef{
+					{
+						HashAlgo:  caspb.HashAlgo_SHA1,
+						HexDigest: res.ClientBinary.AllHashDigests["SHA1"],
 					},
-					ClientRef: &caspb.ObjectRef{
+					{
 						HashAlgo:  caspb.HashAlgo_SHA256,
 						HexDigest: res.ClientBinary.AllHashDigests["SHA256"],
 					},
-					ClientBinary: &caspb.ObjectURL{
-						SignedUrl: expectedClientURL,
-					},
-					ClientSize: res.ClientBinary.Size,
-					LegacySha1: res.ClientBinary.AllHashDigests["SHA1"],
-					ClientRefAliases: []*caspb.ObjectRef{
-						{
-							HashAlgo:  caspb.HashAlgo_SHA1,
-							HexDigest: res.ClientBinary.AllHashDigests["SHA1"],
-						},
-						{
-							HashAlgo:  caspb.HashAlgo_SHA256,
-							HexDigest: res.ClientBinary.AllHashDigests["SHA256"],
-						},
-					},
-				}))
+				},
+			}))
 
-				ctx = as("realm-client-reader@example.com")
-				resp2, err := call(goodPkg, goodDigest)
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp2, should.Match(resp))
+			f.ctx = f.as("realm-client-reader@example.com")
+			resp2, err := call(f, goodPkg, goodDigest)
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp2, should.Match(resp))
 
-				// Missing permReadInstanceInfo can still see it, with info redacted.
-				ctx = as("realm-client-data-only@example.com")
-				resp3, err := call(goodPkg, goodDigest)
-				assert.NoErr(t, err)
-				assert.That(t, resp3.Instance.RegisteredBy, should.Equal(""))
-				assert.Loosely(t, resp3.Instance.RegisteredTs, should.BeNil)
-			})
-
-			t.Run("Bad package name", func(t *ftt.Test) {
-				_, err := call("not/a/client", goodDigest)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("not a CIPD client package"))
-			})
-
-			t.Run("Bad instance ref", func(t *ftt.Test) {
-				_, err := call(goodPkg, "not-an-id")
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("invalid SHA256 hex digest"))
-			})
-
-			t.Run("Missing instance", func(t *ftt.Test) {
-				_, err := call(goodPkg, strings.Repeat("e", 64))
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
-			})
-
-			t.Run("No access", func(t *ftt.Test) {
-				ctx = as("someone@google.com")
-				_, err := call(goodPkg, goodDigest)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("not allowed to see it"))
-			})
-
-			t.Run("Not extracted yet", func(t *ftt.Test) {
-				inst.ProcessorsPending = []string{proc.ProcID}
-				datastore.Delete(ctx, proc)
-				datastore.Put(ctx, inst)
-
-				_, err := call(goodPkg, goodDigest)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
-				assert.Loosely(t, err, should.ErrLike("the instance is not ready yet"))
-			})
-
-			t.Run("Fatal error during extraction", func(t *ftt.Test) {
-				setup(nil, "BOOM")
-
-				_, err := call(goodPkg, goodDigest)
-				assert.Loosely(t, status.Code(err), should.Equal(codes.Aborted))
-				assert.Loosely(t, err, should.ErrLike("some processors failed to process this instance"))
-			})
+			// Missing permReadInstanceInfo can still see it, with info redacted.
+			f.ctx = f.as("realm-client-data-only@example.com")
+			resp3, err := call(f, goodPkg, goodDigest)
+			assert.NoErr(t, err)
+			assert.That(t, resp3.Instance.RegisteredBy, should.Equal(""))
+			assert.Loosely(t, resp3.Instance.RegisteredTs, should.BeNil)
 		})
 
-		t.Run("Legacy API", func(t *ftt.Test) {
-			call := func(pkg, iid, ct string) (code int, body string) {
-				rr := httptest.NewRecorder()
-				adaptGrpcErr(impl.handleLegacyClientInfo)(&router.Context{
-					Request: (&http.Request{Form: url.Values{
-						"package_name": {pkg},
-						"instance_id":  {iid},
-					}}).WithContext(ctx),
-					Writer: rr,
-				})
-				expCT := "text/plain; charset=utf-8"
-				if ct == "json" {
-					expCT = "application/json; charset=utf-8"
-				}
-				assert.Loosely(t, rr.Header().Get("Content-Type"), should.Equal(expCT))
-				code = rr.Code
-				body = strings.TrimSpace(rr.Body.String())
-				return
-			}
+		t.Run("Bad package name", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			_, err := call(f, "not/a/client", goodDigest)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("not a CIPD client package"))
+		})
 
-			t.Run("Happy path", func(t *ftt.Test) {
-				code, body := call(goodPkg, goodIID, "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(
-					fmt.Sprintf(`{
+		t.Run("Bad instance ref", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			_, err := call(f, goodPkg, "not-an-id")
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("invalid SHA256 hex digest"))
+		})
+
+		t.Run("Missing instance", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			_, err := call(f, goodPkg, strings.Repeat("e", 64))
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		})
+
+		t.Run("No access", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			f.ctx = f.as("someone@google.com")
+			_, err := call(f, goodPkg, goodDigest)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("not allowed to see it"))
+		})
+
+		t.Run("Not extracted yet", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			f.inst.ProcessorsPending = []string{f.proc.ProcID}
+			datastore.Delete(f.ctx, f.proc)
+			datastore.Put(f.ctx, f.inst)
+
+			_, err := call(f, goodPkg, goodDigest)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
+			assert.Loosely(t, err, should.ErrLike("the instance is not ready yet"))
+		})
+
+		t.Run("Fatal error during extraction", func(t *testing.T) {
+			f := newDescribeFixture(t)
+			f.setup(nil, "BOOM")
+
+			_, err := call(f, goodPkg, goodDigest)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.Aborted))
+			assert.Loosely(t, err, should.ErrLike("some processors failed to process this instance"))
+		})
+	})
+
+	t.Run("Legacy API", func(t *testing.T) {
+		call := func(t *testing.T, f *fixture, pkg, iid, ct string) (code int, body string) {
+			t.Helper()
+			rr := httptest.NewRecorder()
+			adaptGrpcErr(f.impl.handleLegacyClientInfo)(&router.Context{
+				Request: (&http.Request{Form: url.Values{
+					"package_name": {pkg},
+					"instance_id":  {iid},
+				}}).WithContext(f.ctx),
+				Writer: rr,
+			})
+			expCT := "text/plain; charset=utf-8"
+			if ct == "json" {
+				expCT = "application/json; charset=utf-8"
+			}
+			assert.Loosely(t, rr.Header().Get("Content-Type"), should.Equal(expCT))
+			code = rr.Code
+			body = strings.TrimSpace(rr.Body.String())
+			return
+		}
+
+		t.Run("Happy path", func(t *testing.T) {
+			f := newFixture(t)
+			code, body := call(t, f, goodPkg, goodIID, "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(
+				fmt.Sprintf(`{
   "client_binary": {
     "fetch_url": "%s",
     "file_name": "cipd",
@@ -5443,66 +5525,71 @@ func TestClientBootstrap(t *testing.T) {
   },
   "status": "SUCCESS"
 }`,
-						expectedClientURL,
-						res.ClientBinary.AllHashDigests["SHA1"],
-						inst.InstanceID)))
-			})
+					expectedClientURL,
+					res.ClientBinary.AllHashDigests["SHA1"],
+					f.inst.InstanceID)))
+		})
 
-			t.Run("Bad package name", func(t *ftt.Test) {
-				code, body := call("not/a/client", goodIID, "text")
-				assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, body, should.ContainSubstring("not a CIPD client package"))
-			})
+		t.Run("Bad package name", func(t *testing.T) {
+			f := newFixture(t)
+			code, body := call(t, f, "not/a/client", goodIID, "text")
+			assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, body, should.ContainSubstring("not a CIPD client package"))
+		})
 
-			t.Run("Bad instance ID", func(t *ftt.Test) {
-				code, body := call(goodPkg, "not-an-id", "text")
-				assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, body, should.ContainSubstring("not a valid package instance ID"))
-			})
+		t.Run("Bad instance ID", func(t *testing.T) {
+			f := newFixture(t)
+			code, body := call(t, f, goodPkg, "not-an-id", "text")
+			assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, body, should.ContainSubstring("not a valid package instance ID"))
+		})
 
-			t.Run("Missing instance", func(t *ftt.Test) {
-				badIID := common.ObjectRefToInstanceID(&caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA256,
-					HexDigest: strings.Repeat("d", 64),
-				})
-				code, body := call(goodPkg, badIID, "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Missing instance", func(t *testing.T) {
+			f := newFixture(t)
+			badIID := common.ObjectRefToInstanceID(&caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA256,
+				HexDigest: strings.Repeat("d", 64),
+			})
+			code, body := call(t, f, goodPkg, badIID, "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "no such instance",
   "status": "INSTANCE_NOT_FOUND"
 }`))
-			})
+		})
 
-			t.Run("No access", func(t *ftt.Test) {
-				ctx = as("someone@google.com")
-				code, body := call(goodPkg, goodIID, "text")
-				assert.Loosely(t, code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, body, should.ContainSubstring("not allowed to see it"))
-			})
+		t.Run("No access", func(t *testing.T) {
+			f := newFixture(t)
+			f.ctx = f.as("someone@google.com")
+			code, body := call(t, f, goodPkg, goodIID, "text")
+			assert.Loosely(t, code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, body, should.ContainSubstring("not allowed to see it"))
+		})
 
-			t.Run("Not extracted yet", func(t *ftt.Test) {
-				inst.ProcessorsPending = []string{proc.ProcID}
-				datastore.Delete(ctx, proc)
-				datastore.Put(ctx, inst)
+		t.Run("Not extracted yet", func(t *testing.T) {
+			f := newFixture(t)
+			f.inst.ProcessorsPending = []string{f.proc.ProcID}
+			datastore.Delete(f.ctx, f.proc)
+			datastore.Put(f.ctx, f.inst)
 
-				code, body := call(goodPkg, goodIID, "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+			code, body := call(t, f, goodPkg, goodIID, "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "the client binary is not extracted yet, try later",
   "status": "NOT_EXTRACTED_YET"
 }`))
-			})
+		})
 
-			t.Run("Fatal error during extraction", func(t *ftt.Test) {
-				setup(nil, "BOOM")
+		t.Run("Fatal error during extraction", func(t *testing.T) {
+			f := newFixture(t)
+			f.setup(nil, "BOOM")
 
-				code, body := call(goodPkg, goodIID, "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+			code, body := call(t, f, goodPkg, goodIID, "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "the client binary is not available: some processors failed to process this instance: cipd_client_binary:v1",
   "status": "ERROR"
 }`))
-			})
 		})
 	})
 }
@@ -5510,73 +5597,74 @@ func TestClientBootstrap(t *testing.T) {
 func TestLegacyHandlers(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ctx, _, as := testutil.TestingContext()
-		ctx = as("reader@example.com")
+	ctx, _, as := testutil.TestingContext()
+	ctx = as("reader@example.com")
 
-		meta := testutil.MetadataStore{}
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_READER,
-					Principals: []string{"user:reader@example.com"},
-				},
+	meta := testutil.MetadataStore{}
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"user:reader@example.com"},
 			},
+		},
+	})
+
+	cas := testutil.MockCAS{
+		GetObjectURLImpl: func(_ context.Context, r *caspb.GetObjectURLRequest) (*caspb.ObjectURL, error) {
+			return &caspb.ObjectURL{
+				SignedUrl: "http://fake/" + common.ObjectRefToInstanceID(r.Object),
+			}, nil
+		},
+	}
+	impl := newMockImpl(&meta, &cas)
+
+	inst1 := &model.Instance{
+		InstanceID:   strings.Repeat("a", 40),
+		Package:      model.PackageKey(ctx, "a/b"),
+		RegisteredBy: "user:reg@google.com",
+		RegisteredTs: testutil.TestTime,
+	}
+	inst2 := &model.Instance{
+		InstanceID: strings.Repeat("b", 40),
+		Package:    model.PackageKey(ctx, "a/b"),
+	}
+	assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}, inst1, inst2), should.BeNil)
+
+	// Make an ambiguous tag.
+	model.AttachTags(ctx, inst1, []*repopb.Tag{{Key: "k", Value: "v"}})
+	model.AttachTags(ctx, inst2, []*repopb.Tag{{Key: "k", Value: "v"}})
+
+	callHandler := func(t *testing.T, h router.Handler, f url.Values, ct string) (code int, body string) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h(&router.Context{
+			Request: (&http.Request{Form: f}).WithContext(ctx),
+			Writer:  rr,
 		})
-
-		cas := testutil.MockCAS{
-			GetObjectURLImpl: func(_ context.Context, r *caspb.GetObjectURLRequest) (*caspb.ObjectURL, error) {
-				return &caspb.ObjectURL{
-					SignedUrl: "http://fake/" + common.ObjectRefToInstanceID(r.Object),
-				}, nil
-			},
+		expCT := "text/plain; charset=utf-8"
+		if ct == "json" {
+			expCT = "application/json; charset=utf-8"
 		}
-		impl := newMockImpl(&meta, &cas)
+		assert.Loosely(t, rr.Header().Get("Content-Type"), should.Equal(expCT))
+		code = rr.Code
+		body = strings.TrimSpace(rr.Body.String())
+		return
+	}
 
-		inst1 := &model.Instance{
-			InstanceID:   strings.Repeat("a", 40),
-			Package:      model.PackageKey(ctx, "a/b"),
-			RegisteredBy: "user:reg@google.com",
-			RegisteredTs: testutil.TestTime,
-		}
-		inst2 := &model.Instance{
-			InstanceID: strings.Repeat("b", 40),
-			Package:    model.PackageKey(ctx, "a/b"),
-		}
-		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/b"}, inst1, inst2), should.BeNil)
-
-		// Make an ambiguous tag.
-		model.AttachTags(ctx, inst1, []*repopb.Tag{{Key: "k", Value: "v"}})
-		model.AttachTags(ctx, inst2, []*repopb.Tag{{Key: "k", Value: "v"}})
-
-		callHandler := func(h router.Handler, f url.Values, ct string) (code int, body string) {
-			rr := httptest.NewRecorder()
-			h(&router.Context{
-				Request: (&http.Request{Form: f}).WithContext(ctx),
-				Writer:  rr,
-			})
-			expCT := "text/plain; charset=utf-8"
-			if ct == "json" {
-				expCT = "application/json; charset=utf-8"
-			}
-			assert.Loosely(t, rr.Header().Get("Content-Type"), should.Equal(expCT))
-			code = rr.Code
-			body = strings.TrimSpace(rr.Body.String())
-			return
+	t.Run("handleLegacyInstance works", func(t *testing.T) {
+		callInstance := func(t *testing.T, pkg, iid, ct string) (code int, body string) {
+			t.Helper()
+			return callHandler(t, adaptGrpcErr(impl.handleLegacyInstance), url.Values{
+				"package_name": {pkg},
+				"instance_id":  {iid},
+			}, ct)
 		}
 
-		t.Run("handleLegacyInstance works", func(t *ftt.Test) {
-			callInstance := func(pkg, iid, ct string) (code int, body string) {
-				return callHandler(adaptGrpcErr(impl.handleLegacyInstance), url.Values{
-					"package_name": {pkg},
-					"instance_id":  {iid},
-				}, ct)
-			}
-
-			t.Run("Happy path", func(t *ftt.Test) {
-				code, body := callInstance("a/b", strings.Repeat("a", 40), "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Happy path", func(t *testing.T) {
+			code, body := callInstance(t, "a/b", strings.Repeat("a", 40), "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "fetch_url": "http://fake/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "instance": {
     "package_name": "a/b",
@@ -5587,9 +5675,9 @@ func TestLegacyHandlers(t *testing.T) {
   "status": "SUCCESS"
 }`))
 
-				code, body = callInstance("a/b", strings.Repeat("b", 40), "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+			code, body = callInstance(t, "a/b", strings.Repeat("b", 40), "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "fetch_url": "http://fake/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "instance": {
     "package_name": "a/b",
@@ -5597,82 +5685,82 @@ func TestLegacyHandlers(t *testing.T) {
   },
   "status": "SUCCESS"
 }`))
-			})
+		})
 
-			t.Run("Bad package", func(t *ftt.Test) {
-				code, body := callInstance("///", strings.Repeat("a", 40), "plain")
-				assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, body, should.ContainSubstring("invalid package name"))
-			})
+		t.Run("Bad package", func(t *testing.T) {
+			code, body := callInstance(t, "///", strings.Repeat("a", 40), "plain")
+			assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, body, should.ContainSubstring("invalid package name"))
+		})
 
-			t.Run("Bad instance ID", func(t *ftt.Test) {
-				code, body := callInstance("a/b", strings.Repeat("a", 99), "plain")
-				assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, body, should.ContainSubstring("not a valid package instance ID"))
-			})
+		t.Run("Bad instance ID", func(t *testing.T) {
+			code, body := callInstance(t, "a/b", strings.Repeat("a", 99), "plain")
+			assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, body, should.ContainSubstring("not a valid package instance ID"))
+		})
 
-			t.Run("No access", func(t *ftt.Test) {
-				code, body := callInstance("z/z/z", strings.Repeat("a", 40), "plain")
-				assert.Loosely(t, code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, body, should.ContainSubstring("not allowed to see"))
-			})
+		t.Run("No access", func(t *testing.T) {
+			code, body := callInstance(t, "z/z/z", strings.Repeat("a", 40), "plain")
+			assert.Loosely(t, code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, body, should.ContainSubstring("not allowed to see"))
+		})
 
-			t.Run("Missing pkg", func(t *ftt.Test) {
-				code, body := callInstance("a/z/z", strings.Repeat("a", 40), "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Missing pkg", func(t *testing.T) {
+			code, body := callInstance(t, "a/z/z", strings.Repeat("a", 40), "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "no such package: a/z/z",
   "status": "INSTANCE_NOT_FOUND"
 }`))
-			})
 		})
+	})
 
-		t.Run("handleLegacyResolve works", func(t *ftt.Test) {
-			callResolve := func(pkg, ver, ct string) (code int, body string) {
-				return callHandler(adaptGrpcErr(impl.handleLegacyResolve), url.Values{
-					"package_name": {pkg},
-					"version":      {ver},
-				}, ct)
-			}
+	t.Run("handleLegacyResolve works", func(t *testing.T) {
+		callResolve := func(t *testing.T, pkg, ver, ct string) (code int, body string) {
+			t.Helper()
+			return callHandler(t, adaptGrpcErr(impl.handleLegacyResolve), url.Values{
+				"package_name": {pkg},
+				"version":      {ver},
+			}, ct)
+		}
 
-			t.Run("Happy path", func(t *ftt.Test) {
-				code, body := callResolve("a/b", strings.Repeat("a", 40), "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Happy path", func(t *testing.T) {
+			code, body := callResolve(t, "a/b", strings.Repeat("a", 40), "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "status": "SUCCESS"
 }`))
-			})
+		})
 
-			t.Run("Bad request", func(t *ftt.Test) {
-				code, body := callResolve("///", strings.Repeat("a", 40), "plain")
-				assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, body, should.ContainSubstring("invalid package name"))
-			})
+		t.Run("Bad request", func(t *testing.T) {
+			code, body := callResolve(t, "///", strings.Repeat("a", 40), "plain")
+			assert.Loosely(t, code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, body, should.ContainSubstring("invalid package name"))
+		})
 
-			t.Run("No access", func(t *ftt.Test) {
-				code, body := callResolve("z/z/z", strings.Repeat("a", 40), "plain")
-				assert.Loosely(t, code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, body, should.ContainSubstring("not allowed to see"))
-			})
+		t.Run("No access", func(t *testing.T) {
+			code, body := callResolve(t, "z/z/z", strings.Repeat("a", 40), "plain")
+			assert.Loosely(t, code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, body, should.ContainSubstring("not allowed to see"))
+		})
 
-			t.Run("Missing pkg", func(t *ftt.Test) {
-				code, body := callResolve("a/z/z", strings.Repeat("a", 40), "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Missing pkg", func(t *testing.T) {
+			code, body := callResolve(t, "a/z/z", strings.Repeat("a", 40), "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "no such package: a/z/z",
   "status": "INSTANCE_NOT_FOUND"
 }`))
-			})
+		})
 
-			t.Run("Ambiguous version", func(t *ftt.Test) {
-				code, body := callResolve("a/b", "k:v", "json")
-				assert.Loosely(t, code, should.Equal(http.StatusOK))
-				assert.Loosely(t, body, should.Equal(`{
+		t.Run("Ambiguous version", func(t *testing.T) {
+			code, body := callResolve(t, "a/b", "k:v", "json")
+			assert.Loosely(t, code, should.Equal(http.StatusOK))
+			assert.Loosely(t, body, should.Equal(`{
   "error_message": "ambiguity when resolving the tag, more than one instance has it",
   "status": "AMBIGUOUS_VERSION"
 }`))
-			})
 		})
 	})
 }
@@ -5680,7 +5768,7 @@ func TestLegacyHandlers(t *testing.T) {
 func TestParseDownloadPath(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("OK", t, func(t *ftt.Test) {
+	t.Run("OK", func(t *testing.T) {
 		pkg, ver, err := parseDownloadPath("/a/b/c/+/latest")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, pkg, should.Equal("a/b/c"))
@@ -5697,7 +5785,7 @@ func TestParseDownloadPath(t *testing.T) {
 		assert.Loosely(t, ver, should.Equal(strings.Repeat("a", 40)))
 	})
 
-	ftt.Run("Bad chunks", t, func(t *ftt.Test) {
+	t.Run("Bad chunks", func(t *testing.T) {
 		_, _, err := parseDownloadPath("/+/latest")
 		assert.Loosely(t, err, should.ErrLike(`should have form`))
 
@@ -5708,7 +5796,7 @@ func TestParseDownloadPath(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`should have form`))
 	})
 
-	ftt.Run("Bad package", t, func(t *ftt.Test) {
+	t.Run("Bad package", func(t *testing.T) {
 		_, _, err := parseDownloadPath("BAD/+/latest")
 		assert.Loosely(t, err, should.ErrLike(`invalid package name`))
 
@@ -5719,7 +5807,7 @@ func TestParseDownloadPath(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`invalid package name`))
 	})
 
-	ftt.Run("Bad version", t, func(t *ftt.Test) {
+	t.Run("Bad version", func(t *testing.T) {
 		_, _, err := parseDownloadPath("a/+/")
 		assert.Loosely(t, err, should.ErrLike(`bad version`))
 
@@ -5742,7 +5830,17 @@ func (m *MockVSA) VerifySoftwareArtifact(ctx context.Context, inst *model.Instan
 func TestVSA(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx  context.Context
+		mvsa *MockVSA
+		cas  *testutil.MockCAS
+		impl *repoImpl
+		inst *model.Instance
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext()
 		ctx = as("owner@google.com")
 
@@ -5759,9 +5857,9 @@ func TestVSA(t *testing.T) {
 		mvsa := &MockVSA{
 			resp: &vsapb.VerifySoftwareArtifactResponse{Allowed: true, VerificationSummary: "vsa content"},
 		}
-		cas := testutil.MockCAS{}
+		cas := &testutil.MockCAS{}
 
-		impl := newMockImpl(&meta, &cas)
+		impl := newMockImpl(&meta, cas)
 		impl.vsa = mvsa
 		impl.registerTasks()
 
@@ -5786,115 +5884,133 @@ func TestVSA(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("RegisterInstance", func(t *ftt.Test) {
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+		return &fixture{
+			ctx:  ctx,
+			mvsa: mvsa,
+			cas:  cas,
+			impl: impl,
+			inst: inst,
+		}
+	}
+
+	t.Run("RegisterInstance", func(t *testing.T) {
+		setupReg := func(t *testing.T) *fixture {
+			t.Helper()
+			f := setup(t)
+			f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
 				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
 			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
 				return testutil.NewMockGSReader(makePackageZip("a/pkg")), nil
 			}
+			return f
+		}
 
-			t.Run("Success", func(t *ftt.Test) {
-				resp, err := impl.RegisterInstance(ctx, &repopb.Instance{
-					Package: "a/pkg",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA256,
-						HexDigest: strings.Repeat("2", 64),
-					},
-					Attestations: "attestation bundle",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_REGISTERED))
-
-				m, err := model.ListMetadata(ctx, (&model.Instance{}).FromProto(ctx, resp.Instance))
-				assert.NoErr(t, err)
-				assert.Loosely(t, m, should.HaveLength(1))
-				assert.Loosely(t, m[0].Key, should.Equal(slsaVSAKey))
-				assert.Loosely(t, m[0].Value, should.Match([]byte("vsa content")))
+		t.Run("Success", func(t *testing.T) {
+			f := setupReg(t)
+			resp, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+				Package: "a/pkg",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA256,
+					HexDigest: strings.Repeat("2", 64),
+				},
+				Attestations: "attestation bundle",
 			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_REGISTERED))
 
-			t.Run("Already registered", func(t *ftt.Test) {
-				// Register it first without VSA.
-				instance := (&model.Instance{
-					RegisteredBy: "user:someone@google.com",
-				}).FromProto(ctx, inst.Proto(true))
-				_, _, err := model.RegisterInstance(ctx, instance, nil, nil)
-				assert.NoErr(t, err)
-
-				resp, err := impl.RegisterInstance(ctx, &repopb.Instance{
-					Package:      "a/pkg",
-					Instance:     inst.Proto(true).Instance,
-					Attestations: "attestation bundle",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_ALREADY_REGISTERED))
-
-				m, err := model.ListMetadata(ctx, instance)
-				assert.NoErr(t, err)
-				assert.Loosely(t, m, should.HaveLength(1))
-				assert.Loosely(t, m[0].Key, should.Equal(slsaVSAKey))
-				assert.Loosely(t, m[0].Value, should.Match([]byte("vsa content")))
-			})
-
-			t.Run("Verification failure", func(t *ftt.Test) {
-				mvsa.resp = &vsapb.VerifySoftwareArtifactResponse{
-					Allowed:             false,
-					RejectionMessage:    "rejected",
-					VerificationSummary: "should be ignored",
-				}
-
-				_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-					Package:      "a/pkg/new",
-					Instance:     inst.Proto(true).Instance,
-					Attestations: "bad bundle",
-				})
-				assert.ErrIsLike(t, err, "attestations verification rejected: rejected")
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			})
-
-			t.Run("API error", func(t *ftt.Test) {
-				mvsa.resp = nil
-				mvsa.err = fmt.Errorf("something wrong")
-				_, err := impl.RegisterInstance(ctx, &repopb.Instance{
-					Package:      "a/pkg/new",
-					Instance:     inst.Proto(true).Instance,
-					Attestations: "attestation bundle",
-				})
-				assert.ErrIsLike(t, err, "something wrong")
-			})
+			m, err := model.ListMetadata(f.ctx, (&model.Instance{}).FromProto(f.ctx, resp.Instance))
+			assert.NoErr(t, err)
+			assert.Loosely(t, m, should.HaveLength(1))
+			assert.Loosely(t, m[0].Key, should.Equal(slsaVSAKey))
+			assert.Loosely(t, m[0].Value, should.Match([]byte("vsa content")))
 		})
 
-		t.Run("Exemption", func(t *ftt.Test) {
-			impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-				return &prefixcfg.Entry{
-					Global: prefixcfg.DefaultGlobalGroups(),
-					Service: &prefixcfg.ServiceEntry{
-						EnableLegacyAclFallback:           true,
-						ExemptFromVerifySoftwareArtifacts: true,
-					},
-				}, nil
-			}
+		t.Run("Already registered", func(t *testing.T) {
+			f := setupReg(t)
+			// Register it first without VSA.
+			instance := (&model.Instance{
+				RegisteredBy: "user:someone@google.com",
+			}).FromProto(f.ctx, f.inst.Proto(true))
+			_, _, err := model.RegisterInstance(f.ctx, instance, nil, nil)
+			assert.NoErr(t, err)
 
-			cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
-				return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
-			}
-			cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
-				return testutil.NewMockGSReader(makePackageZip("a/pkg")), nil
-			}
-
-			t.Run("RegisterInstance", func(t *ftt.Test) {
-				mvsa.err = status.Errorf(codes.Internal, "should not be called")
-				resp, err := impl.RegisterInstance(ctx, &repopb.Instance{
-					Package: "a/pkg",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA256,
-						HexDigest: strings.Repeat("e", 64),
-					},
-					Attestations: "some attestations",
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_REGISTERED))
+			resp, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+				Package:      "a/pkg",
+				Instance:     f.inst.Proto(true).Instance,
+				Attestations: "attestation bundle",
 			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_ALREADY_REGISTERED))
+
+			m, err := model.ListMetadata(f.ctx, instance)
+			assert.NoErr(t, err)
+			assert.Loosely(t, m, should.HaveLength(1))
+			assert.Loosely(t, m[0].Key, should.Equal(slsaVSAKey))
+			assert.Loosely(t, m[0].Value, should.Match([]byte("vsa content")))
+		})
+
+		t.Run("Verification failure", func(t *testing.T) {
+			f := setupReg(t)
+			f.mvsa.resp = &vsapb.VerifySoftwareArtifactResponse{
+				Allowed:             false,
+				RejectionMessage:    "rejected",
+				VerificationSummary: "should be ignored",
+			}
+
+			_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+				Package:      "a/pkg/new",
+				Instance:     f.inst.Proto(true).Instance,
+				Attestations: "bad bundle",
+			})
+			assert.ErrIsLike(t, err, "attestations verification rejected: rejected")
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		})
+
+		t.Run("API error", func(t *testing.T) {
+			f := setupReg(t)
+			f.mvsa.resp = nil
+			f.mvsa.err = fmt.Errorf("something wrong")
+			_, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+				Package:      "a/pkg/new",
+				Instance:     f.inst.Proto(true).Instance,
+				Attestations: "attestation bundle",
+			})
+			assert.ErrIsLike(t, err, "something wrong")
+		})
+	})
+
+	t.Run("Exemption", func(t *testing.T) {
+		f := setup(t)
+		f.impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+			return &prefixcfg.Entry{
+				Global: prefixcfg.DefaultGlobalGroups(),
+				Service: &prefixcfg.ServiceEntry{
+					EnableLegacyAclFallback:           true,
+					ExemptFromVerifySoftwareArtifacts: true,
+				},
+			}, nil
+		}
+
+		f.cas.BeginUploadImpl = func(context.Context, *caspb.BeginUploadRequest) (*caspb.UploadOperation, error) {
+			return nil, status.Errorf(codes.AlreadyExists, "already uploaded")
+		}
+		f.cas.GetReaderImpl = func(_ context.Context, ref *caspb.ObjectRef, userProject string) (gs.Reader, error) {
+			return testutil.NewMockGSReader(makePackageZip("a/pkg")), nil
+		}
+
+		t.Run("RegisterInstance", func(t *testing.T) {
+			f.mvsa.err = status.Errorf(codes.Internal, "should not be called")
+			resp, err := f.impl.RegisterInstance(f.ctx, &repopb.Instance{
+				Package: "a/pkg",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA256,
+					HexDigest: strings.Repeat("e", 64),
+				},
+				Attestations: "some attestations",
+			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Status, should.Equal(repopb.RegistrationStatus_REGISTERED))
 		})
 	})
 }
