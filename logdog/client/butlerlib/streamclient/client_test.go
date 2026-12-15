@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,49 +26,51 @@ import (
 func TestClientGeneral(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`General Client checks`, t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run(`fails to instantiate a Client with an invalid protocol.`, func(t *ftt.Test) {
-			_, err := New("notreal:foo", "")
-			assert.Loosely(t, err, should.ErrLike("no protocol registered for [notreal]"))
-		})
-
+	setupFake := func(t *testing.T) (Fake, *Client) {
+		t.Helper()
 		scFake := NewFake()
-		defer scFake.Unregister()
+		t.Cleanup(scFake.Unregister)
 
-		t.Run(`ForProcess used with datagram stream`, func(t *ftt.Test) {
-			client, err := New(scFake.StreamServerPath(), "")
-			assert.Loosely(t, err, should.BeNil)
+		client, err := New(scFake.StreamServerPath(), "")
+		assert.Loosely(t, err, should.BeNil)
+		return scFake, client
+	}
 
-			_, err = client.NewDatagramStream(ctx, "test", ForProcess())
-			assert.Loosely(t, err, should.ErrLike("cannot specify ForProcess on a datagram stream"))
-		})
+	t.Run(`fails to instantiate a Client with an invalid protocol.`, func(t *testing.T) {
+		_, err := New("notreal:foo", "")
+		assert.Loosely(t, err, should.ErrLike("no protocol registered for [notreal]"))
+	})
 
-		t.Run(`bad options`, func(t *ftt.Test) {
-			client, err := New(scFake.StreamServerPath(), "")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`ForProcess used with datagram stream`, func(t *testing.T) {
+		_, client := setupFake(t)
 
-			_, err = client.NewStream(ctx, "test", WithTags("bad+@!tag", "value"))
-			assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
+		_, err := client.NewDatagramStream(ctx, "test", ForProcess())
+		assert.Loosely(t, err, should.ErrLike("cannot specify ForProcess on a datagram stream"))
+	})
 
-			// for coverage, whee.
-			_, err = client.NewStream(ctx, "test", WithTags("bad+@!tag", "value"), Binary())
-			assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
+	t.Run(`bad options`, func(t *testing.T) {
+		_, client := setupFake(t)
 
-			_, err = client.NewDatagramStream(ctx, "test", WithTags("bad+@!tag", "value"))
-			assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
-		})
+		_, err := client.NewStream(ctx, "test", WithTags("bad+@!tag", "value"))
+		assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
 
-		t.Run(`simulated stream errors`, func(t *ftt.Test) {
-			t.Run(`connection error`, func(t *ftt.Test) {
-				client, err := New(scFake.StreamServerPath(), "")
-				assert.Loosely(t, err, should.BeNil)
-				scFake.SetError(errors.New("bad juju"))
+		// for coverage, whee.
+		_, err = client.NewStream(ctx, "test", WithTags("bad+@!tag", "value"), Binary())
+		assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
 
-				_, err = client.NewStream(ctx, "test")
-				assert.Loosely(t, err, should.ErrLike(`stream "test": bad juju`))
-			})
+		_, err = client.NewDatagramStream(ctx, "test", WithTags("bad+@!tag", "value"))
+		assert.Loosely(t, err, should.ErrLike(`invalid tag "bad+@!tag"`))
+	})
+
+	t.Run(`simulated stream errors`, func(t *testing.T) {
+		t.Run(`connection error`, func(t *testing.T) {
+			scFake, client := setupFake(t)
+			scFake.SetError(errors.New("bad juju"))
+
+			_, err := client.NewStream(ctx, "test")
+			assert.Loosely(t, err, should.ErrLike(`stream "test": bad juju`))
 		})
 	})
 }

@@ -18,11 +18,11 @@
 package streamclient
 
 import (
+	"context"
 	"net"
 	"os"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,11 +30,12 @@ import (
 func TestUnixClient(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`test unix`, t, func(t *ftt.Test) {
-		defer timebomb()()
+	runWireProtocolTest(t, func(t *testing.T) (context.Context, <-chan net.Conn, *Client) {
+		t.Helper()
+		t.Cleanup(timebomb())
 
 		ctx, cancel := mkTestCtx()
-		defer cancel()
+		t.Cleanup(cancel)
 
 		f, err := os.CreateTemp("", "")
 		assert.Loosely(t, err, should.BeNil)
@@ -49,6 +50,6 @@ func TestUnixClient(t *testing.T) {
 		client, err := New("unix:"+name, "")
 		assert.Loosely(t, err, should.BeNil)
 
-		runWireProtocolTest(ctx, t, dataChan, client, true)
-	})
+		return ctx, dataChan, client
+	}, true)
 }

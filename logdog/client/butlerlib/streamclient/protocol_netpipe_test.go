@@ -18,6 +18,7 @@
 package streamclient
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -25,9 +26,9 @@ import (
 
 	"github.com/Microsoft/go-winio"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
+
 	"go.chromium.org/luci/logdog/client/butlerlib/streamproto"
 )
 
@@ -39,11 +40,12 @@ func TestNamedPipe(t *testing.T) {
 
 	counter := 0
 
-	ftt.Run(`test windows NamedPipe`, t, func(t *ftt.Test) {
-		defer timebomb()()
+	runWireProtocolTest(t, func(t *testing.T) (context.Context, <-chan net.Conn, *Client) {
+		t.Helper()
+		t.Cleanup(timebomb())
 
 		ctx, cancel := mkTestCtx()
-		defer cancel()
+		t.Cleanup(cancel)
 
 		name := fmt.Sprintf(`streamclient.test.%d.%d`, os.Getpid(), counter)
 		counter++
@@ -54,6 +56,6 @@ func TestNamedPipe(t *testing.T) {
 		client, err := New("net.pipe:"+name, "")
 		assert.Loosely(t, err, should.BeNil)
 
-		runWireProtocolTest(ctx, t, dataChan, client, true)
-	})
+		return ctx, dataChan, client
+	}, true)
 }

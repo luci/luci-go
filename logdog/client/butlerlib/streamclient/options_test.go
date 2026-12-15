@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,64 +28,70 @@ import (
 func TestOptions(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`options`, t, func(t *ftt.Test) {
+	ctx, _ := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
+
+	t.Run(`defaults`, func(t *testing.T) {
 		scFake, client := NewUnregisteredFake("")
 
-		ctx, _ := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
+		_, err := client.NewStream(ctx, "test")
+		assert.Loosely(t, err, should.BeNil)
+		defaultFlags := scFake.Data()["test"].GetFlags()
+		assert.Loosely(t, defaultFlags.ContentType, should.Equal("text/plain; charset=utf-8"))
+		assert.Loosely(t, defaultFlags.Timestamp.Time(), should.Match(testclock.TestTimeUTC))
+		assert.Loosely(t, defaultFlags.Tags, should.BeEmpty)
+	})
 
-		t.Run(`defaults`, func(t *ftt.Test) {
-			_, err := client.NewStream(ctx, "test")
-			assert.Loosely(t, err, should.BeNil)
-			defaultFlags := scFake.Data()["test"].GetFlags()
-			assert.Loosely(t, defaultFlags.ContentType, should.Equal("text/plain; charset=utf-8"))
-			assert.Loosely(t, defaultFlags.Timestamp.Time(), should.Match(testclock.TestTimeUTC))
-			assert.Loosely(t, defaultFlags.Tags, should.BeEmpty)
-		})
+	t.Run(`can change content type`, func(t *testing.T) {
+		scFake, client := NewUnregisteredFake("")
 
-		t.Run(`can change content type`, func(t *ftt.Test) {
-			_, err := client.NewStream(ctx, "test", WithContentType("narple"))
-			assert.Loosely(t, err, should.BeNil)
-			testFlags := scFake.Data()["test"].GetFlags()
-			assert.Loosely(t, testFlags.ContentType, should.Equal("narple"))
-		})
+		_, err := client.NewStream(ctx, "test", WithContentType("narple"))
+		assert.Loosely(t, err, should.BeNil)
+		testFlags := scFake.Data()["test"].GetFlags()
+		assert.Loosely(t, testFlags.ContentType, should.Equal("narple"))
+	})
 
-		t.Run(`can set initial timestamp`, func(t *ftt.Test) {
-			_, err := client.NewStream(ctx, "test", WithTimestamp(testclock.TestRecentTimeUTC))
-			assert.Loosely(t, err, should.BeNil)
-			testFlags := scFake.Data()["test"].GetFlags()
-			assert.Loosely(t, testFlags.Timestamp.Time(), should.Match(testclock.TestRecentTimeUTC))
-		})
+	t.Run(`can set initial timestamp`, func(t *testing.T) {
+		scFake, client := NewUnregisteredFake("")
 
-		t.Run(`can set tags nicely`, func(t *ftt.Test) {
-			_, err := client.NewStream(ctx, "test", WithTags(
-				"key1", "value",
-				"key2", "value",
-			))
-			assert.Loosely(t, err, should.BeNil)
-			testFlags := scFake.Data()["test"].GetFlags()
-			assert.Loosely(t, testFlags.Tags, should.Match(streamproto.TagMap{
-				"key1": "value",
-				"key2": "value",
-			}))
-		})
+		_, err := client.NewStream(ctx, "test", WithTimestamp(testclock.TestRecentTimeUTC))
+		assert.Loosely(t, err, should.BeNil)
+		testFlags := scFake.Data()["test"].GetFlags()
+		assert.Loosely(t, testFlags.Timestamp.Time(), should.Match(testclock.TestRecentTimeUTC))
+	})
 
-		t.Run(`WithTags expects an even number of args`, func(t *ftt.Test) {
-			assert.Loosely(t, func() {
-				WithTags("hi")
-			}, should.PanicLike("even number of arguments"))
-		})
+	t.Run(`can set tags nicely`, func(t *testing.T) {
+		scFake, client := NewUnregisteredFake("")
 
-		t.Run(`can set tags practically`, func(t *ftt.Test) {
-			_, err := client.NewStream(ctx, "test", WithTagMap(map[string]string{
-				"key1": "value",
-				"key2": "value",
-			}))
-			assert.Loosely(t, err, should.BeNil)
-			testFlags := scFake.Data()["test"].GetFlags()
-			assert.Loosely(t, testFlags.Tags, should.Match(streamproto.TagMap{
-				"key1": "value",
-				"key2": "value",
-			}))
-		})
+		_, err := client.NewStream(ctx, "test", WithTags(
+			"key1", "value",
+			"key2", "value",
+		))
+		assert.Loosely(t, err, should.BeNil)
+		testFlags := scFake.Data()["test"].GetFlags()
+		assert.Loosely(t, testFlags.Tags, should.Match(streamproto.TagMap{
+			"key1": "value",
+			"key2": "value",
+		}))
+	})
+
+	t.Run(`WithTags expects an even number of args`, func(t *testing.T) {
+		assert.Loosely(t, func() {
+			WithTags("hi")
+		}, should.PanicLike("even number of arguments"))
+	})
+
+	t.Run(`can set tags practically`, func(t *testing.T) {
+		scFake, client := NewUnregisteredFake("")
+
+		_, err := client.NewStream(ctx, "test", WithTagMap(map[string]string{
+			"key1": "value",
+			"key2": "value",
+		}))
+		assert.Loosely(t, err, should.BeNil)
+		testFlags := scFake.Data()["test"].GetFlags()
+		assert.Loosely(t, testFlags.Tags, should.Match(streamproto.TagMap{
+			"key1": "value",
+			"key2": "value",
+		}))
 	})
 }

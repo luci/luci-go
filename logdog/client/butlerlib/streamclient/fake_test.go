@@ -22,7 +22,6 @@ import (
 	"go.chromium.org/luci/common/clock/clockflag"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,123 +32,125 @@ import (
 func TestFakeProtocol(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`"fake" protocol Client`, t, func(t *ftt.Test) {
-		ctx, _ := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
+	ctx, _ := testclock.UseTime(context.Background(), testclock.TestTimeUTC)
 
-		t.Run(`good`, func(t *ftt.Test) {
+	t.Run(`good`, func(t *testing.T) {
+		t.Run(`can use a text stream`, func(t *testing.T) {
 			scFake, client := NewUnregisteredFake("namespace")
 
-			t.Run(`can use a text stream`, func(t *ftt.Test) {
-				stream, err := client.NewStream(ctx, "test")
-				assert.Loosely(t, err, should.BeNil)
+			stream, err := client.NewStream(ctx, "test")
+			assert.Loosely(t, err, should.BeNil)
 
-				n, err := stream.Write([]byte("hi"))
-				assert.Loosely(t, n, should.Equal(2))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, stream.Close(), should.BeNil)
+			n, err := stream.Write([]byte("hi"))
+			assert.Loosely(t, n, should.Equal(2))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, stream.Close(), should.BeNil)
 
-				streamData := scFake.Data()["namespace/test"]
-				assert.Loosely(t, streamData, should.NotBeNil)
-				assert.Loosely(t, streamData.GetStreamData(), should.Equal("hi"))
-				assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{}))
-				assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
-					Name:        "namespace/test",
-					ContentType: "text/plain; charset=utf-8",
-					Type:        streamproto.StreamType(logpb.StreamType_TEXT),
-					Timestamp:   clockflag.Time(testclock.TestTimeUTC),
-					Tags:        nil,
-				}))
-			})
-
-			t.Run(`can use a binary stream`, func(t *ftt.Test) {
-				stream, err := client.NewStream(ctx, "test", Binary())
-				assert.Loosely(t, err, should.BeNil)
-
-				n, err := stream.Write([]byte{0, 1, 2, 3})
-				assert.Loosely(t, n, should.Equal(4))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, stream.Close(), should.BeNil)
-
-				streamData := scFake.Data()["namespace/test"]
-				assert.Loosely(t, streamData, should.NotBeNil)
-				assert.Loosely(t, streamData.GetStreamData(), should.Equal("\x00\x01\x02\x03"))
-				assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{}))
-				assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
-					Name:        "namespace/test",
-					ContentType: "application/octet-stream",
-					Type:        streamproto.StreamType(logpb.StreamType_BINARY),
-					Timestamp:   clockflag.Time(testclock.TestTimeUTC),
-					Tags:        nil,
-				}))
-			})
-
-			t.Run(`can use a datagram stream`, func(t *ftt.Test) {
-				stream, err := client.NewDatagramStream(ctx, "test")
-				assert.Loosely(t, err, should.BeNil)
-
-				assert.Loosely(t, stream.WriteDatagram([]byte("hi")), should.BeNil)
-				assert.Loosely(t, stream.WriteDatagram([]byte("there")), should.BeNil)
-				assert.Loosely(t, stream.Close(), should.BeNil)
-
-				streamData := scFake.Data()["namespace/test"]
-				assert.Loosely(t, streamData, should.NotBeNil)
-				assert.Loosely(t, streamData.GetStreamData(), should.BeEmpty)
-				assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{"hi", "there"}))
-				assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
-					Name:        "namespace/test",
-					ContentType: "application/x-logdog-datagram",
-					Type:        streamproto.StreamType(logpb.StreamType_DATAGRAM),
-					Timestamp:   clockflag.Time(testclock.TestTimeUTC),
-					Tags:        nil,
-				}))
-			})
+			streamData := scFake.Data()["namespace/test"]
+			assert.Loosely(t, streamData, should.NotBeNil)
+			assert.Loosely(t, streamData.GetStreamData(), should.Equal("hi"))
+			assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{}))
+			assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
+				Name:        "namespace/test",
+				ContentType: "text/plain; charset=utf-8",
+				Type:        streamproto.StreamType(logpb.StreamType_TEXT),
+				Timestamp:   clockflag.Time(testclock.TestTimeUTC),
+				Tags:        nil,
+			}))
 		})
 
-		t.Run(`bad`, func(t *ftt.Test) {
-			t.Run(`duplicate stream`, func(t *ftt.Test) {
+		t.Run(`can use a binary stream`, func(t *testing.T) {
+			scFake, client := NewUnregisteredFake("namespace")
+
+			stream, err := client.NewStream(ctx, "test", Binary())
+			assert.Loosely(t, err, should.BeNil)
+
+			n, err := stream.Write([]byte{0, 1, 2, 3})
+			assert.Loosely(t, n, should.Equal(4))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, stream.Close(), should.BeNil)
+
+			streamData := scFake.Data()["namespace/test"]
+			assert.Loosely(t, streamData, should.NotBeNil)
+			assert.Loosely(t, streamData.GetStreamData(), should.Equal("\x00\x01\x02\x03"))
+			assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{}))
+			assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
+				Name:        "namespace/test",
+				ContentType: "application/octet-stream",
+				Type:        streamproto.StreamType(logpb.StreamType_BINARY),
+				Timestamp:   clockflag.Time(testclock.TestTimeUTC),
+				Tags:        nil,
+			}))
+		})
+
+		t.Run(`can use a datagram stream`, func(t *testing.T) {
+			scFake, client := NewUnregisteredFake("namespace")
+
+			stream, err := client.NewDatagramStream(ctx, "test")
+			assert.Loosely(t, err, should.BeNil)
+
+			assert.Loosely(t, stream.WriteDatagram([]byte("hi")), should.BeNil)
+			assert.Loosely(t, stream.WriteDatagram([]byte("there")), should.BeNil)
+			assert.Loosely(t, stream.Close(), should.BeNil)
+
+			streamData := scFake.Data()["namespace/test"]
+			assert.Loosely(t, streamData, should.NotBeNil)
+			assert.Loosely(t, streamData.GetStreamData(), should.BeEmpty)
+			assert.Loosely(t, streamData.GetDatagrams(), should.Match([]string{"hi", "there"}))
+			assert.Loosely(t, streamData.GetFlags(), should.Match(streamproto.Flags{
+				Name:        "namespace/test",
+				ContentType: "application/x-logdog-datagram",
+				Type:        streamproto.StreamType(logpb.StreamType_DATAGRAM),
+				Timestamp:   clockflag.Time(testclock.TestTimeUTC),
+				Tags:        nil,
+			}))
+		})
+	})
+
+	t.Run(`bad`, func(t *testing.T) {
+		t.Run(`duplicate stream`, func(t *testing.T) {
+			_, client := NewUnregisteredFake("")
+
+			stream, err := client.NewStream(ctx, "test")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, stream.Close(), should.BeNil)
+
+			_, err = client.NewStream(ctx, "test")
+			assert.Loosely(t, err, should.ErrLike(`stream "test": stream "test" already dialed`))
+
+			_, err = client.NewStream(ctx, "test", Binary())
+			assert.Loosely(t, err, should.ErrLike(`stream "test": stream "test" already dialed`))
+
+			_, err = client.NewDatagramStream(ctx, "test")
+			assert.Loosely(t, err, should.ErrLike(`datagram stream "test": stream "test" already dialed`))
+		})
+
+		t.Run(`simulated stream errors`, func(t *testing.T) {
+			t.Run(`connection error`, func(t *testing.T) {
+				scFake, client := NewUnregisteredFake("")
+				scFake.SetError(errors.New("bad juju"))
+
+				_, err := client.NewStream(ctx, "test")
+				assert.Loosely(t, err, should.ErrLike(`stream "test": bad juju`))
+			})
+
+			t.Run(`use of a stream after close`, func(t *testing.T) {
 				_, client := NewUnregisteredFake("")
 
 				stream, err := client.NewStream(ctx, "test")
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, stream.Close(), should.BeNil)
 
-				_, err = client.NewStream(ctx, "test")
-				assert.Loosely(t, err, should.ErrLike(`stream "test": stream "test" already dialed`))
+				assert.Loosely(t, stream.Close(), should.ErrLike(io.ErrClosedPipe))
+				_, err = stream.Write([]byte("hi"))
+				assert.Loosely(t, err, should.ErrLike(io.ErrClosedPipe))
 
-				_, err = client.NewStream(ctx, "test", Binary())
-				assert.Loosely(t, err, should.ErrLike(`stream "test": stream "test" already dialed`))
+				stream2, err := client.NewDatagramStream(ctx, "test2")
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, stream2.Close(), should.BeNil)
 
-				_, err = client.NewDatagramStream(ctx, "test")
-				assert.Loosely(t, err, should.ErrLike(`datagram stream "test": stream "test" already dialed`))
-			})
-
-			t.Run(`simulated stream errors`, func(t *ftt.Test) {
-				t.Run(`connection error`, func(t *ftt.Test) {
-					scFake, client := NewUnregisteredFake("")
-					scFake.SetError(errors.New("bad juju"))
-
-					_, err := client.NewStream(ctx, "test")
-					assert.Loosely(t, err, should.ErrLike(`stream "test": bad juju`))
-				})
-
-				t.Run(`use of a stream after close`, func(t *ftt.Test) {
-					_, client := NewUnregisteredFake("")
-
-					stream, err := client.NewStream(ctx, "test")
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, stream.Close(), should.BeNil)
-
-					assert.Loosely(t, stream.Close(), should.ErrLike(io.ErrClosedPipe))
-					_, err = stream.Write([]byte("hi"))
-					assert.Loosely(t, err, should.ErrLike(io.ErrClosedPipe))
-
-					stream2, err := client.NewDatagramStream(ctx, "test2")
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, stream2.Close(), should.BeNil)
-
-					assert.Loosely(t, stream2.Close(), should.ErrLike(io.ErrClosedPipe))
-					assert.Loosely(t, stream2.WriteDatagram([]byte("hi")), should.ErrLike(io.ErrClosedPipe))
-				})
+				assert.Loosely(t, stream2.Close(), should.ErrLike(io.ErrClosedPipe))
+				assert.Loosely(t, stream2.WriteDatagram([]byte("hi")), should.ErrLike(io.ErrClosedPipe))
 			})
 		})
 	})
