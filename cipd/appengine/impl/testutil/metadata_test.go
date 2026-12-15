@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,7 +35,8 @@ func TestMetadataStore(t *testing.T) {
 		}
 	}
 
-	getMD := func(s *MetadataStore, pfx string) []string {
+	getMD := func(t *testing.T, s *MetadataStore, pfx string) []string {
+		t.Helper()
 		md, err := s.GetMetadata(ctx, pfx)
 		assert.Loosely(t, err, should.BeNil)
 		out := make([]string, len(md))
@@ -46,7 +46,8 @@ func TestMetadataStore(t *testing.T) {
 		return out
 	}
 
-	visitAll := func(s *MetadataStore, pfx string) (visited []string) {
+	visitAll := func(t *testing.T, s *MetadataStore, pfx string) (visited []string) {
+		t.Helper()
 		err := s.VisitMetadata(ctx, pfx, func(p string, md []*repopb.PrefixMetadata) (bool, error) {
 			visited = append(visited, p)
 			return true, nil
@@ -55,7 +56,7 @@ func TestMetadataStore(t *testing.T) {
 		return
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		s := MetadataStore{}
 
 		// Empty at the start.
@@ -147,7 +148,7 @@ func TestMetadataStore(t *testing.T) {
 		assert.Loosely(t, metas, should.Match([]*repopb.PrefixMetadata{expected_a, expected_abc}))
 	})
 
-	ftt.Run("Root metadata", t, func(t *ftt.Test) {
+	t.Run("Root metadata", func(t *testing.T) {
 		s := MetadataStore{}
 
 		// Create the metadata for the root.
@@ -195,59 +196,59 @@ func TestMetadataStore(t *testing.T) {
 		assert.Loosely(t, metas, should.Match([]*repopb.PrefixMetadata{rootMeta, abMeta}))
 	})
 
-	ftt.Run("GetMetadata filters by prefix correctly", t, func(t *ftt.Test) {
+	t.Run("GetMetadata filters by prefix correctly", func(t *testing.T) {
 		s := MetadataStore{}
 		populateMD(&s, []string{"", "a", "ab", "a/b", "b", "a/b/c"})
 
-		assert.Loosely(t, getMD(&s, ""), should.Match([]string{""}))
-		assert.Loosely(t, getMD(&s, "a"), should.Match([]string{"", "a"}))
-		assert.Loosely(t, getMD(&s, "a/b"), should.Match([]string{"", "a", "a/b"}))
-		assert.Loosely(t, getMD(&s, "a/b/c"), should.Match([]string{"", "a", "a/b", "a/b/c"}))
+		assert.Loosely(t, getMD(t, &s, ""), should.Match([]string{""}))
+		assert.Loosely(t, getMD(t, &s, "a"), should.Match([]string{"", "a"}))
+		assert.Loosely(t, getMD(t, &s, "a/b"), should.Match([]string{"", "a", "a/b"}))
+		assert.Loosely(t, getMD(t, &s, "a/b/c"), should.Match([]string{"", "a", "a/b", "a/b/c"}))
 	})
 
-	ftt.Run("Purge works", t, func(t *ftt.Test) {
+	t.Run("Purge works", func(t *testing.T) {
 		s := MetadataStore{}
 		populateMD(&s, []string{"", "a", "a/b", "a/b/c"})
 
 		s.Purge("a/b")
-		assert.Loosely(t, getMD(&s, "a/b/c"), should.Match([]string{"", "a", "a/b/c"}))
+		assert.Loosely(t, getMD(t, &s, "a/b/c"), should.Match([]string{"", "a", "a/b/c"}))
 
 		s.Purge("")
-		assert.Loosely(t, getMD(&s, "a/b/c"), should.Match([]string{"a", "a/b/c"}))
+		assert.Loosely(t, getMD(t, &s, "a/b/c"), should.Match([]string{"a", "a/b/c"}))
 
 		s.Purge("a/b/c")
-		assert.Loosely(t, getMD(&s, "a/b/c"), should.Match([]string{"a"}))
+		assert.Loosely(t, getMD(t, &s, "a/b/c"), should.Match([]string{"a"}))
 
 		s.Purge("a")
-		assert.Loosely(t, getMD(&s, "a/b/c"), should.Match([]string{}))
+		assert.Loosely(t, getMD(t, &s, "a/b/c"), should.Match([]string{}))
 	})
 
-	ftt.Run("VisitMetadata visits", t, func(t *ftt.Test) {
+	t.Run("VisitMetadata visits", func(t *testing.T) {
 		s := MetadataStore{}
 		populateMD(&s, []string{
 			"", "a", "ab", "a/b", "a/b/c",
 			"b", "b/c/d/e", "b/c/d/f",
 		})
 
-		assert.Loosely(t, visitAll(&s, ""), should.Match([]string{
+		assert.Loosely(t, visitAll(t, &s, ""), should.Match([]string{
 			"", "a", "a/b", "a/b/c", "ab", "b", "b/c/d/e", "b/c/d/f",
 		}))
-		assert.Loosely(t, visitAll(&s, "a"), should.Match([]string{"a", "a/b", "a/b/c"}))
-		assert.Loosely(t, visitAll(&s, "a/b"), should.Match([]string{"a/b", "a/b/c"}))
+		assert.Loosely(t, visitAll(t, &s, "a"), should.Match([]string{"a", "a/b", "a/b/c"}))
+		assert.Loosely(t, visitAll(t, &s, "a/b"), should.Match([]string{"a/b", "a/b/c"}))
 	})
 
-	ftt.Run("VisitMetadata always visits pfx even if it has no metadata", t, func(t *ftt.Test) {
+	t.Run("VisitMetadata always visits pfx even if it has no metadata", func(t *testing.T) {
 		s := MetadataStore{}
 		populateMD(&s, []string{"a", "ab", "a/b", "a/b/c", "a/c"})
 
-		assert.Loosely(t, visitAll(&s, ""), should.Match([]string{
+		assert.Loosely(t, visitAll(t, &s, ""), should.Match([]string{
 			"", "a", "a/b", "a/b/c", "a/c", "ab",
 		}))
-		assert.Loosely(t, visitAll(&s, "a/b/c/d"), should.Match([]string{"a/b/c/d"}))
-		assert.Loosely(t, visitAll(&s, "some"), should.Match([]string{"some"}))
+		assert.Loosely(t, visitAll(t, &s, "a/b/c/d"), should.Match([]string{"a/b/c/d"}))
+		assert.Loosely(t, visitAll(t, &s, "some"), should.Match([]string{"some"}))
 	})
 
-	ftt.Run("VisitMetadata respects callback return value", t, func(t *ftt.Test) {
+	t.Run("VisitMetadata respects callback return value", func(t *testing.T) {
 		s := MetadataStore{}
 		populateMD(&s, []string{
 			"1", "1/a", "1/a/b", "1/a/b/c",

@@ -17,7 +17,6 @@ package common
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,17 +26,17 @@ import (
 func TestNewHash(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Unspecified", t, func(t *ftt.Test) {
+	t.Run("Unspecified", func(t *testing.T) {
 		_, err := NewHash(caspb.HashAlgo_HASH_ALGO_UNSPECIFIED)
 		assert.Loosely(t, err, should.ErrLike("not specified"))
 	})
 
-	ftt.Run("Unknown", t, func(t *ftt.Test) {
+	t.Run("Unknown", func(t *testing.T) {
 		_, err := NewHash(12345)
 		assert.Loosely(t, err, should.ErrLike("unsupported"))
 	})
 
-	ftt.Run("SHA1", t, func(t *ftt.Test) {
+	t.Run("SHA1", func(t *testing.T) {
 		algo, err := NewHash(caspb.HashAlgo_SHA1)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, algo, should.NotBeNil)
@@ -47,7 +46,7 @@ func TestNewHash(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("SHA256", t, func(t *ftt.Test) {
+	t.Run("SHA256", func(t *testing.T) {
 		algo, err := NewHash(caspb.HashAlgo_SHA256)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, algo, should.NotBeNil)

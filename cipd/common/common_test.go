@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,35 +28,33 @@ import (
 func TestValidatePackageName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePackageName works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidatePackageName("good/name"), should.BeNil)
-		assert.Loosely(t, ValidatePackageName("good_name"), should.BeNil)
-		assert.Loosely(t, ValidatePackageName("123-_/also/good/name"), should.BeNil)
-		assert.Loosely(t, ValidatePackageName("good.name/.name/..name"), should.BeNil)
-		assert.Loosely(t, ValidatePackageName(""), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("/"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("BAD/name"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("bad//name"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("bad/name/"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("/bad/name"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("bad/name\nyeah"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("./name"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("name/../name"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("../../yeah"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageName("..."), should.NotBeNil)
-	})
+	assert.Loosely(t, ValidatePackageName("good/name"), should.BeNil)
+	assert.Loosely(t, ValidatePackageName("good_name"), should.BeNil)
+	assert.Loosely(t, ValidatePackageName("123-_/also/good/name"), should.BeNil)
+	assert.Loosely(t, ValidatePackageName("good.name/.name/..name"), should.BeNil)
+	assert.Loosely(t, ValidatePackageName(""), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("/"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("BAD/name"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("bad//name"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("bad/name/"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("/bad/name"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("bad/name\nyeah"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("./name"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("name/../name"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("../../yeah"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName("..."), should.NotBeNil)
 }
 
 func TestValidatePackagePrefix(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePackagePrefix strips suffix", t, func(t *ftt.Test) {
+	t.Run("ValidatePackagePrefix strips suffix", func(t *testing.T) {
 		p, err := ValidatePackagePrefix("good/name/")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, p, should.Equal("good/name"))
 	})
 
-	ftt.Run("ValidatePackagePrefix works", t, func(t *ftt.Test) {
+	t.Run("ValidatePackagePrefix works", func(t *testing.T) {
 		call := func(p string) error {
 			_, err := ValidatePackagePrefix(p)
 			return err
@@ -85,28 +82,26 @@ func TestValidatePackagePrefix(t *testing.T) {
 func TestValidateInstanceTag(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateInstanceTag works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidateInstanceTag(""), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("notapair"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag(strings.Repeat("long", 200)+":abc"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("BADKEY:value"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("empty_val:"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag(" space:a"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("space :a"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("space: a"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("space:a "), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("newline:a\n"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("tab:a\tb"), should.NotBeNil)
-		assert.Loosely(t, ValidateInstanceTag("good:tag"), should.BeNil)
-		assert.Loosely(t, ValidateInstanceTag("good:tag:blah"), should.BeNil)
-		assert.Loosely(t, ValidateInstanceTag("good_tag:A a0$()*+,-./:;<=>@\\_{}~"), should.BeNil)
-	})
+	assert.Loosely(t, ValidateInstanceTag(""), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("notapair"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag(strings.Repeat("long", 200)+":abc"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("BADKEY:value"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("empty_val:"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag(" space:a"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("space :a"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("space: a"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("space:a "), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("newline:a\n"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("tab:a\tb"), should.NotBeNil)
+	assert.Loosely(t, ValidateInstanceTag("good:tag"), should.BeNil)
+	assert.Loosely(t, ValidateInstanceTag("good:tag:blah"), should.BeNil)
+	assert.Loosely(t, ValidateInstanceTag("good_tag:A a0$()*+,-./:;<=>@\\_{}~"), should.BeNil)
 }
 
 func TestParseInstanceTag(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ParseInstanceTag works", t, func(t *ftt.Test) {
+	t.Run("ParseInstanceTag works", func(t *testing.T) {
 		pTag, err := ParseInstanceTag("good:tag")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, pTag, should.Match(&repopb.Tag{
@@ -141,7 +136,7 @@ func TestParseInstanceTag(t *testing.T) {
 		assert.Loosely(t, err, should.NotBeNil)
 	})
 
-	ftt.Run("MustParseInstanceTag panics on bad tag", t, func(t *ftt.Test) {
+	t.Run("MustParseInstanceTag panics on bad tag", func(t *testing.T) {
 		assert.Loosely(t, func() { MustParseInstanceTag("") }, should.Panic)
 	})
 }
@@ -149,35 +144,29 @@ func TestParseInstanceTag(t *testing.T) {
 func TestValidatePin(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePin works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidatePin(Pin{"good/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, KnownHash), should.BeNil)
-		assert.Loosely(t, ValidatePin(Pin{"BAD/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, KnownHash), should.NotBeNil)
-		assert.Loosely(t, ValidatePin(Pin{"good/name", "aaaaaaaaaaa"}, KnownHash), should.NotBeNil)
-	})
+	assert.Loosely(t, ValidatePin(Pin{"good/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, KnownHash), should.BeNil)
+	assert.Loosely(t, ValidatePin(Pin{"BAD/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, KnownHash), should.NotBeNil)
+	assert.Loosely(t, ValidatePin(Pin{"good/name", "aaaaaaaaaaa"}, KnownHash), should.NotBeNil)
 }
 
 func TestValidatePackageRef(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePackageRef works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidatePackageRef("some-ref"), should.BeNil)
-		assert.Loosely(t, ValidatePackageRef("ref/with/slashes.and.dots"), should.BeNil)
+	assert.Loosely(t, ValidatePackageRef("some-ref"), should.BeNil)
+	assert.Loosely(t, ValidatePackageRef("ref/with/slashes.and.dots"), should.BeNil)
 
-		assert.Loosely(t, ValidatePackageRef(""), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageRef("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), should.NotBeNil)
-		assert.Loosely(t, ValidatePackageRef("good:tag"), should.NotBeNil)
-	})
+	assert.Loosely(t, ValidatePackageRef(""), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageRef("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageRef("good:tag"), should.NotBeNil)
 }
 
 func TestValidateInstanceVersion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateInstanceVersion works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidateInstanceVersion("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), should.BeNil)
-		assert.Loosely(t, ValidateInstanceVersion("good:tag"), should.BeNil)
-		assert.Loosely(t, ValidatePackageRef("some-read"), should.BeNil)
-		assert.Loosely(t, ValidateInstanceVersion("BADTAG:"), should.NotBeNil)
-	})
+	assert.Loosely(t, ValidateInstanceVersion("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), should.BeNil)
+	assert.Loosely(t, ValidateInstanceVersion("good:tag"), should.BeNil)
+	assert.Loosely(t, ValidatePackageRef("some-read"), should.BeNil)
+	assert.Loosely(t, ValidateInstanceVersion("BADTAG:"), should.NotBeNil)
 }
 
 func TestValidateSubdir(t *testing.T) {
@@ -207,29 +196,27 @@ func TestValidateSubdir(t *testing.T) {
 		{"spaces", "some path/with/ spaces"},
 	}
 
-	ftt.Run("ValidtateSubdir", t, func(t *ftt.Test) {
-		t.Run("rejects bad subdirs", func(t *ftt.Test) {
-			for _, tc := range badSubdirs {
-				t.Run(tc.name, func(t *ftt.Test) {
-					assert.Loosely(t, ValidateSubdir(tc.subdir), should.ErrLike(tc.err))
-				})
-			}
-		})
+	t.Run("rejects bad subdirs", func(t *testing.T) {
+		for _, tc := range badSubdirs {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.Loosely(t, ValidateSubdir(tc.subdir), should.ErrLike(tc.err))
+			})
+		}
+	})
 
-		t.Run("accepts good subdirs", func(t *ftt.Test) {
-			for _, tc := range goodSubdirs {
-				t.Run(tc.name, func(t *ftt.Test) {
-					assert.NoErr(t, ValidateSubdir(tc.subdir))
-				})
-			}
-		})
+	t.Run("accepts good subdirs", func(t *testing.T) {
+		for _, tc := range goodSubdirs {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.NoErr(t, ValidateSubdir(tc.subdir))
+			})
+		}
 	})
 }
 
 func TestValidatePrincipalName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidatePrincipalName OK", t, func(t *ftt.Test) {
+	t.Run("ValidatePrincipalName OK", func(t *testing.T) {
 		cases := []string{
 			"group:abc",
 			"user:a@example.com",
@@ -242,7 +229,7 @@ func TestValidatePrincipalName(t *testing.T) {
 		}
 	})
 
-	ftt.Run("ValidatePrincipalName not OK", t, func(t *ftt.Test) {
+	t.Run("ValidatePrincipalName not OK", func(t *testing.T) {
 		cases := []struct{ p, err string }{
 			{"", "doesn't look like a principal id"},
 			{":", "doesn't look like a principal id"},
@@ -261,7 +248,7 @@ func TestValidatePrincipalName(t *testing.T) {
 func TestNormalizePrefixMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		m := &repopb.PrefixMetadata{
 			Prefix: "abc/",
 			Acls: []*repopb.PrefixMetadata_ACL{
@@ -281,12 +268,12 @@ func TestNormalizePrefixMetadata(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Validates prefix", t, func(t *ftt.Test) {
+	t.Run("Validates prefix", func(t *testing.T) {
 		assert.Loosely(t, NormalizePrefixMetadata(&repopb.PrefixMetadata{Prefix: "//"}),
 			should.ErrLike("invalid package prefix"))
 	})
 
-	ftt.Run("No role", t, func(t *ftt.Test) {
+	t.Run("No role", func(t *testing.T) {
 		assert.Loosely(t, NormalizePrefixMetadata(&repopb.PrefixMetadata{
 			Prefix: "abc",
 			Acls: []*repopb.PrefixMetadata_ACL{
@@ -295,7 +282,7 @@ func TestNormalizePrefixMetadata(t *testing.T) {
 		}), should.ErrLike("ACL entry #0 doesn't have a role specified"))
 	})
 
-	ftt.Run("Double ACL entries", t, func(t *ftt.Test) {
+	t.Run("Double ACL entries", func(t *testing.T) {
 		assert.Loosely(t, NormalizePrefixMetadata(&repopb.PrefixMetadata{
 			Prefix: "abc",
 			Acls: []*repopb.PrefixMetadata_ACL{
@@ -305,7 +292,7 @@ func TestNormalizePrefixMetadata(t *testing.T) {
 		}), should.ErrLike("role READER is specified twice"))
 	})
 
-	ftt.Run("Bad principal", t, func(t *ftt.Test) {
+	t.Run("Bad principal", func(t *testing.T) {
 		assert.Loosely(t, NormalizePrefixMetadata(&repopb.PrefixMetadata{
 			Prefix: "abc",
 			Acls: []*repopb.PrefixMetadata_ACL{
@@ -318,21 +305,19 @@ func TestNormalizePrefixMetadata(t *testing.T) {
 func TestPinToString(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Pin.String works", t, func(t *ftt.Test) {
-		assert.Loosely(t,
-			fmt.Sprintf("%s", Pin{"good/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
-			should.Equal(
-				"good/name:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
-	})
+	assert.Loosely(t,
+		fmt.Sprintf("%s", Pin{"good/name", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+		should.Equal(
+			"good/name:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
 }
 
 func TestPinSliceAndMap(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("PinSlice", t, func(t *ftt.Test) {
+	t.Run("PinSlice", func(t *testing.T) {
 		ps := PinSlice{{"pkg2", "vers"}, {"pkg", "vers"}}
 
-		t.Run("can convert to a map", func(t *ftt.Test) {
+		t.Run("can convert to a map", func(t *testing.T) {
 			pm := ps.ToMap()
 			assert.Loosely(t, pm, should.Match(PinMap{
 				"pkg":  "vers",
@@ -341,7 +326,7 @@ func TestPinSliceAndMap(t *testing.T) {
 
 			pm["new/pkg"] = "some:tag"
 
-			t.Run("and back to a slice", func(t *ftt.Test) {
+			t.Run("and back to a slice", func(t *testing.T) {
 				assert.Loosely(t, pm.ToSlice(), should.Match(PinSlice{
 					{"new/pkg", "some:tag"},
 					{"pkg", "vers"},
@@ -351,41 +336,47 @@ func TestPinSliceAndMap(t *testing.T) {
 		})
 	})
 
-	ftt.Run("PinSliceBySubdir", t, func(t *ftt.Test) {
+	t.Run("PinSliceBySubdir", func(t *testing.T) {
 		id := func(letter rune) string {
 			return strings.Repeat(string(letter), 40)
 		}
 
-		pmr := PinSliceBySubdir{
-			"": PinSlice{
-				{"pkg2", id('1')},
-				{"pkg", id('0')},
-			},
-			"other": PinSlice{
-				{"something", id('2')},
-			},
+		makePMR := func() PinSliceBySubdir {
+			return PinSliceBySubdir{
+				"": PinSlice{
+					{"pkg2", id('1')},
+					{"pkg", id('0')},
+				},
+				"other": PinSlice{
+					{"something", id('2')},
+				},
+			}
 		}
 
-		t.Run("Can validate", func(t *ftt.Test) {
-			assert.NoErr(t, pmr.Validate(AnyHash))
+		t.Run("Can validate", func(t *testing.T) {
+			assert.NoErr(t, makePMR().Validate(AnyHash))
 
-			t.Run("can see bad subdirs", func(t *ftt.Test) {
+			t.Run("can see bad subdirs", func(t *testing.T) {
+				pmr := makePMR()
 				pmr["/"] = PinSlice{{"something", "version"}}
 				assert.Loosely(t, pmr.Validate(AnyHash), should.ErrLike("bad subdir"))
 			})
 
-			t.Run("can see duplicate packages", func(t *ftt.Test) {
+			t.Run("can see duplicate packages", func(t *testing.T) {
+				pmr := makePMR()
 				pmr[""] = append(pmr[""], Pin{"pkg", strings.Repeat("2", 40)})
 				assert.Loosely(t, pmr.Validate(AnyHash), should.ErrLike(`subdir "": duplicate package "pkg"`))
 			})
 
-			t.Run("can see bad pins", func(t *ftt.Test) {
+			t.Run("can see bad pins", func(t *testing.T) {
+				pmr := makePMR()
 				pmr[""] = append(pmr[""], Pin{"quxxly", "nurbs"})
 				assert.Loosely(t, pmr.Validate(AnyHash), should.ErrLike(`subdir "": not a valid package instance ID`))
 			})
 		})
 
-		t.Run("can convert to ByMap", func(t *ftt.Test) {
+		t.Run("can convert to ByMap", func(t *testing.T) {
+			pmr := makePMR()
 			pmm := pmr.ToMap()
 			assert.Loosely(t, pmm, should.Match(PinMapBySubdir{
 				"": PinMap{
@@ -397,7 +388,7 @@ func TestPinSliceAndMap(t *testing.T) {
 				},
 			}))
 
-			t.Run("and back", func(t *ftt.Test) {
+			t.Run("and back", func(t *testing.T) {
 				assert.Loosely(t, pmm.ToSlice(), should.Match(PinSliceBySubdir{
 					"": PinSlice{
 						{"pkg", id('0')},
@@ -415,7 +406,7 @@ func TestPinSliceAndMap(t *testing.T) {
 func TestInstanceMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateInstanceMetadataKey works", t, func(t *ftt.Test) {
+	t.Run("ValidateInstanceMetadataKey works", func(t *testing.T) {
 		assert.Loosely(t, ValidateInstanceMetadataKey("a"), should.BeNil)
 		assert.Loosely(t, ValidateInstanceMetadataKey("az_-09"), should.BeNil)
 		assert.Loosely(t, ValidateInstanceMetadataKey(strings.Repeat("z", 400)), should.BeNil)
@@ -427,7 +418,7 @@ func TestInstanceMetadata(t *testing.T) {
 		assert.Loosely(t, ValidateInstanceMetadataKey("a:a"), should.NotBeNil)
 	})
 
-	ftt.Run("ValidateContentType works", t, func(t *ftt.Test) {
+	t.Run("ValidateContentType works", func(t *testing.T) {
 		assert.Loosely(t, ValidateContentType(""), should.BeNil)
 		assert.Loosely(t, ValidateContentType("text/plain; encoding=utf-8"), should.BeNil)
 
@@ -435,12 +426,12 @@ func TestInstanceMetadata(t *testing.T) {
 		assert.Loosely(t, ValidateContentType(strings.Repeat("z", 401)), should.NotBeNil)
 	})
 
-	ftt.Run("InstanceMetadataFingerprint works", t, func(t *ftt.Test) {
+	t.Run("InstanceMetadataFingerprint works", func(t *testing.T) {
 		fp := InstanceMetadataFingerprint("key", []byte("value"))
 		assert.Loosely(t, fp, should.Equal("06dd3884aa86b22603764bd7e5b0b41e"))
 	})
 
-	ftt.Run("ValidateInstanceMetadataFingerprint works", t, func(t *ftt.Test) {
+	t.Run("ValidateInstanceMetadataFingerprint works", func(t *testing.T) {
 		fp := InstanceMetadataFingerprint("key", []byte("value"))
 		assert.Loosely(t, ValidateInstanceMetadataFingerprint(fp), should.BeNil)
 		assert.Loosely(t, ValidateInstanceMetadataFingerprint("aaaa"), should.NotBeNil)
