@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/validation"
@@ -29,7 +28,7 @@ import (
 
 func TestConfig(t *testing.T) {
 	t.Parallel()
-	ftt.Run("get settings.cfg", t, func(t *ftt.Test) {
+	t.Run("get settings.cfg", func(t *testing.T) {
 		settingsCfg := &pb.SettingsCfg{Resultdb: &pb.ResultDBSettings{Hostname: "testing.results.api.cr.dev"}}
 		ctx := memory.Use(context.Background())
 		SetTestSettingsCfg(ctx, settingsCfg)
@@ -38,26 +37,31 @@ func TestConfig(t *testing.T) {
 		assert.Loosely(t, cfg, should.Match(settingsCfg))
 	})
 
-	ftt.Run("validate settings.cfg", t, func(t *ftt.Test) {
-		vctx := &validation.Context{
-			Context: context.Background(),
+	t.Run("validate settings.cfg", func(t *testing.T) {
+		newVCtx := func() *validation.Context {
+			return &validation.Context{
+				Context: context.Background(),
+			}
 		}
 		configSet := "services/${appid}"
 		path := "settings.cfg"
 
-		t.Run("bad proto", func(t *ftt.Test) {
+		t.Run("bad proto", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(` bad: "bad" `)
 			assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("invalid SettingsCfg proto message"))
 		})
 
-		t.Run("empty settings.cfg", func(t *ftt.Test) {
+		t.Run("empty settings.cfg", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(` `)
 			assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("logdog.hostname unspecified"))
 		})
 
-		t.Run("no swarming cfg", func(t *ftt.Test) {
+		t.Run("no swarming cfg", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				logdog {
 					hostname: "logs.chromium.org"
@@ -70,13 +74,15 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("no milo", func(t *ftt.Test) {
+		t.Run("no milo", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`swarming{}`)
 			assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("milo_hostname unspecified"))
 		})
 
-		t.Run("invalid user_packages", func(t *ftt.Test) {
+		t.Run("invalid user_packages", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				swarming {
 					milo_hostname: "ci.chromium.org"
@@ -90,7 +96,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("(swarming / user_packages #0): package_name is required"))
 		})
 
-		t.Run("invalid alternative_agent_packages", func(t *ftt.Test) {
+		t.Run("invalid alternative_agent_packages", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				swarming {
 					milo_hostname: "ci.chromium.org"
@@ -104,7 +111,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("alternative_agent_package must set constraints on either omit_on_experiment or include_on_experiment"))
 		})
 
-		t.Run("no /${platform} in bbagent", func(t *ftt.Test) {
+		t.Run("no /${platform} in bbagent", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				swarming {
 					milo_hostname: "ci.chromium.org"
@@ -118,7 +126,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("(swarming / bbagent_package): package_name must end with '/${platform}'"))
 		})
 
-		t.Run("invalid builders.regex in experiments", func(t *ftt.Test) {
+		t.Run("invalid builders.regex in experiments", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				experiment {
 					experiments {
@@ -133,7 +142,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("(experiment.experiments #0): builders.regex \"(no right parenthesis\": invalid regex"))
 		})
 
-		t.Run("wrong minimum_value in experiments", func(t *ftt.Test) {
+		t.Run("wrong minimum_value in experiments", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				experiment {
 					experiments {
@@ -146,7 +156,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("minimum_value must be in [0,100]"))
 		})
 
-		t.Run("wrong default_value in experiments", func(t *ftt.Test) {
+		t.Run("wrong default_value in experiments", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				experiment {
 					experiments {
@@ -160,7 +171,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("default_value must be in [${minimum_value},100]"))
 		})
 
-		t.Run("invalid inactive in experiments", func(t *ftt.Test) {
+		t.Run("invalid inactive in experiments", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				experiment {
 					experiments {
@@ -175,7 +187,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("default_value and minimum_value must both be 0 when inactive is true"))
 		})
 
-		t.Run("invalid backend", func(t *ftt.Test) {
+		t.Run("invalid backend", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				backends {
 					target: "swarming://chromium-swarm"
@@ -186,7 +199,8 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("BackendSetting.hostname must not contain '://"))
 		})
 
-		t.Run("valid empty target backend", func(t *ftt.Test) {
+		t.Run("valid empty target backend", func(t *testing.T) {
+			vctx := newVCtx()
 			content := []byte(`
 				logdog {
 					hostname: "logs.chromium.org"
@@ -204,9 +218,10 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("invalid backend full mode", func(t *ftt.Test) {
-			t.Run("build_sync_setting", func(t *ftt.Test) {
-				t.Run("sync_interval_seconds", func(t *ftt.Test) {
+		t.Run("invalid backend full mode", func(t *testing.T) {
+			t.Run("build_sync_setting", func(t *testing.T) {
+				t.Run("sync_interval_seconds", func(t *testing.T) {
+					vctx := newVCtx()
 					content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -228,7 +243,8 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 					assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("sync_interval_seconds must be greater than or equal to 60"))
 				})
-				t.Run("shards", func(t *ftt.Test) {
+				t.Run("shards", func(t *testing.T) {
+					vctx := newVCtx()
 					content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -251,7 +267,8 @@ func TestConfig(t *testing.T) {
 					assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("shards must be greater than or equal to 0"))
 				})
 			})
-			t.Run("pubsub_id", func(t *ftt.Test) {
+			t.Run("pubsub_id", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -270,7 +287,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("pubsub_id for UpdateBuildTask must be specified"))
 			})
 
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -288,8 +306,9 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("invalid custom metrics", func(t *ftt.Test) {
-			t.Run("invalid name", func(t *ftt.Test) {
+		t.Run("invalid custom metrics", func(t *testing.T) {
+			t.Run("invalid name", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 							logdog {
 								hostname: "logs.chromium.org"
@@ -306,7 +325,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`invalid metric name "/chrome/infra/custom/builds/started/": doesn't match ^(/[a-zA-Z0-9_-]+)+$`))
 			})
 
-			t.Run("name without / prefix", func(t *ftt.Test) {
+			t.Run("name without / prefix", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 							logdog {
 								hostname: "logs.chromium.org"
@@ -323,7 +343,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`invalid metric name "custom/builds/started/": must starts with "/"`))
 			})
 
-			t.Run("bb reserved name", func(t *ftt.Test) {
+			t.Run("bb reserved name", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 							logdog {
 								hostname: "logs.chromium.org"
@@ -340,7 +361,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`"/chrome/infra/buildbucket/v2/builds/started" is reserved by Buildbucket`))
 			})
 
-			t.Run("duplicated names", func(t *ftt.Test) {
+			t.Run("duplicated names", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -363,7 +385,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("duplicated name is not allowed: /chrome/infra/custom/builds/started"))
 			})
 
-			t.Run("invalid base", func(t *ftt.Test) {
+			t.Run("invalid base", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -380,7 +403,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`base CUSTOM_METRIC_BASE_UNSET is invalid`))
 			})
 
-			t.Run("invalid field", func(t *ftt.Test) {
+			t.Run("invalid field", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -398,7 +422,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`invalid field name "$status": doesn't match ^[A-Za-z_][A-Za-z0-9_]*$`))
 			})
 
-			t.Run("duplicated field", func(t *ftt.Test) {
+			t.Run("duplicated field", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -417,7 +442,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`"os" is duplicated`))
 			})
 
-			t.Run("extra_fields contain base field", func(t *ftt.Test) {
+			t.Run("extra_fields contain base field", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -436,7 +462,8 @@ func TestConfig(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring(`cannot contain base fields ["status"] in extra_fields`))
 			})
 
-			t.Run("extra_fields for builder metrics", func(t *ftt.Test) {
+			t.Run("extra_fields for builder metrics", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(`
 						logdog {
 							hostname: "logs.chromium.org"
@@ -455,7 +482,8 @@ func TestConfig(t *testing.T) {
 			})
 		})
 
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
+			vctx := newVCtx()
 			var okCfg = `
 				swarming {
 					milo_hostname: "ci.chromium.org"
@@ -527,7 +555,7 @@ func TestConfig(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("invalid allowed_build_view_url_hosts", func(t *ftt.Test) {
+		t.Run("invalid allowed_build_view_url_hosts", func(t *testing.T) {
 			base := `
 				logdog {
 					hostname: "logs.chromium.org"
@@ -536,12 +564,14 @@ func TestConfig(t *testing.T) {
 					hostname: "results.api.cr.dev"
 				}
 			`
-			t.Run("empty", func(t *ftt.Test) {
+			t.Run("empty", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(base + `allowed_build_view_url_hosts: ""`)
 				assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("allowed_build_view_url_hosts #0 unspecified"))
 			})
-			t.Run("scheme", func(t *ftt.Test) {
+			t.Run("scheme", func(t *testing.T) {
+				vctx := newVCtx()
 				content := []byte(base + `allowed_build_view_url_hosts: "https://ci.chromium.org"`)
 				assert.Loosely(t, validateSettingsCfg(vctx, configSet, path, content), should.BeNil)
 				assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("allowed_build_view_url_hosts #0 must not contain '://'"))

@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/config/cfgclient"
@@ -40,6 +39,7 @@ import (
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/buildbucket/appengine/internal/clients"
 	"go.chromium.org/luci/buildbucket/appengine/model"
@@ -51,10 +51,7 @@ import (
 func TestValidateProject(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validate buildbucket cfg", t, func(t *ftt.Test) {
-		vctx := &validation.Context{
-			Context: memory.Use(context.Background()),
-		}
+	t.Run("validate buildbucket cfg", func(t *testing.T) {
 		configSet := "projects/test"
 		path := "cr-buildbucket.cfg"
 		settingsCfg := &pb.SettingsCfg{
@@ -64,9 +61,17 @@ func TestValidateProject(t *testing.T) {
 				"swarming.example.com": "swarming://swarming-example",
 			},
 		}
-		assert.Loosely(t, SetTestSettingsCfg(vctx.Context, settingsCfg), should.BeNil)
+		setup := func(t *testing.T) *validation.Context {
+			t.Helper()
+			vctx := &validation.Context{
+				Context: memory.Use(context.Background()),
+			}
+			assert.Loosely(t, SetTestSettingsCfg(vctx.Context, settingsCfg), should.BeNil)
+			return vctx
+		}
 
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
+			vctx := setup(t)
 			var okCfg = `
 				buckets {
 					name: "good.name"
@@ -79,19 +84,22 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("bad proto", func(t *ftt.Test) {
+		t.Run("bad proto", func(t *testing.T) {
+			vctx := setup(t)
 			content := []byte(` bad: "bad" `)
 			assert.Loosely(t, validateProjectCfg(vctx, configSet, path, content), should.BeNil)
 			assert.Loosely(t, vctx.Finalize().Error(), should.ContainSubstring("invalid BuildbucketCfg proto message"))
 		})
 
-		t.Run("empty cr-buildbucket.cfg", func(t *ftt.Test) {
+		t.Run("empty cr-buildbucket.cfg", func(t *testing.T) {
+			vctx := setup(t)
 			content := []byte(` `)
 			assert.Loosely(t, validateProjectCfg(vctx, configSet, path, content), should.BeNil)
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("fail", func(t *ftt.Test) {
+		t.Run("fail", func(t *testing.T) {
+			vctx := setup(t)
 			var badCfg = `
 				buckets {
 					name: "a"
@@ -111,7 +119,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[2].Error(), should.ContainSubstring("(buckets #3 - luci.x): invalid name \"luci.x\": must start with 'luci.test.' because it starts with 'luci.' and is defined in the \"test\" project"))
 		})
 
-		t.Run("buckets unsorted", func(t *ftt.Test) {
+		t.Run("buckets unsorted", func(t *testing.T) {
+			vctx := setup(t)
 			badCfg := `
 				buckets { name: "c" }
 				buckets { name: "b" }
@@ -125,7 +134,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, warnings[1].Error(), should.ContainSubstring("bucket \"a\" out of order"))
 		})
 
-		t.Run("swarming and dynamic_builder_template co-exist", func(t *ftt.Test) {
+		t.Run("swarming and dynamic_builder_template co-exist", func(t *testing.T) {
+			vctx := setup(t)
 			badCfg := `
 				buckets {
 					name: "a"
@@ -140,8 +150,9 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("mutually exclusive fields swarming and dynamic_builder_template both exist in bucket \"a\""))
 		})
 
-		t.Run("dynamic_builder_template", func(t *ftt.Test) {
-			t.Run("builder name", func(t *ftt.Test) {
+		t.Run("dynamic_builder_template", func(t *testing.T) {
+			t.Run("builder name", func(t *testing.T) {
+				vctx := setup(t)
 				var badCfg = `
 					buckets {
 						name: "a"
@@ -160,7 +171,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("builder name should not be set in a dynamic bucket"))
 			})
 
-			t.Run("shadow", func(t *ftt.Test) {
+			t.Run("shadow", func(t *testing.T) {
+				vctx := setup(t)
 				var badCfg = `
 					buckets {
 						name: "a"
@@ -185,7 +197,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[2].Error(), should.ContainSubstring("cannot set shadow_builder_adjustments in a dynamic builder template"))
 			})
 
-			t.Run("empty builder", func(t *ftt.Test) {
+			t.Run("empty builder", func(t *testing.T) {
+				vctx := setup(t)
 				var badCfg = `
 					buckets {
 						name: "a"
@@ -204,7 +217,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("either swarming host or task backend must be set"))
 			})
 
-			t.Run("empty dynamic_builder_template", func(t *ftt.Test) {
+			t.Run("empty dynamic_builder_template", func(t *testing.T) {
+				vctx := setup(t)
 				var goodCfg = `
 					buckets {
 						name: "a"
@@ -219,7 +233,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, vctx.Finalize(), should.BeNil)
 			})
 
-			t.Run("valid", func(t *ftt.Test) {
+			t.Run("valid", func(t *testing.T) {
+				vctx := setup(t)
 				var goodCfg = `
 					buckets {
 						name: "a"
@@ -246,15 +261,7 @@ func TestValidateProject(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validate project_config.Swarming", t, func(t *ftt.Test) {
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mockBackend := clients.NewMockTaskBackendClient(ctl)
-		ctx := context.Background()
-		ctx = context.WithValue(ctx, clients.MockTaskBackendClientKey, mockBackend)
-		vctx := &validation.Context{
-			Context: memory.Use(ctx),
-		}
+	t.Run("validate project_config.Swarming", func(t *testing.T) {
 		swarmSettingsCfg := &pb.SettingsCfg{
 			SwarmingBackends: map[string]string{
 				"example.com":          "swarming://example",
@@ -262,15 +269,29 @@ func TestValidateProject(t *testing.T) {
 				"swarming.example.com": "swarming://swarming-example",
 			},
 		}
-		assert.Loosely(t, SetTestSettingsCfg(vctx.Context, swarmSettingsCfg), should.BeNil)
 		wellKnownExperiments := stringset.NewFromSlice("luci.well_known")
-		toBBSwarmingCfg := func(content string) *pb.Swarming {
-			cfg := pb.Swarming{}
-			err := prototext.Unmarshal([]byte(content), &cfg)
-			assert.Loosely(t, err, should.BeNil)
-			return &cfg
+		setup := func(t *testing.T) (*validation.Context, *clients.MockTaskBackendClient, func(string) *pb.Swarming) {
+			t.Helper()
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mockBackend := clients.NewMockTaskBackendClient(ctl)
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, clients.MockTaskBackendClientKey, mockBackend)
+			vctx := &validation.Context{
+				Context: memory.Use(ctx),
+			}
+			assert.Loosely(t, SetTestSettingsCfg(vctx.Context, swarmSettingsCfg), should.BeNil)
+			toBBSwarmingCfg := func(content string) *pb.Swarming {
+				t.Helper()
+				cfg := pb.Swarming{}
+				err := prototext.Unmarshal([]byte(content), &cfg)
+				assert.Loosely(t, err, should.BeNil)
+				return &cfg
+			}
+			return vctx, mockBackend, toBBSwarmingCfg
 		}
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "release"
@@ -347,8 +368,9 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("shadow_builder_adjustments", func(t *ftt.Test) {
-			t.Run("properties", func(t *ftt.Test) {
+		t.Run("shadow_builder_adjustments", func(t *testing.T) {
+			t.Run("properties", func(t *testing.T) {
+				vctx, _, toBBSwarmingCfg := setup(t)
 				content := `
 								builders {
 					name: "release cipd"
@@ -368,7 +390,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, len(ve.Errors), should.Equal(1))
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("(swarming / builders #0 - release cipd / shadow_builder_adjustments): properties is not a JSON object"))
 			})
-			t.Run("set pool without setting dimensions is allowed", func(t *ftt.Test) {
+			t.Run("set pool without setting dimensions is allowed", func(t *testing.T) {
+				vctx, _, toBBSwarmingCfg := setup(t)
 				content := `
 								builders {
 					name: "release cipd"
@@ -388,7 +411,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, len(ve.Errors), should.Equal(1))
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("(swarming / builders #0 - release cipd / shadow_builder_adjustments): dimensions.pool must be consistent with pool"))
 			})
-			t.Run("set dimensions without setting pool", func(t *ftt.Test) {
+			t.Run("set dimensions without setting pool", func(t *testing.T) {
+				vctx, _, toBBSwarmingCfg := setup(t)
 				content := `
 								builders {
 					name: "release cipd"
@@ -408,7 +432,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, len(ve.Errors), should.Equal(1))
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("(swarming / builders #0 - release cipd / shadow_builder_adjustments): dimensions.pool must be consistent with pool"))
 			})
-			t.Run("pool and dimensions different value", func(t *ftt.Test) {
+			t.Run("pool and dimensions different value", func(t *testing.T) {
+				vctx, _, toBBSwarmingCfg := setup(t)
 				content := `
 								builders {
 					name: "release cipd"
@@ -429,7 +454,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, len(ve.Errors), should.Equal(1))
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("(swarming / builders #0 - release cipd / shadow_builder_adjustments): dimensions.pool must be consistent with pool"))
 			})
-			t.Run("same key dimensions", func(t *ftt.Test) {
+			t.Run("same key dimensions", func(t *testing.T) {
+				vctx, _, toBBSwarmingCfg := setup(t)
 				content := `
 								builders {
 					name: "release cipd"
@@ -454,7 +480,8 @@ func TestValidateProject(t *testing.T) {
 			})
 		})
 
-		t.Run("empty builders", func(t *ftt.Test) {
+		t.Run("empty builders", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `builders {}`
 			validateProjectSwarming(vctx, toBBSwarmingCfg(content), wellKnownExperiments, "", swarmSettingsCfg)
 			ve, ok := vctx.Finalize().(*validation.Error)
@@ -465,7 +492,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[2].Error(), should.ContainSubstring("(swarming / builders #0 - ): exactly one of exe or recipe must be specified"))
 		})
 
-		t.Run("bad builders cfg 1", func(t *ftt.Test) {
+		t.Run("bad builders cfg 1", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "both"
@@ -569,7 +597,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[9].Error(), should.ContainSubstring("(swarming / builders #7 - bad resultdb): error validating resultdb.bq_exports[1]"))
 		})
 
-		t.Run("bad builders cfg 2", func(t *ftt.Test) {
+		t.Run("bad builders cfg 2", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				task_template_canary_percentage { value: 102 }
 				builders {
@@ -611,7 +640,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[4].Error(), should.ContainSubstring(`service_account "not an email" doesn't match "^[0-9a-zA-Z_\\-\\.\\+\\%]+@[0-9a-zA-Z_\\-\\.]+$"`))
 		})
 
-		t.Run("unregistered swarming host", func(t *ftt.Test) {
+		t.Run("unregistered swarming host", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "b1"
@@ -630,7 +660,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring(`swarming_host "unregistered.example.com" is not in the global swarming_backends config`))
 		})
 
-		t.Run("bad caches in builders cfg", func(t *ftt.Test) {
+		t.Run("bad caches in builders cfg", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "b1"
@@ -703,7 +734,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[10].Error(), should.ContainSubstring("(swarming / builders #3 - many): 'too many different (8) wait_for_warm_cache_secs values; max 7"))
 		})
 
-		t.Run("bad experiments in builders cfg", func(t *ftt.Test) {
+		t.Run("bad experiments in builders cfg", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "b1"
@@ -747,7 +779,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, allErrs, should.ContainSubstring(`(swarming / builders #0 - b1 / experiments "luci.bad"): unknown experiment has reserved prefix "luci."`))
 		})
 
-		t.Run("backend and swarming in builder", func(t *ftt.Test) {
+		t.Run("backend and swarming in builder", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			backendSettings := []*pb.BackendSetting{
 				{
 					Target:   "swarming://chromium-swarm",
@@ -777,7 +810,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("only one of swarming host or task backend is allowed"))
 		})
 
-		t.Run("backend and no swarming in builder; valid config_json present", func(t *ftt.Test) {
+		t.Run("backend and no swarming in builder; valid config_json present", func(t *testing.T) {
+			vctx, mockBackend, toBBSwarmingCfg := setup(t)
 			mockBackend.EXPECT().ValidateConfigs(gomock.Any(), gomock.Any()).Return(&pb.ValidateConfigsResponse{
 				ConfigErrors: []*pb.ValidateConfigsResponse_ErrorDetail{},
 			}, nil)
@@ -808,7 +842,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ok, should.Equal(false))
 		})
 
-		t.Run("backend, backend_alt and no swarming in builder", func(t *ftt.Test) {
+		t.Run("backend, backend_alt and no swarming in builder", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			backendSettings := []*pb.BackendSetting{
 				{
 					Target:   "swarming://chromium-swarm",
@@ -842,7 +877,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ok, should.Equal(false))
 		})
 
-		t.Run("no backend, backend_alt and no swarming in builder", func(t *ftt.Test) {
+		t.Run("no backend, backend_alt and no swarming in builder", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			backendSettings := []*pb.BackendSetting{
 				{
 					Target:   "swarming://chromium-swarm",
@@ -875,7 +911,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("either swarming host or task backend must be set"))
 		})
 
-		t.Run("backend and no swarming in builder; invalid config_json present", func(t *ftt.Test) {
+		t.Run("backend and no swarming in builder; invalid config_json present", func(t *testing.T) {
+			vctx, mockBackend, toBBSwarmingCfg := setup(t)
 			mockBackend.EXPECT().ValidateConfigs(gomock.Any(), gomock.Any()).Return(&pb.ValidateConfigsResponse{
 				ConfigErrors: []*pb.ValidateConfigsResponse_ErrorDetail{
 					{
@@ -918,7 +955,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[1].Error(), should.ContainSubstring("error validating task backend ConfigJson at index 1: the worst possible error"))
 		})
 
-		t.Run("backend and no swarming in builder; error validating config_json", func(t *ftt.Test) {
+		t.Run("backend and no swarming in builder; error validating config_json", func(t *testing.T) {
+			vctx, mockBackend, toBBSwarmingCfg := setup(t)
 			mockBackend.EXPECT().ValidateConfigs(gomock.Any(), gomock.Any()).Return(nil, &googleapi.Error{Code: 400})
 			backendSettings := []*pb.BackendSetting{
 				{
@@ -949,7 +987,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("error validating task backend ConfigJson: googleapi: got HTTP response code 400 "))
 		})
 
-		t.Run("no config_json allowed for TaskBackendLite", func(t *ftt.Test) {
+		t.Run("no config_json allowed for TaskBackendLite", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			settingsCfg := &pb.SettingsCfg{Backends: []*pb.BackendSetting{
 				{
 					Target:   "lite://foo-lite",
@@ -981,7 +1020,7 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("no config_json allowed for TaskBackendLite"))
 		})
 
-		t.Run("hearbeat_timeout", func(t *ftt.Test) {
+		t.Run("hearbeat_timeout", func(t *testing.T) {
 			settingsCfg := &pb.SettingsCfg{
 				SwarmingBackends: map[string]string{
 					"swarming_hostname": "swarming://swarming-hostname",
@@ -1003,10 +1042,16 @@ func TestValidateProject(t *testing.T) {
 							},
 						},
 					},
-			}}
-			_ = SetTestSettingsCfg(vctx.Context, settingsCfg)
+				}}
+			setupHeartbeat := func(t *testing.T) (*validation.Context, func(string) *pb.Swarming) {
+				t.Helper()
+				vctx, _, toBBSwarmingCfg := setup(t)
+				_ = SetTestSettingsCfg(vctx.Context, settingsCfg)
+				return vctx, toBBSwarmingCfg
+			}
 
-			t.Run("backend is TaskBackendLite", func(t *ftt.Test) {
+			t.Run("backend is TaskBackendLite", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupHeartbeat(t)
 				content := `
 				builders {
 					name: "bar"
@@ -1026,7 +1071,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ok, should.BeFalse)
 			})
 
-			t.Run("backend_alt is TaskBackendLite", func(t *ftt.Test) {
+			t.Run("backend_alt is TaskBackendLite", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupHeartbeat(t)
 				content := `
 				builders {
 					name: "bar"
@@ -1046,7 +1092,8 @@ func TestValidateProject(t *testing.T) {
 				_, ok := vctx.Finalize().(*validation.Error)
 				assert.Loosely(t, ok, should.BeFalse)
 			})
-			t.Run("No backend is TaskBackendLite", func(t *ftt.Test) {
+			t.Run("No backend is TaskBackendLite", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupHeartbeat(t)
 				content := `
 				builders {
 					name: "bar"
@@ -1069,7 +1116,8 @@ func TestValidateProject(t *testing.T) {
 			})
 		})
 
-		t.Run("timeout", func(t *ftt.Test) {
+		t.Run("timeout", func(t *testing.T) {
+			vctx, _, toBBSwarmingCfg := setup(t)
 			content := `
 				builders {
 					name: "both default"
@@ -1155,7 +1203,7 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[2].Error(), should.ContainSubstring("execution_timeout_secs 172800 + expiration_secs 432000 exceeds max build completion time 432000"))
 		})
 
-		t.Run("custom metrics", func(t *ftt.Test) {
+		t.Run("custom metrics", func(t *testing.T) {
 			settingsCfg := &pb.SettingsCfg{
 				SwarmingBackends: map[string]string{
 					"example.com": "swarming://example",
@@ -1184,9 +1232,15 @@ func TestValidateProject(t *testing.T) {
 					},
 				},
 			}
-			_ = SetTestSettingsCfg(vctx.Context, settingsCfg)
+			setupCustomMetrics := func(t *testing.T) (*validation.Context, func(string) *pb.Swarming) {
+				t.Helper()
+				vctx, _, toBBSwarmingCfg := setup(t)
+				_ = SetTestSettingsCfg(vctx.Context, settingsCfg)
+				return vctx, toBBSwarmingCfg
+			}
 
-			t.Run("metric name empty", func(t *ftt.Test) {
+			t.Run("metric name empty", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1217,7 +1271,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("name is required"))
 			})
 
-			t.Run("metric name not registered", func(t *ftt.Test) {
+			t.Run("metric name not registered", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1250,7 +1305,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("not registered in Buildbucket service config"))
 			})
 
-			t.Run("metric predicates empty", func(t *ftt.Test) {
+			t.Run("metric predicates empty", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1284,7 +1340,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("predicates are required"))
 			})
 
-			t.Run("metric predicates invalid", func(t *ftt.Test) {
+			t.Run("metric predicates invalid", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1319,7 +1376,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring("failed to generate CEL expression"))
 			})
 
-			t.Run("metric extra_fields empty", func(t *ftt.Test) {
+			t.Run("metric extra_fields empty", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1354,7 +1412,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring(`field(s) ["os"] must be included`))
 			})
 
-			t.Run("metric fields invalid", func(t *ftt.Test) {
+			t.Run("metric fields invalid", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1393,7 +1452,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring(`failed to generate CEL expression`))
 			})
 
-			t.Run("metric fields for builder metric", func(t *ftt.Test) {
+			t.Run("metric fields for builder metric", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1432,7 +1492,8 @@ func TestValidateProject(t *testing.T) {
 				assert.Loosely(t, ve.Errors[0].Error(), should.ContainSubstring(`custom builder metric cannot have extra_fields`))
 			})
 
-			t.Run("OK", func(t *ftt.Test) {
+			t.Run("OK", func(t *testing.T) {
+				vctx, toBBSwarmingCfg := setupCustomMetrics(t)
 				content := `
 					builders {
 						name: "both default"
@@ -1475,7 +1536,7 @@ func TestValidateProject(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validate dimensions", t, func(t *ftt.Test) {
+	t.Run("validate dimensions", func(t *testing.T) {
 		helper := func(expectedErr string, dimensions []string) {
 			vctx := &validation.Context{
 				Context: context.Background(),
@@ -1516,12 +1577,15 @@ func TestValidateProject(t *testing.T) {
 		}
 	})
 
-	ftt.Run("validate builder recipe", t, func(t *ftt.Test) {
-		vctx := &validation.Context{
-			Context: context.Background(),
+	t.Run("validate builder recipe", func(t *testing.T) {
+		newVCtx := func() *validation.Context {
+			return &validation.Context{
+				Context: context.Background(),
+			}
 		}
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
+			vctx := newVCtx()
 			recipe := &pb.BuilderConfig_Recipe{
 				Name:        "foo",
 				CipdPackage: "infra/recipe_bundle",
@@ -1533,7 +1597,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, vctx.Finalize(), should.BeNil)
 		})
 
-		t.Run("bad", func(t *ftt.Test) {
+		t.Run("bad", func(t *testing.T) {
+			vctx := newVCtx()
 			recipe := &pb.BuilderConfig_Recipe{
 				Properties:  []string{"", ":", "buildbucket:foobar", "x:y"},
 				PropertiesJ: []string{"x:'y'", "y:b", "z"},
@@ -1551,7 +1616,8 @@ func TestValidateProject(t *testing.T) {
 			assert.Loosely(t, ve.Errors[7].Error(), should.ContainSubstring("(properties_j #2 - z): doesn't have a colon"))
 		})
 
-		t.Run("bad $recipe_engine/runtime props", func(t *ftt.Test) {
+		t.Run("bad $recipe_engine/runtime props", func(t *testing.T) {
+			vctx := newVCtx()
 			runtime := `$recipe_engine/runtime:{"is_luci": false,"is_experimental": true, "unrecognized_is_fine": 1}`
 			recipe := &pb.BuilderConfig_Recipe{
 				Name:        "foo",
@@ -1602,7 +1668,8 @@ func TestUpdateProject(t *testing.T) {
 		return ret
 	}
 
-	ftt.Run("update", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *fakeCfgClient) {
+		t.Helper()
 		ctx := memory.UseWithAppID(context.Background(), "fake-cr-buildbucket")
 
 		cfgClient := newFakeCfgClient()
@@ -1618,6 +1685,11 @@ func TestUpdateProject(t *testing.T) {
 		// Datastore is empty. Mimic the first time receiving configs and store all
 		// of them into Datastore.
 		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		return ctx, cfgClient
+	}
+
+	{
+		ctx, _ := setup(t)
 		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, len(actualBkts), should.Equal(5))
@@ -1722,13 +1794,15 @@ func TestUpdateProject(t *testing.T) {
 				ConfigHash: expectedBldrHash2,
 			},
 		}))
+	}
 
-		t.Run("with existing", func(t *ftt.Test) {
-			// Add master.tryserver.chromium.mac
-			// Update luci.chromium.try
-			// Delete master.tryserver.chromium.win
-			// Add shadow bucket try.shadow which shadows try
-			cfgClient.chromiumBuildbucketCfg = `
+	t.Run("with existing", func(t *testing.T) {
+		ctx, cfgClient := setup(t)
+		// Add master.tryserver.chromium.mac
+		// Update luci.chromium.try
+		// Delete master.tryserver.chromium.win
+		// Add shadow bucket try.shadow which shadows try
+		cfgClient.chromiumBuildbucketCfg = `
 			buckets {
 				name: "master.tryserver.chromium.linux"
 			}
@@ -1758,120 +1832,123 @@ func TestUpdateProject(t *testing.T) {
 				dynamic_builder_template {}
 			}
 			`
-			cfgClient.chromiumRevision = "new!"
-			// Delete the entire v8 cfg
-			cfgClient.v8BuildbucketCfg = ""
+		cfgClient.chromiumRevision = "new!"
+		// Delete the entire v8 cfg
+		cfgClient.v8BuildbucketCfg = ""
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBkts), should.Equal(5))
-			assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
-				{
-					Name: "master.tryserver.chromium.linux",
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBkts), should.Equal(5))
+		assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
+			{
+				Name: "master.tryserver.chromium.linux",
+			},
+			{
+				Name: "master.tryserver.chromium.mac",
+			},
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders:                     []*pb.BuilderConfig{},
+					TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
 				},
-				{
-					Name: "master.tryserver.chromium.mac",
+				Shadow: "try.shadow",
+			},
+			{
+				Name:                   "try.shadow",
+				DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{},
+			},
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders: []*pb.BuilderConfig{},
 				},
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders:                     []*pb.BuilderConfig{},
-						TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
-					},
-					Shadow: "try.shadow",
-				},
-				{
-					Name:                   "try.shadow",
-					DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{},
-				},
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders: []*pb.BuilderConfig{},
-					},
-				},
-			}))
-			assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
-				{
-					ID:       "master.tryserver.chromium.linux",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "master.tryserver.chromium.linux",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-				},
-				{
-					ID:       "master.tryserver.chromium.mac",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "master.tryserver.chromium.mac",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-				},
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-				},
-				{
-					ID:       "try.shadow",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "try.shadow",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-					Shadows:  []string{"try"},
-				},
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "dart"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "deadbeef",
-				},
-			}))
+			},
+		}))
+		assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
+			{
+				ID:       "master.tryserver.chromium.linux",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "master.tryserver.chromium.linux",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+			},
+			{
+				ID:       "master.tryserver.chromium.mac",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "master.tryserver.chromium.mac",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+			},
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+			},
+			{
+				ID:       "try.shadow",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "try.shadow",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+				Shadows:  []string{"try"},
+			},
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "dart"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "deadbeef",
+			},
+		}))
 
-			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBuilders), should.Equal(2))
-			expectedBuilder1 := &pb.BuilderConfig{
-				Name:                         "linux",
-				Dimensions:                   []string{"os:Linux", "pool:luci.chromium.try"},
-				SwarmingHost:                 "swarming.updated.example.com",
-				TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
-				Exe: &pb.Executable{
-					CipdPackage: "infra/recipe_bundle",
-					CipdVersion: "refs/heads/main",
-					Cmd:         []string{"luciexe"},
-				},
-			}
-			expectedBuilder2 := &pb.BuilderConfig{
-				Name:       "linux",
-				Dimensions: []string{"pool:Dart.LUCI"},
-				Exe: &pb.Executable{
-					CipdPackage: "infra/recipe_bundle",
-					CipdVersion: "refs/heads/main",
-					Cmd:         []string{"luciexe"},
-				},
-			}
-			expectedBldrHash1, _, _ := computeBuilderHash(expectedBuilder1)
-			expectedBldrHash2, _, _ := computeBuilderHash(expectedBuilder2)
-			assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{expectedBuilder1, expectedBuilder2}))
-			assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
-				{
-					ID:         "linux",
-					Parent:     model.BucketKey(ctx, "chromium", "try"),
-					ConfigHash: expectedBldrHash1,
-				},
-				{
-					ID:         "linux",
-					Parent:     model.BucketKey(ctx, "dart", "try"),
-					ConfigHash: expectedBldrHash2,
-				},
-			}))
-		})
+		actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBuilders), should.Equal(2))
+		expectedBuilder1 := &pb.BuilderConfig{
+			Name:                         "linux",
+			Dimensions:                   []string{"os:Linux", "pool:luci.chromium.try"},
+			SwarmingHost:                 "swarming.updated.example.com",
+			TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
+			Exe: &pb.Executable{
+				CipdPackage: "infra/recipe_bundle",
+				CipdVersion: "refs/heads/main",
+				Cmd:         []string{"luciexe"},
+			},
+		}
+		expectedBuilder2 := &pb.BuilderConfig{
+			Name:       "linux",
+			Dimensions: []string{"pool:Dart.LUCI"},
+			Exe: &pb.Executable{
+				CipdPackage: "infra/recipe_bundle",
+				CipdVersion: "refs/heads/main",
+				Cmd:         []string{"luciexe"},
+			},
+		}
+		expectedBldrHash1, _, _ := computeBuilderHash(expectedBuilder1)
+		expectedBldrHash2, _, _ := computeBuilderHash(expectedBuilder2)
+		assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{expectedBuilder1, expectedBuilder2}))
+		assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
+			{
+				ID:         "linux",
+				Parent:     model.BucketKey(ctx, "chromium", "try"),
+				ConfigHash: expectedBldrHash1,
+			},
+			{
+				ID:         "linux",
+				Parent:     model.BucketKey(ctx, "dart", "try"),
+				ConfigHash: expectedBldrHash2,
+			},
+		}))
+	})
 
-		t.Run("max_concurent_builds", func(t *ftt.Test) {
+	t.Run("max_concurent_builds", func(t *testing.T) {
+		setupMaxConcurrent := func(t *testing.T) (context.Context, *fakeCfgClient, *tqtesting.Scheduler) {
+			t.Helper()
+			ctx, cfgClient := setup(t)
 			ctx, sch := tq.TestingContext(ctx, nil)
 			// RegisterTaskClass should be called only once.
 			if tq.Default.TaskClassRef("pop-pending-builds") == nil {
@@ -1887,45 +1964,6 @@ func TestUpdateProject(t *testing.T) {
 			}
 
 			cfgClient.chromiumBuildbucketCfg = `
-			buckets {
-				name: "try"
-				swarming {
-					builders {
-						name: "linux"
-						max_concurrent_builds: 2
-					}
-				}
-			}
-			`
-			cfgClient.chromiumRevision = "new!"
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-
-			t.Run("increased", func(t *ftt.Test) {
-				cfgClient.chromiumBuildbucketCfg = `
-				buckets {
-					name: "try"
-					swarming {
-						builders {
-							name: "linux"
-							max_concurrent_builds: 4
-						}
-					}
-				}
-				`
-				cfgClient.chromiumRevision = "new!!"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
-				assert.Loosely(t, sch.Tasks()[0].Payload.(*taskdefs.PopPendingBuildTask).GetBuildId(), should.BeZero)
-				assert.Loosely(t, sch.Tasks()[0].Payload.(*taskdefs.PopPendingBuildTask).GetBuilderId(), should.Match(&pb.BuilderID{
-					Project: "chromium",
-					Bucket:  "try",
-					Builder: "linux",
-				}))
-			})
-
-			t.Run("decreased", func(t *ftt.Test) {
-				cfgClient.chromiumBuildbucketCfg = `
 				buckets {
 					name: "try"
 					swarming {
@@ -1936,13 +1974,57 @@ func TestUpdateProject(t *testing.T) {
 					}
 				}
 				`
-				cfgClient.chromiumRevision = "new!!!"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-			})
+			cfgClient.chromiumRevision = "new!"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+			return ctx, cfgClient, sch
+		}
 
-			t.Run("reset", func(t *ftt.Test) {
-				cfgClient.chromiumBuildbucketCfg = `
+		t.Run("increased", func(t *testing.T) {
+			ctx, cfgClient, sch := setupMaxConcurrent(t)
+			cfgClient.chromiumBuildbucketCfg = `
+				buckets {
+					name: "try"
+					swarming {
+						builders {
+							name: "linux"
+							max_concurrent_builds: 4
+						}
+					}
+				}
+				`
+			cfgClient.chromiumRevision = "new!!"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
+			assert.Loosely(t, sch.Tasks()[0].Payload.(*taskdefs.PopPendingBuildTask).GetBuildId(), should.BeZero)
+			assert.Loosely(t, sch.Tasks()[0].Payload.(*taskdefs.PopPendingBuildTask).GetBuilderId(), should.Match(&pb.BuilderID{
+				Project: "chromium",
+				Bucket:  "try",
+				Builder: "linux",
+			}))
+		})
+
+		t.Run("decreased", func(t *testing.T) {
+			ctx, cfgClient, sch := setupMaxConcurrent(t)
+			cfgClient.chromiumBuildbucketCfg = `
+				buckets {
+					name: "try"
+					swarming {
+						builders {
+							name: "linux"
+							max_concurrent_builds: 2
+						}
+					}
+				}
+				`
+			cfgClient.chromiumRevision = "new!!!"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+		})
+
+		t.Run("reset", func(t *testing.T) {
+			ctx, cfgClient, sch := setupMaxConcurrent(t)
+			cfgClient.chromiumBuildbucketCfg = `
 				buckets {
 					name: "try"
 					swarming {
@@ -1952,30 +2034,31 @@ func TestUpdateProject(t *testing.T) {
 					}
 				}
 				`
-				cfgClient.chromiumRevision = "new!!!!"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
-			})
+			cfgClient.chromiumRevision = "new!!!!"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, sch.Tasks(), should.HaveLength(1))
 		})
+	})
 
-		t.Run("test custom builder metrics", func(t *ftt.Test) {
-			settingsCfg := &pb.SettingsCfg{
-				CustomMetrics: []*pb.CustomMetric{
-					{
-						Name:        "chrome/infra/custom/builds/count",
-						ExtraFields: []string{"os"},
-						Class: &pb.CustomMetric_MetricBase{
-							MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT,
-						},
+	t.Run("test custom builder metrics", func(t *testing.T) {
+		ctx, cfgClient := setup(t)
+		settingsCfg := &pb.SettingsCfg{
+			CustomMetrics: []*pb.CustomMetric{
+				{
+					Name:        "chrome/infra/custom/builds/count",
+					ExtraFields: []string{"os"},
+					Class: &pb.CustomMetric_MetricBase{
+						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT,
 					},
 				},
-			}
-			_ = SetTestSettingsCfg(ctx, settingsCfg)
+			},
+		}
+		_ = SetTestSettingsCfg(ctx, settingsCfg)
 
-			// Update luci.chromium.try
-			// Delete master.tryserver.chromium.linux
-			// Delete master.tryserver.chromium.win
-			cfgClient.chromiumBuildbucketCfg = `
+		// Update luci.chromium.try
+		// Delete master.tryserver.chromium.linux
+		// Delete master.tryserver.chromium.win
+		cfgClient.chromiumBuildbucketCfg = `
 			buckets {
 				name: "try"
 				swarming {
@@ -2002,93 +2085,94 @@ func TestUpdateProject(t *testing.T) {
 				}
 			}
 			`
-			cfgClient.chromiumRevision = "new!"
-			// Delete the entire dart cfg
-			cfgClient.dartBuildbucketCfg = ""
+		cfgClient.chromiumRevision = "new!"
+		// Delete the entire dart cfg
+		cfgClient.dartBuildbucketCfg = ""
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBkts), should.Equal(2))
-			assert.Loosely(t, stripBucketProtos(actualBkts)[0], should.Resemble(&pb.Bucket{
-				Name: "try",
-				Swarming: &pb.Swarming{
-					Builders:                     []*pb.BuilderConfig{},
-					TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
-				},
-			}))
-			assert.Loosely(t, actualBkts[0], should.Resemble(&model.Bucket{
-				ID:       "try",
-				Parent:   model.ProjectKey(ctx, "chromium"),
-				Bucket:   "try",
-				Schema:   CurrentBucketSchemaVersion,
-				Revision: "new!",
-			}))
-
-			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBuilders), should.Equal(1))
-			expectedBuilder1 := &pb.BuilderConfig{
-				Name:                         "linux",
-				Dimensions:                   []string{"os:Linux", "pool:luci.chromium.try"},
-				SwarmingHost:                 "swarming.updated.example.com",
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBkts), should.Equal(2))
+		assert.Loosely(t, stripBucketProtos(actualBkts)[0], should.Resemble(&pb.Bucket{
+			Name: "try",
+			Swarming: &pb.Swarming{
+				Builders:                     []*pb.BuilderConfig{},
 				TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
-				Exe: &pb.Executable{
-					CipdPackage: "infra/recipe_bundle",
-					CipdVersion: "refs/heads/main",
-					Cmd:         []string{"luciexe"},
-				},
-				CustomMetricDefinitions: []*pb.CustomMetricDefinition{
-					{
-						Name:        "chrome/infra/custom/builds/count",
-						Predicates:  []string{`build.tags.get_value("os")!=""`},
-						ExtraFields: map[string]string{"os": `build.tags.get_value("os")`},
-					},
-				},
-			}
-			expectedBldrHash1, _, _ := computeBuilderHash(expectedBuilder1)
-			assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{expectedBuilder1}))
-			assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
-				{
-					ID:         "linux",
-					Parent:     model.BucketKey(ctx, "chromium", "try"),
-					ConfigHash: expectedBldrHash1,
-				},
-			}))
+			},
+		}))
+		assert.Loosely(t, actualBkts[0], should.Resemble(&model.Bucket{
+			ID:       "try",
+			Parent:   model.ProjectKey(ctx, "chromium"),
+			Bucket:   "try",
+			Schema:   CurrentBucketSchemaVersion,
+			Revision: "new!",
+		}))
 
-			bldrMetrics := &model.CustomBuilderMetrics{Key: model.CustomBuilderMetricsKey(ctx)}
-			assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
-			expectedBldrMetricsP := &modeldefs.CustomBuilderMetrics{
-				Metrics: []*modeldefs.CustomBuilderMetric{
-					{
-						Name: "chrome/infra/custom/builds/count",
-						Builders: []*pb.BuilderID{
-							{
-								Project: "chromium",
-								Bucket:  "try",
-								Builder: "linux",
-							},
+		actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBuilders), should.Equal(1))
+		expectedBuilder1 := &pb.BuilderConfig{
+			Name:                         "linux",
+			Dimensions:                   []string{"os:Linux", "pool:luci.chromium.try"},
+			SwarmingHost:                 "swarming.updated.example.com",
+			TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
+			Exe: &pb.Executable{
+				CipdPackage: "infra/recipe_bundle",
+				CipdVersion: "refs/heads/main",
+				Cmd:         []string{"luciexe"},
+			},
+			CustomMetricDefinitions: []*pb.CustomMetricDefinition{
+				{
+					Name:        "chrome/infra/custom/builds/count",
+					Predicates:  []string{`build.tags.get_value("os")!=""`},
+					ExtraFields: map[string]string{"os": `build.tags.get_value("os")`},
+				},
+			},
+		}
+		expectedBldrHash1, _, _ := computeBuilderHash(expectedBuilder1)
+		assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{expectedBuilder1}))
+		assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
+			{
+				ID:         "linux",
+				Parent:     model.BucketKey(ctx, "chromium", "try"),
+				ConfigHash: expectedBldrHash1,
+			},
+		}))
+
+		bldrMetrics := &model.CustomBuilderMetrics{Key: model.CustomBuilderMetricsKey(ctx)}
+		assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
+		expectedBldrMetricsP := &modeldefs.CustomBuilderMetrics{
+			Metrics: []*modeldefs.CustomBuilderMetric{
+				{
+					Name: "chrome/infra/custom/builds/count",
+					Builders: []*pb.BuilderID{
+						{
+							Project: "chromium",
+							Bucket:  "try",
+							Builder: "linux",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
+			},
+		}
+		assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
 
-			// Delete the entire v8 cfg
-			cfgClient.v8BuildbucketCfg = ""
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
-			assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
+		// Delete the entire v8 cfg
+		cfgClient.v8BuildbucketCfg = ""
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
+		assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
 
-			// no change on the configs.
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
-			assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
-		})
+		// no change on the configs.
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		assert.Loosely(t, datastore.Get(ctx, bldrMetrics), should.BeNil)
+		assert.Loosely(t, bldrMetrics.Metrics, should.Resemble(expectedBldrMetricsP))
+	})
 
-		t.Run("test shadow", func(t *ftt.Test) {
-			// Add shadow bucket try.shadow which shadows try
-			cfgClient.chromiumBuildbucketCfg = `
+	t.Run("test shadow", func(t *testing.T) {
+		ctx, cfgClient := setup(t)
+		// Add shadow bucket try.shadow which shadows try
+		cfgClient.chromiumBuildbucketCfg = `
 			buckets {
 				name: "try"
 				swarming {
@@ -2112,14 +2196,14 @@ func TestUpdateProject(t *testing.T) {
 				dynamic_builder_template {}
 			}
 			`
-			cfgClient.chromiumRevision = "new!"
-			// Delete the entire v8 cfg
-			cfgClient.v8BuildbucketCfg = ""
+		cfgClient.chromiumRevision = "new!"
+		// Delete the entire v8 cfg
+		cfgClient.v8BuildbucketCfg = ""
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-			// Add a new bucket also shadowed by try.shadow
-			cfgClient.chromiumBuildbucketCfg = `
+		// Add a new bucket also shadowed by try.shadow
+		cfgClient.chromiumBuildbucketCfg = `
 			buckets {
 				name: "try"
 				swarming {
@@ -2147,183 +2231,188 @@ func TestUpdateProject(t *testing.T) {
 				shadow: "try.shadow"
 			}
 			`
-			// Delete the entire v8 cfg
-			cfgClient.v8BuildbucketCfg = ""
+		// Delete the entire v8 cfg
+		cfgClient.v8BuildbucketCfg = ""
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-			actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBkts), should.Equal(4))
-			assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
-				{
-					Name:   "another",
-					Shadow: "try.shadow",
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBkts), should.Equal(4))
+		assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
+			{
+				Name:   "another",
+				Shadow: "try.shadow",
+			},
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders:                     []*pb.BuilderConfig{},
+					TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
 				},
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders:                     []*pb.BuilderConfig{},
-						TaskTemplateCanaryPercentage: &wrapperspb.UInt32Value{Value: uint32(10)},
-					},
-					Shadow: "try.shadow",
+				Shadow: "try.shadow",
+			},
+			{
+				Name:                   "try.shadow",
+				DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{},
+			},
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders: []*pb.BuilderConfig{},
 				},
-				{
-					Name:                   "try.shadow",
-					DynamicBuilderTemplate: &pb.Bucket_DynamicBuilderTemplate{},
-				},
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders: []*pb.BuilderConfig{},
-					},
-				},
-			}))
-			assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
-				{
-					ID:       "another",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "another",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-				},
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-				},
-				{
-					ID:       "try.shadow",
-					Parent:   model.ProjectKey(ctx, "chromium"),
-					Bucket:   "try.shadow",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "new!",
-					Shadows:  []string{"another", "try"},
-				},
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "dart"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "deadbeef",
-				},
-			}))
-		})
+			},
+		}))
+		assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
+			{
+				ID:       "another",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "another",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+			},
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+			},
+			{
+				ID:       "try.shadow",
+				Parent:   model.ProjectKey(ctx, "chromium"),
+				Bucket:   "try.shadow",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "new!",
+				Shadows:  []string{"another", "try"},
+			},
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "dart"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "deadbeef",
+			},
+		}))
+	})
 
-		t.Run("with broken configs", func(t *ftt.Test) {
-			// Delete chromium and v8 configs
-			cfgClient.chromiumBuildbucketCfg = ""
-			cfgClient.v8BuildbucketCfg = ""
+	t.Run("with broken configs", func(t *testing.T) {
+		ctx, cfgClient := setup(t)
+		// Delete chromium and v8 configs
+		cfgClient.chromiumBuildbucketCfg = ""
+		cfgClient.v8BuildbucketCfg = ""
 
-			cfgClient.dartBuildbucketCfg = "broken bucket cfg"
-			cfgClient.dartBuildbucketCfg = "new!"
+		cfgClient.dartBuildbucketCfg = "broken bucket cfg"
+		cfgClient.dartBuildbucketCfg = "new!"
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-			// We must not delete buckets or builders defined in a project that
-			// currently have a broken config.
-			actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBkts), should.Equal(1))
-			assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders: []*pb.BuilderConfig{},
-					},
+		// We must not delete buckets or builders defined in a project that
+		// currently have a broken config.
+		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBkts), should.Equal(1))
+		assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders: []*pb.BuilderConfig{},
 				},
-			}))
-			assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "dart"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "deadbeef",
-				},
-			}))
+			},
+		}))
+		assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "dart"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "deadbeef",
+			},
+		}))
 
-			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBuilders), should.Equal(1))
-			dartBuilder := &pb.BuilderConfig{
-				Name:       "linux",
-				Dimensions: []string{"pool:Dart.LUCI"},
-				Exe: &pb.Executable{
-					CipdPackage: "infra/recipe_bundle",
-					CipdVersion: "refs/heads/main",
-					Cmd:         []string{"luciexe"},
-				},
-			}
-			dartBuilderHash, _, _ := computeBuilderHash(dartBuilder)
-			assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{dartBuilder}))
-			assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
-				{
-					ID:         "linux",
-					Parent:     model.BucketKey(ctx, "dart", "try"),
-					ConfigHash: dartBuilderHash,
-				},
-			}))
-		})
+		actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBuilders), should.Equal(1))
+		dartBuilder := &pb.BuilderConfig{
+			Name:       "linux",
+			Dimensions: []string{"pool:Dart.LUCI"},
+			Exe: &pb.Executable{
+				CipdPackage: "infra/recipe_bundle",
+				CipdVersion: "refs/heads/main",
+				Cmd:         []string{"luciexe"},
+			},
+		}
+		dartBuilderHash, _, _ := computeBuilderHash(dartBuilder)
+		assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{dartBuilder}))
+		assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
+			{
+				ID:         "linux",
+				Parent:     model.BucketKey(ctx, "dart", "try"),
+				ConfigHash: dartBuilderHash,
+			},
+		}))
+	})
 
-		t.Run("dart config return error", func(t *ftt.Test) {
-			// Delete chromium and v8 configs
-			cfgClient.chromiumBuildbucketCfg = ""
-			cfgClient.v8BuildbucketCfg = ""
+	t.Run("dart config return error", func(t *testing.T) {
+		ctx, cfgClient := setup(t)
+		// Delete chromium and v8 configs
+		cfgClient.chromiumBuildbucketCfg = ""
+		cfgClient.v8BuildbucketCfg = ""
 
-			// luci-config return server error when fetching dart config.
-			cfgClient.dartBuildbucketCfg = "error"
+		// luci-config return server error when fetching dart config.
+		cfgClient.dartBuildbucketCfg = "error"
 
-			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+		assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-			// Don't delete the stored buckets and builders when luci-config returns
-			// an error for fetching that project config.
-			actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBkts), should.Equal(1))
-			assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
-				{
-					Name: "try",
-					Swarming: &pb.Swarming{
-						Builders: []*pb.BuilderConfig{},
-					},
+		// Don't delete the stored buckets and builders when luci-config returns
+		// an error for fetching that project config.
+		actualBkts, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBkts), should.Equal(1))
+		assert.Loosely(t, stripBucketProtos(actualBkts), should.Resemble([]*pb.Bucket{
+			{
+				Name: "try",
+				Swarming: &pb.Swarming{
+					Builders: []*pb.BuilderConfig{},
 				},
-			}))
-			assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
-				{
-					ID:       "try",
-					Parent:   model.ProjectKey(ctx, "dart"),
-					Bucket:   "try",
-					Schema:   CurrentBucketSchemaVersion,
-					Revision: "deadbeef",
-				},
-			}))
+			},
+		}))
+		assert.Loosely(t, actualBkts, should.Resemble([]*model.Bucket{
+			{
+				ID:       "try",
+				Parent:   model.ProjectKey(ctx, "dart"),
+				Bucket:   "try",
+				Schema:   CurrentBucketSchemaVersion,
+				Revision: "deadbeef",
+			},
+		}))
 
-			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, len(actualBuilders), should.Equal(1))
-			dartBuilder := &pb.BuilderConfig{
-				Name:       "linux",
-				Dimensions: []string{"pool:Dart.LUCI"},
-				Exe: &pb.Executable{
-					CipdPackage: "infra/recipe_bundle",
-					CipdVersion: "refs/heads/main",
-					Cmd:         []string{"luciexe"},
-				},
-			}
-			dartBuilderHash, _, _ := computeBuilderHash(dartBuilder)
-			assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{dartBuilder}))
-			assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
-				{
-					ID:         "linux",
-					Parent:     model.BucketKey(ctx, "dart", "try"),
-					ConfigHash: dartBuilderHash,
-				},
-			}))
-		})
+		actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind)).AsSlice()
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, len(actualBuilders), should.Equal(1))
+		dartBuilder := &pb.BuilderConfig{
+			Name:       "linux",
+			Dimensions: []string{"pool:Dart.LUCI"},
+			Exe: &pb.Executable{
+				CipdPackage: "infra/recipe_bundle",
+				CipdVersion: "refs/heads/main",
+				Cmd:         []string{"luciexe"},
+			},
+		}
+		dartBuilderHash, _, _ := computeBuilderHash(dartBuilder)
+		assert.Loosely(t, stripBuilderProtos(actualBuilders), should.Resemble([]*pb.BuilderConfig{dartBuilder}))
+		assert.Loosely(t, actualBuilders, should.Resemble([]*model.Builder{
+			{
+				ID:         "linux",
+				Parent:     model.BucketKey(ctx, "dart", "try"),
+				ConfigHash: dartBuilderHash,
+			},
+		}))
+	})
 
-		t.Run("large builders count", func(t *ftt.Test) {
+	t.Run("large builders count", func(t *testing.T) {
+		setupClearDart := func(t *testing.T) (context.Context, *fakeCfgClient) {
+			t.Helper()
+			ctx, cfgClient := setup(t)
 			// clear dart configs first
 			cfgClient.dartBuildbucketCfg = `buckets {name: "try"}`
 			cfgClient.dartRevision = `clear_dart`
@@ -2335,44 +2424,51 @@ func TestUpdateProject(t *testing.T) {
 			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(actualBuilders), should.BeZero)
+			return ctx, cfgClient
+		}
 
-			t.Run("to put 499 builders", func(t *ftt.Test) {
-				bldrsCfg := ""
-				for i := range 499 {
-					bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\"}\n", i)
-				}
-				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
-				cfgClient.dartRevision = "put499"
+		t.Run("to put 499 builders", func(t *testing.T) {
+			ctx, cfgClient := setupClearDart(t)
+			bldrsCfg := ""
+			for i := range 499 {
+				bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\"}\n", i)
+			}
+			cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
+			cfgClient.dartRevision = "put499"
 
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-				actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
-				assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
-				assert.Loosely(t, actualBucket.Revision, should.Equal("put499"))
-				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(actualBuilders), should.Equal(499))
-			})
+			actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
+			assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
+			assert.Loosely(t, actualBucket.Revision, should.Equal("put499"))
+			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(actualBuilders), should.Equal(499))
+		})
 
-			t.Run("to put 500 builders", func(t *ftt.Test) {
-				bldrsCfg := ""
-				for i := range 500 {
-					bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\"}\n", i)
-				}
-				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
-				cfgClient.dartRevision = "put500"
+		t.Run("to put 500 builders", func(t *testing.T) {
+			ctx, cfgClient := setupClearDart(t)
+			bldrsCfg := ""
+			for i := range 500 {
+				bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\"}\n", i)
+			}
+			cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
+			cfgClient.dartRevision = "put500"
 
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-				actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
-				assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
-				assert.Loosely(t, actualBucket.Revision, should.Equal("put500"))
-				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(actualBuilders), should.Equal(500))
-			})
+			actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
+			assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
+			assert.Loosely(t, actualBucket.Revision, should.Equal("put500"))
+			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(actualBuilders), should.Equal(500))
+		})
 
-			t.Run("to put 1105 builders", func(t *ftt.Test) {
+		t.Run("to put 1105 builders", func(t *testing.T) {
+			setup1105 := func(t *testing.T) (context.Context, *fakeCfgClient) {
+				t.Helper()
+				ctx, cfgClient := setupClearDart(t)
 				bldrsCfg := ""
 				for i := range 1105 {
 					bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\"}\n", i)
@@ -2388,61 +2484,68 @@ func TestUpdateProject(t *testing.T) {
 				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, len(actualBuilders), should.Equal(1105))
+				return ctx, cfgClient
+			}
 
-				t.Run("delete 111 and update 994", func(t *ftt.Test) {
-					bldrsCfg := ""
-					for i := range 1105 {
-						// delete builders which the name ends with "1".
-						if i%10 == 1 {
-							continue
-						}
+			t.Run("delete 111 and update 994", func(t *testing.T) {
+				ctx, cfgClient := setup1105(t)
+				bldrsCfg := ""
+				for i := range 1105 {
+					// delete builders which the name ends with "1".
+					if i%10 == 1 {
+						continue
+					}
+					bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\" \n dimensions: \"pool:newly_added\"}\n", i)
+				}
+				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
+				cfgClient.dartRevision = "del111_update994"
+
+				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+
+				actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
+				assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
+				assert.Loosely(t, actualBucket.Revision, should.Equal("del111_update994"))
+				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, len(actualBuilders), should.Equal(994))
+				for _, bldr := range actualBuilders {
+					assert.Loosely(t, strings.HasSuffix(bldr.ID, "1"), should.BeFalse)
+					assert.Loosely(t, bldr.Config.Dimensions[0], should.Equal("pool:newly_added"))
+				}
+			})
+
+			t.Run("delete 994 and update 111", func(t *testing.T) {
+				ctx, cfgClient := setup1105(t)
+				bldrsCfg := ""
+				for i := range 1105 {
+					// only keep builders which the name ends with "1" and update them.
+					if i%10 == 1 {
 						bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\" \n dimensions: \"pool:newly_added\"}\n", i)
 					}
-					cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
-					cfgClient.dartRevision = "del111_update994"
+				}
+				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
+				cfgClient.dartRevision = "del994_update111"
 
-					assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
 
-					actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
-					assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
-					assert.Loosely(t, actualBucket.Revision, should.Equal("del111_update994"))
-					actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, len(actualBuilders), should.Equal(994))
-					for _, bldr := range actualBuilders {
-						assert.Loosely(t, strings.HasSuffix(bldr.ID, "1"), should.BeFalse)
-						assert.Loosely(t, bldr.Config.Dimensions[0], should.Equal("pool:newly_added"))
-					}
-				})
-
-				t.Run("delete 994 and update 111", func(t *ftt.Test) {
-					bldrsCfg := ""
-					for i := range 1105 {
-						// only keep builders which the name ends with "1" and update them.
-						if i%10 == 1 {
-							bldrsCfg += fmt.Sprintf("builders {name: \"builder%d\" \n dimensions: \"pool:newly_added\"}\n", i)
-						}
-					}
-					cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
-					cfgClient.dartRevision = "del994_update111"
-
-					assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-
-					actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
-					assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
-					assert.Loosely(t, actualBucket.Revision, should.Equal("del994_update111"))
-					actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, len(actualBuilders), should.Equal(111))
-					for _, bldr := range actualBuilders {
-						assert.Loosely(t, strings.HasSuffix(bldr.ID, "1"), should.BeTrue)
-						assert.Loosely(t, bldr.Config.Dimensions[0], should.Equal("pool:newly_added"))
-					}
-				})
+				actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
+				assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
+				assert.Loosely(t, actualBucket.Revision, should.Equal("del994_update111"))
+				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, len(actualBuilders), should.Equal(111))
+				for _, bldr := range actualBuilders {
+					assert.Loosely(t, strings.HasSuffix(bldr.ID, "1"), should.BeTrue)
+					assert.Loosely(t, bldr.Config.Dimensions[0], should.Equal("pool:newly_added"))
+				}
 			})
 		})
+	})
 
-		t.Run("large builder content", func(t *ftt.Test) {
+	t.Run("large builder content", func(t *testing.T) {
+		setupLargeContent := func(t *testing.T) (context.Context, *fakeCfgClient) {
+			t.Helper()
+			ctx, cfgClient := setup(t)
 			// clear dart configs first
 			cfgClient.dartBuildbucketCfg = `buckets {name: "try"}`
 			cfgClient.dartRevision = `clear_dart`
@@ -2454,54 +2557,61 @@ func TestUpdateProject(t *testing.T) {
 			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, len(actualBuilders), should.BeZero)
+			return ctx, cfgClient
+		}
 
-			originalMaxBatchSize := maxBatchSize
-			defer func() {
-				maxBatchSize = originalMaxBatchSize
-			}()
-			maxBatchSize = 200
+		originalMaxBatchSize := maxBatchSize
+		t.Cleanup(func() {
+			maxBatchSize = originalMaxBatchSize
+		})
+		maxBatchSize = 200
 
-			t.Run("a single too large", func(t *ftt.Test) {
-				large := ""
-				for range 30 {
-					large += "0123456789"
-				}
-				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try" swarming {builders {name: "%s"}}}`, large)
-				cfgClient.dartRevision = "one_large"
+		t.Run("a single too large", func(t *testing.T) {
+			ctx, cfgClient := setupLargeContent(t)
+			large := ""
+			for range 30 {
+				large += "0123456789"
+			}
+			cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try" swarming {builders {name: "%s"}}}`, large)
+			cfgClient.dartRevision = "one_large"
 
-				err := UpdateProjectCfg(ctx)
-				assert.Loosely(t, err, should.ErrLike("size exceeds 200 bytes"))
-			})
-
-			t.Run("the sum > maxBatchSize while builders count < 500", func(t *ftt.Test) {
-				bldrsCfg := ""
-				for i := range 212 {
-					bldrsCfg += fmt.Sprintf("builders {name: \"medium_size_builder_%d\"}\n", i)
-				}
-
-				cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
-				cfgClient.dartRevision = "sum_large"
-
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-
-				actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
-				assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
-				assert.Loosely(t, actualBucket.Revision, should.Equal("sum_large"))
-				actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, len(actualBuilders), should.Equal(212))
-			})
+			err := UpdateProjectCfg(ctx)
+			assert.Loosely(t, err, should.ErrLike("size exceeds 200 bytes"))
 		})
 
-		t.Run("builds_notification_topics", func(t *ftt.Test) {
-			topicSort := func(topics []*pb.BuildbucketCfg_Topic) {
-				sort.Slice(topics, func(i, j int) bool {
-					if topics[i].Name == topics[j].Name {
-						return topics[i].Compression < topics[j].Compression
-					}
-					return topics[i].Name < topics[j].Name
-				})
+		t.Run("the sum > maxBatchSize while builders count < 500", func(t *testing.T) {
+			ctx, cfgClient := setupLargeContent(t)
+			bldrsCfg := ""
+			for i := range 212 {
+				bldrsCfg += fmt.Sprintf("builders {name: \"medium_size_builder_%d\"}\n", i)
 			}
+
+			cfgClient.dartBuildbucketCfg = fmt.Sprintf(`buckets {name: "try"swarming {%s}}`, bldrsCfg)
+			cfgClient.dartRevision = "sum_large"
+
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+
+			actualBucket := &model.Bucket{ID: "try", Parent: model.ProjectKey(ctx, "dart")}
+			assert.Loosely(t, datastore.Get(ctx, actualBucket), should.BeNil)
+			assert.Loosely(t, actualBucket.Revision, should.Equal("sum_large"))
+			actualBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BuilderKind).Ancestor(model.BucketKey(ctx, "dart", "try")).Order("__key__")).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, len(actualBuilders), should.Equal(212))
+		})
+	})
+
+	t.Run("builds_notification_topics", func(t *testing.T) {
+		topicSort := func(topics []*pb.BuildbucketCfg_Topic) {
+			sort.Slice(topics, func(i, j int) bool {
+				if topics[i].Name == topics[j].Name {
+					return topics[i].Compression < topics[j].Compression
+				}
+				return topics[i].Name < topics[j].Name
+			})
+		}
+		setupTopics := func(t *testing.T) (context.Context, *fakeCfgClient) {
+			t.Helper()
+			ctx, cfgClient := setup(t)
 			cfgClient.dartBuildbucketCfg = defaultDartBuildbucketCfg + `
 	common_config {
 		builds_notification_topics {
@@ -2529,9 +2639,12 @@ func TestUpdateProject(t *testing.T) {
 					Compression: pb.Compression_ZLIB,
 				},
 			}))
+			return ctx, cfgClient
+		}
 
-			t.Run("modify", func(t *ftt.Test) {
-				cfgClient.dartBuildbucketCfg = defaultDartBuildbucketCfg + `
+		t.Run("modify", func(t *testing.T) {
+			ctx, cfgClient := setupTopics(t)
+			cfgClient.dartBuildbucketCfg = defaultDartBuildbucketCfg + `
 	common_config {
 		builds_notification_topics {
 			name: "projects/dart/topics/my-dart-topic1"
@@ -2541,45 +2654,46 @@ func TestUpdateProject(t *testing.T) {
 			name: "projects/dart/topics/my-dart-topic2"
 		}
 	}`
-				cfgClient.dartRevision = "dart_modify_topics"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				actualProj := &model.Project{ID: "dart"}
-				assert.Loosely(t, datastore.Get(ctx, actualProj), should.BeNil)
-				topicSort(actualProj.CommonConfig.BuildsNotificationTopics)
-				assert.Loosely(t, actualProj.CommonConfig.BuildsNotificationTopics, should.Resemble([]*pb.BuildbucketCfg_Topic{
-					{
-						Name:        "projects/dart/topics/my-dart-topic1",
-						Compression: pb.Compression_ZSTD,
-					},
-					{
-						Name:        "projects/dart/topics/my-dart-topic2",
-						Compression: pb.Compression_ZLIB,
-					},
-				}))
-			})
+			cfgClient.dartRevision = "dart_modify_topics"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			actualProj := &model.Project{ID: "dart"}
+			assert.Loosely(t, datastore.Get(ctx, actualProj), should.BeNil)
+			topicSort(actualProj.CommonConfig.BuildsNotificationTopics)
+			assert.Loosely(t, actualProj.CommonConfig.BuildsNotificationTopics, should.Resemble([]*pb.BuildbucketCfg_Topic{
+				{
+					Name:        "projects/dart/topics/my-dart-topic1",
+					Compression: pb.Compression_ZSTD,
+				},
+				{
+					Name:        "projects/dart/topics/my-dart-topic2",
+					Compression: pb.Compression_ZLIB,
+				},
+			}))
+		})
 
-			t.Run("delete all topics", func(t *ftt.Test) {
-				cfgClient.dartBuildbucketCfg = defaultDartBuildbucketCfg
-				cfgClient.dartRevision = "dart_empty_topics"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				actualProj := &model.Project{ID: "dart"}
-				assert.Loosely(t, datastore.Get(ctx, actualProj), should.BeNil)
-				assert.Loosely(t, actualProj.CommonConfig, should.BeNil)
-			})
+		t.Run("delete all topics", func(t *testing.T) {
+			ctx, cfgClient := setupTopics(t)
+			cfgClient.dartBuildbucketCfg = defaultDartBuildbucketCfg
+			cfgClient.dartRevision = "dart_empty_topics"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			actualProj := &model.Project{ID: "dart"}
+			assert.Loosely(t, datastore.Get(ctx, actualProj), should.BeNil)
+			assert.Loosely(t, actualProj.CommonConfig, should.BeNil)
+		})
 
-			t.Run("delete the project", func(t *ftt.Test) {
-				cfgClient.dartBuildbucketCfg = ``
-				cfgClient.dartRevision = "dart_is_deleted"
-				assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
-				actualProj := &model.Project{ID: "dart"}
-				assert.Loosely(t, datastore.Get(ctx, actualProj), should.Equal(datastore.ErrNoSuchEntity))
-				dartBuckets, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind).Ancestor(model.ProjectKey(ctx, "dart"))).AsSlice()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, dartBuckets, should.BeEmpty)
-				dartBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BucketKind).Ancestor(model.BucketKey(ctx, "dart", "try"))).AsSlice()
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, dartBuilders, should.BeEmpty)
-			})
+		t.Run("delete the project", func(t *testing.T) {
+			ctx, cfgClient := setupTopics(t)
+			cfgClient.dartBuildbucketCfg = ``
+			cfgClient.dartRevision = "dart_is_deleted"
+			assert.Loosely(t, UpdateProjectCfg(ctx), should.BeNil)
+			actualProj := &model.Project{ID: "dart"}
+			assert.Loosely(t, datastore.Get(ctx, actualProj), should.Equal(datastore.ErrNoSuchEntity))
+			dartBuckets, err := datastore.RunQuery[*model.Bucket](ctx, datastore.NewQuery(model.BucketKind).Ancestor(model.ProjectKey(ctx, "dart"))).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, dartBuckets, should.BeEmpty)
+			dartBuilders, err := datastore.RunQuery[*model.Builder](ctx, datastore.NewQuery(model.BucketKind).Ancestor(model.BucketKey(ctx, "dart", "try"))).AsSlice()
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, dartBuilders, should.BeEmpty)
 		})
 	})
 }
@@ -2587,12 +2701,13 @@ func TestUpdateProject(t *testing.T) {
 func TestPrepareBuilderMetricsToPut(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("prepareBuilderMetricsToPut", t, func(t *ftt.Test) {
+	now := testclock.TestRecentTimeUTC
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
-		ctx, _ = testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
-		now := testclock.TestRecentTimeUTC
+		ctx, _ = testclock.UseTime(ctx, now)
 		lastUpdate := now.Add(-time.Hour)
 		bldrMetrics := &model.CustomBuilderMetrics{
 			Key:        model.CustomBuilderMetricsKey(ctx),
@@ -2628,208 +2743,214 @@ func TestPrepareBuilderMetricsToPut(t *testing.T) {
 			},
 		}
 		assert.Loosely(t, datastore.Put(ctx, bldrMetrics), should.BeNil)
+		return ctx
+	}
 
-		t.Run("no update", func(t *ftt.Test) {
-			t.Run("exactly same content", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-					"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt, should.BeNil)
-			})
-
-			t.Run("same content, different metric order", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
-					"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt, should.BeNil)
-			})
-
-			t.Run("same content, different builder order", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/mac", "chromium/try/linux"}...),
-					"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt, should.BeNil)
-			})
+	t.Run("no update", func(t *testing.T) {
+		t.Run("exactly same content", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+				"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt, should.BeNil)
 		})
 
-		t.Run("updated", func(t *ftt.Test) {
-			t.Run("add metric", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count":    stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-					"chrome/infra/custom/builds/max_age":  stringset.NewFromSlice([]string{"chromium/try/linux"}...),
-					"chrome/infra/custom/builds/max_age2": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
-				expected := &modeldefs.CustomBuilderMetrics{
-					Metrics: []*modeldefs.CustomBuilderMetric{
-						{
-							Name: "chrome/infra/custom/builds/count",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "mac",
-								},
+		t.Run("same content, different metric order", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
+				"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt, should.BeNil)
+		})
+
+		t.Run("same content, different builder order", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/mac", "chromium/try/linux"}...),
+				"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt, should.BeNil)
+		})
+	})
+
+	t.Run("updated", func(t *testing.T) {
+		t.Run("add metric", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count":    stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+				"chrome/infra/custom/builds/max_age":  stringset.NewFromSlice([]string{"chromium/try/linux"}...),
+				"chrome/infra/custom/builds/max_age2": stringset.NewFromSlice([]string{"chromium/try/linux"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
+			expected := &modeldefs.CustomBuilderMetrics{
+				Metrics: []*modeldefs.CustomBuilderMetric{
+					{
+						Name: "chrome/infra/custom/builds/count",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
 							},
-						},
-						{
-							Name: "chrome/infra/custom/builds/max_age",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-							},
-						},
-						{
-							Name: "chrome/infra/custom/builds/max_age2",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-							},
-						},
-					},
-				}
-				assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
-			})
-			t.Run("delete metric", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count": stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
-				expected := &modeldefs.CustomBuilderMetrics{
-					Metrics: []*modeldefs.CustomBuilderMetric{
-						{
-							Name: "chrome/infra/custom/builds/count",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "mac",
-								},
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "mac",
 							},
 						},
 					},
-				}
-				assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
-			})
-			t.Run("add builder", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-					"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
-				expected := &modeldefs.CustomBuilderMetrics{
-					Metrics: []*modeldefs.CustomBuilderMetric{
-						{
-							Name: "chrome/infra/custom/builds/count",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "mac",
-								},
-							},
-						},
-						{
-							Name: "chrome/infra/custom/builds/max_age",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "mac",
-								},
+					{
+						Name: "chrome/infra/custom/builds/max_age",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
 							},
 						},
 					},
-				}
-				assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
-			})
-			t.Run("remove builder", func(t *ftt.Test) {
-				bldrMetrics := map[string]stringset.Set{
-					"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
-					"chrome/infra/custom/builds/max_age": stringset.New(0),
-				}
-				newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
-				expected := &modeldefs.CustomBuilderMetrics{
-					Metrics: []*modeldefs.CustomBuilderMetric{
-						{
-							Name: "chrome/infra/custom/builds/count",
-							Builders: []*pb.BuilderID{
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "linux",
-								},
-								{
-									Project: "chromium",
-									Bucket:  "try",
-									Builder: "mac",
-								},
+					{
+						Name: "chrome/infra/custom/builds/max_age2",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
 							},
 						},
 					},
-				}
-				assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
-			})
+				},
+			}
+			assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
+		})
+		t.Run("delete metric", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count": stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
+			expected := &modeldefs.CustomBuilderMetrics{
+				Metrics: []*modeldefs.CustomBuilderMetric{
+					{
+						Name: "chrome/infra/custom/builds/count",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
+							},
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "mac",
+							},
+						},
+					},
+				},
+			}
+			assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
+		})
+		t.Run("add builder", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+				"chrome/infra/custom/builds/max_age": stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
+			expected := &modeldefs.CustomBuilderMetrics{
+				Metrics: []*modeldefs.CustomBuilderMetric{
+					{
+						Name: "chrome/infra/custom/builds/count",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
+							},
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "mac",
+							},
+						},
+					},
+					{
+						Name: "chrome/infra/custom/builds/max_age",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
+							},
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "mac",
+							},
+						},
+					},
+				},
+			}
+			assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
+		})
+		t.Run("remove builder", func(t *testing.T) {
+			ctx := setup(t)
+			bldrMetrics := map[string]stringset.Set{
+				"chrome/infra/custom/builds/count":   stringset.NewFromSlice([]string{"chromium/try/linux", "chromium/try/mac"}...),
+				"chrome/infra/custom/builds/max_age": stringset.New(0),
+			}
+			newEnt, err := prepareBuilderMetricsToPut(ctx, bldrMetrics)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, newEnt.LastUpdate, should.Match(now))
+			expected := &modeldefs.CustomBuilderMetrics{
+				Metrics: []*modeldefs.CustomBuilderMetric{
+					{
+						Name: "chrome/infra/custom/builds/count",
+						Builders: []*pb.BuilderID{
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "linux",
+							},
+							{
+								Project: "chromium",
+								Bucket:  "try",
+								Builder: "mac",
+							},
+						},
+					},
+				},
+			}
+			assert.Loosely(t, newEnt.Metrics, should.Resemble(expected))
 		})
 	})
 }
 
 func TestValidateSwarmingHost(t *testing.T) {
 	t.Parallel()
-	ftt.Run("ValidateSwarmingHost", t, func(t *ftt.Test) {
-		globalCfg := &pb.SettingsCfg{
-			SwarmingBackends: map[string]string{
-				"registered.com": "swarming://registered",
-			},
-		}
-		t.Run("registered", func(t *ftt.Test) {
-			assert.Loosely(t, ValidateSwarmingHost(globalCfg, "registered.com"), should.BeNil)
-		})
-		t.Run("unregistered", func(t *ftt.Test) {
-			assert.Loosely(t, ValidateSwarmingHost(globalCfg, "unregistered.com"), should.ErrLike(`swarming_host "unregistered.com" is not in the global swarming_backends config`))
-		})
+	globalCfg := &pb.SettingsCfg{
+		SwarmingBackends: map[string]string{
+			"registered.com": "swarming://registered",
+		},
+	}
+	t.Run("registered", func(t *testing.T) {
+		assert.Loosely(t, ValidateSwarmingHost(globalCfg, "registered.com"), should.BeNil)
+	})
+	t.Run("unregistered", func(t *testing.T) {
+		assert.Loosely(t, ValidateSwarmingHost(globalCfg, "unregistered.com"), should.ErrLike(`swarming_host "unregistered.com" is not in the global swarming_backends config`))
 	})
 }

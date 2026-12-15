@@ -17,7 +17,6 @@ package compression
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,7 +24,7 @@ import (
 func TestCompression(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("zlib", t, func(t *ftt.Test) {
+	t.Run("zlib", func(t *testing.T) {
 		raw := []byte("abc")
 		compressed, err := ZlibCompress(raw)
 		assert.Loosely(t, err, should.BeNil)
@@ -34,7 +33,7 @@ func TestCompression(t *testing.T) {
 		assert.Loosely(t, string(decompressed), should.Equal("abc"))
 	})
 
-	ftt.Run("zstd", t, func(t *ftt.Test) {
+	t.Run("zstd", func(t *testing.T) {
 		raw := []byte("abc")
 		compressed := make([]byte, 0, len(raw))
 		compressed = ZstdCompress(raw, compressed)

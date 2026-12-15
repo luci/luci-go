@@ -21,7 +21,6 @@ import (
 	gomock "github.com/golang/mock/gomock"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -38,9 +37,10 @@ import (
 func TestBackendTaskClient(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("assert NewBackendClient", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *pb.Build, *pb.BuildInfra) {
+		t.Helper()
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 		mockBackend := NewMockTaskBackendClient(ctl)
 		now := testclock.TestRecentTimeUTC
 		ctx, _ := testclock.UseTime(context.Background(), now)
@@ -81,28 +81,32 @@ func TestBackendTaskClient(t *testing.T) {
 				Hostname: "some unique host name",
 			},
 		}
+		return ctx, build, infra
+	}
 
-		t.Run("global settings not defined", func(t *ftt.Test) {
-			_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, nil)
-			assert.Loosely(t, err, should.ErrLike("could not get global settings config"))
-		})
+	t.Run("global settings not defined", func(t *testing.T) {
+		ctx, build, infra := setup(t)
+		_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, nil)
+		assert.Loosely(t, err, should.ErrLike("could not get global settings config"))
+	})
 
-		t.Run("target not in global config", func(t *ftt.Test) {
-			backendSetting := []*pb.BackendSetting{}
-			settingsCfg := &pb.SettingsCfg{Backends: backendSetting}
-			_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, settingsCfg)
-			assert.Loosely(t, err, should.ErrLike("could not find target in global config settings"))
-		})
+	t.Run("target not in global config", func(t *testing.T) {
+		ctx, build, infra := setup(t)
+		backendSetting := []*pb.BackendSetting{}
+		settingsCfg := &pb.SettingsCfg{Backends: backendSetting}
+		_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, settingsCfg)
+		assert.Loosely(t, err, should.ErrLike("could not find target in global config settings"))
+	})
 
-		t.Run("target is in global config", func(t *ftt.Test) {
-			backendSetting := []*pb.BackendSetting{}
-			backendSetting = append(backendSetting, &pb.BackendSetting{
-				Target:   "swarming://mytarget",
-				Hostname: "hostname",
-			})
-			settingsCfg := &pb.SettingsCfg{Backends: backendSetting}
-			_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, settingsCfg)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("target is in global config", func(t *testing.T) {
+		ctx, build, infra := setup(t)
+		backendSetting := []*pb.BackendSetting{}
+		backendSetting = append(backendSetting, &pb.BackendSetting{
+			Target:   "swarming://mytarget",
+			Hostname: "hostname",
 		})
+		settingsCfg := &pb.SettingsCfg{Backends: backendSetting}
+		_, err := NewBackendClient(ctx, build.Builder.Project, infra.Backend.Task.Id.Target, settingsCfg)
+		assert.Loosely(t, err, should.BeNil)
 	})
 }
