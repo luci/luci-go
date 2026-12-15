@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -46,9 +45,30 @@ func init() {
 func TestBotInfoUpdate(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With datastore", t, func(t *ftt.Test) {
-		var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
+	var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
 
+	summary := func(ev []*model.BotEvent) []string {
+		var out []string
+		for _, e := range ev {
+			parts := []string{string(e.EventType)}
+			if e.Message != "" {
+				parts = append(parts, e.Message)
+			}
+			out = append(out, strings.Join(parts, " "))
+		}
+		return out
+	}
+
+	testState1 := &botstate.Dict{JSON: []byte(`{"some-state": 1}`)}
+	testState2 := &botstate.Dict{JSON: []byte(`{"some-state": 2}`)}
+
+	setup := func(t *testing.T) (
+		context.Context,
+		func(),
+		func(ev model.BotEventType, dedupKey string, dims []string, state *botstate.Dict, diffs ...any) *SubmittedUpdate,
+		func() (*model.BotInfo, []*model.BotEvent),
+	) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -57,6 +77,7 @@ func TestBotInfoUpdate(t *testing.T) {
 		tickOneSec := func() { tc.Add(time.Second) }
 
 		submit := func(ev model.BotEventType, dedupKey string, dims []string, state *botstate.Dict, diffs ...any) *SubmittedUpdate {
+			t.Helper()
 			var healthInfo *HealthInfo
 			var taskInfo *TaskInfo
 			var effectiveIDInfo *RBEEffectiveBotIDInfo
@@ -116,6 +137,7 @@ func TestBotInfoUpdate(t *testing.T) {
 		}
 
 		check := func() (*model.BotInfo, []*model.BotEvent) {
+			t.Helper()
 			info := &model.BotInfo{Key: model.BotInfoKey(ctx, "bot-id")}
 			q := datastore.NewQuery("BotEvent").Ancestor(info.Key.Root()).Order("ts")
 			err := datastore.Get(ctx, info)
@@ -129,510 +151,514 @@ func TestBotInfoUpdate(t *testing.T) {
 			return info, events
 		}
 
-		summary := func(ev []*model.BotEvent) []string {
-			var out []string
-			for _, e := range ev {
-				parts := []string{string(e.EventType)}
-				if e.Message != "" {
-					parts = append(parts, e.Message)
-				}
-				out = append(out, strings.Join(parts, " "))
-			}
-			return out
-		}
+		return ctx, tickOneSec, submit, check
+	}
 
-		testState1 := &botstate.Dict{JSON: []byte(`{"some-state": 1}`)}
-		testState2 := &botstate.Dict{JSON: []byte(`{"some-state": 2}`)}
+	t.Run("New BotInfo entity", func(t *testing.T) {
+		_, _, submit, check := setup(t)
+		submit(model.BotEventConnected, "event-id", nil, testState1)
 
-		t.Run("New BotInfo entity", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "event-id", nil, testState1)
+		botInfo, events := check()
 
-			botInfo, events := check()
-
-			assert.That(t, botInfo, should.Match(&model.BotInfo{
-				Key: botInfo.Key,
-				Dimensions: []string{
-					"id:bot-id",
-					"pool:a",
-					"pool:b",
-					"something:c",
-				},
-				Composite: []model.BotStateEnum{
-					model.BotStateNotInMaintenance,
-					model.BotStateAlive,
-					model.BotStateHealthy,
-					model.BotStateBusy,
-				},
-				FirstSeen:         testTime,
-				LastEventDedupKey: "bot_connected:event-id",
-				BotCommon: model.BotCommon{
-					State:           botstate.Dict{JSON: []byte(`{"some-state": 1}`)},
-					SessionID:       "session-id",
-					ExternalIP:      "external-ip",
-					AuthenticatedAs: "user:someone@example.com",
-					Version:         "version",
-					LastSeen:        datastore.NewUnindexedOptional(testTime),
-					Owners:          []string{"owner-1", "owner-2"},
-					ExpireAt:        testTime.Add(oldBotInfoCutoff),
-				},
-			}))
-
-			assert.That(t, len(events), should.Equal(1))
-			assert.That(t, events[0], should.Match(&model.BotEvent{
-				Key:       events[0].Key,
-				Timestamp: testTime,
-				EventType: model.BotEventConnected,
-				Dimensions: []string{
-					"id:bot-id",
-					"pool:a",
-					"pool:b",
-					"something:c",
-				},
-				BotCommon: model.BotCommon{
-					State:           botstate.Dict{JSON: []byte(`{"some-state": 1}`)},
-					SessionID:       "session-id",
-					ExternalIP:      "external-ip",
-					AuthenticatedAs: "user:someone@example.com",
-					Version:         "version",
-					LastSeen:        datastore.NewUnindexedOptional(testTime),
-					Owners:          []string{"owner-1", "owner-2"},
-					ExpireAt:        testTime.Add(oldBotEventsCutOff),
-				},
-			}))
-		})
-
-		t.Run("Connect => Idle", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-1", []string{"dim:1", "id:bot-id"}, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", []string{"dim:1", "id:bot-id"}, testState2) // not recorded as "not interesting"
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", []string{"dim:1", "id:bot-id"}, testState2) // complete ignored as a dup
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-			}))
-
-			assert.That(t, botInfo.Dimensions, should.Match([]string{"dim:1", "id:bot-id"}))
-			assert.That(t, botInfo.FirstSeen, should.Match(testTime))
-			assert.That(t, botInfo.LastSeen, should.Match(datastore.NewUnindexedOptional(testTime.Add(2*time.Second))))
-			assert.That(t, botInfo.IdleSince, should.Match(datastore.NewUnindexedOptional(testTime.Add(time.Second))))
-			assert.That(t, botInfo.State, should.Match(*testState2))
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateAlive,
-				model.BotStateHealthy,
-				model.BotStateIdle,
-			}))
-
-			// Even though "idle-2" was not recorded as BotEvent, it is still stored
-			// as the last processed event.
-			assert.That(t, botInfo.LastEventDedupKey, should.Equal("bot_idle:idle-2"))
-		})
-
-		t.Run("Connect => Idle (no state)", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle", nil, nil) // do not pass state
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-			}))
-			assert.That(t, botInfo.State, should.Match(*testState1))
-		})
-
-		t.Run("Connect => delete => delete", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			submitted := submit(model.BotEventDeleted, "deleted-1", nil, nil)
-			assert.Loosely(t, submitted.BotInfo, should.NotBeNil)
-
-			botInfo, events := check()
-			assert.Loosely(t, botInfo, should.BeNil)
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_deleted",
-			}))
-
-			submitted = submit(model.BotEventDeleted, "deleted-2", nil, nil)
-			assert.Loosely(t, submitted.BotInfo, should.BeNil)
-
-			botInfo, events = check()
-			assert.Loosely(t, botInfo, should.BeNil)
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_deleted", // still only one
-			}))
-		})
-
-		t.Run("Connect => Idle => Dimension change", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-1", []string{"dim:1", "id:bot-id"}, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", []string{"dim:2", "id:bot-id"}, testState1)
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				"bot_idle",
-			}))
-
-			assert.That(t, botInfo.Dimensions, should.Match([]string{"dim:2", "id:bot-id"}))
-			assert.That(t, events[1].Dimensions, should.Match([]string{"dim:1", "id:bot-id"}))
-			assert.That(t, events[2].Dimensions, should.Match([]string{"dim:2", "id:bot-id"}))
-		})
-
-		t.Run("Connect => Idle => Maintenance", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-1", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", nil, testState1, &HealthInfo{Maintenance: "boom"})
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				"bot_idle boom",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateInMaintenance,
-				model.BotStateAlive,
-				model.BotStateHealthy,
-				model.BotStateBusy, // implied by being in maintenance
-			}))
-		})
-
-		t.Run("Connect => Idle => Quarantine", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-1", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", nil, testState1, &HealthInfo{Quarantined: "boom"})
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				"bot_idle boom",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateAlive,
-				model.BotStateQuarantined,
-				model.BotStateBusy, // implied by being in quarantine
-			}))
-		})
-
-		t.Run("Connect => Idle => Dead", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventMissing, "missing", nil, testState1)
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				"bot_missing",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateDead,
-				model.BotStateHealthy,
-				model.BotStateIdle,
-			}))
-		})
-
-		t.Run("Connect => Idle => Dead => Logging", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventMissing, "missing", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventError, "error", nil, testState1)
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				"bot_missing",
-				"bot_error",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateDead, // still dead
-				model.BotStateHealthy,
-				model.BotStateIdle, // still idle
-			}))
-		})
-
-		t.Run("Connect => Task => Task update => Idle", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
-			tickOneSec()
-			submit(model.BotEventTaskUpdate, "update-1", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
-			tickOneSec()
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"request_task",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+		assert.That(t, botInfo, should.Match(&model.BotInfo{
+			Key: botInfo.Key,
+			Dimensions: []string{
+				"id:bot-id",
+				"pool:a",
+				"pool:b",
+				"something:c",
+			},
+			Composite: []model.BotStateEnum{
 				model.BotStateNotInMaintenance,
 				model.BotStateAlive,
 				model.BotStateHealthy,
 				model.BotStateBusy,
-			}))
-			assert.That(t, botInfo.TaskID, should.Equal("65aba3a3e6b99200"))
-			assert.That(t, botInfo.TaskName, should.Equal("task-name"))
-			assert.That(t, events[1].TaskID, should.Equal("65aba3a3e6b99200"))
+			},
+			FirstSeen:         testTime,
+			LastEventDedupKey: "bot_connected:event-id",
+			BotCommon: model.BotCommon{
+				State:           botstate.Dict{JSON: []byte(`{"some-state": 1}`)},
+				SessionID:       "session-id",
+				ExternalIP:      "external-ip",
+				AuthenticatedAs: "user:someone@example.com",
+				Version:         "version",
+				LastSeen:        datastore.NewUnindexedOptional(testTime),
+				Owners:          []string{"owner-1", "owner-2"},
+				ExpireAt:        testTime.Add(oldBotInfoCutoff),
+			},
+		}))
 
-			// Finishes the task and becomes idle.
-			submit(model.BotEventTaskCompleted, "completed", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle", nil, testState1)
+		assert.That(t, len(events), should.Equal(1))
+		assert.That(t, events[0], should.Match(&model.BotEvent{
+			Key:       events[0].Key,
+			Timestamp: testTime,
+			EventType: model.BotEventConnected,
+			Dimensions: []string{
+				"id:bot-id",
+				"pool:a",
+				"pool:b",
+				"something:c",
+			},
+			BotCommon: model.BotCommon{
+				State:           botstate.Dict{JSON: []byte(`{"some-state": 1}`)},
+				SessionID:       "session-id",
+				ExternalIP:      "external-ip",
+				AuthenticatedAs: "user:someone@example.com",
+				Version:         "version",
+				LastSeen:        datastore.NewUnindexedOptional(testTime),
+				Owners:          []string{"owner-1", "owner-2"},
+				ExpireAt:        testTime.Add(oldBotEventsCutOff),
+			},
+		}))
+	})
 
-			botInfo, events = check()
+	t.Run("Connect => Idle", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-1", []string{"dim:1", "id:bot-id"}, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", []string{"dim:1", "id:bot-id"}, testState2) // not recorded as "not interesting"
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", []string{"dim:1", "id:bot-id"}, testState2) // complete ignored as a dup
 
-			assert.That(t, summary(events)[2:], should.Match([]string{
-				"task_completed",
-				"bot_idle",
-			}))
+		botInfo, events := check()
 
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateAlive,
-				model.BotStateHealthy,
-				model.BotStateIdle,
-			}))
-			assert.That(t, botInfo.TaskID, should.Equal(""))
-			assert.That(t, botInfo.TaskName, should.Equal(""))
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+		}))
 
-			assert.That(t, events[2].TaskID, should.Equal("65aba3a3e6b99200")) // task_completed
-			assert.That(t, events[3].TaskID, should.Equal(""))                 // bot_idle
+		assert.That(t, botInfo.Dimensions, should.Match([]string{"dim:1", "id:bot-id"}))
+		assert.That(t, botInfo.FirstSeen, should.Match(testTime))
+		assert.That(t, botInfo.LastSeen, should.Match(datastore.NewUnindexedOptional(testTime.Add(2*time.Second))))
+		assert.That(t, botInfo.IdleSince, should.Match(datastore.NewUnindexedOptional(testTime.Add(time.Second))))
+		assert.That(t, botInfo.State, should.Match(*testState2))
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateAlive,
+			model.BotStateHealthy,
+			model.BotStateIdle,
+		}))
+
+		// Even though "idle-2" was not recorded as BotEvent, it is still stored
+		// as the last processed event.
+		assert.That(t, botInfo.LastEventDedupKey, should.Equal("bot_idle:idle-2"))
+	})
+
+	t.Run("Connect => Idle (no state)", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle", nil, nil) // do not pass state
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+		}))
+		assert.That(t, botInfo.State, should.Match(*testState1))
+	})
+
+	t.Run("Connect => delete => delete", func(t *testing.T) {
+		_, _, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		submitted := submit(model.BotEventDeleted, "deleted-1", nil, nil)
+		assert.Loosely(t, submitted.BotInfo, should.NotBeNil)
+
+		botInfo, events := check()
+		assert.Loosely(t, botInfo, should.BeNil)
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_deleted",
+		}))
+
+		submitted = submit(model.BotEventDeleted, "deleted-2", nil, nil)
+		assert.Loosely(t, submitted.BotInfo, should.BeNil)
+
+		botInfo, events = check()
+		assert.Loosely(t, botInfo, should.BeNil)
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_deleted", // still only one
+		}))
+	})
+
+	t.Run("Connect => Idle => Dimension change", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-1", []string{"dim:1", "id:bot-id"}, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", []string{"dim:2", "id:bot-id"}, testState1)
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			"bot_idle",
+		}))
+
+		assert.That(t, botInfo.Dimensions, should.Match([]string{"dim:2", "id:bot-id"}))
+		assert.That(t, events[1].Dimensions, should.Match([]string{"dim:1", "id:bot-id"}))
+		assert.That(t, events[2].Dimensions, should.Match([]string{"dim:2", "id:bot-id"}))
+	})
+
+	t.Run("Connect => Idle => Maintenance", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-1", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", nil, testState1, &HealthInfo{Maintenance: "boom"})
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			"bot_idle boom",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateInMaintenance,
+			model.BotStateAlive,
+			model.BotStateHealthy,
+			model.BotStateBusy, // implied by being in maintenance
+		}))
+	})
+
+	t.Run("Connect => Idle => Quarantine", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-1", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", nil, testState1, &HealthInfo{Quarantined: "boom"})
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			"bot_idle boom",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateAlive,
+			model.BotStateQuarantined,
+			model.BotStateBusy, // implied by being in quarantine
+		}))
+	})
+
+	t.Run("Connect => Idle => Dead", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventMissing, "missing", nil, testState1)
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			"bot_missing",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateDead,
+			model.BotStateHealthy,
+			model.BotStateIdle,
+		}))
+	})
+
+	t.Run("Connect => Idle => Dead => Logging", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventMissing, "missing", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventError, "error", nil, testState1)
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			"bot_missing",
+			"bot_error",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateDead, // still dead
+			model.BotStateHealthy,
+			model.BotStateIdle, // still idle
+		}))
+	})
+
+	t.Run("Connect => Task => Task update => Idle", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
+		tickOneSec()
+		submit(model.BotEventTaskUpdate, "update-1", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
+		tickOneSec()
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"request_task",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateAlive,
+			model.BotStateHealthy,
+			model.BotStateBusy,
+		}))
+		assert.That(t, botInfo.TaskID, should.Equal("65aba3a3e6b99200"))
+		assert.That(t, botInfo.TaskName, should.Equal("task-name"))
+		assert.That(t, events[1].TaskID, should.Equal("65aba3a3e6b99200"))
+
+		// Finishes the task and becomes idle.
+		submit(model.BotEventTaskCompleted, "completed", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle", nil, testState1)
+
+		botInfo, events = check()
+
+		assert.That(t, summary(events)[2:], should.Match([]string{
+			"task_completed",
+			"bot_idle",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateAlive,
+			model.BotStateHealthy,
+			model.BotStateIdle,
+		}))
+		assert.That(t, botInfo.TaskID, should.Equal(""))
+		assert.That(t, botInfo.TaskName, should.Equal(""))
+
+		assert.That(t, events[2].TaskID, should.Equal("65aba3a3e6b99200")) // task_completed
+		assert.That(t, events[3].TaskID, should.Equal(""))                 // bot_idle
+	})
+
+	t.Run("Connect => Task => Missing => Connect", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
+		tickOneSec()
+		submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventMissing, "missing", nil, testState1)
+		tickOneSec()
+
+		info, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"request_task",
+			"bot_missing Abandoned 65aba3a3e6b99200",
+		}))
+
+		// Actually retained TaskID.
+		assert.That(t, info.TaskID, should.Equal("65aba3a3e6b99200"))
+
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+
+		info, events = check()
+
+		// Reset TaskID, but no new "Abandoned ..." event emitted.
+		assert.That(t, info.TaskID, should.Equal(""))
+		assert.That(t, summary(events[3:]), should.Match([]string{
+			"bot_connected",
+		}))
+	})
+
+	t.Run("Connect => Task => Connect", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
+		tickOneSec()
+		submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+
+		_, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"request_task",
+			"bot_connected Abandoned 65aba3a3e6b99200",
+		}))
+	})
+
+	t.Run("Connect => Task => Deleted", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
+		tickOneSec()
+		submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventDeleted, "delete", nil, testState1)
+		tickOneSec()
+
+		_, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"request_task",
+			"bot_deleted Abandoned 65aba3a3e6b99200",
+		}))
+	})
+
+	t.Run("Connect => TerminateBot => Connect => Missing", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect-1", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventTerminate, "terminate", nil, testState1, &TaskInfo{
+			TaskID:    "65aba3a3e6b99200",
+			TaskName:  "task-name",
+			TaskFlags: model.TaskFlagTermination,
+		})
+		tickOneSec()
+		submit(model.BotEventTaskCompleted, "done", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventShutdown, "dead", nil, testState1)
+		tickOneSec()
+
+		botInfo, events := check()
+
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_terminate",
+			"task_completed",
+			"bot_shutdown",
+		}))
+
+		assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
+			model.BotStateNotInMaintenance,
+			model.BotStateDead,
+			model.BotStateHealthy,
+			model.BotStateIdle,
+		}))
+		assert.That(t, botInfo.TaskID, should.Equal(""))
+		assert.That(t, botInfo.TaskName, should.Equal(""))
+		assert.That(t, botInfo.TaskFlags, should.Equal(model.TaskFlags(0)))
+		assert.That(t, botInfo.LastFinishedTask, should.Equal(model.LastTaskDetails{
+			TaskID:      "65aba3a3e6b99200",
+			TaskName:    "task-name",
+			TaskFlags:   model.TaskFlagTermination,
+			FinishedDue: model.BotEventTaskCompleted,
+		}))
+		assert.That(t, botInfo.TerminationTaskID, should.Equal("65aba3a3e6b99200"))
+
+		// When it connects again, TerminationTaskID gets unset.
+		submit(model.BotEventConnected, "connect-2", nil, testState1)
+		tickOneSec()
+
+		botInfo, _ = check()
+		assert.That(t, botInfo.LastFinishedTask, should.Equal(model.LastTaskDetails{}))
+		assert.That(t, botInfo.TerminationTaskID, should.Equal(""))
+
+		// When it does ungracefully, TerminationTaskID is still unset.
+		submit(model.BotEventMissing, "missing", nil, testState1)
+		tickOneSec()
+
+		botInfo, _ = check()
+		assert.That(t, botInfo.TerminationTaskID, should.Equal(""))
+	})
+
+	t.Run("Connect => Idle => Effective bot ID change", func(t *testing.T) {
+		_, tickOneSec, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-1", []string{"dim:a", "id:bot-id"}, testState1)
+		tickOneSec()
+		submit(model.BotEventIdle, "idle-2", []string{"dim:a", "id:bot-id"}, testState1, &RBEEffectiveBotIDInfo{
+			RBEEffectiveBotID: "effective-id",
 		})
 
-		t.Run("Connect => Task => Missing => Connect", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
-			tickOneSec()
-			submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventMissing, "missing", nil, testState1)
-			tickOneSec()
+		botInfo, events := check()
 
-			info, events := check()
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+			"bot_idle",
+			`bot_idle RBE effective bot ID: "" => "effective-id"`,
+		}))
 
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"request_task",
-				"bot_missing Abandoned 65aba3a3e6b99200",
-			}))
+		assert.That(t, botInfo.RBEEffectiveBotID, should.Equal("effective-id"))
+	})
 
-			// Actually retained TaskID.
-			assert.That(t, info.TaskID, should.Equal("65aba3a3e6b99200"))
+	t.Run("Prepare + initial update", func(t *testing.T) {
+		ctx, _, _, _ := setup(t)
+		// The callback sees `nil` if there's no BotInfo yet.
+		var saw []*model.BotInfo
+		update := Update{
+			BotID:     "bot-id",
+			EventType: model.BotEventConnected,
+			Prepare: func(ctx context.Context, bot *model.BotInfo) (*PrepareOutcome, error) {
+				saw = append(saw, bot)
+				return &PrepareOutcome{
+					Proceed: false,
+				}, nil
+			},
+		}
+		submitted, err := update.Submit(ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, submitted, should.BeNil)
+		assert.That(t, saw, should.Match([]*model.BotInfo{nil}))
 
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
+		// The entity is still actually missing.
+		info := &model.BotInfo{Key: model.BotInfoKey(ctx, "bot-id")}
+		assert.That(t, datastore.Get(ctx, info), should.Equal(datastore.ErrNoSuchEntity))
+	})
 
-			info, events = check()
+	t.Run("Prepare + normal update", func(t *testing.T) {
+		ctx, _, submit, check := setup(t)
+		submit(model.BotEventConnected, "connect", nil, testState1)
 
-			// Reset TaskID, but no new "Abandoned ..." event emitted.
-			assert.That(t, info.TaskID, should.Equal(""))
-			assert.That(t, summary(events[3:]), should.Match([]string{
-				"bot_connected",
-			}))
-		})
+		var saw []*model.BotInfo
+		update := Update{
+			BotID:     "bot-id",
+			EventType: model.BotEventIdle,
+			Prepare: func(ctx context.Context, bot *model.BotInfo) (*PrepareOutcome, error) {
+				saw = append(saw, bot)
+				return &PrepareOutcome{
+					Proceed: false,
+				}, nil
+			},
+		}
+		submitted, err := update.Submit(ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, submitted, should.BeNil)
+		assert.Loosely(t, saw, should.HaveLength(1))
+		assert.Loosely(t, saw[0], should.NotBeNil)
 
-		t.Run("Connect => Task => Connect", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
-			tickOneSec()
-			submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-
-			_, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"request_task",
-				"bot_connected Abandoned 65aba3a3e6b99200",
-			}))
-		})
-
-		t.Run("Connect => Task => Deleted", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTask, "task", nil, testState1, &TaskInfo{TaskID: "65aba3a3e6b99200", TaskName: "task-name"})
-			tickOneSec()
-			submit(model.BotEventTaskUpdate, "update-2", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventDeleted, "delete", nil, testState1)
-			tickOneSec()
-
-			_, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"request_task",
-				"bot_deleted Abandoned 65aba3a3e6b99200",
-			}))
-		})
-
-		t.Run("Connect => TerminateBot => Connect => Missing", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect-1", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventTerminate, "terminate", nil, testState1, &TaskInfo{
-				TaskID:    "65aba3a3e6b99200",
-				TaskName:  "task-name",
-				TaskFlags: model.TaskFlagTermination,
-			})
-			tickOneSec()
-			submit(model.BotEventTaskCompleted, "done", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventShutdown, "dead", nil, testState1)
-			tickOneSec()
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_terminate",
-				"task_completed",
-				"bot_shutdown",
-			}))
-
-			assert.That(t, botInfo.Composite, should.Match([]model.BotStateEnum{
-				model.BotStateNotInMaintenance,
-				model.BotStateDead,
-				model.BotStateHealthy,
-				model.BotStateIdle,
-			}))
-			assert.That(t, botInfo.TaskID, should.Equal(""))
-			assert.That(t, botInfo.TaskName, should.Equal(""))
-			assert.That(t, botInfo.TaskFlags, should.Equal(model.TaskFlags(0)))
-			assert.That(t, botInfo.LastFinishedTask, should.Equal(model.LastTaskDetails{
-				TaskID:      "65aba3a3e6b99200",
-				TaskName:    "task-name",
-				TaskFlags:   model.TaskFlagTermination,
-				FinishedDue: model.BotEventTaskCompleted,
-			}))
-			assert.That(t, botInfo.TerminationTaskID, should.Equal("65aba3a3e6b99200"))
-
-			// When it connects again, TerminationTaskID gets unset.
-			submit(model.BotEventConnected, "connect-2", nil, testState1)
-			tickOneSec()
-
-			botInfo, _ = check()
-			assert.That(t, botInfo.LastFinishedTask, should.Equal(model.LastTaskDetails{}))
-			assert.That(t, botInfo.TerminationTaskID, should.Equal(""))
-
-			// When it does ungracefully, TerminationTaskID is still unset.
-			submit(model.BotEventMissing, "missing", nil, testState1)
-			tickOneSec()
-
-			botInfo, _ = check()
-			assert.That(t, botInfo.TerminationTaskID, should.Equal(""))
-		})
-
-		t.Run("Connect => Idle => Effective bot ID change", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-1", []string{"dim:a", "id:bot-id"}, testState1)
-			tickOneSec()
-			submit(model.BotEventIdle, "idle-2", []string{"dim:a", "id:bot-id"}, testState1, &RBEEffectiveBotIDInfo{
-				RBEEffectiveBotID: "effective-id",
-			})
-
-			botInfo, events := check()
-
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-				"bot_idle",
-				`bot_idle RBE effective bot ID: "" => "effective-id"`,
-			}))
-
-			assert.That(t, botInfo.RBEEffectiveBotID, should.Equal("effective-id"))
-		})
-
-		t.Run("Prepare + initial update", func(t *ftt.Test) {
-			// The callback sees `nil` if there's no BotInfo yet.
-			var saw []*model.BotInfo
-			update := Update{
-				BotID:     "bot-id",
-				EventType: model.BotEventConnected,
-				Prepare: func(ctx context.Context, bot *model.BotInfo) (*PrepareOutcome, error) {
-					saw = append(saw, bot)
-					return &PrepareOutcome{
-						Proceed: false,
-					}, nil
-				},
-			}
-			submitted, err := update.Submit(ctx)
-			assert.NoErr(t, err)
-			assert.Loosely(t, submitted, should.BeNil)
-			assert.That(t, saw, should.Match([]*model.BotInfo{nil}))
-
-			// The entity is still actually missing.
-			info := &model.BotInfo{Key: model.BotInfoKey(ctx, "bot-id")}
-			assert.That(t, datastore.Get(ctx, info), should.Equal(datastore.ErrNoSuchEntity))
-		})
-
-		t.Run("Prepare + normal update", func(t *ftt.Test) {
-			submit(model.BotEventConnected, "connect", nil, testState1)
-
-			var saw []*model.BotInfo
-			update := Update{
-				BotID:     "bot-id",
-				EventType: model.BotEventIdle,
-				Prepare: func(ctx context.Context, bot *model.BotInfo) (*PrepareOutcome, error) {
-					saw = append(saw, bot)
-					return &PrepareOutcome{
-						Proceed: false,
-					}, nil
-				},
-			}
-			submitted, err := update.Submit(ctx)
-			assert.NoErr(t, err)
-			assert.Loosely(t, submitted, should.BeNil)
-			assert.Loosely(t, saw, should.HaveLength(1))
-			assert.Loosely(t, saw[0], should.NotBeNil)
-
-			// Have only one event recorded.
-			_, events := check()
-			assert.That(t, summary(events), should.Match([]string{
-				"bot_connected",
-			}))
-		})
+		// Have only one event recorded.
+		_, events := check()
+		assert.That(t, summary(events), should.Match([]string{
+			"bot_connected",
+		}))
 	})
 }

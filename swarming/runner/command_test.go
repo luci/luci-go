@@ -20,7 +20,6 @@ import (
 	"runtime"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,55 +27,51 @@ import (
 func TestReplaceCommandParameters(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ReplaceCommandParameters", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		t.Run("test EXECUTABLE_SUFFIX", func(t *ftt.Test) {
-			arg, err := ReplaceCommandParameters(ctx, "program${EXECUTABLE_SUFFIX}", "", "")
-			assert.Loosely(t, err, should.BeNil)
-			if runtime.GOOS == "windows" {
-				assert.Loosely(t, arg, should.Equal("program.exe"))
-			} else {
-				assert.Loosely(t, arg, should.Equal("program"))
-			}
-		})
+	t.Run("test EXECUTABLE_SUFFIX", func(t *testing.T) {
+		arg, err := ReplaceCommandParameters(ctx, "program${EXECUTABLE_SUFFIX}", "", "")
+		assert.Loosely(t, err, should.BeNil)
+		if runtime.GOOS == "windows" {
+			assert.Loosely(t, arg, should.Equal("program.exe"))
+		} else {
+			assert.Loosely(t, arg, should.Equal("program"))
+		}
+	})
 
-		t.Run("test ISOLATED_OUTDIR", func(t *ftt.Test) {
-			arg, err := ReplaceCommandParameters(ctx, "${ISOLATED_OUTDIR}/result.txt", "out", "")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, arg, should.Equal(filepath.Join("out", "result.txt")))
-		})
+	t.Run("test ISOLATED_OUTDIR", func(t *testing.T) {
+		arg, err := ReplaceCommandParameters(ctx, "${ISOLATED_OUTDIR}/result.txt", "out", "")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, arg, should.Equal(filepath.Join("out", "result.txt")))
+	})
 
-		t.Run("test SWARMING_BOT_FILE", func(t *ftt.Test) {
-			arg, err := ReplaceCommandParameters(ctx, "${SWARMING_BOT_FILE}/config", "", "cfgdir")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, arg, should.Equal(filepath.Join("cfgdir", "config")))
-		})
+	t.Run("test SWARMING_BOT_FILE", func(t *testing.T) {
+		arg, err := ReplaceCommandParameters(ctx, "${SWARMING_BOT_FILE}/config", "", "cfgdir")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, arg, should.Equal(filepath.Join("cfgdir", "config")))
 	})
 }
 
 func TestProcessCommand(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ProcessCommand", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		args, err := ProcessCommand(ctx, []string{
-			"program${EXECUTABLE_SUFFIX}",
-			"${ISOLATED_OUTDIR}/result.txt",
-			"${SWARMING_BOT_FILE}/config",
-		}, "out", "cfgdir")
+	ctx := context.Background()
+	args, err := ProcessCommand(ctx, []string{
+		"program${EXECUTABLE_SUFFIX}",
+		"${ISOLATED_OUTDIR}/result.txt",
+		"${SWARMING_BOT_FILE}/config",
+	}, "out", "cfgdir")
 
-		assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, err, should.BeNil)
 
-		executableSuffix := ""
-		if runtime.GOOS == "windows" {
-			executableSuffix = ".exe"
-		}
+	executableSuffix := ""
+	if runtime.GOOS == "windows" {
+		executableSuffix = ".exe"
+	}
 
-		assert.Loosely(t, args, should.Match([]string{
-			"program" + executableSuffix,
-			filepath.Join("out", "result.txt"),
-			filepath.Join("cfgdir", "config"),
-		}))
-	})
+	assert.Loosely(t, args, should.Match([]string{
+		"program" + executableSuffix,
+		filepath.Join("out", "result.txt"),
+		filepath.Join("cfgdir", "config"),
+	}))
 }

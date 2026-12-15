@@ -25,7 +25,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/grpc/grpcutil/testing/grpccode"
@@ -55,37 +54,41 @@ func TestTaskResults(t *testing.T) {
 		return
 	}
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *mockedTasksClient, *swarmingServiceImpl, []string) {
+		t.Helper()
 		ctx := context.Background()
 		mockedRPC := &mockedTasksClient{}
 		impl := &swarmingServiceImpl{tasksClient: mockedRPC}
 		taskIDs := genTasks(0, 1100) // 3 calls: 500 + 500 + 100
+		return ctx, mockedRPC, impl, taskIDs
+	}
 
-		t.Run("OK", func(t *ftt.Test) {
-			res, err := impl.TaskResults(ctx, taskIDs, nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, getTaskIDs(res), should.Match(taskIDs))
+	t.Run("OK", func(t *testing.T) {
+		ctx, mockedRPC, impl, taskIDs := setup(t)
+		res, err := impl.TaskResults(ctx, taskIDs, nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, getTaskIDs(res), should.Match(taskIDs))
 
-			// No overlaps between calls. Requested all tasks. Note that the order of
-			// calls is non-deterministic due to use of goroutines.
-			seen := stringset.New(0)
-			assert.Loosely(t, mockedRPC.calls, should.HaveLength(3))
-			for _, call := range mockedRPC.calls {
-				assert.Loosely(t, len(call) == 500 || len(call) == 100, should.BeTrue)
-				for _, taskID := range call {
-					assert.Loosely(t, seen.Add(taskID), should.BeTrue)
-				}
+		// No overlaps between calls. Requested all tasks. Note that the order of
+		// calls is non-deterministic due to use of goroutines.
+		seen := stringset.New(0)
+		assert.Loosely(t, mockedRPC.calls, should.HaveLength(3))
+		for _, call := range mockedRPC.calls {
+			assert.Loosely(t, len(call) == 500 || len(call) == 100, should.BeTrue)
+			for _, taskID := range call {
+				assert.Loosely(t, seen.Add(taskID), should.BeTrue)
 			}
-			assert.Loosely(t, seen.Len(), should.Equal(1100))
-		})
+		}
+		assert.Loosely(t, seen.Len(), should.Equal(1100))
+	})
 
-		t.Run("RPC error", func(t *ftt.Test) {
-			// Make one of RPCs fail. It should abort everything.
-			mockedRPC.errs = []error{status.Errorf(codes.PermissionDenied, "boom")}
-			res, err := impl.TaskResults(ctx, taskIDs, nil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, res, should.BeNil)
-		})
+	t.Run("RPC error", func(t *testing.T) {
+		ctx, mockedRPC, impl, taskIDs := setup(t)
+		// Make one of RPCs fail. It should abort everything.
+		mockedRPC.errs = []error{status.Errorf(codes.PermissionDenied, "boom")}
+		res, err := impl.TaskResults(ctx, taskIDs, nil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, res, should.BeNil)
 	})
 }
 

@@ -29,7 +29,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -66,7 +65,8 @@ func TestServerLevel(t *testing.T) {
 		authtest.MockMembership("user:view-all-tasks@example.com", "view-all-tasks"),
 	)
 
-	permittedPerms := func(caller identity.Identity) []realms.Permission {
+	permittedPerms := func(t *testing.T, caller identity.Identity) []realms.Permission {
+		t.Helper()
 		chk := Checker{cfg: cfg, db: db, caller: caller}
 		var permitted []realms.Permission
 		for _, perm := range allPermissions() {
@@ -79,12 +79,12 @@ func TestServerLevel(t *testing.T) {
 		return permitted
 	}
 
-	ftt.Run("Unknown", t, func(t *ftt.Test) {
-		assert.Loosely(t, permittedPerms("user:unknown@example.com"), should.BeEmpty)
+	t.Run("Unknown", func(t *testing.T) {
+		assert.Loosely(t, permittedPerms(t, "user:unknown@example.com"), should.BeEmpty)
 	})
 
-	ftt.Run("Admin", t, func(t *ftt.Test) {
-		assertSame(t, permittedPerms("user:admin@example.com"), []realms.Permission{
+	t.Run("Admin", func(t *testing.T) {
+		assertSame(t, permittedPerms(t, "user:admin@example.com"), []realms.Permission{
 			PermServersPeek,
 			PermTasksGet,
 			PermTasksCancel,
@@ -98,15 +98,15 @@ func TestServerLevel(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Bootstrap", t, func(t *ftt.Test) {
-		assertSame(t, permittedPerms("user:bootstrap@example.com"), []realms.Permission{
+	t.Run("Bootstrap", func(t *testing.T) {
+		assertSame(t, permittedPerms(t, "user:bootstrap@example.com"), []realms.Permission{
 			PermServersPeek,
 			PermPoolsCreateBot,
 		})
 	})
 
-	ftt.Run("Privileged", t, func(t *ftt.Test) {
-		assertSame(t, permittedPerms("user:privileged@example.com"), []realms.Permission{
+	t.Run("Privileged", func(t *testing.T) {
+		assertSame(t, permittedPerms(t, "user:privileged@example.com"), []realms.Permission{
 			PermServersPeek,
 			PermTasksGet,
 			PermPoolsListBots,
@@ -114,22 +114,22 @@ func TestServerLevel(t *testing.T) {
 		})
 	})
 
-	ftt.Run("View all bots", t, func(t *ftt.Test) {
-		assertSame(t, permittedPerms("user:view-all-bots@example.com"), []realms.Permission{
+	t.Run("View all bots", func(t *testing.T) {
+		assertSame(t, permittedPerms(t, "user:view-all-bots@example.com"), []realms.Permission{
 			PermServersPeek,
 			PermPoolsListBots,
 		})
 	})
 
-	ftt.Run("View all tasks", t, func(t *ftt.Test) {
-		assertSame(t, permittedPerms("user:view-all-tasks@example.com"), []realms.Permission{
+	t.Run("View all tasks", func(t *testing.T) {
+		assertSame(t, permittedPerms(t, "user:view-all-tasks@example.com"), []realms.Permission{
 			PermServersPeek,
 			PermTasksGet,
 			PermPoolsListTasks,
 		})
 	})
 
-	ftt.Run("Error message", t, func(t *ftt.Test) {
+	t.Run("Error message", func(t *testing.T) {
 		chk := Checker{cfg: cfg, db: db, caller: "user:unknown@example.com"}
 		res := chk.CheckServerPerm(ctx, PermTasksCancel)
 		assert.Loosely(t, res.Permitted, should.BeFalse)
@@ -179,10 +179,11 @@ func TestPoolLevel(t *testing.T) {
 		authtest.MockPermission(anotherID, "project:hidden-realm", PermPoolsListBots),
 	)
 
-	ftt.Run("CheckPoolPerm", t, func(t *ftt.Test) {
+	t.Run("CheckPoolPerm", func(t *testing.T) {
 		// Note the implementation doesn't depend on exact permission being checked,
 		// we'll check only PermPoolsListBots.
-		poolsWithListBots := func(caller identity.Identity) []string {
+		poolsWithListBots := func(t *testing.T, caller identity.Identity) []string {
+			t.Helper()
 			chk := Checker{cfg: cfg, db: db, caller: caller}
 			var pools []string
 			for _, pool := range allPools {
@@ -195,22 +196,22 @@ func TestPoolLevel(t *testing.T) {
 			return pools
 		}
 
-		t.Run("Unknown", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(unknownID), should.BeEmpty)
+		t.Run("Unknown", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, unknownID), should.BeEmpty)
 		})
 
-		t.Run("Privileged", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(privilegedID), should.Match(allPools))
+		t.Run("Privileged", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, privilegedID), should.Match(allPools))
 		})
 
-		t.Run("Authorized", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(authorizedID), should.Match([]string{
+		t.Run("Authorized", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, authorizedID), should.Match([]string{
 				"visible-pool-1",
 				"visible-pool-2",
 			}))
 		})
 
-		t.Run("Error message", func(t *ftt.Test) {
+		t.Run("Error message", func(t *testing.T) {
 			chk := Checker{cfg: cfg, db: db, caller: unknownID}
 			for _, pool := range allPools {
 				res := chk.CheckPoolPerm(ctx, pool, PermPoolsListBots)
@@ -224,62 +225,64 @@ func TestPoolLevel(t *testing.T) {
 		})
 	})
 
-	ftt.Run("FilterPoolsByPerm", t, func(t *ftt.Test) {
-		poolsWithListBots := func(caller identity.Identity) []string {
+	t.Run("FilterPoolsByPerm", func(t *testing.T) {
+		poolsWithListBots := func(t *testing.T, caller identity.Identity) []string {
+			t.Helper()
 			chk := Checker{cfg: cfg, db: db, caller: caller}
 			pools, err := chk.FilterPoolsByPerm(ctx, allPools, PermPoolsListBots)
 			assert.NoErr(t, err)
 			return pools
 		}
 
-		t.Run("Unknown", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(unknownID), should.BeEmpty)
+		t.Run("Unknown", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, unknownID), should.BeEmpty)
 		})
 
-		t.Run("Privileged", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(privilegedID), should.Match(allPools))
+		t.Run("Privileged", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, privilegedID), should.Match(allPools))
 		})
 
-		t.Run("Authorized", func(t *ftt.Test) {
-			assert.Loosely(t, poolsWithListBots(authorizedID), should.Match([]string{
+		t.Run("Authorized", func(t *testing.T) {
+			assert.Loosely(t, poolsWithListBots(t, authorizedID), should.Match([]string{
 				"visible-pool-1",
 				"visible-pool-2",
 			}))
 		})
 	})
 
-	ftt.Run("CheckAllPoolsPerm", t, func(t *ftt.Test) {
-		checkAll := func(caller identity.Identity, pools []string) bool {
+	t.Run("CheckAllPoolsPerm", func(t *testing.T) {
+		checkAll := func(t *testing.T, caller identity.Identity, pools []string) bool {
+			t.Helper()
 			chk := Checker{cfg: cfg, db: db, caller: caller}
 			res := chk.CheckAllPoolsPerm(ctx, pools, PermPoolsListBots)
 			assert.Loosely(t, res.InternalError, should.BeFalse)
 			return res.Permitted
 		}
 
-		t.Run("Unknown", func(t *ftt.Test) {
-			assert.Loosely(t, checkAll(unknownID, []string{"visible-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAll(unknownID, []string{"visible-pool-1", "visible-pool-2"}), should.BeFalse)
-			assert.Loosely(t, checkAll(unknownID, allPools), should.BeFalse)
+		t.Run("Unknown", func(t *testing.T) {
+			assert.Loosely(t, checkAll(t, unknownID, []string{"visible-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAll(t, unknownID, []string{"visible-pool-1", "visible-pool-2"}), should.BeFalse)
+			assert.Loosely(t, checkAll(t, unknownID, allPools), should.BeFalse)
 		})
 
-		t.Run("Privileged", func(t *ftt.Test) {
-			assert.Loosely(t, checkAll(privilegedID, []string{"visible-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAll(privilegedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAll(privilegedID, []string{"hidden-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAll(privilegedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAll(privilegedID, allPools), should.BeTrue)
+		t.Run("Privileged", func(t *testing.T) {
+			assert.Loosely(t, checkAll(t, privilegedID, []string{"visible-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, privilegedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, privilegedID, []string{"hidden-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, privilegedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, privilegedID, allPools), should.BeTrue)
 		})
 
-		t.Run("Authorized", func(t *ftt.Test) {
-			assert.Loosely(t, checkAll(authorizedID, []string{"visible-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAll(authorizedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAll(authorizedID, []string{"hidden-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAll(authorizedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeFalse)
-			assert.Loosely(t, checkAll(authorizedID, []string{"visible-pool-1", "visible-pool-2", "hidden-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAll(authorizedID, []string{"visible-pool-1", "visible-pool-2", "deleted-pool-1"}), should.BeFalse)
+		t.Run("Authorized", func(t *testing.T) {
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"visible-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"hidden-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeFalse)
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"visible-pool-1", "visible-pool-2", "hidden-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAll(t, authorizedID, []string{"visible-pool-1", "visible-pool-2", "deleted-pool-1"}), should.BeFalse)
 		})
 
-		t.Run("Error message", func(t *ftt.Test) {
+		t.Run("Error message", func(t *testing.T) {
 			chk := Checker{cfg: cfg, db: db, caller: authorizedID}
 			res := chk.CheckAllPoolsPerm(ctx, allPools, PermPoolsListBots)
 			assert.Loosely(t, res.InternalError, should.BeFalse)
@@ -289,40 +292,41 @@ func TestPoolLevel(t *testing.T) {
 		})
 	})
 
-	ftt.Run("CheckAnyPoolsPerm", t, func(t *ftt.Test) {
-		checkAny := func(caller identity.Identity, pools []string) bool {
+	t.Run("CheckAnyPoolsPerm", func(t *testing.T) {
+		checkAny := func(t *testing.T, caller identity.Identity, pools []string) bool {
+			t.Helper()
 			chk := Checker{cfg: cfg, db: db, caller: caller}
 			res := chk.CheckAnyPoolsPerm(ctx, pools, PermPoolsListBots)
 			assert.Loosely(t, res.InternalError, should.BeFalse)
 			return res.Permitted
 		}
 
-		t.Run("Unknown", func(t *ftt.Test) {
-			assert.Loosely(t, checkAny(unknownID, []string{"visible-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAny(unknownID, []string{"visible-pool-1", "visible-pool-2"}), should.BeFalse)
-			assert.Loosely(t, checkAny(unknownID, allPools), should.BeFalse)
+		t.Run("Unknown", func(t *testing.T) {
+			assert.Loosely(t, checkAny(t, unknownID, []string{"visible-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, unknownID, []string{"visible-pool-1", "visible-pool-2"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, unknownID, allPools), should.BeFalse)
 		})
 
-		t.Run("Privileged", func(t *ftt.Test) {
-			assert.Loosely(t, checkAny(privilegedID, []string{"visible-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAny(privilegedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAny(privilegedID, []string{"hidden-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAny(privilegedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAny(privilegedID, allPools), should.BeTrue)
+		t.Run("Privileged", func(t *testing.T) {
+			assert.Loosely(t, checkAny(t, privilegedID, []string{"visible-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, privilegedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, privilegedID, []string{"hidden-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, privilegedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, privilegedID, allPools), should.BeTrue)
 		})
 
-		t.Run("Authorized", func(t *ftt.Test) {
-			assert.Loosely(t, checkAny(authorizedID, []string{"visible-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAny(authorizedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
-			assert.Loosely(t, checkAny(authorizedID, []string{"hidden-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAny(authorizedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeFalse)
-			assert.Loosely(t, checkAny(authorizedID, []string{"deleted-pool-1"}), should.BeFalse)
-			assert.Loosely(t, checkAny(authorizedID, []string{"deleted-pool-1", "deleted-pool-2"}), should.BeFalse)
-			assert.Loosely(t, checkAny(authorizedID, []string{"hidden-pool-1", "visible-pool-1"}), should.BeTrue)
-			assert.Loosely(t, checkAny(authorizedID, []string{"deleted-pool-1", "visible-pool-1"}), should.BeTrue)
+		t.Run("Authorized", func(t *testing.T) {
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"visible-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"visible-pool-1", "visible-pool-2"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"hidden-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"hidden-pool-1", "hidden-pool-2"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"deleted-pool-1"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"deleted-pool-1", "deleted-pool-2"}), should.BeFalse)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"hidden-pool-1", "visible-pool-1"}), should.BeTrue)
+			assert.Loosely(t, checkAny(t, authorizedID, []string{"deleted-pool-1", "visible-pool-1"}), should.BeTrue)
 		})
 
-		t.Run("Error message", func(t *ftt.Test) {
+		t.Run("Error message", func(t *testing.T) {
 			chk := Checker{cfg: cfg, db: db, caller: authorizedID}
 			res := chk.CheckAnyPoolsPerm(ctx, []string{"hidden-pool-1", "deleted-pool-1"}, PermPoolsListBots)
 			assert.Loosely(t, res.InternalError, should.BeFalse)
@@ -359,32 +363,33 @@ func TestBotLevel(t *testing.T) {
 		authtest.MockPermission(authorizedID, "project:visible-realm", PermPoolsListBots),
 	)
 
-	checkBotVisible := func(caller identity.Identity, botID string) bool {
+	checkBotVisible := func(t *testing.T, caller identity.Identity, botID string) bool {
+		t.Helper()
 		chk := Checker{cfg: cfg, db: db, caller: caller}
 		res := chk.CheckBotPerm(ctx, botID, PermPoolsListBots)
 		assert.Loosely(t, res.InternalError, should.BeFalse)
 		return res.Permitted
 	}
 
-	ftt.Run("Unknown", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkBotVisible(unknownID, "visible-bot"), should.BeFalse)
-		assert.Loosely(t, checkBotVisible(unknownID, "hidden-bot"), should.BeFalse)
-		assert.Loosely(t, checkBotVisible(unknownID, "unknown-bot"), should.BeFalse)
+	t.Run("Unknown", func(t *testing.T) {
+		assert.Loosely(t, checkBotVisible(t, unknownID, "visible-bot"), should.BeFalse)
+		assert.Loosely(t, checkBotVisible(t, unknownID, "hidden-bot"), should.BeFalse)
+		assert.Loosely(t, checkBotVisible(t, unknownID, "unknown-bot"), should.BeFalse)
 	})
 
-	ftt.Run("Privileged", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkBotVisible(privilegedID, "visible-bot"), should.BeTrue)
-		assert.Loosely(t, checkBotVisible(privilegedID, "hidden-bot"), should.BeTrue)
-		assert.Loosely(t, checkBotVisible(privilegedID, "unknown-bot"), should.BeTrue)
+	t.Run("Privileged", func(t *testing.T) {
+		assert.Loosely(t, checkBotVisible(t, privilegedID, "visible-bot"), should.BeTrue)
+		assert.Loosely(t, checkBotVisible(t, privilegedID, "hidden-bot"), should.BeTrue)
+		assert.Loosely(t, checkBotVisible(t, privilegedID, "unknown-bot"), should.BeTrue)
 	})
 
-	ftt.Run("Authorized", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkBotVisible(authorizedID, "visible-bot"), should.BeTrue)
-		assert.Loosely(t, checkBotVisible(authorizedID, "hidden-bot"), should.BeFalse)
-		assert.Loosely(t, checkBotVisible(authorizedID, "unknown-bot"), should.BeFalse)
+	t.Run("Authorized", func(t *testing.T) {
+		assert.Loosely(t, checkBotVisible(t, authorizedID, "visible-bot"), should.BeTrue)
+		assert.Loosely(t, checkBotVisible(t, authorizedID, "hidden-bot"), should.BeFalse)
+		assert.Loosely(t, checkBotVisible(t, authorizedID, "unknown-bot"), should.BeFalse)
 	})
 
-	ftt.Run("Error message", t, func(t *ftt.Test) {
+	t.Run("Error message", func(t *testing.T) {
 		chk := Checker{cfg: cfg, db: db, caller: authorizedID}
 		res := chk.CheckBotPerm(ctx, "hidden-bot", PermPoolsListBots)
 		assert.Loosely(t, res.InternalError, should.BeFalse)
@@ -422,7 +427,8 @@ func TestTaskLevel(t *testing.T) {
 		authtest.MockPermission(authorizedID, "project:visible-pool-realm", PermPoolsCancelTask),
 	)
 
-	checkCanCancel := func(caller identity.Identity, info TaskAuthInfo) bool {
+	checkCanCancel := func(t *testing.T, caller identity.Identity, info TaskAuthInfo) bool {
+		t.Helper()
 		info.TaskID = "65aba3a3e6b99310"
 		chk := Checker{cfg: cfg, db: db, caller: caller}
 		res := chk.CheckTaskPerm(ctx, &mockedTask{info: info}, PermTasksCancel)
@@ -430,73 +436,73 @@ func TestTaskLevel(t *testing.T) {
 		return res.Permitted
 	}
 
-	ftt.Run("Unknown", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(unknownID, TaskAuthInfo{
+	t.Run("Unknown", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, unknownID, TaskAuthInfo{
 			Realm:     "project:visible-task-realm",
 			Pool:      "visible-pool",
 			Submitter: authorizedID,
 		}), should.BeFalse)
 	})
 
-	ftt.Run("Submitter", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(unknownID, TaskAuthInfo{
+	t.Run("Submitter", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, unknownID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			Pool:      "doesnt-matter",
 			Submitter: unknownID,
 		}), should.BeTrue)
 	})
 
-	ftt.Run("Admin", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(adminID, TaskAuthInfo{
+	t.Run("Admin", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, adminID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			Pool:      "doesnt-matter",
 			Submitter: unknownID,
 		}), should.BeTrue)
 	})
 
-	ftt.Run("Via task realm", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+	t.Run("Via task realm", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:visible-task-realm",
 			Pool:      "doesnt-matter",
 			Submitter: unknownID,
 		}), should.BeTrue)
 
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:hidden-task-realm",
 			Pool:      "doesnt-matter",
 			Submitter: unknownID,
 		}), should.BeFalse)
 	})
 
-	ftt.Run("Via pool realm", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+	t.Run("Via pool realm", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			Pool:      "visible-pool",
 			Submitter: unknownID,
 		}), should.BeTrue)
 
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			Pool:      "hidden-pool",
 			Submitter: unknownID,
 		}), should.BeFalse)
 	})
 
-	ftt.Run("Via bot realm", t, func(t *ftt.Test) {
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+	t.Run("Via bot realm", func(t *testing.T) {
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			BotID:     "visible-bot",
 			Submitter: unknownID,
 		}), should.BeTrue)
 
-		assert.Loosely(t, checkCanCancel(authorizedID, TaskAuthInfo{
+		assert.Loosely(t, checkCanCancel(t, authorizedID, TaskAuthInfo{
 			Realm:     "project:doesnt-matter",
 			BotID:     "hidden-bot",
 			Submitter: unknownID,
 		}), should.BeFalse)
 	})
 
-	ftt.Run("Error message", t, func(t *ftt.Test) {
+	t.Run("Error message", func(t *testing.T) {
 		chk := Checker{cfg: cfg, db: db, caller: authorizedID}
 		res := chk.CheckTaskPerm(ctx, &mockedTask{
 			info: TaskAuthInfo{
@@ -513,7 +519,7 @@ func TestTaskLevel(t *testing.T) {
 			`permission "swarming.tasks.cancel" for the task "65aba3a3e6b99310"`))
 	})
 
-	ftt.Run("Error from TaskAuthInfo", t, func(t *ftt.Test) {
+	t.Run("Error from TaskAuthInfo", func(t *testing.T) {
 		chk := Checker{cfg: cfg, db: db, caller: authorizedID}
 		res := chk.CheckTaskPerm(ctx, &mockedTask{err: errors.New("BOOM")}, PermTasksCancel)
 		assert.Loosely(t, res.InternalError, should.BeTrue)
