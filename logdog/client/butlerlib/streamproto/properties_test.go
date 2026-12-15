@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,61 +26,58 @@ import (
 )
 
 func TestFlags(t *testing.T) {
-	ftt.Run(`A Flags instance`, t, func(t *ftt.Test) {
-		f := Flags{
-			Name:        "my/stream",
-			ContentType: "foo/bar",
-		}
+	f := Flags{
+		Name:        "my/stream",
+		ContentType: "foo/bar",
+	}
 
-		t.Run(`Converts to LogStreamDescriptor.`, func(t *ftt.Test) {
-			assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
-				Name:        "my/stream",
-				ContentType: "foo/bar",
-				StreamType:  logpb.StreamType_TEXT,
-			}))
-		})
-	})
+	assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
+		Name:        "my/stream",
+		ContentType: "foo/bar",
+		StreamType:  logpb.StreamType_TEXT,
+	}))
 }
 
 func TestFlagsJSON(t *testing.T) {
-	ftt.Run(`A Flags instance`, t, func(t *ftt.Test) {
+	t.Run(`Will decode a TEXT stream.`, func(t *testing.T) {
 		f := Flags{}
-		t.Run(`Will decode a TEXT stream.`, func(t *ftt.Test) {
-			jdesc := `{"name": "my/stream", "contentType": "foo/bar", "type": "text"}`
-			assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
+		jdesc := `{"name": "my/stream", "contentType": "foo/bar", "type": "text"}`
+		assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
 
-			assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
-				Name:        "my/stream",
-				ContentType: "foo/bar",
-				StreamType:  logpb.StreamType_TEXT,
-			}))
-		})
+		assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
+			Name:        "my/stream",
+			ContentType: "foo/bar",
+			StreamType:  logpb.StreamType_TEXT,
+		}))
+	})
 
-		t.Run(`Will fail to decode an invalid stream type.`, func(t *ftt.Test) {
-			jdesc := `{"name": "my/stream", "type": "XXX_whatisthis?"}`
-			assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.NotBeNil)
-		})
+	t.Run(`Will fail to decode an invalid stream type.`, func(t *testing.T) {
+		f := Flags{}
+		jdesc := `{"name": "my/stream", "type": "XXX_whatisthis?"}`
+		assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.NotBeNil)
+	})
 
-		t.Run(`Will decode a BINARY stream.`, func(t *ftt.Test) {
-			jdesc := `{"name": "my/stream", "type": "binary"}`
-			assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
+	t.Run(`Will decode a BINARY stream.`, func(t *testing.T) {
+		f := Flags{}
+		jdesc := `{"name": "my/stream", "type": "binary"}`
+		assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
 
-			assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
-				Name:        "my/stream",
-				StreamType:  logpb.StreamType_BINARY,
-				ContentType: string(types.ContentTypeBinary),
-			}))
-		})
+		assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
+			Name:        "my/stream",
+			StreamType:  logpb.StreamType_BINARY,
+			ContentType: string(types.ContentTypeBinary),
+		}))
+	})
 
-		t.Run(`Will decode a DATAGRAM stream.`, func(t *ftt.Test) {
-			jdesc := `{"name": "my/stream", "type": "datagram"}`
-			assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
+	t.Run(`Will decode a DATAGRAM stream.`, func(t *testing.T) {
+		f := Flags{}
+		jdesc := `{"name": "my/stream", "type": "datagram"}`
+		assert.Loosely(t, json.Unmarshal([]byte(jdesc), &f), should.BeNil)
 
-			assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
-				Name:        "my/stream",
-				StreamType:  logpb.StreamType_DATAGRAM,
-				ContentType: string(types.ContentTypeLogdogDatagram),
-			}))
-		})
+		assert.Loosely(t, f.Descriptor(), should.Match(&logpb.LogStreamDescriptor{
+			Name:        "my/stream",
+			StreamType:  logpb.StreamType_DATAGRAM,
+			ContentType: string(types.ContentTypeLogdogDatagram),
+		}))
 	})
 }

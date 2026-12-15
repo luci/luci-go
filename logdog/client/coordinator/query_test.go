@@ -26,7 +26,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/prpctest"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
@@ -81,30 +80,42 @@ func shouldHaveLogStreams(expected ...string) comparison.Func[[]*LogStream] {
 func TestClientQuery(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing Client`, t, func(t *ftt.Test) {
-		now := testclock.TestTimeLocal
-		c := context.Background()
+	const project = "myproj"
+	const path = "**/+/**"
+	now := testclock.TestTimeLocal
+	c := context.Background()
+
+	type queryFixture struct {
+		svc        *testQueryLogsService
+		client     Client
+		q          QueryOptions
+		st         logdog.LogStreamState
+		results    []*LogStream
+		accumulate func(*LogStream) bool
+	}
+
+	setup := func(t *testing.T) *queryFixture {
+		t.Helper()
 
 		ts := prpctest.Server{}
-		svc := testQueryLogsService{}
-		logdog.RegisterLogsServer(&ts, &svc)
+		svc := &testQueryLogsService{}
+		logdog.RegisterLogsServer(&ts, svc)
 
 		// Create a testing server and client.
 		ts.Start(c)
-		defer ts.Close()
+		t.Cleanup(ts.Close)
 
 		prpcClient, err := ts.NewClient()
 		if err != nil {
 			panic(err)
 		}
-		client := Client{
-			C: logdog.NewLogsPRPCClient(prpcClient),
-		}
 
-		t.Run(`When making a query request`, func(t *ftt.Test) {
-			const project = "myproj"
-			const path = "**/+/**"
-			q := QueryOptions{
+		f := &queryFixture{
+			svc: svc,
+			client: Client{
+				C: logdog.NewLogsPRPCClient(prpcClient),
+			},
+			q: QueryOptions{
 				Tags: map[string]string{
 					"foo": "bar",
 					"baz": "qux",
@@ -112,128 +123,131 @@ func TestClientQuery(t *testing.T) {
 				ContentType: "application/text",
 				Purged:      Both,
 				State:       true,
-			}
-
-			st := logdog.LogStreamState{
+			},
+			st: logdog.LogStreamState{
 				Created: timestamppb.New(now),
+			},
+		}
+		f.accumulate = func(s *LogStream) bool {
+			f.results = append(f.results, s)
+			return true
+		}
+		return f
+	}
+
+	t.Run(`Can accumulate results across queries.`, func(t *testing.T) {
+		f := setup(t)
+		// This handler will return a single query per request, as well as a
+		// non-empty Next pointer for the next query element. It progresses
+		// "a" => "b" => "final" => "".
+		f.svc.H = func(req *logdog.QueryRequest) (*logdog.QueryResponse, error) {
+			r := logdog.QueryResponse{
+				Project: string(project),
 			}
 
-			var results []*LogStream
-			accumulate := func(s *LogStream) bool {
-				results = append(results, s)
-				return true
+			switch req.Next {
+			case "":
+				r.Streams = append(r.Streams, gen("a", &f.st))
+				r.Next = "b"
+			case "b":
+				r.Streams = append(r.Streams, gen("b", &f.st))
+				r.Next = "final"
+			case "final":
+				r.Streams = append(r.Streams, gen("final", &f.st))
+			default:
+				return nil, errors.New("invalid cursor")
 			}
+			return &r, nil
+		}
 
-			t.Run(`Can accumulate results across queries.`, func(t *ftt.Test) {
-				// This handler will return a single query per request, as well as a
-				// non-empty Next pointer for the next query element. It progresses
-				// "a" => "b" => "final" => "".
-				svc.H = func(req *logdog.QueryRequest) (*logdog.QueryResponse, error) {
-					r := logdog.QueryResponse{
-						Project: string(project),
-					}
+		assert.Loosely(t, f.client.Query(c, project, path, f.q, f.accumulate), should.BeNil)
+		assert.Loosely(t, f.results, shouldHaveLogStreams("test/+/a", "test/+/b", "test/+/final"))
+	})
 
-					switch req.Next {
-					case "":
-						r.Streams = append(r.Streams, gen("a", &st))
-						r.Next = "b"
-					case "b":
-						r.Streams = append(r.Streams, gen("b", &st))
-						r.Next = "final"
-					case "final":
-						r.Streams = append(r.Streams, gen("final", &st))
-					default:
-						return nil, errors.New("invalid cursor")
-					}
-					return &r, nil
-				}
+	t.Run(`Will stop invoking the callback if it returns false.`, func(t *testing.T) {
+		f := setup(t)
+		// This handler will return three query results, "a", "b", and "c".
+		f.svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
+			return &logdog.QueryResponse{
+				Streams: []*logdog.QueryResponse_Stream{
+					gen("a", &f.st),
+					gen("b", &f.st),
+					gen("c", &f.st),
+				},
+				Next: "infiniteloop",
+			}, nil
+		}
 
-				assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-				assert.Loosely(t, results, shouldHaveLogStreams("test/+/a", "test/+/b", "test/+/final"))
-			})
+		accumulate := func(s *LogStream) bool {
+			f.results = append(f.results, s)
+			return len(f.results) < 3
+		}
+		assert.Loosely(t, f.client.Query(c, project, path, f.q, accumulate), should.BeNil)
+		assert.Loosely(t, f.results, shouldHaveLogStreams("test/+/a", "test/+/b", "test/+/c"))
+	})
 
-			t.Run(`Will stop invoking the callback if it returns false.`, func(t *ftt.Test) {
-				// This handler will return three query results, "a", "b", and "c".
-				svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
-					return &logdog.QueryResponse{
-						Streams: []*logdog.QueryResponse_Stream{
-							gen("a", &st),
-							gen("b", &st),
-							gen("c", &st),
-						},
-						Next: "infiniteloop",
-					}, nil
-				}
+	t.Run(`Will properly handle state and protobuf deserialization.`, func(t *testing.T) {
+		f := setup(t)
+		f.svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
+			return &logdog.QueryResponse{
+				Streams: []*logdog.QueryResponse_Stream{
+					gen("a", &logdog.LogStreamState{
+						Created: timestamppb.New(now),
+					}),
+				},
+			}, nil
+		}
 
-				accumulate = func(s *LogStream) bool {
-					results = append(results, s)
-					return len(results) < 3
-				}
-				assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-				assert.Loosely(t, results, shouldHaveLogStreams("test/+/a", "test/+/b", "test/+/c"))
-			})
+		assert.Loosely(t, f.client.Query(c, project, path, f.q, f.accumulate), should.BeNil)
+		assert.Loosely(t, f.results, shouldHaveLogStreams("test/+/a"))
+		assert.Loosely(t, f.results[0], should.Match(&LogStream{
+			Path: "test/+/a",
+			Desc: logpb.LogStreamDescriptor{Prefix: "test", Name: "a"},
+			State: StreamState{
+				Created: now.UTC(),
+			},
+		}))
+	})
 
-			t.Run(`Will properly handle state and protobuf deserialization.`, func(t *ftt.Test) {
-				svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
-					return &logdog.QueryResponse{
-						Streams: []*logdog.QueryResponse_Stream{
-							gen("a", &logdog.LogStreamState{
-								Created: timestamppb.New(now),
-							}),
-						},
-					}, nil
-				}
+	t.Run(`Can query for stream types`, func(t *testing.T) {
+		cases := []struct {
+			name     string
+			st       QueryStreamType
+			expected logpb.StreamType
+		}{
+			{`Text`, Text, logpb.StreamType_TEXT},
+			{`Binary`, Binary, logpb.StreamType_BINARY},
+			{`Datagram`, Datagram, logpb.StreamType_DATAGRAM},
+		}
 
-				assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-				assert.Loosely(t, results, shouldHaveLogStreams("test/+/a"))
-				assert.Loosely(t, results[0], should.Match(&LogStream{
-					Path: "test/+/a",
-					Desc: logpb.LogStreamDescriptor{Prefix: "test", Name: "a"},
-					State: StreamState{
-						Created: now.UTC(),
-					},
-				}))
-			})
-
-			t.Run(`Can query for stream types`, func(t *ftt.Test) {
-				svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := setup(t)
+				f.svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
 					return &logdog.QueryResponse{}, nil
 				}
-
-				t.Run(`Text`, func(t *ftt.Test) {
-					q.StreamType = Text
-					assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-					assert.Loosely(t, svc.LR.StreamType, should.Match(&logdog.QueryRequest_StreamTypeFilter{Value: logpb.StreamType_TEXT}))
-				})
-
-				t.Run(`Binary`, func(t *ftt.Test) {
-					q.StreamType = Binary
-					assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-					assert.Loosely(t, svc.LR.StreamType, should.Match(&logdog.QueryRequest_StreamTypeFilter{Value: logpb.StreamType_BINARY}))
-				})
-
-				t.Run(`Datagram`, func(t *ftt.Test) {
-					q.StreamType = Datagram
-					assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.BeNil)
-					assert.Loosely(t, svc.LR.StreamType, should.Match(&logdog.QueryRequest_StreamTypeFilter{Value: logpb.StreamType_DATAGRAM}))
-				})
+				f.q.StreamType = tc.st
+				assert.Loosely(t, f.client.Query(c, project, path, f.q, f.accumulate), should.BeNil)
+				assert.Loosely(t, f.svc.LR.StreamType, should.Match(&logdog.QueryRequest_StreamTypeFilter{Value: tc.expected}))
 			})
+		}
+	})
 
-			t.Run(`Will return ErrNoAccess if unauthenticated.`, func(t *ftt.Test) {
-				svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
-					return nil, status.Error(codes.Unauthenticated, "unauthenticated")
-				}
+	t.Run(`Will return ErrNoAccess if unauthenticated.`, func(t *testing.T) {
+		f := setup(t)
+		f.svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
+			return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+		}
 
-				assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.Equal(ErrNoAccess))
-			})
+		assert.Loosely(t, f.client.Query(c, project, path, f.q, f.accumulate), should.Equal(ErrNoAccess))
+	})
 
-			t.Run(`Will return ErrNoAccess if permission denied.`, func(t *ftt.Test) {
-				svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
-					return nil, status.Error(codes.Unauthenticated, "unauthenticated")
-				}
+	t.Run(`Will return ErrNoAccess if permission denied.`, func(t *testing.T) {
+		f := setup(t)
+		f.svc.H = func(*logdog.QueryRequest) (*logdog.QueryResponse, error) {
+			return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+		}
 
-				assert.Loosely(t, client.Query(c, project, path, q, accumulate), should.Equal(ErrNoAccess))
-			})
-		})
+		assert.Loosely(t, f.client.Query(c, project, path, f.q, f.accumulate), should.Equal(ErrNoAccess))
 	})
 }
