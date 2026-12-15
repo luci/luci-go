@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -40,7 +39,7 @@ func TestRecorderClient(t *testing.T) {
 	invID := "task-example.appspot.com-65aba3a3e6b99311"
 	invName := "invocations/task-example.appspot.com-65aba3a3e6b99311"
 
-	ftt.Run("CreateInvocation", t, func(t *ftt.Test) {
+	t.Run("CreateInvocation", func(t *testing.T) {
 		realm := "project:bucket"
 		deadline := testclock.TestRecentTimeLocal
 		req := &rdbpb.CreateInvocationRequest{
@@ -51,7 +50,7 @@ func TestRecorderClient(t *testing.T) {
 				Deadline:         timestamppb.New(deadline),
 			},
 		}
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
 			token := "token for 65aba3a3e6b99310"
 			inv := &rdbpb.Invocation{
 				Name: invName,
@@ -63,13 +62,13 @@ func TestRecorderClient(t *testing.T) {
 			assert.That(t, actualInvName, should.Equal(invName))
 		})
 
-		t.Run("no_update_token", func(t *ftt.Test) {
+		t.Run("no_update_token", func(t *testing.T) {
 			recorder := newMockedRecorder(ctx, req, nil, nil, "")
 			_, _, err := recorder.CreateInvocation(ctx, taskID, realm, deadline)
 			assert.That(t, err, should.ErrLike("missing update token"))
 		})
 
-		t.Run("fail", func(t *ftt.Test) {
+		t.Run("fail", func(t *testing.T) {
 			realm := "project:bucket"
 			deadline := testclock.TestRecentTimeLocal
 
@@ -87,8 +86,8 @@ func TestRecorderClient(t *testing.T) {
 		})
 	})
 
-	ftt.Run("FinalizeInvocation", t, func(t *ftt.Test) {
-		t.Run("OK", func(t *ftt.Test) {
+	t.Run("FinalizeInvocation", func(t *testing.T) {
+		t.Run("OK", func(t *testing.T) {
 			updateToken := "token for 65aba3a3e6b99310"
 			req := &rdbpb.FinalizeInvocationRequest{
 				Name: invName,
@@ -98,7 +97,7 @@ func TestRecorderClient(t *testing.T) {
 			assert.NoErr(t, recorder.FinalizeInvocation(ctx, invName, updateToken))
 		})
 
-		t.Run("fail", func(t *ftt.Test) {
+		t.Run("fail", func(t *testing.T) {
 			updateToken := "token for 65aba3a3e6b99310"
 			req := &rdbpb.FinalizeInvocationRequest{
 				Name: invName,

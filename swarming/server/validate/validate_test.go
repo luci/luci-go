@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -295,74 +294,72 @@ func TestPath(t *testing.T) {
 func TestCaches(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Caches", t, func(t *ftt.Test) {
-		t.Run("too many caches", func(t *ftt.Test) {
-			cache := &apipb.CacheEntry{
-				Name: "name",
-				Path: "path",
+	t.Run("too many caches", func(t *testing.T) {
+		cache := &apipb.CacheEntry{
+			Name: "name",
+			Path: "path",
+		}
+		var caches []*apipb.CacheEntry
+		for range maxCacheCount + 1 {
+			caches = append(caches, cache)
+		}
+		_, err := Caches(caches, "task_cache")
+		assert.That(t, err.AsError(), should.ErrLike(fmt.Sprintf("can have up to %d caches", maxCacheCount)))
+	})
+
+	t.Run("name", func(t *testing.T) {
+		t.Run("invalid", func(t *testing.T) {
+			cases := []struct {
+				tn   string
+				name string
+				err  any
+			}{
+				{"empty", "", "required"},
+				{"too_long", strings.Repeat("a", maxCacheNameLength+1), "too long"},
+				{"invalid", "INVALID", "should match"},
 			}
-			var caches []*apipb.CacheEntry
-			for range maxCacheCount + 1 {
-				caches = append(caches, cache)
+			for _, cs := range cases {
+				t.Run(cs.tn, func(t *testing.T) {
+					caches := []*apipb.CacheEntry{
+						{
+							Name: cs.name,
+							Path: "path",
+						},
+					}
+					_, err := Caches(caches, "task_cache")
+					assert.Loosely(t, err.AsError(), should.ErrLike(cs.err))
+				})
+			}
+		})
+		t.Run("duplicates", func(t *testing.T) {
+			caches := []*apipb.CacheEntry{
+				{
+					Name: "name",
+					Path: "path",
+				},
+				{
+					Name: "name",
+					Path: "path",
+				},
 			}
 			_, err := Caches(caches, "task_cache")
-			assert.That(t, err.AsError(), should.ErrLike(fmt.Sprintf("can have up to %d caches", maxCacheCount)))
+			assert.That(t, err.AsError(), should.ErrLike("same cache name cannot be specified twice"))
 		})
-
-		t.Run("name", func(t *ftt.Test) {
-			t.Run("invalid", func(t *ftt.Test) {
-				cases := []struct {
-					tn   string
-					name string
-					err  any
-				}{
-					{"empty", "", "required"},
-					{"too_long", strings.Repeat("a", maxCacheNameLength+1), "too long"},
-					{"invalid", "INVALID", "should match"},
-				}
-				for _, cs := range cases {
-					t.Run(cs.tn, func(t *ftt.Test) {
-						caches := []*apipb.CacheEntry{
-							{
-								Name: cs.name,
-								Path: "path",
-							},
-						}
-						_, err := Caches(caches, "task_cache")
-						assert.Loosely(t, err.AsError(), should.ErrLike(cs.err))
-					})
-				}
-			})
-			t.Run("duplicates", func(t *ftt.Test) {
-				caches := []*apipb.CacheEntry{
-					{
-						Name: "name",
-						Path: "path",
-					},
-					{
-						Name: "name",
-						Path: "path",
-					},
-				}
-				_, err := Caches(caches, "task_cache")
-				assert.That(t, err.AsError(), should.ErrLike("same cache name cannot be specified twice"))
-			})
-		})
-		t.Run("path", func(t *ftt.Test) {
-			t.Run("duplicates", func(t *ftt.Test) {
-				caches := []*apipb.CacheEntry{
-					{
-						Name: "name1",
-						Path: "a/b",
-					},
-					{
-						Name: "name2",
-						Path: "a/b",
-					},
-				}
-				_, err := Caches(caches, "task_cache")
-				assert.That(t, err.AsError(), should.ErrLike(`"a/b": directory has conflicting owners: task_cache:name1[] and task_cache:name2[]`))
-			})
+	})
+	t.Run("path", func(t *testing.T) {
+		t.Run("duplicates", func(t *testing.T) {
+			caches := []*apipb.CacheEntry{
+				{
+					Name: "name1",
+					Path: "a/b",
+				},
+				{
+					Name: "name2",
+					Path: "a/b",
+				},
+			}
+			_, err := Caches(caches, "task_cache")
+			assert.That(t, err.AsError(), should.ErrLike(`"a/b": directory has conflicting owners: task_cache:name1[] and task_cache:name2[]`))
 		})
 	})
 }
@@ -388,88 +385,86 @@ func TestCIPDServer(t *testing.T) {
 func TestCIPDPackages(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CIPDPackages", t, func(t *ftt.Test) {
-		t.Run("too_many", func(t *ftt.Test) {
-			var pkgs []*apipb.CipdPackage
-			for range maxCIPDPackageCount + 1 {
-				pkgs = append(pkgs, &apipb.CipdPackage{})
-			}
-			err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
-			assert.That(t, err.AsError(), should.ErrLike("can have up to 64 packages"))
-		})
-		t.Run("duplicate", func(t *ftt.Test) {
+	t.Run("too_many", func(t *testing.T) {
+		var pkgs []*apipb.CipdPackage
+		for range maxCIPDPackageCount + 1 {
+			pkgs = append(pkgs, &apipb.CipdPackage{})
+		}
+		err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
+		assert.That(t, err.AsError(), should.ErrLike("can have up to 64 packages"))
+	})
+	t.Run("duplicate", func(t *testing.T) {
+		pkgs := []*apipb.CipdPackage{
+			{
+				PackageName: "some/pkg",
+				Version:     "version1",
+				Path:        "a/b",
+			},
+			{
+				PackageName: "some/pkg",
+				Version:     "version2",
+				Path:        "a/b",
+			},
+		}
+		err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
+		assert.That(t, err.AsError(), should.ErrLike("specified more than once"))
+	})
+	t.Run("no_path", func(t *testing.T) {
+		pkgs := []*apipb.CipdPackage{
+			{
+				PackageName: "some/pkg",
+				Version:     "version",
+			},
+		}
+		err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
+		assert.That(t, err.AsError(), should.ErrLike("path: cannot be empty"))
+	})
+	t.Run("cache_path", func(t *testing.T) {
+		pkgs := []*apipb.CipdPackage{
+			{
+				PackageName: "some/pkg",
+				Version:     "version1",
+				Path:        "a/b",
+			},
+		}
+		doc := directoryocclusion.NewChecker("")
+		doc.Add("a/b", "task_cache:name1", "")
+		err := CIPDPackages(pkgs, false, doc, "task_cipd_packages")
+		assert.That(t, err.AsError(), should.ErrLike(`"a/b": directory has conflicting owners: task_cache:name1[] and task_cipd_packages[some/pkg:version1]`))
+	})
+	t.Run("require_pinned_verison", func(t *testing.T) {
+		t.Run("fail", func(t *testing.T) {
 			pkgs := []*apipb.CipdPackage{
 				{
 					PackageName: "some/pkg",
 					Version:     "version1",
 					Path:        "a/b",
 				},
-				{
-					PackageName: "some/pkg",
-					Version:     "version2",
-					Path:        "a/b",
-				},
 			}
-			err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
-			assert.That(t, err.AsError(), should.ErrLike("specified more than once"))
+			err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
+			assert.That(t, err.AsError(), should.ErrLike("cannot have unpinned packages"))
 		})
-		t.Run("no_path", func(t *ftt.Test) {
+		t.Run("pass_tag", func(t *testing.T) {
 			pkgs := []*apipb.CipdPackage{
 				{
 					PackageName: "some/pkg",
-					Version:     "version",
-				},
-			}
-			err := CIPDPackages(pkgs, false, directoryocclusion.NewChecker(""), "task_cipd_packages")
-			assert.That(t, err.AsError(), should.ErrLike("path: cannot be empty"))
-		})
-		t.Run("cache_path", func(t *ftt.Test) {
-			pkgs := []*apipb.CipdPackage{
-				{
-					PackageName: "some/pkg",
-					Version:     "version1",
+					Version:     "good:tag",
 					Path:        "a/b",
 				},
 			}
-			doc := directoryocclusion.NewChecker("")
-			doc.Add("a/b", "task_cache:name1", "")
-			err := CIPDPackages(pkgs, false, doc, "task_cipd_packages")
-			assert.That(t, err.AsError(), should.ErrLike(`"a/b": directory has conflicting owners: task_cache:name1[] and task_cipd_packages[some/pkg:version1]`))
+			err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
+			assert.NoErr(t, err.AsError())
 		})
-		t.Run("require_pinned_verison", func(t *ftt.Test) {
-			t.Run("fail", func(t *ftt.Test) {
-				pkgs := []*apipb.CipdPackage{
-					{
-						PackageName: "some/pkg",
-						Version:     "version1",
-						Path:        "a/b",
-					},
-				}
-				err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
-				assert.That(t, err.AsError(), should.ErrLike("cannot have unpinned packages"))
-			})
-			t.Run("pass_tag", func(t *ftt.Test) {
-				pkgs := []*apipb.CipdPackage{
-					{
-						PackageName: "some/pkg",
-						Version:     "good:tag",
-						Path:        "a/b",
-					},
-				}
-				err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
-				assert.NoErr(t, err.AsError())
-			})
-			t.Run("pass_hash", func(t *ftt.Test) {
-				pkgs := []*apipb.CipdPackage{
-					{
-						PackageName: "some/pkg",
-						Version:     "B7r75joOfFfFcq7fHCKAIrU34oeFAT174Bf8eHMajMUC",
-						Path:        "a/b",
-					},
-				}
-				err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
-				assert.NoErr(t, err.AsError())
-			})
+		t.Run("pass_hash", func(t *testing.T) {
+			pkgs := []*apipb.CipdPackage{
+				{
+					PackageName: "some/pkg",
+					Version:     "B7r75joOfFfFcq7fHCKAIrU34oeFAT174Bf8eHMajMUC",
+					Path:        "a/b",
+				},
+			}
+			err := CIPDPackages(pkgs, true, directoryocclusion.NewChecker(""), "task_cipd_packages")
+			assert.NoErr(t, err.AsError())
 		})
 	})
 }
