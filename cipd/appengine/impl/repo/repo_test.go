@@ -3025,7 +3025,30 @@ func TestRefs(t *testing.T) {
 func TestTags(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	tags := func(tag ...string) []*repopb.Tag {
+		out := make([]*repopb.Tag, len(tag))
+		for i, s := range tag {
+			out[i] = common.MustParseInstanceTag(s)
+		}
+		return out
+	}
+
+	digest := strings.Repeat("a", 40)
+	objRef := &caspb.ObjectRef{
+		HashAlgo:  caspb.HashAlgo_SHA1,
+		HexDigest: digest,
+	}
+
+	type fixture struct {
+		as     func(string) context.Context
+		impl   *repoImpl
+		inst   *model.Instance
+		getTag func(inst *model.Instance, tag string) *model.Tag
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-tag-writer@example.com", "project:realm", perm.WriteInstanceTag.Perm(), authtest.RestrictAttribute("cipd.instance.tagKey", "a")),
 			authtest.MockPermission("user:realm-tag-detacher@example.com", "project:realm", perm.DetachInstanceTag.Perm(), authtest.RestrictAttribute("cipd.instance.tagKey", "a")),
@@ -3050,6 +3073,7 @@ func TestTags(t *testing.T) {
 		})
 
 		putInst := func(pkg, iid string, pendingProcs, failedProcs []string) *model.Instance {
+			t.Helper()
 			inst := &model.Instance{
 				InstanceID:        iid,
 				Package:           model.PackageKey(ctx, pkg),
@@ -3061,6 +3085,7 @@ func TestTags(t *testing.T) {
 		}
 
 		getTag := func(inst *model.Instance, tag string) *model.Tag {
+			t.Helper()
 			mTag := &model.Tag{
 				ID:       model.TagID(common.MustParseInstanceTag(tag)),
 				Instance: datastore.KeyForObj(ctx, inst),
@@ -3073,20 +3098,7 @@ func TestTags(t *testing.T) {
 			return mTag
 		}
 
-		tags := func(tag ...string) []*repopb.Tag {
-			out := make([]*repopb.Tag, len(tag))
-			for i, s := range tag {
-				out[i] = common.MustParseInstanceTag(s)
-			}
-			return out
-		}
-
-		digest := strings.Repeat("a", 40)
 		inst := putInst("a/b/c", digest, nil, nil)
-		objRef := &caspb.ObjectRef{
-			HashAlgo:  caspb.HashAlgo_SHA1,
-			HexDigest: digest,
-		}
 
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
@@ -3099,225 +3111,249 @@ func TestTags(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("AttachTags via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.AttachTags(as("realm-tag-writer@example.com"), &repopb.AttachTagsRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Tags:     tags("a:0", "a:1"),
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, getTag(inst, "a:0").RegisteredBy, should.Equal("user:realm-tag-writer@example.com"))
-			assert.Loosely(t, getTag(inst, "a:1").RegisteredBy, should.Equal("user:realm-tag-writer@example.com"))
+		return &fixture{
+			as:     as,
+			impl:   impl,
+			inst:   inst,
+			getTag: getTag,
+		}
+	}
 
-			// Second tag key "b" is not allowed; permitted "a:2" is not attached either.
-			_, err = impl.AttachTags(as("realm-tag-writer@example.com"), &repopb.AttachTagsRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Tags:     tags("a:2", "b:1"),
-			})
-			assert.Loosely(t, getTag(inst, "a:2"), should.BeNil)
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
+	t.Run("AttachTags via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachTags(f.as("realm-tag-writer@example.com"), &repopb.AttachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0", "a:1"),
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.getTag(f.inst, "a:0").RegisteredBy, should.Equal("user:realm-tag-writer@example.com"))
+		assert.Loosely(t, f.getTag(f.inst, "a:1").RegisteredBy, should.Equal("user:realm-tag-writer@example.com"))
 
-		t.Run("DetachTags via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.AttachTags(as("writer@google.com"), &repopb.AttachTagsRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Tags:     tags("a:0", "b:1"),
-			})
-			assert.NoErr(t, err)
+		// Second tag key "b" is not allowed; permitted "a:2" is not attached either.
+		_, err = f.impl.AttachTags(f.as("realm-tag-writer@example.com"), &repopb.AttachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:2", "b:1"),
+		})
+		assert.Loosely(t, f.getTag(f.inst, "a:2"), should.BeNil)
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
 
-			// Second tag key "b" is not allowed.
-			_, err = impl.DetachTags(as("realm-tag-detacher@example.com"), &repopb.DetachTagsRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Tags:     tags("a:0", "b:1"),
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-			assert.Loosely(t, getTag(inst, "a:0"), should.NotBeNil)
+	t.Run("DetachTags via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachTags(f.as("writer@google.com"), &repopb.AttachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0", "b:1"),
+		})
+		assert.NoErr(t, err)
 
-			_, err = impl.DetachTags(as("realm-tag-detacher@example.com"), &repopb.DetachTagsRequest{
-				Package:  "a/b/c",
+		// Second tag key "b" is not allowed.
+		_, err = f.impl.DetachTags(f.as("realm-tag-detacher@example.com"), &repopb.DetachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0", "b:1"),
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+		assert.Loosely(t, f.getTag(f.inst, "a:0"), should.NotBeNil)
+
+		_, err = f.impl.DetachTags(f.as("realm-tag-detacher@example.com"), &repopb.DetachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0"),
+		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.getTag(f.inst, "a:0"), should.BeNil)
+	})
+
+	t.Run("AttachTags/DetachTags happy path", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachTags(f.as("writer@google.com"), &repopb.AttachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0", "a:1"),
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Attached both.
+		assert.Loosely(t, f.getTag(f.inst, "a:0").RegisteredBy, should.Equal("user:writer@google.com"))
+		assert.Loosely(t, f.getTag(f.inst, "a:1").RegisteredBy, should.Equal("user:writer@google.com"))
+
+		// Detaching requires OWNER.
+		_, err = f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Tags:     tags("a:0", "a:1", "a:missing"),
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Missing now.
+		assert.Loosely(t, f.getTag(f.inst, "a:0"), should.BeNil)
+		assert.Loosely(t, f.getTag(f.inst, "a:1"), should.BeNil)
+	})
+
+	t.Run("Bad package", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
+				Package:  "a/b///",
 				Instance: objRef,
 				Tags:     tags("a:0"),
 			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, getTag(inst, "a:0"), should.BeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
 		})
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+				Package:  "a/b///",
+				Instance: objRef,
+				Tags:     tags("a:0"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+	})
 
-		t.Run("AttachTags/DetachTags happy path", func(t *ftt.Test) {
-			_, err := impl.AttachTags(as("writer@google.com"), &repopb.AttachTagsRequest{
+	t.Run("Bad ObjectRef", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
+				Package: "a/b/c",
+				Tags:    tags("a:0"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+				Package: "a/b/c",
+				Tags:    tags("a:0"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
+	})
+
+	t.Run("Empty tag list", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
 				Package:  "a/b/c",
 				Instance: objRef,
-				Tags:     tags("a:0", "a:1"),
 			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Attached both.
-			assert.Loosely(t, getTag(inst, "a:0").RegisteredBy, should.Equal("user:writer@google.com"))
-			assert.Loosely(t, getTag(inst, "a:1").RegisteredBy, should.Equal("user:writer@google.com"))
-
-			// Detaching requires OWNER.
-			_, err = impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("cannot be empty"))
+		})
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
 				Package:  "a/b/c",
 				Instance: objRef,
-				Tags:     tags("a:0", "a:1", "a:missing"),
 			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Missing now.
-			assert.Loosely(t, getTag(inst, "a:0"), should.BeNil)
-			assert.Loosely(t, getTag(inst, "a:1"), should.BeNil)
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("cannot be empty"))
 		})
+	})
 
-		t.Run("Bad package", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b///",
-					Instance: objRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+	t.Run("Bad tag", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Tags:     []*repopb.Tag{{Key: ":"}},
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b///",
-					Instance: objRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`invalid tag key`))
 		})
-
-		t.Run("Bad ObjectRef", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package: "a/b/c",
-					Tags:    tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Tags:     []*repopb.Tag{{Key: ":"}},
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package: "a/b/c",
-					Tags:    tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`invalid tag key`))
 		})
+	})
 
-		t.Run("Empty tag list", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("cannot be empty"))
+	t.Run("No access", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("reader@example.com"), &repopb.AttachTagsRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Tags:     tags("good:tag"),
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("cannot be empty"))
-			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "does not have role: WRITER")
 		})
-
-		t.Run("Bad tag", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Tags:     []*repopb.Tag{{Key: ":"}},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`invalid tag key`))
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("writer@google.com"), &repopb.DetachTagsRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Tags:     tags("good:tag"),
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Tags:     []*repopb.Tag{{Key: ":"}},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`invalid tag key`))
-			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, "does not have role: OWNER")
 		})
+	})
 
-		t.Run("No access", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("reader@example.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Tags:     tags("good:tag"),
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "does not have role: WRITER")
+	t.Run("Missing package", func(t *testing.T) {
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
+				Package:  "a/b/zzz",
+				Instance: objRef,
+				Tags:     tags("a:0"),
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("writer@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Tags:     tags("good:tag"),
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, "does not have role: OWNER")
-			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
 		})
-
-		t.Run("Missing package", func(t *ftt.Test) {
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b/zzz",
-					Instance: objRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+				Package:  "a/b/zzz",
+				Instance: objRef,
+				Tags:     tags("a:0"),
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b/zzz",
-					Instance: objRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
 		})
+	})
 
-		t.Run("Missing instance", func(t *ftt.Test) {
-			missingRef := &caspb.ObjectRef{
-				HashAlgo:  caspb.HashAlgo_SHA1,
-				HexDigest: strings.Repeat("b", 40),
-			}
-			t.Run("AttachTags", func(t *ftt.Test) {
-				_, err := impl.AttachTags(as("owner@google.com"), &repopb.AttachTagsRequest{
-					Package:  "a/b/c",
-					Instance: missingRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
+	t.Run("Missing instance", func(t *testing.T) {
+		missingRef := &caspb.ObjectRef{
+			HashAlgo:  caspb.HashAlgo_SHA1,
+			HexDigest: strings.Repeat("b", 40),
+		}
+		t.Run("AttachTags", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachTags(f.as("owner@google.com"), &repopb.AttachTagsRequest{
+				Package:  "a/b/c",
+				Instance: missingRef,
+				Tags:     tags("a:0"),
 			})
-			t.Run("DetachTags", func(t *ftt.Test) {
-				// DetachTags doesn't care.
-				_, err := impl.DetachTags(as("owner@google.com"), &repopb.DetachTagsRequest{
-					Package:  "a/b/c",
-					Instance: missingRef,
-					Tags:     tags("a:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		})
+		t.Run("DetachTags", func(t *testing.T) {
+			f := setup(t)
+			// DetachTags doesn't care.
+			_, err := f.impl.DetachTags(f.as("owner@google.com"), &repopb.DetachTagsRequest{
+				Package:  "a/b/c",
+				Instance: missingRef,
+				Tags:     tags("a:0"),
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
 		})
 	})
 }
@@ -3328,7 +3364,34 @@ func TestTags(t *testing.T) {
 func TestInstanceMetadata(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	md := func(kv ...string) []*repopb.InstanceMetadata {
+		out := make([]*repopb.InstanceMetadata, len(kv))
+		for i, s := range kv {
+			split := strings.SplitN(s, ":", 2)
+			out[i] = &repopb.InstanceMetadata{
+				Key:   split[0],
+				Value: []byte(split[1]),
+			}
+		}
+		return out
+	}
+
+	digest := strings.Repeat("a", 40)
+	objRef := &caspb.ObjectRef{
+		HashAlgo:  caspb.HashAlgo_SHA1,
+		HexDigest: digest,
+	}
+
+	type fixture struct {
+		as    func(string) context.Context
+		impl  *repoImpl
+		inst  *model.Instance
+		getMD func(inst *model.Instance, kv string) *model.InstanceMetadata
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-md-detacher-no-read@example.com", "project:realm", perm.DetachInstanceMetadata.Perm(), authtest.RestrictAttribute("cipd.instance.metadataKey", "k0")),
 			authtest.MockPermission("user:realm-md-detacher@example.com", "project:realm", perm.DetachInstanceMetadata.Perm(), authtest.RestrictAttribute("cipd.instance.metadataKey", "k0")),
@@ -3356,6 +3419,7 @@ func TestInstanceMetadata(t *testing.T) {
 		})
 
 		putInst := func(pkg, iid string, pendingProcs, failedProcs []string) *model.Instance {
+			t.Helper()
 			inst := &model.Instance{
 				InstanceID:        iid,
 				Package:           model.PackageKey(ctx, pkg),
@@ -3367,6 +3431,7 @@ func TestInstanceMetadata(t *testing.T) {
 		}
 
 		getMD := func(inst *model.Instance, kv string) *model.InstanceMetadata {
+			t.Helper()
 			split := strings.SplitN(kv, ":", 2)
 			meta := &model.InstanceMetadata{
 				Fingerprint: common.InstanceMetadataFingerprint(split[0], []byte(split[1])),
@@ -3379,24 +3444,7 @@ func TestInstanceMetadata(t *testing.T) {
 			return nil
 		}
 
-		md := func(kv ...string) []*repopb.InstanceMetadata {
-			out := make([]*repopb.InstanceMetadata, len(kv))
-			for i, s := range kv {
-				split := strings.SplitN(s, ":", 2)
-				out[i] = &repopb.InstanceMetadata{
-					Key:   split[0],
-					Value: []byte(split[1]),
-				}
-			}
-			return out
-		}
-
-		digest := strings.Repeat("a", 40)
 		inst := putInst("a/b/c", digest, nil, nil)
-		objRef := &caspb.ObjectRef{
-			HashAlgo:  caspb.HashAlgo_SHA1,
-			HexDigest: digest,
-		}
 
 		impl := newMockImpl(&meta, nil)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
@@ -3409,416 +3457,453 @@ func TestInstanceMetadata(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("AttachMetadata via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.AttachMetadata(as("realm-md-writer@example.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:0", "k0:1"),
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, getMD(inst, "k0:0").AttachedBy, should.Equal("user:realm-md-writer@example.com"))
-			assert.Loosely(t, getMD(inst, "k0:1").AttachedBy, should.Equal("user:realm-md-writer@example.com"))
+		return &fixture{
+			as:    as,
+			impl:  impl,
+			inst:  inst,
+			getMD: getMD,
+		}
+	}
 
-			// Second metadata key "k1" is not allowed; permitted "k0:2" is not attached either.
-			_, err = impl.AttachMetadata(as("realm-md-writer@example.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:2", "k1:1"),
-			})
-			assert.Loosely(t, getMD(inst, "k0:2"), should.BeNil)
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
+	t.Run("AttachMetadata via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachMetadata(f.as("realm-md-writer@example.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:0", "k0:1"),
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.getMD(f.inst, "k0:0").AttachedBy, should.Equal("user:realm-md-writer@example.com"))
+		assert.Loosely(t, f.getMD(f.inst, "k0:1").AttachedBy, should.Equal("user:realm-md-writer@example.com"))
 
-		t.Run("DetachMetadata via realm permission with attribute", func(t *ftt.Test) {
-			_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:0", "k0:1", "k1:1"),
-			})
-			assert.NoErr(t, err)
+		// Second metadata key "k1" is not allowed; permitted "k0:2" is not attached either.
+		_, err = f.impl.AttachMetadata(f.as("realm-md-writer@example.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:2", "k1:1"),
+		})
+		assert.Loosely(t, f.getMD(f.inst, "k0:2"), should.BeNil)
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
 
-			// Missing permReadInstanceMetadata fails even when permDetachInstanceMetadata is granted.
-			_, err = impl.DetachMetadata(as("realm-md-detacher-no-read@example.com"), &repopb.DetachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:0"),
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
+	t.Run("DetachMetadata via realm permission with attribute", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:0", "k0:1", "k1:1"),
+		})
+		assert.NoErr(t, err)
 
-			// Key "k1" is not allowed by key-value.
-			_, err = impl.DetachMetadata(as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:0", "k1:1"),
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-			assert.Loosely(t, getMD(inst, "k0:0"), should.NotBeNil)
+		// Missing permReadInstanceMetadata fails even when permDetachInstanceMetadata is granted.
+		_, err = f.impl.DetachMetadata(f.as("realm-md-detacher-no-read@example.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:0"),
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
 
-			// Key "k1" is not allowed by fingerprint either.
-			_, err = impl.DetachMetadata(as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: []*repopb.InstanceMetadata{
-					{Fingerprint: common.InstanceMetadataFingerprint("k0", []byte{'0'})},
-					{Fingerprint: common.InstanceMetadataFingerprint("k1", []byte{'1'})},
+		// Key "k1" is not allowed by key-value.
+		_, err = f.impl.DetachMetadata(f.as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:0", "k1:1"),
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+		assert.Loosely(t, f.getMD(f.inst, "k0:0"), should.NotBeNil)
+
+		// Key "k1" is not allowed by fingerprint either.
+		_, err = f.impl.DetachMetadata(f.as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: []*repopb.InstanceMetadata{
+				{Fingerprint: common.InstanceMetadataFingerprint("k0", []byte{'0'})},
+				{Fingerprint: common.InstanceMetadataFingerprint("k1", []byte{'1'})},
+			},
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+		assert.Loosely(t, f.getMD(f.inst, "k0:0"), should.NotBeNil)
+		assert.Loosely(t, f.getMD(f.inst, "k1:1"), should.NotBeNil)
+
+		// Key "k0" is allowed by key-value and by fingerprint.
+		_, err = f.impl.DetachMetadata(f.as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: []*repopb.InstanceMetadata{
+				{Key: "k0", Value: []byte{'0'}},
+				{Fingerprint: common.InstanceMetadataFingerprint("k0", []byte{'1'})},
+			},
+		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.getMD(f.inst, "k0:0"), should.BeNil)
+		assert.Loosely(t, f.getMD(f.inst, "k0:1"), should.BeNil)
+		assert.Loosely(t, f.getMD(f.inst, "k1:1"), should.NotBeNil)
+	})
+
+	t.Run("ListMetadata via realm permission", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k1:1"),
+		})
+		assert.NoErr(t, err)
+
+		resp, err := f.impl.ListMetadata(f.as("realm-md-reader@example.com"), &repopb.ListMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Metadata, should.HaveLength(1))
+	})
+
+	t.Run("AttachMetadata/DetachMetadata/ListMetadata happy path", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: md("k0:0", "k1:1"),
+		})
+		assert.Loosely(t, err, should.BeNil)
+
+		// Attached both.
+		assert.Loosely(t, f.getMD(f.inst, "k0:0").AttachedBy, should.Equal("user:writer@google.com"))
+		assert.Loosely(t, f.getMD(f.inst, "k1:1").AttachedBy, should.Equal("user:writer@google.com"))
+
+		// Can retrieve it all.
+		resp, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.Metadata, should.HaveLength(2))
+
+		// Can retrieve an individual key.
+		resp, err = f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Keys:     []string{"k0"},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.Metadata, should.HaveLength(1))
+
+		// Detaching requires OWNER. Detach one by giving a KV pair, and another
+		// via its fingerprint.
+		_, err = f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: []*repopb.InstanceMetadata{
+				{
+					Key:   "k0",
+					Value: []byte{'0'},
 				},
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-			assert.Loosely(t, getMD(inst, "k0:0"), should.NotBeNil)
-			assert.Loosely(t, getMD(inst, "k1:1"), should.NotBeNil)
-
-			// Key "k0" is allowed by key-value and by fingerprint.
-			_, err = impl.DetachMetadata(as("realm-md-detacher@example.com"), &repopb.DetachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: []*repopb.InstanceMetadata{
-					{Key: "k0", Value: []byte{'0'}},
-					{Fingerprint: common.InstanceMetadataFingerprint("k0", []byte{'1'})},
+				{
+					Fingerprint: common.InstanceMetadataFingerprint("k1", []byte{'1'}),
 				},
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, getMD(inst, "k0:0"), should.BeNil)
-			assert.Loosely(t, getMD(inst, "k0:1"), should.BeNil)
-			assert.Loosely(t, getMD(inst, "k1:1"), should.NotBeNil)
+			},
 		})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run("ListMetadata via realm permission", func(t *ftt.Test) {
-			_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
+		// Missing now.
+		assert.Loosely(t, f.getMD(f.inst, "k0:0"), should.BeNil)
+		assert.Loosely(t, f.getMD(f.inst, "k1:1"), should.BeNil)
+	})
+
+	t.Run("Bad package", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b//",
 				Instance: objRef,
-				Metadata: md("k1:1"),
-			})
-			assert.NoErr(t, err)
-
-			resp, err := impl.ListMetadata(as("realm-md-reader@example.com"), &repopb.ListMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Metadata, should.HaveLength(1))
-		})
-
-		t.Run("AttachMetadata/DetachMetadata/ListMetadata happy path", func(t *ftt.Test) {
-			_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: md("k0:0", "k1:1"),
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Attached both.
-			assert.Loosely(t, getMD(inst, "k0:0").AttachedBy, should.Equal("user:writer@google.com"))
-			assert.Loosely(t, getMD(inst, "k1:1").AttachedBy, should.Equal("user:writer@google.com"))
-
-			// Can retrieve it all.
-			resp, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp.Metadata, should.HaveLength(2))
-
-			// Can retrieve an individual key.
-			resp, err = impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Keys:     []string{"k0"},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp.Metadata, should.HaveLength(1))
-
-			// Detaching requires OWNER. Detach one by giving a KV pair, and another
-			// via its fingerprint.
-			_, err = impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: []*repopb.InstanceMetadata{
-					{
-						Key:   "k0",
-						Value: []byte{'0'},
-					},
-					{
-						Fingerprint: common.InstanceMetadataFingerprint("k1", []byte{'1'}),
-					},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			// Missing now.
-			assert.Loosely(t, getMD(inst, "k0:0"), should.BeNil)
-			assert.Loosely(t, getMD(inst, "k1:1"), should.BeNil)
-		})
-
-		t.Run("Bad package", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b//",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b//",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-					Package:  "a/b//",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-		})
-
-		t.Run("Bad ObjectRef", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-					Package: "a/b/c",
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-			})
-		})
-
-		t.Run("Empty metadata list", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("cannot be empty"))
-			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("cannot be empty"))
-			})
-		})
-
-		t.Run("Bad metadata key", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("ZZZ:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
-			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("ZZZ:0"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
-			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Keys:     []string{"ZZZ"},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
-			})
-		})
-
-		t.Run("Bad metadata value", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("k:" + strings.Repeat("z", 512*1024+1)),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`metadata with key "k": the metadata value is too long`))
-			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("k:" + strings.Repeat("z", 512*1024+1)),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike(`metadata with key "k": the metadata value is too long`))
-			})
-		})
-
-		t.Run("Bad metadata content type in AttachMetadata", func(t *ftt.Test) {
-			m := md("k:0")
-			m[0].ContentType = "zzz zzz"
-			_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-				Package:  "a/b/c",
-				Instance: objRef,
-				Metadata: m,
+				Metadata: md("k:0", "k:1"),
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`metadata with key "k": bad content type "zzz zzz`))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b//",
+				Instance: objRef,
+				Metadata: md("k:0", "k:1"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b//",
+				Instance: objRef,
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
+	})
+
+	t.Run("Bad ObjectRef", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Metadata: md("k:0", "k:1"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Metadata: md("k:0", "k:1"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package: "a/b/c",
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
+	})
+
+	t.Run("Empty metadata list", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("cannot be empty"))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("cannot be empty"))
+		})
+	})
+
+	t.Run("Bad metadata key", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("ZZZ:0"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("ZZZ:0"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
+		})
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Keys:     []string{"ZZZ"},
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
+		})
+	})
+
+	t.Run("Bad metadata value", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("k:" + strings.Repeat("z", 512*1024+1)),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`metadata with key "k": the metadata value is too long`))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("k:" + strings.Repeat("z", 512*1024+1)),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike(`metadata with key "k": the metadata value is too long`))
+		})
+	})
+
+	t.Run("Bad metadata content type in AttachMetadata", func(t *testing.T) {
+		f := setup(t)
+		m := md("k:0")
+		m[0].ContentType = "zzz zzz"
+		_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: m,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`metadata with key "k": bad content type "zzz zzz`))
+	})
+
+	t.Run("Bad fingerprint in DetachMetadata", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+			Package:  "a/b/c",
+			Instance: objRef,
+			Metadata: []*repopb.InstanceMetadata{
+				{Fingerprint: "bad"},
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike(`bad metadata fingerprint "bad"`))
+	})
+
+	t.Run("Reserved luci- metadata key in DetachMetadata", func(t *testing.T) {
+		t.Run("By key", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("luci-foo:bar"),
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "`luci-` prefix is reserved for internal use")
 		})
 
-		t.Run("Bad fingerprint in DetachMetadata", func(t *ftt.Test) {
-			_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
+		t.Run("By fingerprint", func(t *testing.T) {
+			f := setup(t)
+			assert.NoErr(t, model.AttachMetadata(f.as("owner@google.com"), f.inst, md("luci-foo:bar")))
+			fp := common.InstanceMetadataFingerprint("luci-foo", []byte("bar"))
+
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
 				Package:  "a/b/c",
 				Instance: objRef,
 				Metadata: []*repopb.InstanceMetadata{
-					{Fingerprint: "bad"},
+					{Fingerprint: fp},
 				},
 			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike(`bad metadata fingerprint "bad"`))
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "`luci-` prefix is reserved for internal use")
+			assert.Loosely(t, f.getMD(f.inst, "luci-foo:bar"), should.NotBeNil)
 		})
+	})
 
-		t.Run("Reserved luci- metadata key in DetachMetadata", func(t *ftt.Test) {
-			t.Run("By key", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("luci-foo:bar"),
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.ErrIsLike(t, err, "`luci-` prefix is reserved for internal use")
+	t.Run("No access", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("reader@example.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("k:0", "k:1"),
 			})
-
-			t.Run("By fingerprint", func(t *ftt.Test) {
-				assert.NoErr(t, model.AttachMetadata(as("owner@google.com"), inst, md("luci-foo:bar")))
-				fp := common.InstanceMetadataFingerprint("luci-foo", []byte("bar"))
-
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: []*repopb.InstanceMetadata{
-						{Fingerprint: fp},
-					},
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.ErrIsLike(t, err, "`luci-` prefix is reserved for internal use")
-				assert.Loosely(t, getMD(inst, "luci-foo:bar"), should.NotBeNil)
-			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, `missing the cipd.packages.writeInstanceMetadata{cipd.instance.metadataKey:"k"} permission`)
 		})
-
-		t.Run("No access", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("reader@example.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, `missing the cipd.packages.writeInstanceMetadata{cipd.instance.metadataKey:"k"} permission`)
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("writer@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Metadata: md("k:0", "k:1"),
 			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("writer@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.ErrIsLike(t, err, `missing the cipd.packages.detachInstanceMetadata{cipd.instance.metadataKey:"k"} permission`)
-			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("unknown@google.com"), &repopb.ListMetadataRequest{
-					Package:  "a/b/c",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-			})
+			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.ErrIsLike(t, err, `missing the cipd.packages.detachInstanceMetadata{cipd.instance.metadataKey:"k"} permission`)
 		})
-
-		t.Run("Missing package", func(t *ftt.Test) {
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c/missing",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("unknown@google.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
 			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c/missing",
-					Instance: objRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-					Package:  "a/b/c/missing",
-					Instance: objRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
 		})
+	})
 
-		t.Run("Missing instance", func(t *ftt.Test) {
-			missingRef := &caspb.ObjectRef{
-				HashAlgo:  caspb.HashAlgo_SHA1,
-				HexDigest: strings.Repeat("b", 40),
-			}
-			t.Run("AttachMetadata", func(t *ftt.Test) {
-				_, err := impl.AttachMetadata(as("writer@google.com"), &repopb.AttachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: missingRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
+	t.Run("Missing package", func(t *testing.T) {
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c/missing",
+				Instance: objRef,
+				Metadata: md("k:0", "k:1"),
 			})
-			t.Run("DetachMetadata", func(t *ftt.Test) {
-				_, err := impl.DetachMetadata(as("owner@google.com"), &repopb.DetachMetadataRequest{
-					Package:  "a/b/c",
-					Instance: missingRef,
-					Metadata: md("k:0", "k:1"),
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c/missing",
+				Instance: objRef,
+				Metadata: md("k:0", "k:1"),
 			})
-			t.Run("ListMetadata", func(t *ftt.Test) {
-				_, err := impl.ListMetadata(as("reader@example.com"), &repopb.ListMetadataRequest{
-					Package:  "a/b/c",
-					Instance: missingRef,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
+		})
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c/missing",
+				Instance: objRef,
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
+		})
+	})
+
+	t.Run("Missing instance", func(t *testing.T) {
+		missingRef := &caspb.ObjectRef{
+			HashAlgo:  caspb.HashAlgo_SHA1,
+			HexDigest: strings.Repeat("b", 40),
+		}
+		t.Run("AttachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.AttachMetadata(f.as("writer@google.com"), &repopb.AttachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: missingRef,
+				Metadata: md("k:0", "k:1"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		})
+		t.Run("DetachMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.DetachMetadata(f.as("owner@google.com"), &repopb.DetachMetadataRequest{
+				Package:  "a/b/c",
+				Instance: missingRef,
+				Metadata: md("k:0", "k:1"),
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		})
+		t.Run("ListMetadata", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c",
+				Instance: missingRef,
+			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
 		})
 	})
 }
@@ -3829,159 +3914,167 @@ func TestInstanceMetadata(t *testing.T) {
 func TestResolveVersion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
-		ctx, _, as := testutil.TestingContext(
-			authtest.MockPermission("user:realm-resolver@example.com", "project:realm", perm.ResolveVersion.Perm()),
-			authtest.MockPermission("user:realm-resolver-info@example.com", "project:realm", perm.ResolveVersion.Perm()),
-			authtest.MockPermission("user:realm-resolver-info@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
-		)
-		ctx = as("reader@example.com")
+	ctx, _, as := testutil.TestingContext(
+		authtest.MockPermission("user:realm-resolver@example.com", "project:realm", perm.ResolveVersion.Perm()),
+		authtest.MockPermission("user:realm-resolver-info@example.com", "project:realm", perm.ResolveVersion.Perm()),
+		authtest.MockPermission("user:realm-resolver-info@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
+	)
+	ctx = as("reader@example.com")
 
-		meta := testutil.MetadataStore{}
-		meta.Populate("a", &repopb.PrefixMetadata{
-			Acls: []*repopb.PrefixMetadata_ACL{
-				{
-					Role:       repopb.Role_READER,
-					Principals: []string{"user:reader@example.com"},
-				},
+	meta := testutil.MetadataStore{}
+	meta.Populate("a", &repopb.PrefixMetadata{
+		Acls: []*repopb.PrefixMetadata_ACL{
+			{
+				Role:       repopb.Role_READER,
+				Principals: []string{"user:reader@example.com"},
 			},
+		},
+	})
+	impl := newMockImpl(&meta, nil)
+	impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
+		return &prefixcfg.Entry{
+			Global: prefixcfg.DefaultGlobalGroups(),
+			Service: &prefixcfg.ServiceEntry{
+				EnableLegacyAclFallback: true,
+			},
+			Realm: "project:realm",
+		}, nil
+	}
+
+	pkg := &model.Package{Name: "a/pkg"}
+	inst1 := &model.Instance{
+		InstanceID:   strings.Repeat("1", 40),
+		Package:      model.PackageKey(ctx, "a/pkg"),
+		RegisteredBy: "user:1@google.com",
+	}
+	inst2 := &model.Instance{
+		InstanceID:   strings.Repeat("2", 40),
+		Package:      model.PackageKey(ctx, "a/pkg"),
+		RegisteredBy: "user:2@google.com",
+	}
+
+	assert.Loosely(t, datastore.Put(ctx, pkg, inst1, inst2), should.BeNil)
+	assert.Loosely(t, model.SetRef(ctx, "latest", inst2), should.BeNil)
+	assert.Loosely(t, model.AttachTags(ctx, inst1, []*repopb.Tag{
+		{Key: "ver", Value: "1"},
+		{Key: "ver", Value: "ambiguous"},
+	}), should.BeNil)
+	assert.Loosely(t, model.AttachTags(ctx, inst2, []*repopb.Tag{
+		{Key: "ver", Value: "2"},
+		{Key: "ver", Value: "ambiguous"},
+	}), should.BeNil)
+
+	t.Run("Happy path", func(t *testing.T) {
+		inst, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "latest",
 		})
-		impl := newMockImpl(&meta, nil)
-		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{
-				Global: prefixcfg.DefaultGlobalGroups(),
-				Service: &prefixcfg.ServiceEntry{
-					EnableLegacyAclFallback: true,
-				},
-				Realm: "project:realm",
-			}, nil
-		}
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, inst, should.Match(inst2.Proto(true)))
 
-		pkg := &model.Package{Name: "a/pkg"}
-		inst1 := &model.Instance{
-			InstanceID:   strings.Repeat("1", 40),
-			Package:      model.PackageKey(ctx, "a/pkg"),
-			RegisteredBy: "user:1@google.com",
-		}
-		inst2 := &model.Instance{
-			InstanceID:   strings.Repeat("2", 40),
-			Package:      model.PackageKey(ctx, "a/pkg"),
-			RegisteredBy: "user:2@google.com",
-		}
-
-		assert.Loosely(t, datastore.Put(ctx, pkg, inst1, inst2), should.BeNil)
-		assert.Loosely(t, model.SetRef(ctx, "latest", inst2), should.BeNil)
-		assert.Loosely(t, model.AttachTags(ctx, inst1, []*repopb.Tag{
-			{Key: "ver", Value: "1"},
-			{Key: "ver", Value: "ambiguous"},
-		}), should.BeNil)
-		assert.Loosely(t, model.AttachTags(ctx, inst2, []*repopb.Tag{
-			{Key: "ver", Value: "2"},
-			{Key: "ver", Value: "ambiguous"},
-		}), should.BeNil)
-
-		t.Run("Happy path", func(t *ftt.Test) {
-			inst, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "latest",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, inst, should.Match(inst2.Proto(true)))
-
-			inst, err = impl.ResolveVersion(as("realm-resolver@example.com"), &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "latest",
-			})
-			assert.NoErr(t, err)
-			// false because realm-resolver does not have permReadInstanceInfo.
-			assert.Loosely(t, inst, should.Match(inst2.Proto(false)))
-
-			inst, err = impl.ResolveVersion(as("realm-resolver-info@example.com"), &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "ver:2",
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, inst, should.Match(inst2.Proto(true)))
+		inst, err = impl.ResolveVersion(as("realm-resolver@example.com"), &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "latest",
 		})
+		assert.NoErr(t, err)
+		// false because realm-resolver does not have permReadInstanceInfo.
+		assert.Loosely(t, inst, should.Match(inst2.Proto(false)))
 
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "///",
-				Version: "latest",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		inst, err = impl.ResolveVersion(as("realm-resolver-info@example.com"), &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "ver:2",
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, inst, should.Match(inst2.Proto(true)))
+	})
 
-		t.Run("Bad version name", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "::",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'version'"))
+	t.Run("Bad package name", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "///",
+			Version: "latest",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+	})
 
-		t.Run("No access", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "b",
-				Version: "latest",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+	t.Run("Bad version name", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "::",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'version'"))
+	})
 
-		t.Run("Missing package", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/b",
-				Version: "latest",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such package"))
+	t.Run("No access", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "b",
+			Version: "latest",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+	})
 
-		t.Run("Missing instance", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: strings.Repeat("f", 40),
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such instance"))
+	t.Run("Missing package", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/b",
+			Version: "latest",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such package"))
+	})
 
-		t.Run("Missing ref", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "missing",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such ref"))
+	t.Run("Missing instance", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: strings.Repeat("f", 40),
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such instance"))
+	})
 
-		t.Run("Missing tag", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "ver:missing",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such tag"))
+	t.Run("Missing ref", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "missing",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such ref"))
+	})
 
-		t.Run("Ambiguous tag", func(t *ftt.Test) {
-			_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
-				Package: "a/pkg",
-				Version: "ver:ambiguous",
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
-			assert.Loosely(t, err, should.ErrLike("ambiguity when resolving the tag"))
+	t.Run("Missing tag", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "ver:missing",
 		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such tag"))
+	})
+
+	t.Run("Ambiguous tag", func(t *testing.T) {
+		_, err := impl.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
+			Package: "a/pkg",
+			Version: "ver:ambiguous",
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.FailedPrecondition))
+		assert.Loosely(t, err, should.ErrLike("ambiguity when resolving the tag"))
 	})
 }
 
 func TestGetInstanceURLAndDownloads(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx         context.Context
+		as          func(string) context.Context
+		prefixCfgPb *prefixcfg.ServiceEntry
+		impl        *repoImpl
+		inst        *model.Instance
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:realm-data-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
 			authtest.MockPermission("user:realm-resolver-only@example.com", "project:realm", perm.ResolveVersion.Perm()),
@@ -3998,14 +4091,14 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 			},
 		})
 
-		prefixCfgPb := prefixcfg.ServiceEntry{
+		prefixCfgPb := &prefixcfg.ServiceEntry{
 			EnableLegacyAclFallback: true,
 		}
 
-		cas := testutil.MockCAS{}
-		impl := newMockImpl(&meta, &cas)
+		cas := &testutil.MockCAS{}
+		impl := newMockImpl(&meta, cas)
 		impl.lookupPrefixCfg = func(ctx context.Context, pkg string) (*prefixcfg.Entry, error) {
-			return &prefixcfg.Entry{Global: prefixcfg.DefaultGlobalGroups(), Service: &prefixCfgPb, Realm: "project:realm"}, nil
+			return &prefixcfg.Entry{Global: prefixcfg.DefaultGlobalGroups(), Service: prefixCfgPb, Realm: "project:realm"}, nil
 		}
 		impl.lookupBillingProject = func(ctx context.Context, luciProject, prefix string) (string, error) {
 			return "gcs-" + luciProject, nil
@@ -4037,152 +4130,174 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 			}, nil
 		}
 
-		t.Run("GetInstanceURL", func(t *ftt.Test) {
-			t.Run("Happy path", func(t *ftt.Test) {
-				resp, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package:  inst.Package.StringID(),
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
-					SignedUrl: "http://example.com/1111111111111111111111111111111111111111",
-				}))
+		return &fixture{
+			ctx:         ctx,
+			as:          as,
+			prefixCfgPb: prefixCfgPb,
+			impl:        impl,
+			inst:        inst,
+		}
+	}
 
-				resp, err = impl.GetInstanceURL(as("realm-data-reader@example.com"), &repopb.GetInstanceURLRequest{
-					Package:  inst.Package.StringID(),
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
-					SignedUrl: "http://example.com/1111111111111111111111111111111111111111",
-				}))
+	t.Run("GetInstanceURL", func(t *testing.T) {
+		t.Run("Happy path", func(t *testing.T) {
+			f := setup(t)
+			resp, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package:  f.inst.Package.StringID(),
+				Instance: f.inst.Proto(true).Instance,
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
+				SignedUrl: "http://example.com/1111111111111111111111111111111111111111",
+			}))
 
-			t.Run("Happy path with user project", func(t *ftt.Test) {
-				prefixCfgPb.OwningLuciProject = "luci-proj"
-				resp, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package:  inst.Package.StringID(),
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
-					SignedUrl: "http://example.com/1111111111111111111111111111111111111111?p=gcs-luci-proj",
-				}))
+			resp, err = f.impl.GetInstanceURL(f.as("realm-data-reader@example.com"), &repopb.GetInstanceURLRequest{
+				Package:  f.inst.Package.StringID(),
+				Instance: f.inst.Proto(true).Instance,
 			})
-
-			t.Run("Bad package name", func(t *ftt.Test) {
-				_, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package:  "///",
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'package'"))
-			})
-
-			t.Run("Bad instance", func(t *ftt.Test) {
-				_, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package: "a/pkg",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: "huh",
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
-			})
-
-			t.Run("No access", func(t *ftt.Test) {
-				_, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package:  "b",
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
-			})
-
-			t.Run("Missing package", func(t *ftt.Test) {
-				_, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package:  "a/missing",
-					Instance: inst.Proto(true).Instance,
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such package"))
-			})
-
-			t.Run("Missing instance", func(t *ftt.Test) {
-				_, err := impl.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
-					Package: "a/pkg",
-					Instance: &caspb.ObjectRef{
-						HashAlgo:  caspb.HashAlgo_SHA1,
-						HexDigest: strings.Repeat("f", 40),
-					},
-				})
-				assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("no such instance"))
-			})
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
+				SignedUrl: "http://example.com/1111111111111111111111111111111111111111",
+			}))
 		})
 
-		t.Run("Raw download handler", func(t *ftt.Test) {
-			call := func(path string) *httptest.ResponseRecorder {
-				rr := httptest.NewRecorder()
-				adaptGrpcErr(impl.handlePackageDownload)(&router.Context{
-					Request: (&http.Request{}).WithContext(ctx),
-					Params: httprouter.Params{
-						{Key: "path", Value: path},
-					},
-					Writer: rr,
-				})
-				return rr
-			}
-
-			t.Run("Happy path", func(t *ftt.Test) {
-				rr := call("/a/pkg/+/1111111111111111111111111111111111111111")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusFound))
-				assert.Loosely(t, rr.Header().Get("Location"), should.Equal("http://example.com/1111111111111111111111111111111111111111?d=a-pkg.zip"))
-				assert.Loosely(t, rr.Header().Get(cipdInstanceHeader), should.Equal(inst.InstanceID))
+		t.Run("Happy path with user project", func(t *testing.T) {
+			f := setup(t)
+			f.prefixCfgPb.OwningLuciProject = "luci-proj"
+			resp, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package:  f.inst.Package.StringID(),
+				Instance: f.inst.Proto(true).Instance,
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Match(&caspb.ObjectURL{
+				SignedUrl: "http://example.com/1111111111111111111111111111111111111111?p=gcs-luci-proj",
+			}))
+		})
 
-			t.Run("Malformed URL", func(t *ftt.Test) {
-				rr := call("huh")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("the URL should have form"))
+		t.Run("Bad package name", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package:  "///",
+				Instance: f.inst.Proto(true).Instance,
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		})
 
-			t.Run("Bad package name", func(t *ftt.Test) {
-				rr := call("/???/+/live")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("invalid package name"))
+		t.Run("Bad instance", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package: "a/pkg",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA1,
+					HexDigest: "huh",
+				},
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		})
 
-			t.Run("Bad version", func(t *ftt.Test) {
-				rr := call("/pkg/+/???")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad version"))
+		t.Run("No access", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package:  "b",
+				Instance: f.inst.Proto(true).Instance,
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+		})
 
-			t.Run("No access", func(t *ftt.Test) {
-				rr := call("/b/+/live")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
-
-				// Has permResolveVersion on "a/pkg", but lacks permReadInstanceData.
-				ctx = as("realm-resolver-only@example.com")
-				rr = call("/a/pkg/+/1111111111111111111111111111111111111111")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+		t.Run("Missing package", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package:  "a/missing",
+				Instance: f.inst.Proto(true).Instance,
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such package"))
+		})
 
-			t.Run("Missing package", func(t *ftt.Test) {
-				rr := call("/a/missing/+/live")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such package"))
+		t.Run("Missing instance", func(t *testing.T) {
+			f := setup(t)
+			_, err := f.impl.GetInstanceURL(f.ctx, &repopb.GetInstanceURLRequest{
+				Package: "a/pkg",
+				Instance: &caspb.ObjectRef{
+					HashAlgo:  caspb.HashAlgo_SHA1,
+					HexDigest: strings.Repeat("f", 40),
+				},
 			})
+			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		})
+	})
 
-			t.Run("Missing instance", func(t *ftt.Test) {
-				rr := call("/a/pkg/+/1111111111111111111111111111111111111112")
-				assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
-				assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such instance"))
+	t.Run("Raw download handler", func(t *testing.T) {
+		call := func(f *fixture, path string) *httptest.ResponseRecorder {
+			rr := httptest.NewRecorder()
+			adaptGrpcErr(f.impl.handlePackageDownload)(&router.Context{
+				Request: (&http.Request{}).WithContext(f.ctx),
+				Params: httprouter.Params{
+					{Key: "path", Value: path},
+				},
+				Writer: rr,
 			})
+			return rr
+		}
+
+		t.Run("Happy path", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/a/pkg/+/1111111111111111111111111111111111111111")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusFound))
+			assert.Loosely(t, rr.Header().Get("Location"), should.Equal("http://example.com/1111111111111111111111111111111111111111?d=a-pkg.zip"))
+			assert.Loosely(t, rr.Header().Get(cipdInstanceHeader), should.Equal(f.inst.InstanceID))
+		})
+
+		t.Run("Malformed URL", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "huh")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("the URL should have form"))
+		})
+
+		t.Run("Bad package name", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/???/+/live")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("invalid package name"))
+		})
+
+		t.Run("Bad version", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/pkg/+/???")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusBadRequest))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("bad version"))
+		})
+
+		t.Run("No access", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/b/+/live")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+
+			// Has permResolveVersion on "a/pkg", but lacks permReadInstanceData.
+			f.ctx = f.as("realm-resolver-only@example.com")
+			rr = call(f, "/a/pkg/+/1111111111111111111111111111111111111111")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusForbidden))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("is not allowed to see it"))
+		})
+
+		t.Run("Missing package", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/a/missing/+/live")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such package"))
+		})
+
+		t.Run("Missing instance", func(t *testing.T) {
+			f := setup(t)
+			rr := call(f, "/a/pkg/+/1111111111111111111111111111111111111112")
+			assert.Loosely(t, rr.Code, should.Equal(http.StatusNotFound))
+			assert.Loosely(t, rr.Body.String(), should.ContainSubstring("no such instance"))
 		})
 	})
 }
@@ -4190,7 +4305,16 @@ func TestGetInstanceURLAndDownloads(t *testing.T) {
 func TestDescribeInstance(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx  context.Context
+		as   func(string) context.Context
+		impl *repoImpl
+		inst *model.Instance
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx, _, as := testutil.TestingContext(
 			authtest.MockPermission("user:partial-reader@example.com", "project:realm", perm.ReadInstanceData.Perm()),
 			authtest.MockPermission("user:partial-reader@example.com", "project:realm", perm.ReadInstanceInfo.Perm()),
@@ -4228,298 +4352,313 @@ func TestDescribeInstance(t *testing.T) {
 		}
 		assert.Loosely(t, datastore.Put(ctx, &model.Package{Name: "a/pkg"}, inst), should.BeNil)
 
-		t.Run("Happy path, basic info", func(t *ftt.Test) {
-			resp, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:  "a/pkg",
-				Instance: inst.Proto(true).Instance,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-			}))
+		return &fixture{
+			ctx:  ctx,
+			as:   as,
+			impl: impl,
+			inst: inst,
+		}
+	}
+
+	t.Run("Happy path, basic info", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package:  "a/pkg",
+			Instance: f.inst.Proto(true).Instance,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+		}))
+	})
+
+	t.Run("Happy path, full info", func(t *testing.T) {
+		f := setup(t)
+		model.AttachTags(f.as("tag@google.com"), f.inst, []*repopb.Tag{
+			{Key: "a", Value: "0"},
+			{Key: "a", Value: "1"},
 		})
 
-		t.Run("Happy path, full info", func(t *ftt.Test) {
-			model.AttachTags(as("tag@google.com"), inst, []*repopb.Tag{
-				{Key: "a", Value: "0"},
-				{Key: "a", Value: "1"},
-			})
+		model.SetRef(f.as("ref@google.com"), "ref_a", f.inst)
+		model.SetRef(f.as("ref@google.com"), "ref_b", f.inst)
 
-			model.SetRef(as("ref@google.com"), "ref_a", inst)
-			model.SetRef(as("ref@google.com"), "ref_b", inst)
+		model.AttachMetadata(f.as("metadata@google.com"), f.inst, []*repopb.InstanceMetadata{
+			{
+				Key:         "foo",
+				Value:       []byte("bar"),
+				ContentType: "image/png",
+			},
+			{
+				Key:         "bar",
+				Value:       []byte("baz"),
+				ContentType: "text/plain",
+			},
+		})
 
-			model.AttachMetadata(as("metadata@google.com"), inst, []*repopb.InstanceMetadata{
+		f.inst.ProcessorsSuccess = []string{"proc"}
+		datastore.Put(f.ctx, f.inst, &model.ProcessingResult{
+			ProcID:    "proc",
+			Instance:  datastore.KeyForObj(f.ctx, f.inst),
+			Success:   true,
+			CreatedTs: testutil.TestTime,
+		})
+
+		resp, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package:            "a/pkg",
+			Instance:           f.inst.Proto(true).Instance,
+			DescribeTags:       true,
+			DescribeRefs:       true,
+			DescribeProcessors: true,
+			DescribeMetadata:   true,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+			Tags: []*repopb.Tag{
 				{
-					Key:         "foo",
-					Value:       []byte("bar"),
-					ContentType: "image/png",
+					Key:        "a",
+					Value:      "0",
+					AttachedBy: "user:tag@google.com",
+					AttachedTs: timestamppb.New(testutil.TestTime),
 				},
+				{
+					Key:        "a",
+					Value:      "1",
+					AttachedBy: "user:tag@google.com",
+					AttachedTs: timestamppb.New(testutil.TestTime),
+				},
+			},
+			Refs: []*repopb.Ref{
+				{
+					Name:       "ref_a",
+					Package:    "a/pkg",
+					Instance:   f.inst.Proto(true).Instance,
+					ModifiedBy: "user:ref@google.com",
+					ModifiedTs: timestamppb.New(testutil.TestTime),
+				},
+				{
+					Name:       "ref_b",
+					Package:    "a/pkg",
+					Instance:   f.inst.Proto(true).Instance,
+					ModifiedBy: "user:ref@google.com",
+					ModifiedTs: timestamppb.New(testutil.TestTime),
+				},
+			},
+			Processors: []*repopb.Processor{
+				{
+					Id:         "proc",
+					State:      repopb.Processor_SUCCEEDED,
+					FinishedTs: timestamppb.New(testutil.TestTime),
+				},
+			},
+			// Note that metadata is returned LIFO.
+			Metadata: []*repopb.InstanceMetadata{
 				{
 					Key:         "bar",
 					Value:       []byte("baz"),
 					ContentType: "text/plain",
+					Fingerprint: "aec8a983ee3429852adfcfecacad886d",
+					AttachedBy:  "user:metadata@google.com",
+					AttachedTs:  timestamppb.New(testutil.TestTime),
 				},
-			})
+				{
+					Key:         "foo",
+					Value:       []byte("bar"),
+					ContentType: "image/png",
+					Fingerprint: "a765a8beaa9d561d4c5cbed29d8f4e30",
+					AttachedBy:  "user:metadata@google.com",
+					AttachedTs:  timestamppb.New(testutil.TestTime),
+				},
+			},
+		}))
 
-			inst.ProcessorsSuccess = []string{"proc"}
-			datastore.Put(ctx, inst, &model.ProcessingResult{
-				ProcID:    "proc",
-				Instance:  datastore.KeyForObj(ctx, inst),
-				Success:   true,
-				CreatedTs: testutil.TestTime,
-			})
-
-			resp, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:            "a/pkg",
-				Instance:           inst.Proto(true).Instance,
-				DescribeTags:       true,
-				DescribeRefs:       true,
-				DescribeProcessors: true,
-				DescribeMetadata:   true,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-				Tags: []*repopb.Tag{
-					{
-						Key:        "a",
-						Value:      "0",
-						AttachedBy: "user:tag@google.com",
-						AttachedTs: timestamppb.New(testutil.TestTime),
-					},
-					{
-						Key:        "a",
-						Value:      "1",
-						AttachedBy: "user:tag@google.com",
-						AttachedTs: timestamppb.New(testutil.TestTime),
-					},
-				},
-				Refs: []*repopb.Ref{
-					{
-						Name:       "ref_a",
-						Package:    "a/pkg",
-						Instance:   inst.Proto(true).Instance,
-						ModifiedBy: "user:ref@google.com",
-						ModifiedTs: timestamppb.New(testutil.TestTime),
-					},
-					{
-						Name:       "ref_b",
-						Package:    "a/pkg",
-						Instance:   inst.Proto(true).Instance,
-						ModifiedBy: "user:ref@google.com",
-						ModifiedTs: timestamppb.New(testutil.TestTime),
-					},
-				},
-				Processors: []*repopb.Processor{
-					{
-						Id:         "proc",
-						State:      repopb.Processor_SUCCEEDED,
-						FinishedTs: timestamppb.New(testutil.TestTime),
-					},
-				},
-				// Note that metadata is returned LIFO.
-				Metadata: []*repopb.InstanceMetadata{
-					{
-						Key:         "bar",
-						Value:       []byte("baz"),
-						ContentType: "text/plain",
-						Fingerprint: "aec8a983ee3429852adfcfecacad886d",
-						AttachedBy:  "user:metadata@google.com",
-						AttachedTs:  timestamppb.New(testutil.TestTime),
-					},
-					{
-						Key:         "foo",
-						Value:       []byte("bar"),
-						ContentType: "image/png",
-						Fingerprint: "a765a8beaa9d561d4c5cbed29d8f4e30",
-						AttachedBy:  "user:metadata@google.com",
-						AttachedTs:  timestamppb.New(testutil.TestTime),
-					},
-				},
-			}))
-
-			// Partial response when caller only has permReadInstanceData, permReadInstanceInfo, and permReadInstanceTags.
-			resp, err = impl.DescribeInstance(as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
-				Package:                "a/pkg",
-				Instance:               inst.Proto(true).Instance,
-				DescribeTags:           true,
-				DescribeRefs:           true,
-				DescribeProcessors:     true,
-				DescribeMetadata:       true,
-				OmitUnpermittedDetails: true,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-				Tags: []*repopb.Tag{
-					{
-						Key:        "a",
-						Value:      "0",
-						AttachedBy: "user:tag@google.com",
-						AttachedTs: timestamppb.New(testutil.TestTime),
-					},
-					{
-						Key:        "a",
-						Value:      "1",
-						AttachedBy: "user:tag@google.com",
-						AttachedTs: timestamppb.New(testutil.TestTime),
-					},
-				},
-				Omitted: &repopb.DescribeInstanceResponse_Omitted{
-					Refs:       true,
-					Processors: true,
-					Metadata:   true,
-				},
-			}))
+		// Partial response when caller only has permReadInstanceData, permReadInstanceInfo, and permReadInstanceTags.
+		resp, err = f.impl.DescribeInstance(f.as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
+			Package:                "a/pkg",
+			Instance:               f.inst.Proto(true).Instance,
+			DescribeTags:           true,
+			DescribeRefs:           true,
+			DescribeProcessors:     true,
+			DescribeMetadata:       true,
+			OmitUnpermittedDetails: true,
 		})
-
-		t.Run("RequireInfo and OmitUnpermittedDetails combinations", func(t *ftt.Test) {
-			// Default (require_info=false, omit_unpermitted_details=false):
-			// missing permReadInstanceInfo still succeeds with redacted info and Omitted.Info=true.
-			resp, err := impl.DescribeInstance(as("data-only@example.com"), &repopb.DescribeInstanceRequest{
-				Package:  "a/pkg",
-				Instance: inst.Proto(true).Instance,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(false),
-				Omitted: &repopb.DescribeInstanceResponse_Omitted{
-					Info: true,
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+			Tags: []*repopb.Tag{
+				{
+					Key:        "a",
+					Value:      "0",
+					AttachedBy: "user:tag@google.com",
+					AttachedTs: timestamppb.New(testutil.TestTime),
 				},
-			}))
-
-			// omit_unpermitted_details=true when nothing is omitted leaves Omitted nil.
-			resp, err = impl.DescribeInstance(as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
-				Package:                "a/pkg",
-				Instance:               inst.Proto(true).Instance,
-				DescribeTags:           true,
-				OmitUnpermittedDetails: true,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-			}))
-
-			// require_info=true, omit_unpermitted_details=false:
-			// fails with PermissionDenied when caller lacks permReadInstanceInfo.
-			_, err = impl.DescribeInstance(as("data-only@example.com"), &repopb.DescribeInstanceRequest{
-				Package:     "a/pkg",
-				Instance:    inst.Proto(true).Instance,
-				RequireInfo: true,
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-
-			// require_info=true, omit_unpermitted_details=false:
-			// succeeds when caller has permReadInstanceInfo.
-			resp, err = impl.DescribeInstance(as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
-				Package:     "a/pkg",
-				Instance:    inst.Proto(true).Instance,
-				RequireInfo: true,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-			}))
-
-			// require_info=true, omit_unpermitted_details=true:
-			// require_info is orthogonal to omit_unpermitted_details; missing
-			// permReadInstanceInfo still fails with PermissionDenied.
-			_, err = impl.DescribeInstance(as("data-only@example.com"), &repopb.DescribeInstanceRequest{
-				Package:                "a/pkg",
-				Instance:               inst.Proto(true).Instance,
-				RequireInfo:            true,
-				OmitUnpermittedDetails: true,
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-
-			// require_info=true, omit_unpermitted_details=true with unpermitted
-			// describe_* field succeeds when caller has permReadInstanceInfo.
-			resp, err = impl.DescribeInstance(as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
-				Package:                "a/pkg",
-				Instance:               inst.Proto(true).Instance,
-				RequireInfo:            true,
-				DescribeRefs:           true,
-				OmitUnpermittedDetails: true,
-			})
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
-				Instance: inst.Proto(true),
-				Omitted: &repopb.DescribeInstanceResponse_Omitted{
-					Refs: true,
+				{
+					Key:        "a",
+					Value:      "1",
+					AttachedBy: "user:tag@google.com",
+					AttachedTs: timestamppb.New(testutil.TestTime),
 				},
-			}))
+			},
+			Omitted: &repopb.DescribeInstanceResponse_Omitted{
+				Refs:       true,
+				Processors: true,
+				Metadata:   true,
+			},
+		}))
+	})
 
-			// omit_unpermitted_details=false with unpermitted describe_* field fails with PermissionDenied.
-			_, err = impl.DescribeInstance(as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
-				Package:      "a/pkg",
-				Instance:     inst.Proto(true).Instance,
-				DescribeRefs: true,
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
-
-			// Missing permReadInstanceData always fails even with omit_unpermitted_details=true.
-			_, err = impl.DescribeInstance(as("stranger@example.com"), &repopb.DescribeInstanceRequest{
-				Package:                "a/pkg",
-				Instance:               inst.Proto(true).Instance,
-				OmitUnpermittedDetails: true,
-			})
-			assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.ErrIsLike(t, err, "is not allowed to see it")
+	t.Run("RequireInfo and OmitUnpermittedDetails combinations", func(t *testing.T) {
+		f := setup(t)
+		// Default (require_info=false, omit_unpermitted_details=false):
+		// missing permReadInstanceInfo still succeeds with redacted info and Omitted.Info=true.
+		resp, err := f.impl.DescribeInstance(f.as("data-only@example.com"), &repopb.DescribeInstanceRequest{
+			Package:  "a/pkg",
+			Instance: f.inst.Proto(true).Instance,
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(false),
+			Omitted: &repopb.DescribeInstanceResponse_Omitted{
+				Info: true,
+			},
+		}))
 
-		t.Run("Bad package name", func(t *ftt.Test) {
-			_, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:  "///",
-				Instance: inst.Proto(true).Instance,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+		// omit_unpermitted_details=true when nothing is omitted leaves Omitted nil.
+		resp, err = f.impl.DescribeInstance(f.as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
+			Package:                "a/pkg",
+			Instance:               f.inst.Proto(true).Instance,
+			DescribeTags:           true,
+			OmitUnpermittedDetails: true,
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+		}))
 
-		t.Run("Bad instance", func(t *ftt.Test) {
-			_, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package: "a/pkg",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: "huh",
-				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+		// require_info=true, omit_unpermitted_details=false:
+		// fails with PermissionDenied when caller lacks permReadInstanceInfo.
+		_, err = f.impl.DescribeInstance(f.as("data-only@example.com"), &repopb.DescribeInstanceRequest{
+			Package:     "a/pkg",
+			Instance:    f.inst.Proto(true).Instance,
+			RequireInfo: true,
 		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
 
-		t.Run("No access", func(t *ftt.Test) {
-			_, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:  "b",
-				Instance: inst.Proto(true).Instance,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+		// require_info=true, omit_unpermitted_details=false:
+		// succeeds when caller has permReadInstanceInfo.
+		resp, err = f.impl.DescribeInstance(f.as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
+			Package:     "a/pkg",
+			Instance:    f.inst.Proto(true).Instance,
+			RequireInfo: true,
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+		}))
 
-		t.Run("Missing package", func(t *ftt.Test) {
-			_, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package:  "a/missing",
-				Instance: inst.Proto(true).Instance,
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such package"))
+		// require_info=true, omit_unpermitted_details=true:
+		// require_info is orthogonal to omit_unpermitted_details; missing
+		// permReadInstanceInfo still fails with PermissionDenied.
+		_, err = f.impl.DescribeInstance(f.as("data-only@example.com"), &repopb.DescribeInstanceRequest{
+			Package:                "a/pkg",
+			Instance:               f.inst.Proto(true).Instance,
+			RequireInfo:            true,
+			OmitUnpermittedDetails: true,
 		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
 
-		t.Run("Missing instance", func(t *ftt.Test) {
-			_, err := impl.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
-				Package: "a/pkg",
-				Instance: &caspb.ObjectRef{
-					HashAlgo:  caspb.HashAlgo_SHA1,
-					HexDigest: strings.Repeat("f", 40),
-				},
-			})
-			assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such instance"))
+		// require_info=true, omit_unpermitted_details=true with unpermitted
+		// describe_* field succeeds when caller has permReadInstanceInfo.
+		resp, err = f.impl.DescribeInstance(f.as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
+			Package:                "a/pkg",
+			Instance:               f.inst.Proto(true).Instance,
+			RequireInfo:            true,
+			DescribeRefs:           true,
+			OmitUnpermittedDetails: true,
 		})
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&repopb.DescribeInstanceResponse{
+			Instance: f.inst.Proto(true),
+			Omitted: &repopb.DescribeInstanceResponse_Omitted{
+				Refs: true,
+			},
+		}))
+
+		// omit_unpermitted_details=false with unpermitted describe_* field fails with PermissionDenied.
+		_, err = f.impl.DescribeInstance(f.as("partial-reader@example.com"), &repopb.DescribeInstanceRequest{
+			Package:      "a/pkg",
+			Instance:     f.inst.Proto(true).Instance,
+			DescribeRefs: true,
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+
+		// Missing permReadInstanceData always fails even with omit_unpermitted_details=true.
+		_, err = f.impl.DescribeInstance(f.as("stranger@example.com"), &repopb.DescribeInstanceRequest{
+			Package:                "a/pkg",
+			Instance:               f.inst.Proto(true).Instance,
+			OmitUnpermittedDetails: true,
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.ErrIsLike(t, err, "is not allowed to see it")
+	})
+
+	t.Run("Bad package name", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package:  "///",
+			Instance: f.inst.Proto(true).Instance,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'package'"))
+	})
+
+	t.Run("Bad instance", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package: "a/pkg",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: "huh",
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("bad 'instance'"))
+	})
+
+	t.Run("No access", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package:  "b",
+			Instance: f.inst.Proto(true).Instance,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("is not allowed to see it"))
+	})
+
+	t.Run("Missing package", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package:  "a/missing",
+			Instance: f.inst.Proto(true).Instance,
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such package"))
+	})
+
+	t.Run("Missing instance", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.impl.DescribeInstance(f.ctx, &repopb.DescribeInstanceRequest{
+			Package: "a/pkg",
+			Instance: &caspb.ObjectRef{
+				HashAlgo:  caspb.HashAlgo_SHA1,
+				HexDigest: strings.Repeat("f", 40),
+			},
+		})
+		assert.Loosely(t, status.Code(err), should.Equal(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such instance"))
 	})
 }
 
