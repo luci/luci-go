@@ -17,7 +17,6 @@ package protoutil
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,87 +26,85 @@ import (
 func TestValidateBuilderID(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateBuilderID", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
-			err := ValidateBuilderID(nil)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
-		})
+	t.Run("nil", func(t *testing.T) {
+		err := ValidateBuilderID(nil)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
 
-		t.Run("empty", func(t *ftt.Test) {
-			b := &pb.BuilderID{}
+	t.Run("empty", func(t *testing.T) {
+		b := &pb.BuilderID{}
+		err := ValidateBuilderID(b)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
+
+	t.Run("project", func(t *testing.T) {
+		b := &pb.BuilderID{}
+		err := ValidateBuilderID(b)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
+
+	t.Run("bucket", func(t *testing.T) {
+		t.Run("empty", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+			}
 			err := ValidateBuilderID(b)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
+			assert.Loosely(t, err, should.BeNil)
 		})
 
-		t.Run("project", func(t *ftt.Test) {
-			b := &pb.BuilderID{}
+		t.Run("invalid", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket!",
+			}
 			err := ValidateBuilderID(b)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
+			assert.Loosely(t, err, should.ErrLike("bucket must match"))
 		})
 
-		t.Run("bucket", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.BeNil)
-			})
-
-			t.Run("invalid", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket!",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("bucket must match"))
-			})
-
-			t.Run("v1", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-					Bucket:  "luci.project.bucket",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("invalid use of v1 bucket in v2 API"))
-			})
-
-			t.Run("ok", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("v1", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Bucket:  "luci.project.bucket",
+			}
+			err := ValidateBuilderID(b)
+			assert.Loosely(t, err, should.ErrLike("invalid use of v1 bucket in v2 API"))
 		})
 
-		t.Run("builder", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("ok", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket",
+			}
+			err := ValidateBuilderID(b)
+			assert.Loosely(t, err, should.BeNil)
+		})
+	})
 
-			t.Run("invalid", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-					Builder: "builder!",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("builder must match"))
-			})
+	t.Run("builder", func(t *testing.T) {
+		t.Run("empty", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+			}
+			err := ValidateBuilderID(b)
+			assert.Loosely(t, err, should.BeNil)
+		})
 
-			t.Run("ok", func(t *ftt.Test) {
-				b := &pb.BuilderID{
-					Project: "project",
-					Builder: "builder",
-				}
-				err := ValidateBuilderID(b)
-				assert.Loosely(t, err, should.BeNil)
-			})
+		t.Run("invalid", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Builder: "builder!",
+			}
+			err := ValidateBuilderID(b)
+			assert.Loosely(t, err, should.ErrLike("builder must match"))
+		})
+
+		t.Run("ok", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Builder: "builder",
+			}
+			err := ValidateBuilderID(b)
+			assert.Loosely(t, err, should.BeNil)
 		})
 	})
 }
@@ -115,80 +112,78 @@ func TestValidateBuilderID(t *testing.T) {
 func TestValidateRequiredBuilderID(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateRequiredBuilderID", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
-			err := ValidateRequiredBuilderID(nil)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
-		})
+	t.Run("nil", func(t *testing.T) {
+		err := ValidateRequiredBuilderID(nil)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
 
-		t.Run("empty", func(t *ftt.Test) {
-			b := &pb.BuilderID{}
+	t.Run("empty", func(t *testing.T) {
+		b := &pb.BuilderID{}
+		err := ValidateRequiredBuilderID(b)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
+
+	t.Run("project", func(t *testing.T) {
+		b := &pb.BuilderID{}
+		err := ValidateRequiredBuilderID(b)
+		assert.Loosely(t, err, should.ErrLike("project must match"))
+	})
+
+	t.Run("bucket", func(t *testing.T) {
+		t.Run("empty", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+			}
 			err := ValidateRequiredBuilderID(b)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
+			assert.Loosely(t, err, should.ErrLike("bucket is required"))
 		})
 
-		t.Run("project", func(t *ftt.Test) {
-			b := &pb.BuilderID{}
+		t.Run("invalid", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Bucket:  "bucket!",
+			}
 			err := ValidateRequiredBuilderID(b)
-			assert.Loosely(t, err, should.ErrLike("project must match"))
+			assert.Loosely(t, err, should.ErrLike("bucket must match"))
 		})
 
-		t.Run("bucket", func(t *ftt.Test) {
-			t.Run("empty", func(t *ftt.Test) {
+		t.Run("v1", func(t *testing.T) {
+			b := &pb.BuilderID{
+				Project: "project",
+				Bucket:  "luci.project.bucket",
+			}
+			err := ValidateRequiredBuilderID(b)
+			assert.Loosely(t, err, should.ErrLike("invalid use of v1 bucket in v2 API"))
+		})
+
+		t.Run("builder", func(t *testing.T) {
+			t.Run("empty", func(t *testing.T) {
 				b := &pb.BuilderID{
 					Project: "project",
+					Bucket:  "bucket",
 				}
 				err := ValidateRequiredBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("bucket is required"))
+				assert.Loosely(t, err, should.ErrLike("builder is required"))
 			})
 
-			t.Run("invalid", func(t *ftt.Test) {
+			t.Run("invalid", func(t *testing.T) {
 				b := &pb.BuilderID{
 					Project: "project",
-					Bucket:  "bucket!",
+					Bucket:  "bucket",
+					Builder: "builder!",
 				}
 				err := ValidateRequiredBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("bucket must match"))
+				assert.Loosely(t, err, should.ErrLike("builder must match"))
 			})
 
-			t.Run("v1", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
 				b := &pb.BuilderID{
 					Project: "project",
-					Bucket:  "luci.project.bucket",
+					Bucket:  "bucket",
+					Builder: "builder",
 				}
 				err := ValidateRequiredBuilderID(b)
-				assert.Loosely(t, err, should.ErrLike("invalid use of v1 bucket in v2 API"))
-			})
-
-			t.Run("builder", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
-					b := &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-					}
-					err := ValidateRequiredBuilderID(b)
-					assert.Loosely(t, err, should.ErrLike("builder is required"))
-				})
-
-				t.Run("invalid", func(t *ftt.Test) {
-					b := &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder!",
-					}
-					err := ValidateRequiredBuilderID(b)
-					assert.Loosely(t, err, should.ErrLike("builder must match"))
-				})
-
-				t.Run("ok", func(t *ftt.Test) {
-					b := &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
-					}
-					err := ValidateRequiredBuilderID(b)
-					assert.Loosely(t, err, should.BeNil)
-				})
+				assert.Loosely(t, err, should.BeNil)
 			})
 		})
 	})
@@ -197,7 +192,7 @@ func TestValidateRequiredBuilderID(t *testing.T) {
 func TestBuilderConversion(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("FormatBuilderID", t, func(t *ftt.Test) {
+	t.Run("FormatBuilderID", func(t *testing.T) {
 		assert.Loosely(t, FormatBuilderID(&pb.BuilderID{
 			Project: "proj",
 			Bucket:  "bucket",
@@ -207,19 +202,19 @@ func TestBuilderConversion(t *testing.T) {
 				"proj/bucket/builder"))
 	})
 
-	ftt.Run("FormatBucketID", t, func(t *ftt.Test) {
+	t.Run("FormatBucketID", func(t *testing.T) {
 		assert.Loosely(t, FormatBucketID("proj", "bucket"), should.Equal("proj/bucket"))
 	})
 
-	ftt.Run("ParseBucketID", t, func(t *ftt.Test) {
-		t.Run("valid", func(t *ftt.Test) {
+	t.Run("ParseBucketID", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
 			p, b, err := ParseBucketID("proj/bucket")
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, p, should.Equal("proj"))
 			assert.Loosely(t, b, should.Equal("bucket"))
 		})
 
-		t.Run("invalid", func(t *ftt.Test) {
+		t.Run("invalid", func(t *testing.T) {
 			_, _, err := ParseBucketID("proj/bucket/bldr")
 			assert.Loosely(t, err, should.ErrLike("invalid bucket id; must have 1 slash"))
 

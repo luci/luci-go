@@ -17,7 +17,6 @@ package protoutil
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,24 +26,22 @@ import (
 func TestParseGetBuildRequest(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ParseGetBuildRequest", t, func(t *ftt.Test) {
-		t.Run("build ID", func(t *ftt.Test) {
-			req, err := ParseGetBuildRequest("1234567890")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, req, should.Match(&pb.GetBuildRequest{Id: 1234567890}))
-		})
+	t.Run("build ID", func(t *testing.T) {
+		req, err := ParseGetBuildRequest("1234567890")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, req, should.Match(&pb.GetBuildRequest{Id: 1234567890}))
+	})
 
-		t.Run("build number", func(t *ftt.Test) {
-			req, err := ParseGetBuildRequest("chromium/ci/linux-rel/1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, req, should.Match(&pb.GetBuildRequest{
-				Builder: &pb.BuilderID{
-					Project: "chromium",
-					Bucket:  "ci",
-					Builder: "linux-rel",
-				},
-				BuildNumber: 1,
-			}))
-		})
+	t.Run("build number", func(t *testing.T) {
+		req, err := ParseGetBuildRequest("chromium/ci/linux-rel/1")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, req, should.Match(&pb.GetBuildRequest{
+			Builder: &pb.BuilderID{
+				Project: "chromium",
+				Bucket:  "ci",
+				Builder: "linux-rel",
+			},
+			BuildNumber: 1,
+		}))
 	})
 }

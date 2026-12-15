@@ -17,7 +17,6 @@ package protoutil
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,43 +24,39 @@ import (
 func TestParentStepName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ParentStepName", t, func(t *ftt.Test) {
-		t.Run("with an empty name", func(t *ftt.Test) {
-			assert.Loosely(t, ParentStepName(""), should.BeEmpty)
-		})
+	t.Run("with an empty name", func(t *testing.T) {
+		assert.Loosely(t, ParentStepName(""), should.BeEmpty)
+	})
 
-		t.Run("with a parent", func(t *ftt.Test) {
-			assert.Loosely(t, ParentStepName("a|b"), should.Equal("a"))
-			assert.Loosely(t, ParentStepName("a|b|c"), should.Equal("a|b"))
-			assert.Loosely(t, ParentStepName("|b|"), should.Equal("|b"))
-		})
+	t.Run("with a parent", func(t *testing.T) {
+		assert.Loosely(t, ParentStepName("a|b"), should.Equal("a"))
+		assert.Loosely(t, ParentStepName("a|b|c"), should.Equal("a|b"))
+		assert.Loosely(t, ParentStepName("|b|"), should.Equal("|b"))
+	})
 
-		t.Run("without a paraent", func(t *ftt.Test) {
-			assert.Loosely(t, ParentStepName("a.b"), should.BeEmpty)
-		})
+	t.Run("without a paraent", func(t *testing.T) {
+		assert.Loosely(t, ParentStepName("a.b"), should.BeEmpty)
 	})
 }
 
 func TestValidateStepName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Validate", t, func(t *ftt.Test) {
-		t.Run("with an empty name", func(t *ftt.Test) {
-			assert.Loosely(t, ValidateStepName(""), should.ErrLike("required"))
-		})
+	t.Run("with an empty name", func(t *testing.T) {
+		assert.Loosely(t, ValidateStepName(""), should.ErrLike("required"))
+	})
 
-		t.Run("with valid names", func(t *ftt.Test) {
-			assert.Loosely(t, ValidateStepName("a"), should.BeNil)
-			assert.Loosely(t, ValidateStepName("a|b"), should.BeNil)
-			assert.Loosely(t, ValidateStepName("a|b|c"), should.BeNil)
-		})
+	t.Run("with valid names", func(t *testing.T) {
+		assert.Loosely(t, ValidateStepName("a"), should.BeNil)
+		assert.Loosely(t, ValidateStepName("a|b"), should.BeNil)
+		assert.Loosely(t, ValidateStepName("a|b|c"), should.BeNil)
+	})
 
-		t.Run("with invalid names", func(t *ftt.Test) {
-			errMsg := `there must be at least one character before and after "|"`
-			assert.Loosely(t, ValidateStepName("|"), should.ErrLike(errMsg))
-			assert.Loosely(t, ValidateStepName("a|"), should.ErrLike(errMsg))
-			assert.Loosely(t, ValidateStepName("|a"), should.ErrLike(errMsg))
-			assert.Loosely(t, ValidateStepName("a||b"), should.ErrLike(errMsg))
-		})
+	t.Run("with invalid names", func(t *testing.T) {
+		errMsg := `there must be at least one character before and after "|"`
+		assert.Loosely(t, ValidateStepName("|"), should.ErrLike(errMsg))
+		assert.Loosely(t, ValidateStepName("a|"), should.ErrLike(errMsg))
+		assert.Loosely(t, ValidateStepName("|a"), should.ErrLike(errMsg))
+		assert.Loosely(t, ValidateStepName("a||b"), should.ErrLike(errMsg))
 	})
 }

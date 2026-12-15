@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,62 +32,59 @@ import (
 func TestTimestamps(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Durations", t, func(t *ftt.Test) {
-		build := &pb.Build{
-			CreateTime: &timestamppb.Timestamp{Seconds: 1000},
-			StartTime:  &timestamppb.Timestamp{Seconds: 1010},
-			EndTime:    &timestamppb.Timestamp{Seconds: 1030},
-		}
-		dur, ok := SchedulingDuration(build)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, dur, should.Equal(10*time.Second))
+	build := &pb.Build{
+		CreateTime: &timestamppb.Timestamp{Seconds: 1000},
+		StartTime:  &timestamppb.Timestamp{Seconds: 1010},
+		EndTime:    &timestamppb.Timestamp{Seconds: 1030},
+	}
+	dur, ok := SchedulingDuration(build)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, dur, should.Equal(10*time.Second))
 
-		dur, ok = RunDuration(build)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, dur, should.Equal(20*time.Second))
-	})
+	dur, ok = RunDuration(build)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, dur, should.Equal(20*time.Second))
 }
 
 func TestSetStatus(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("SetStatus", t, func(t *ftt.Test) {
-		build := &pb.Build{}
-		now := testclock.TestRecentTimeUTC
+	now := testclock.TestRecentTimeUTC
 
-		t.Run("STARTED", func(t *ftt.Test) {
-			SetStatus(now, build, pb.Status_STARTED)
+	t.Run("STARTED", func(t *testing.T) {
+		build := &pb.Build{}
+		SetStatus(now, build, pb.Status_STARTED)
+		assert.Loosely(t, build, should.Match(&pb.Build{
+			Status:     pb.Status_STARTED,
+			StartTime:  timestamppb.New(now),
+			UpdateTime: timestamppb.New(now),
+		}))
+
+		t.Run("no-op", func(t *testing.T) {
+			SetStatus(now.Add(time.Minute), build, pb.Status_STARTED)
 			assert.Loosely(t, build, should.Match(&pb.Build{
 				Status:     pb.Status_STARTED,
 				StartTime:  timestamppb.New(now),
 				UpdateTime: timestamppb.New(now),
 			}))
-
-			t.Run("no-op", func(t *ftt.Test) {
-				SetStatus(now.Add(time.Minute), build, pb.Status_STARTED)
-				assert.Loosely(t, build, should.Match(&pb.Build{
-					Status:     pb.Status_STARTED,
-					StartTime:  timestamppb.New(now),
-					UpdateTime: timestamppb.New(now),
-				}))
-			})
 		})
+	})
 
-		t.Run("CANCELED", func(t *ftt.Test) {
-			SetStatus(now, build, pb.Status_CANCELED)
-			assert.Loosely(t, build, should.Match(&pb.Build{
-				Status:     pb.Status_CANCELED,
-				UpdateTime: timestamppb.New(now),
-				EndTime:    timestamppb.New(now),
-			}))
-		})
+	t.Run("CANCELED", func(t *testing.T) {
+		build := &pb.Build{}
+		SetStatus(now, build, pb.Status_CANCELED)
+		assert.Loosely(t, build, should.Match(&pb.Build{
+			Status:     pb.Status_CANCELED,
+			UpdateTime: timestamppb.New(now),
+			EndTime:    timestamppb.New(now),
+		}))
 	})
 }
 
 func TestExePayloadPath(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("from agent.purposes", t, func(t *ftt.Test) {
+	t.Run("from agent.purposes", func(t *testing.T) {
 		b := &pb.Build{
 			Infra: &pb.BuildInfra{
 				Buildbucket: &pb.BuildInfra_Buildbucket{
@@ -103,7 +99,7 @@ func TestExePayloadPath(t *testing.T) {
 		assert.Loosely(t, ExePayloadPath(b), should.Equal("kitchen-checkout"))
 	})
 
-	ftt.Run("from agent.purposes", t, func(t *ftt.Test) {
+	t.Run("from bbagent", func(t *testing.T) {
 		b := &pb.Build{
 			Infra: &pb.BuildInfra{
 				Bbagent: &pb.BuildInfra_BBAgent{
@@ -119,31 +115,36 @@ func TestExePayloadPath(t *testing.T) {
 func TestMergeSummary(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Variants of MergeSummary", t, func(t *ftt.Test) {
-		t.Run("No cancel message", func(t *ftt.Test) {
-			b := &pb.Build{
+	cases := []struct {
+		name     string
+		build    *pb.Build
+		expected string
+	}{
+		{
+			name: "No cancel message",
+			build: &pb.Build{
 				SummaryMarkdown: "summary",
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal("summary"))
-		})
-
-		t.Run("No summary message", func(t *ftt.Test) {
-			b := &pb.Build{
+			},
+			expected: "summary",
+		},
+		{
+			name: "No summary message",
+			build: &pb.Build{
 				CancellationMarkdown: "cancellation",
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal("cancellation"))
-		})
-
-		t.Run("Summary and cancel message", func(t *ftt.Test) {
-			b := &pb.Build{
+			},
+			expected: "cancellation",
+		},
+		{
+			name: "Summary and cancel message",
+			build: &pb.Build{
 				SummaryMarkdown:      "summary",
 				CancellationMarkdown: "cancellation",
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal("summary\ncancellation"))
-		})
-
-		t.Run("Summary and task message", func(t *ftt.Test) {
-			b := &pb.Build{
+			},
+			expected: "summary\ncancellation",
+		},
+		{
+			name: "Summary and task message",
+			build: &pb.Build{
 				SummaryMarkdown: "summary",
 				Infra: &pb.BuildInfra{
 					Backend: &pb.BuildInfra_Backend{
@@ -152,33 +153,39 @@ func TestMergeSummary(t *testing.T) {
 						},
 					},
 				},
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal("summary\nbot_died"))
-		})
-
-		t.Run("Neither summary nor CancelMessage", func(t *ftt.Test) {
-			b := &pb.Build{}
-			assert.Loosely(t, MergeSummary(b), should.BeEmpty)
-		})
-
-		t.Run("merged summary too long", func(t *ftt.Test) {
-			b := &pb.Build{
+			},
+			expected: "summary\nbot_died",
+		},
+		{
+			name:     "Neither summary nor CancelMessage",
+			build:    &pb.Build{},
+			expected: "",
+		},
+		{
+			name: "merged summary too long",
+			build: &pb.Build{
 				SummaryMarkdown: strings.Repeat("l", SummaryMarkdownMaxLength+1),
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal(strings.Repeat("l", SummaryMarkdownMaxLength-3)+"..."))
-		})
-
-		t.Run("Summary duplication", func(t *ftt.Test) {
-			b := &pb.Build{
+			},
+			expected: strings.Repeat("l", SummaryMarkdownMaxLength-3) + "...",
+		},
+		{
+			name: "Summary duplication",
+			build: &pb.Build{
 				SummaryMarkdown: "summary",
 				Output: &pb.Build_Output{
 					SummaryMarkdown: "summary",
 				},
 				CancellationMarkdown: "cancellation",
-			}
-			assert.Loosely(t, MergeSummary(b), should.Equal("summary\ncancellation"))
+			},
+			expected: "summary\ncancellation",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Loosely(t, MergeSummary(tc.build), should.Equal(tc.expected))
 		})
-	})
+	}
 }
 
 func TestBotDimensions(t *testing.T) {
@@ -199,40 +206,45 @@ func TestBotDimensions(t *testing.T) {
 		},
 	}
 
-	b := &pb.Build{
-		Infra: &pb.BuildInfra{},
-	}
-	ftt.Run("build on swarming", t, func(t *ftt.Test) {
-		b.Infra.Swarming = &pb.BuildInfra_Swarming{
-			BotDimensions: botDims,
+	t.Run("build on swarming", func(t *testing.T) {
+		b := &pb.Build{
+			Infra: &pb.BuildInfra{
+				Swarming: &pb.BuildInfra_Swarming{
+					BotDimensions: botDims,
+				},
+			},
 		}
 		assert.Loosely(t, MustBotDimensions(b), should.Match(botDims))
 	})
 
-	ftt.Run("build on backend", t, func(t *ftt.Test) {
-		b.Infra.Backend = &pb.BuildInfra_Backend{
-			Task: &pb.Task{
-				Details: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"bot_dimensions": {
-							Kind: &structpb.Value_StructValue{
-								StructValue: &structpb.Struct{
-									Fields: map[string]*structpb.Value{
-										"cpu": {
-											Kind: &structpb.Value_ListValue{
-												ListValue: &structpb.ListValue{
-													Values: []*structpb.Value{
-														{Kind: &structpb.Value_StringValue{StringValue: "x86"}},
-														{Kind: &structpb.Value_StringValue{StringValue: "x86-64"}},
+	t.Run("build on backend", func(t *testing.T) {
+		b := &pb.Build{
+			Infra: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Details: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"bot_dimensions": {
+									Kind: &structpb.Value_StructValue{
+										StructValue: &structpb.Struct{
+											Fields: map[string]*structpb.Value{
+												"cpu": {
+													Kind: &structpb.Value_ListValue{
+														ListValue: &structpb.ListValue{
+															Values: []*structpb.Value{
+																{Kind: &structpb.Value_StringValue{StringValue: "x86"}},
+																{Kind: &structpb.Value_StringValue{StringValue: "x86-64"}},
+															},
+														},
 													},
 												},
-											},
-										},
-										"os": {
-											Kind: &structpb.Value_ListValue{
-												ListValue: &structpb.ListValue{
-													Values: []*structpb.Value{
-														{Kind: &structpb.Value_StringValue{StringValue: "Linux"}},
+												"os": {
+													Kind: &structpb.Value_ListValue{
+														ListValue: &structpb.ListValue{
+															Values: []*structpb.Value{
+																{Kind: &structpb.Value_StringValue{StringValue: "Linux"}},
+															},
+														},
 													},
 												},
 											},
@@ -251,7 +263,7 @@ func TestBotDimensions(t *testing.T) {
 
 func TestAddBotDimensionsToTaskDetails(t *testing.T) {
 	t.Parallel()
-	ftt.Run("with empty details", t, func(t *ftt.Test) {
+	t.Run("with empty details", func(t *testing.T) {
 		botDims := []*pb.StringPair{
 			{
 				Key:   "cpu",
@@ -301,7 +313,7 @@ func TestAddBotDimensionsToTaskDetails(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, actual, should.Match(expected))
 	})
-	ftt.Run("with existing details", t, func(t *ftt.Test) {
+	t.Run("with existing details", func(t *testing.T) {
 		botDims := []*pb.StringPair{
 			{
 				Key:   "cpu",

@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/data/strpair"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,8 +27,8 @@ import (
 func TestBuildSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Gerrit", t, func(t *ftt.Test) {
-		t.Run("ParseBuildSet", func(t *ftt.Test) {
+	t.Run("Gerrit", func(t *testing.T) {
+		t.Run("ParseBuildSet", func(t *testing.T) {
 			actual := ParseBuildSet("patch/gerrit/chromium-review.googlesource.com/678507/3")
 			assert.Loosely(t, actual, should.Match(&pb.GerritChange{
 				Host:     "chromium-review.googlesource.com",
@@ -37,7 +36,7 @@ func TestBuildSet(t *testing.T) {
 				Patchset: 3,
 			}))
 		})
-		t.Run("BuildSet", func(t *ftt.Test) {
+		t.Run("BuildSet", func(t *testing.T) {
 			bs := GerritBuildSet(&pb.GerritChange{
 				Host:     "chromium-review.googlesource.com",
 				Change:   678507,
@@ -47,8 +46,8 @@ func TestBuildSet(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Gitiles", t, func(t *ftt.Test) {
-		t.Run("ParseBuildSet", func(t *ftt.Test) {
+	t.Run("Gitiles", func(t *testing.T) {
+		t.Run("ParseBuildSet", func(t *testing.T) {
 			actual := ParseBuildSet("commit/gitiles/chromium.googlesource.com/infra/luci/luci-go/+/b7a757f457487cd5cfe2dae83f65c5bc10e288b7")
 			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
@@ -56,20 +55,20 @@ func TestBuildSet(t *testing.T) {
 				Id:      "b7a757f457487cd5cfe2dae83f65c5bc10e288b7",
 			}))
 		})
-		t.Run("not sha1", func(t *ftt.Test) {
+		t.Run("not sha1", func(t *testing.T) {
 			bs := ParseBuildSet("commit/gitiles/chromium.googlesource.com/infra/luci/luci-go/+/non-sha1")
 			assert.Loosely(t, bs, should.BeNil)
 		})
 
-		t.Run("no host", func(t *ftt.Test) {
+		t.Run("no host", func(t *testing.T) {
 			bs := ParseBuildSet("commit/gitiles//infra/luci/luci-go/+/b7a757f457487cd5cfe2dae83f65c5bc10e288b7")
 			assert.Loosely(t, bs, should.BeNil)
 		})
-		t.Run("no plus", func(t *ftt.Test) {
+		t.Run("no plus", func(t *testing.T) {
 			bs := ParseBuildSet("commit/gitiles//infra/luci/luci-go/b7a757f457487cd5cfe2dae83f65c5bc10e288b7")
 			assert.Loosely(t, bs, should.BeNil)
 		})
-		t.Run("BuildSet", func(t *ftt.Test) {
+		t.Run("BuildSet", func(t *testing.T) {
 			bs := GitilesBuildSet(&pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
@@ -83,7 +82,7 @@ func TestBuildSet(t *testing.T) {
 func TestStringPairs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("StringPairs", t, func(t *ftt.Test) {
+	t.Run("StringPairs", func(t *testing.T) {
 		m := strpair.Map{}
 		m.Add("a", "1")
 		m.Add("a", "2")
@@ -97,7 +96,7 @@ func TestStringPairs(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("StringPairMap", t, func(t *ftt.Test) {
+	t.Run("StringPairMap", func(t *testing.T) {
 		expected := make(strpair.Map)
 		var stringPairs []*pb.StringPair
 		assert.Loosely(t, StringPairMap(stringPairs), should.Match(expected))
