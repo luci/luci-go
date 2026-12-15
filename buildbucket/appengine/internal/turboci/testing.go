@@ -16,13 +16,13 @@ package turboci
 
 import (
 	"context"
+	"testing"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	idspb "go.chromium.org/turboci/proto/go/graph/ids/v1"
@@ -93,7 +93,7 @@ func (o *FakeOrchestratorClient) CancelWorkPlan(ctx context.Context, in *orchest
 	return &orchestratorpb.CancelWorkPlanResponse{}, o.Err
 }
 
-func ErrorWithStageAttemptCurrentState(state *orchestratorpb.StageAttemptState, t *ftt.Test) error {
+func ErrorWithStageAttemptCurrentState(state *orchestratorpb.StageAttemptState, t testing.TB) error {
 	sacs := orchestratorpb.StageAttemptCurrentState_builder{
 		State: state,
 	}.Build()
