@@ -101,6 +101,7 @@ export const HistoricalAvailabilityTrendsChart = ({
 
   return (
     <HealthTrendsCardShell
+      overflow="visible"
       title="Fleet Availability & Health Trends"
       subtitle={subtitle}
       chips={

@@ -534,7 +534,8 @@ describe('HistoricalAvailabilityTrendsChart', () => {
 
     const tooltip = screen.getByTestId('trends-chart-tooltip');
     expect(within(tooltip).getByText('Overall')).toBeInTheDocument();
-    expect(within(tooltip).getByText(/92\.5% Health/)).toBeInTheDocument();
+    expect(within(tooltip).getByText('Health')).toBeInTheDocument();
+    expect(within(tooltip).getByText('92.5%')).toBeInTheDocument();
     // Verify dev ratio is omitted from compact view
     expect(within(tooltip).queryByText(/ready/)).not.toBeInTheDocument();
 

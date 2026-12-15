@@ -13,69 +13,43 @@
 // limitations under the License.
 
 import { Box, Fade, Popper, PopperPlacementType } from '@mui/material';
-import { cloneElement, useMemo } from 'react';
+import { cloneElement } from 'react';
 
-import {
-  computeBreakdownStats,
-  DeviceStateBreakdown,
-} from './compute_breakdown_stats';
-import { HealthStatePopoverContent } from './health_state_popover_content';
+import { HealthBreakdownViewModel } from './breakdown_view_model';
+import { HealthBreakdownPopoverContent } from './health_breakdown_popover_content';
 import { usePopoverHover, VirtualElement } from './use_popover_hover';
 
 export type { VirtualElement };
 
-export interface HealthStatePopoverProps {
-  readonly title: string;
-  readonly breakdown?: DeviceStateBreakdown | undefined;
-  readonly availabilityPct?: number | undefined;
-  readonly healthPct?: number | undefined;
-  readonly baseFilter?: string | undefined;
+export interface HealthBreakdownPopoverProps {
+  readonly viewModel: HealthBreakdownViewModel;
+  readonly hasData?: boolean;
   readonly disabled?: boolean;
   readonly enterDelay?: number;
   readonly leaveDelay?: number;
   readonly placement?: PopperPlacementType;
   readonly transitionDuration?: number | { enter?: number; exit?: number };
+  readonly popoverTestId?: string;
   readonly children: React.ReactElement<React.HTMLAttributes<HTMLElement>>;
 }
 
-const EMPTY_BREAKDOWN: DeviceStateBreakdown = {
-  total: 0,
-  ready: 0,
-  needsRepair: 0,
-  repairFailed: 0,
-  needsManualRepair: 0,
-  needsReplacement: 0,
-  reserved: 0,
-  needsDeploy: 0,
-};
-
 /**
- * Reusable hovercard popover wrapper that displays the complete DUT state breakdown
- * and availability / health status for any trigger element (e.g. status labels or progress bars).
- * Uses Popper and usePopoverHover for clean cursor anchoring and scroll dismissal.
+ * Platform-agnostic hover/click popover wrapper backed by `usePopoverHover`
+ * and `HealthBreakdownPopoverContent`.
  */
-export const HealthStatePopover = ({
-  title,
-  breakdown,
-  availabilityPct,
-  healthPct,
-  baseFilter,
+export const HealthBreakdownPopover = ({
+  viewModel,
+  hasData,
   disabled = false,
   enterDelay = 120,
   leaveDelay = 200,
   placement = 'bottom',
   transitionDuration = 150,
+  popoverTestId,
   children,
-}: HealthStatePopoverProps) => {
-  const safeBreakdown = breakdown ?? EMPTY_BREAKDOWN;
-  const stats = useMemo(
-    () => computeBreakdownStats(safeBreakdown),
-    [safeBreakdown],
-  );
-
-  const hasData =
-    stats.total > 0 || availabilityPct !== undefined || healthPct !== undefined;
-  const enabled = !disabled && hasData;
+}: HealthBreakdownPopoverProps) => {
+  const effectiveHasData = hasData ?? viewModel.total > 0;
+  const enabled = !disabled && effectiveHasData;
 
   const {
     anchorEl,
@@ -163,12 +137,9 @@ export const HealthStatePopover = ({
                 onMouseEnter={cancelClose}
                 onMouseLeave={handleClose}
               >
-                <HealthStatePopoverContent
-                  title={title}
-                  breakdown={safeBreakdown}
-                  availabilityPct={availabilityPct}
-                  healthPct={healthPct}
-                  baseFilter={baseFilter}
+                <HealthBreakdownPopoverContent
+                  viewModel={viewModel}
+                  testId={popoverTestId}
                 />
               </Box>
             </Fade>

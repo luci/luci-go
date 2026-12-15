@@ -73,6 +73,7 @@ export const UTILIZATION_BUCKETS: readonly UtilizationBucketMeta[] = [
 ] as const;
 
 export type DerivedMetricId =
+  | 'health_pct'
   | 'testing_pct'
   | 'in_service_testing_pct'
   | 'idle_pct'
@@ -87,6 +88,11 @@ export interface DerivedMetricMeta {
 }
 
 export const DERIVED_METRICS: readonly DerivedMetricMeta[] = [
+  {
+    id: 'health_pct',
+    label: 'Health % of Total',
+    shortLabel: 'Health %',
+  },
   {
     id: 'testing_pct',
     label: 'Testing % of Total',
@@ -154,6 +160,13 @@ export const computeDerivedMetric = (
   metric: DerivedMetricId,
 ): number | undefined => {
   switch (metric) {
+    case 'health_pct':
+      return breakdown.total > 0
+        ? clampUnit(
+            (breakdown.testing + breakdown.idle + breakdown.fleetTask) /
+              breakdown.total,
+          )
+        : undefined;
     case 'testing_pct':
       return breakdown.total > 0
         ? clampUnit(breakdown.testing / breakdown.total)
@@ -241,6 +254,150 @@ export const summarizeSeriesPoints = (
     operationalPct: computeDerivedMetric(totals, 'operational_pct'),
     peakTestingPct,
     validPointCount,
+  };
+};
+
+export interface AndroidHealthPeaks {
+  readonly healthPct: number | undefined;
+  readonly testingPct: number | undefined;
+  readonly idlePct: number | undefined;
+  readonly fleetTaskPct: number | undefined;
+  readonly brokenPct: number | undefined;
+  readonly inServiceTestingPct: number | undefined;
+  readonly operationalPct: number | undefined;
+}
+
+export interface AndroidHealthDeviceCounts {
+  readonly testing: number;
+  readonly idle: number;
+  readonly fleetTask: number;
+  readonly broken: number;
+  readonly healthy: number;
+  readonly total: number;
+}
+
+/**
+ * Latest-hour health snapshot + 72h hourly peaks for Android/Pixel slices,
+ * ranking rows, and tooltips (aligned with ChromeOS freshest-point semantics).
+ */
+export interface AndroidHealthSnapshot {
+  readonly hasData: boolean;
+  readonly latestTimestampMs: number | undefined;
+  readonly current: NumericBreakdown;
+  /** Rounded integer device counts from the freshest hourly bucket. */
+  readonly deviceCounts: AndroidHealthDeviceCounts;
+  readonly healthPct: number | undefined;
+  readonly testingPct: number | undefined;
+  readonly idlePct: number | undefined;
+  readonly fleetTaskPct: number | undefined;
+  readonly brokenPct: number | undefined;
+  readonly inServiceTestingPct: number | undefined;
+  readonly operationalPct: number | undefined;
+  readonly peaks: AndroidHealthPeaks;
+}
+
+const maxOpt = (
+  prev: number | undefined,
+  next: number | undefined,
+): number | undefined => {
+  if (next === undefined) return prev;
+  if (prev === undefined) return next;
+  return next > prev ? next : prev;
+};
+
+/**
+ * Summarizes the freshest hourly bucket (current % and raw device counts) and
+ * 72h hourly peak percentages across all valid buckets in `points`.
+ */
+export const summarizeAndroidHealthSnapshot = (
+  points: readonly AndroidUtilizationPoint[],
+): AndroidHealthSnapshot => {
+  let latestTsMs: number | undefined;
+  let latestBreakdown: NumericBreakdown = {
+    testing: 0,
+    idle: 0,
+    fleetTask: 0,
+    broken: 0,
+    total: 0,
+  };
+
+  let peakHealth: number | undefined;
+  let peakTesting: number | undefined;
+  let peakIdle: number | undefined;
+  let peakFleetTask: number | undefined;
+  let peakBroken: number | undefined;
+  let peakInService: number | undefined;
+  let peakOperational: number | undefined;
+
+  for (const pt of points) {
+    const bd = normalizeBreakdown(pt.breakdown);
+    if (bd.total <= 0) continue;
+
+    peakHealth = maxOpt(peakHealth, computeDerivedMetric(bd, 'health_pct'));
+    peakTesting = maxOpt(peakTesting, computeDerivedMetric(bd, 'testing_pct'));
+    peakIdle = maxOpt(peakIdle, computeDerivedMetric(bd, 'idle_pct'));
+    peakFleetTask = maxOpt(
+      peakFleetTask,
+      computeDerivedMetric(bd, 'fleet_task_pct'),
+    );
+    peakBroken = maxOpt(peakBroken, computeDerivedMetric(bd, 'broken_pct'));
+    peakInService = maxOpt(
+      peakInService,
+      computeDerivedMetric(bd, 'in_service_testing_pct'),
+    );
+    peakOperational = maxOpt(
+      peakOperational,
+      computeDerivedMetric(bd, 'operational_pct'),
+    );
+
+    const tsMs = parseUtcHourBucketMs(pt.timestamp);
+    if (
+      latestBreakdown.total === 0 ||
+      (tsMs !== undefined && (latestTsMs === undefined || tsMs >= latestTsMs))
+    ) {
+      latestTsMs = tsMs;
+      latestBreakdown = bd;
+    }
+  }
+
+  const testing = Math.round(latestBreakdown.testing);
+  const idle = Math.round(latestBreakdown.idle);
+  const fleetTask = Math.round(latestBreakdown.fleetTask);
+  const broken = Math.round(latestBreakdown.broken);
+  const healthy = testing + idle + fleetTask;
+  const total = healthy + broken;
+
+  return {
+    hasData: latestBreakdown.total > 0,
+    latestTimestampMs: latestTsMs,
+    current: latestBreakdown,
+    deviceCounts: {
+      testing,
+      idle,
+      fleetTask,
+      broken,
+      healthy,
+      total,
+    },
+    healthPct: computeDerivedMetric(latestBreakdown, 'health_pct'),
+    testingPct: computeDerivedMetric(latestBreakdown, 'testing_pct'),
+    idlePct: computeDerivedMetric(latestBreakdown, 'idle_pct'),
+    fleetTaskPct: computeDerivedMetric(latestBreakdown, 'fleet_task_pct'),
+    brokenPct: computeDerivedMetric(latestBreakdown, 'broken_pct'),
+    inServiceTestingPct: computeDerivedMetric(
+      latestBreakdown,
+      'in_service_testing_pct',
+    ),
+    operationalPct: computeDerivedMetric(latestBreakdown, 'operational_pct'),
+    peaks: {
+      healthPct: peakHealth,
+      testingPct: peakTesting,
+      idlePct: peakIdle,
+      fleetTaskPct: peakFleetTask,
+      brokenPct: peakBroken,
+      inServiceTestingPct: peakInService,
+      operationalPct: peakOperational,
+    },
   };
 };
 
@@ -442,9 +599,12 @@ export const formatDeviceHours = (hours: number): string => {
 };
 
 export type RankingSortOption =
+  | 'health_pct'
+  | 'health_drop'
   | 'testing_pct'
   | 'testing_hours'
   | 'in_service_testing_pct'
+  | 'operational_pct'
   | 'idle_pct'
   | 'broken_pct'
   | 'delta_24h';
@@ -452,6 +612,7 @@ export type RankingSortOption =
 export interface RankedCohortRow {
   readonly name: string;
   readonly summary: SeriesRollupSummary;
+  readonly snapshot?: AndroidHealthSnapshot;
   readonly delta: Utilization24hDelta;
 }
 
@@ -461,8 +622,29 @@ export const sortRankedCohortRows = (
 ): readonly RankedCohortRow[] => {
   const numOrNegInf = (v: number | undefined): number =>
     v === undefined || !Number.isFinite(v) ? Number.NEGATIVE_INFINITY : v;
+  const numOrPosInf = (v: number | undefined): number =>
+    v === undefined || !Number.isFinite(v) ? Number.POSITIVE_INFINITY : v;
+
+  const getHealthPct = (row: RankedCohortRow): number | undefined =>
+    row.snapshot?.healthPct ??
+    computeDerivedMetric(row.summary.totals, 'health_pct');
 
   return [...rows].sort((a, b) => {
+    if (sortBy === 'health_drop') {
+      // Biggest health drop (most negative 24h delta) first; missing deltas last.
+      if (a.delta.hasDelta !== b.delta.hasDelta) {
+        return a.delta.hasDelta ? -1 : 1;
+      }
+      if (a.delta.hasDelta && b.delta.hasDelta) {
+        const diff = (a.delta.deltaPp ?? 0) - (b.delta.deltaPp ?? 0);
+        if (Math.abs(diff) > 1e-9) return diff;
+      }
+      const fallback =
+        numOrPosInf(getHealthPct(a)) - numOrPosInf(getHealthPct(b));
+      if (Math.abs(fallback) > 1e-9) return fallback;
+      return a.name.localeCompare(b.name);
+    }
+
     if (sortBy === 'delta_24h') {
       // Cohorts with hasDelta === false always sort last.
       if (a.delta.hasDelta !== b.delta.hasDelta) {
@@ -480,25 +662,42 @@ export const sortRankedCohortRows = (
 
     let primaryDiff = 0;
     switch (sortBy) {
+      case 'health_pct':
+        // Lowest health first (matching ChromeOS Availability sort); missing last.
+        primaryDiff =
+          numOrPosInf(getHealthPct(a)) - numOrPosInf(getHealthPct(b));
+        break;
       case 'testing_pct':
         primaryDiff =
-          numOrNegInf(b.summary.testingPct) - numOrNegInf(a.summary.testingPct);
+          numOrNegInf(b.snapshot?.testingPct ?? b.summary.testingPct) -
+          numOrNegInf(a.snapshot?.testingPct ?? a.summary.testingPct);
         break;
       case 'testing_hours':
         primaryDiff = b.summary.totals.testing - a.summary.totals.testing;
         break;
       case 'in_service_testing_pct':
         primaryDiff =
-          numOrNegInf(b.summary.inServiceTestingPct) -
-          numOrNegInf(a.summary.inServiceTestingPct);
+          numOrNegInf(
+            b.snapshot?.inServiceTestingPct ?? b.summary.inServiceTestingPct,
+          ) -
+          numOrNegInf(
+            a.snapshot?.inServiceTestingPct ?? a.summary.inServiceTestingPct,
+          );
+        break;
+      case 'operational_pct':
+        primaryDiff =
+          numOrNegInf(b.snapshot?.operationalPct ?? b.summary.operationalPct) -
+          numOrNegInf(a.snapshot?.operationalPct ?? a.summary.operationalPct);
         break;
       case 'idle_pct':
         primaryDiff =
-          numOrNegInf(b.summary.idlePct) - numOrNegInf(a.summary.idlePct);
+          numOrNegInf(b.snapshot?.idlePct ?? b.summary.idlePct) -
+          numOrNegInf(a.snapshot?.idlePct ?? a.summary.idlePct);
         break;
       case 'broken_pct':
         primaryDiff =
-          numOrNegInf(b.summary.brokenPct) - numOrNegInf(a.summary.brokenPct);
+          numOrNegInf(b.snapshot?.brokenPct ?? b.summary.brokenPct) -
+          numOrNegInf(a.snapshot?.brokenPct ?? a.summary.brokenPct);
         break;
     }
 

@@ -13,80 +13,60 @@
 // limitations under the License.
 
 import { Box } from '@mui/material';
-import { useMemo } from 'react';
 
 import { focusRingSx } from '@/fleet/theme/recipes';
 import { fleetColors, radii } from '@/fleet/theme/tokens';
 
-import {
-  computeBreakdownStats,
-  DeviceStateBreakdown,
-} from './compute_breakdown_stats';
-import { HealthStatePopover } from './health_state_popover';
+import { HealthBreakdownViewModel } from './breakdown_view_model';
+import { HealthBreakdownPopover } from './health_breakdown_popover';
 
-export interface SegmentedHealthBarProps {
-  readonly title: string;
-  readonly breakdown?: DeviceStateBreakdown | undefined;
+export interface GenericSegmentedHealthBarProps {
+  readonly viewModel: HealthBreakdownViewModel;
+  readonly hasData?: boolean;
   readonly height?: number;
-  readonly availabilityPct?: number;
-  readonly healthPct?: number;
-  readonly baseFilter?: string;
   readonly testId?: string;
+  readonly popoverTestId?: string;
   readonly enterDelay?: number;
+  readonly disabled?: boolean;
 }
 
-const EMPTY_BREAKDOWN: DeviceStateBreakdown = {
-  total: 0,
-  ready: 0,
-  needsRepair: 0,
-  repairFailed: 0,
-  needsManualRepair: 0,
-  needsReplacement: 0,
-  reserved: 0,
-  needsDeploy: 0,
-};
-
-export const SegmentedHealthBar = ({
-  title,
-  breakdown,
+/**
+ * Platform-agnostic proportional segmented health bar with padded hover/focus
+ * hit target and integrated `HealthBreakdownPopover`.
+ */
+export const GenericSegmentedHealthBar = ({
+  viewModel,
+  hasData: hasDataProp,
   height = 4,
-  availabilityPct,
-  healthPct,
-  baseFilter,
   testId,
+  popoverTestId,
   enterDelay,
-}: SegmentedHealthBarProps) => {
-  const safeBreakdown = breakdown ?? EMPTY_BREAKDOWN;
-  const stats = useMemo(
-    () => computeBreakdownStats(safeBreakdown),
-    [safeBreakdown],
-  );
-
-  const hasData = stats.total > 0;
-  const activeStates = stats.states.filter((s) => s.count > 0);
+  disabled,
+}: GenericSegmentedHealthBarProps) => {
+  const hasData = hasDataProp ?? viewModel.total > 0;
+  const activeSegments = viewModel.segments.filter((s) => s.count > 0);
 
   const ariaDescription =
-    activeStates.length > 0
-      ? activeStates
-          .map((s) => `${s.config.label}: ${s.count} (${s.pct}%)`)
+    activeSegments.length > 0
+      ? activeSegments
+          .map((s) => `${s.label}: ${s.countText} (${s.pct}%)`)
           .join(', ')
       : 'No devices';
 
   return (
-    <HealthStatePopover
-      title={title}
-      breakdown={safeBreakdown}
-      availabilityPct={availabilityPct}
-      healthPct={healthPct}
-      baseFilter={baseFilter}
+    <HealthBreakdownPopover
+      viewModel={viewModel}
+      hasData={hasData}
       enterDelay={enterDelay}
+      disabled={disabled}
+      popoverTestId={popoverTestId}
     >
       <Box
-        data-testid={testId ?? `segmented-health-bar-${title}`}
+        data-testid={testId ?? `segmented-health-bar-${viewModel.title}`}
         tabIndex={0}
         role="progressbar"
-        aria-valuenow={availabilityPct ?? healthPct}
-        aria-label={`${title} device health state distribution: ${ariaDescription}`}
+        aria-valuenow={viewModel.ariaValueNow}
+        aria-label={`${viewModel.title} device health state distribution: ${ariaDescription}`}
         sx={{
           display: 'flex',
           alignItems: 'center',
@@ -123,21 +103,21 @@ export const SegmentedHealthBar = ({
               'transform 0.15s cubic-bezier(0.4, 0, 0.2, 1), filter 0.15s ease',
           }}
         >
-          {activeStates.map((s, index) => (
+          {activeSegments.map((s, index) => (
             <Box
-              key={s.config.key}
-              data-testid={`bar-segment-${s.config.key}`}
+              key={s.key}
+              data-testid={`bar-segment-${s.key}`}
               sx={{
                 width: `${s.pct}%`,
                 flex: `${s.count} 0 0%`,
-                bgcolor: s.config.color,
+                bgcolor: s.color,
                 height: '100%',
                 transition: 'width 0.3s ease',
                 ...(index === 0 && {
                   borderTopLeftRadius: 'inherit',
                   borderBottomLeftRadius: 'inherit',
                 }),
-                ...(index === activeStates.length - 1 && {
+                ...(index === activeSegments.length - 1 && {
                   borderTopRightRadius: 'inherit',
                   borderBottomRightRadius: 'inherit',
                 }),
@@ -146,6 +126,6 @@ export const SegmentedHealthBar = ({
           ))}
         </Box>
       </Box>
-    </HealthStatePopover>
+    </HealthBreakdownPopover>
   );
 };

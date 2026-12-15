@@ -18,7 +18,6 @@ import {
   Divider,
   FormControlLabel,
   FormGroup,
-  Paper,
   Typography,
   useTheme,
 } from '@mui/material';
@@ -35,14 +34,14 @@ import {
   YAxis,
 } from 'recharts';
 
-import { TRENDS_TOOLTIP_PAPER_SX } from '@/fleet/components/info_tooltip/info_tooltip_styles';
-import { fleetColors, radii, toneColors } from '@/fleet/theme/tokens';
+import { fleetColors, toneColors } from '@/fleet/theme/tokens';
 import { TrendlineSeries } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
   AnnotationMarker,
   type ReferenceLineShapeProps,
 } from './annotation_marker';
+import { HealthSeriesTooltipCard } from './state_breakdown/health_series_tooltip_card';
 import {
   findAnnotationForBucket,
   getAnnotationsInRange,
@@ -105,6 +104,11 @@ interface TrendsTooltipProps extends TooltipProps<number, string> {
    */
   readonly onHoveredSeriesChange?: (name: string | null) => void;
   readonly annotations?: readonly TrendlineAnnotation[];
+  readonly getSecondaryValue?: (
+    seriesName: string,
+    timestampMs: number,
+  ) => string | undefined;
+  readonly secondaryColumnLabel?: string;
 }
 
 type TooltipEntry = NonNullable<
@@ -131,78 +135,6 @@ const toTooltipRows = (payload: readonly TooltipEntry[]): TooltipRow[] =>
       : [],
   );
 
-interface TooltipRowViewProps {
-  readonly row: TooltipRow;
-  readonly metricLabel: string;
-  readonly isHovered?: boolean;
-}
-
-const TooltipRowView = ({
-  row,
-  metricLabel,
-  isHovered = false,
-}: TooltipRowViewProps) => {
-  const textSx = {
-    fontWeight: isHovered ? 'bold' : 400,
-    color: isHovered ? 'text.primary' : 'text.secondary',
-  };
-  return (
-    <Box
-      data-testid={
-        isHovered ? 'trends-tooltip-hovered-row' : 'trends-tooltip-row'
-      }
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 1.25,
-      }}
-    >
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.75,
-          minWidth: 0,
-        }}
-      >
-        <Box
-          sx={{
-            width: isHovered ? 9 : 7,
-            height: isHovered ? 9 : 7,
-            borderRadius: '50%',
-            bgcolor: row.color,
-            flexShrink: 0,
-          }}
-        />
-        <Typography variant="caption" noWrap title={row.name} sx={textSx}>
-          {row.name}
-        </Typography>
-      </Box>
-      <Typography variant="caption" sx={{ ...textSx, flexShrink: 0 }}>
-        {(row.value * 100).toFixed(1)}% {metricLabel}
-      </Typography>
-    </Box>
-  );
-};
-
-interface MoreSeriesProps {
-  readonly count: number;
-  readonly testId: string;
-}
-
-/** The "+N more series" line for rows cut off above or below the window. */
-const MoreSeries = ({ count, testId }: MoreSeriesProps) =>
-  count > 0 ? (
-    <Typography
-      variant="caption"
-      data-testid={testId}
-      sx={{ color: 'text.secondary', fontStyle: 'italic' }}
-    >
-      +{count} more series
-    </Typography>
-  ) : null;
-
 const TrendsTooltip = ({
   active,
   payload,
@@ -213,6 +145,8 @@ const TrendsTooltip = ({
   maxYScale,
   onHoveredSeriesChange,
   annotations,
+  getSecondaryValue,
+  secondaryColumnLabel = 'Devices',
 }: TrendsTooltipProps) => {
   const date = active && typeof label === 'number' ? label : undefined;
   const rows = date !== undefined && payload ? toTooltipRows(payload) : [];
@@ -248,66 +182,41 @@ const TrendsTooltip = ({
     MAX_TOOLTIP_ROWS,
   );
 
+  const hasSecondary = Boolean(getSecondaryValue);
   return (
-    <Paper
-      elevation={3}
-      data-testid="trends-chart-tooltip"
-      sx={{
-        ...TRENDS_TOOLTIP_PAPER_SX,
-        width: 260,
-      }}
-    >
-      <Typography
-        variant="caption"
-        sx={{
-          fontWeight: 'bold',
-          color: 'text.secondary',
-          display: 'block',
-          mb: 0.5,
-        }}
-      >
-        {formatTooltipDate(date)}
-      </Typography>
-
-      {bucketAnnotation && (
-        <Box
-          data-testid="trends-tooltip-annotation"
-          sx={{
-            mb: 1,
-            p: 0.75,
-            bgcolor: 'action.hover',
-            borderRadius: radii.sm,
-            borderLeft: `3px solid ${toneColors.neutral.borderStrong}`,
-          }}
-        >
-          <Typography
-            variant="caption"
-            sx={{ fontWeight: 'bold', display: 'block', color: 'text.primary' }}
-          >
-            {bucketAnnotation.title}
-          </Typography>
-          <Typography
-            variant="caption"
-            sx={{ color: 'text.secondary', display: 'block', fontSize: 11 }}
-          >
-            {bucketAnnotation.description}
-          </Typography>
-        </Box>
-      )}
-
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-        <MoreSeries count={hiddenAbove} testId="trends-tooltip-more-above" />
-        {shown.map((row) => (
-          <TooltipRowView
-            key={row.name}
-            row={row}
-            metricLabel={metricLabel}
-            isHovered={row.name === hoveredName}
-          />
-        ))}
-        <MoreSeries count={hiddenBelow} testId="trends-tooltip-more-below" />
-      </Box>
-    </Paper>
+    <HealthSeriesTooltipCard
+      title={formatTooltipDate(date)}
+      subtitle={metricLabel}
+      annotation={bucketAnnotation}
+      columnLabels={
+        hasSecondary
+          ? { primary: secondaryColumnLabel, secondary: 'Value' }
+          : { primary: 'Value' }
+      }
+      rows={shown.map((row) => {
+        const pctText = `${(row.value * 100).toFixed(1)}%`;
+        return hasSecondary
+          ? {
+              key: row.name,
+              color: row.color,
+              label: row.name,
+              valueText: getSecondaryValue?.(row.name, date) ?? '—',
+              secondaryText: pctText,
+              isHighlighted: row.name === hoveredName,
+            }
+          : {
+              key: row.name,
+              color: row.color,
+              label: row.name,
+              valueText: pctText,
+              isHighlighted: row.name === hoveredName,
+            };
+      })}
+      hiddenAbove={hiddenAbove}
+      hiddenBelow={hiddenBelow}
+      testId="trends-chart-tooltip"
+      rowTestIdPrefix="trends-tooltip"
+    />
   );
 };
 
@@ -339,6 +248,11 @@ interface TrendLinesProps {
   readonly syncId: string;
   readonly onHoveredSeriesChange: (name: string | null) => void;
   readonly annotations?: readonly TrendlineAnnotation[];
+  readonly getSecondaryValue?: (
+    seriesName: string,
+    timestampMs: number,
+  ) => string | undefined;
+  readonly secondaryColumnLabel?: string;
 }
 
 /**
@@ -357,6 +271,8 @@ const TrendLines = memo(function TrendLines({
   syncId,
   onHoveredSeriesChange,
   annotations,
+  getSecondaryValue,
+  secondaryColumnLabel,
 }: TrendLinesProps) {
   return (
     <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
@@ -400,6 +316,7 @@ const TrendLines = memo(function TrendLines({
         />
         <Tooltip
           isAnimationActive={false}
+          allowEscapeViewBox={{ x: false, y: true }}
           wrapperStyle={TOOLTIP_WRAPPER_STYLE}
           cursor={{
             stroke: toneColors.neutral.accent,
@@ -412,6 +329,8 @@ const TrendLines = memo(function TrendLines({
               maxYScale={maxYScale}
               onHoveredSeriesChange={onHoveredSeriesChange}
               annotations={annotations}
+              getSecondaryValue={getSecondaryValue}
+              secondaryColumnLabel={secondaryColumnLabel}
             />
           }
         />
@@ -552,6 +471,11 @@ export interface MultiSeriesTrendsChartProps {
   readonly ariaLabel: string;
   readonly emptyMessage?: string;
   readonly annotations?: readonly TrendlineAnnotation[];
+  readonly getSecondaryValue?: (
+    seriesName: string,
+    timestampMs: number,
+  ) => string | undefined;
+  readonly secondaryColumnLabel?: string;
 }
 
 const seedColorSlots = (
@@ -585,6 +509,8 @@ const MultiSeriesTrendsChartContent = ({
   ariaLabel,
   emptyMessage = 'No trend data available for the last 72 hours.',
   annotations = EMPTY_ANNOTATIONS,
+  getSecondaryValue,
+  secondaryColumnLabel,
 }: MultiSeriesTrendsChartProps) => {
   const theme = useTheme();
   const [hasSeeded, setHasSeeded] = useState(() => seriesList.length > 0);
@@ -930,6 +856,8 @@ const MultiSeriesTrendsChartContent = ({
                 syncId={syncId}
                 onHoveredSeriesChange={setHoveredSeries}
                 annotations={visibleAnnotations}
+                getSecondaryValue={getSecondaryValue}
+                secondaryColumnLabel={secondaryColumnLabel}
               />
             </Box>
             {highlighted && (

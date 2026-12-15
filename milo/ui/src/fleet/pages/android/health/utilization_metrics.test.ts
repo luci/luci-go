@@ -29,6 +29,7 @@ import {
   normalizeBreakdown,
   sortCohortSeriesForRail,
   sortRankedCohortRows,
+  summarizeAndroidHealthSnapshot,
   summarizeSeriesPoints,
 } from './utilization_metrics';
 
@@ -257,6 +258,67 @@ describe('utilization_metrics', () => {
       expect(getDeltaToneColor(up, 'fleetTask')).toBe(
         fleetColors.textSecondary,
       );
+      expect(getDeltaToneColor(up, 'health_pct')).toBe(toneColors.success.main);
+    });
+  });
+
+  describe('summarizeAndroidHealthSnapshot and health_pct ranking', () => {
+    it('extracts freshest hourly bucket counts/ratios and 72h peaks', () => {
+      const points = [
+        makePoint('2026-12-01T10:00:00Z', 70, 10, 10, 10), // 90% health, 70% testing, 87.5% in-service, 80% op
+        makePoint('2026-12-01T12:00:00Z', 50, 30, 15, 5), // freshest: 95% health, 50% testing, 62.5% in-service, 65% op
+        makePoint('2026-12-01T11:00:00Z', 40, 20, 10, 30), // 70% health, 30% broken
+      ];
+      const snap = summarizeAndroidHealthSnapshot(points);
+      expect(snap.hasData).toBe(true);
+      expect(snap.healthPct).toBeCloseTo(0.95);
+      expect(snap.testingPct).toBeCloseTo(0.5);
+      expect(snap.inServiceTestingPct).toBeCloseTo(50 / 80);
+      expect(snap.operationalPct).toBeCloseTo(0.65);
+      expect(snap.deviceCounts).toEqual({
+        testing: 50,
+        idle: 30,
+        fleetTask: 15,
+        broken: 5,
+        healthy: 95,
+        total: 100,
+      });
+      expect(snap.peaks.healthPct).toBeCloseTo(0.95);
+      expect(snap.peaks.testingPct).toBeCloseTo(0.7);
+      expect(snap.peaks.brokenPct).toBeCloseTo(0.3);
+      expect(snap.peaks.inServiceTestingPct).toBeCloseTo(70 / 80);
+      expect(snap.peaks.operationalPct).toBeCloseTo(0.8);
+    });
+
+    it('sorts health_pct ascending (lowest first) and health_drop most-negative first', () => {
+      const healthyPts = [
+        makePoint('2026-12-01T00:00:00Z', 60, 25, 10, 5),
+        makePoint('2026-12-02T00:00:00Z', 62, 24, 10, 4), // 96% health, +1pp
+      ];
+      const degradedPts = [
+        makePoint('2026-12-01T00:00:00Z', 60, 25, 10, 5),
+        makePoint('2026-12-02T00:00:00Z', 50, 20, 10, 20), // 80% health, -15pp
+      ];
+      const rows = [
+        {
+          name: 'healthy-target',
+          summary: summarizeSeriesPoints(healthyPts),
+          snapshot: summarizeAndroidHealthSnapshot(healthyPts),
+          delta: calculateUtilization24hDelta(healthyPts, 'health_pct'),
+        },
+        {
+          name: 'degraded-target',
+          summary: summarizeSeriesPoints(degradedPts),
+          snapshot: summarizeAndroidHealthSnapshot(degradedPts),
+          delta: calculateUtilization24hDelta(degradedPts, 'health_pct'),
+        },
+      ];
+      expect(
+        sortRankedCohortRows(rows, 'health_pct').map((r) => r.name),
+      ).toEqual(['degraded-target', 'healthy-target']);
+      expect(
+        sortRankedCohortRows(rows, 'health_drop').map((r) => r.name),
+      ).toEqual(['degraded-target', 'healthy-target']);
     });
   });
 });

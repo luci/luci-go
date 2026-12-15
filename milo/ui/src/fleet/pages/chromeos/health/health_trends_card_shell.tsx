@@ -38,6 +38,7 @@ export interface HealthTrendsCardShellProps {
   readonly loadingContent?: ReactNode;
   readonly isError: boolean;
   readonly errorMessage?: string;
+  readonly overflow?: 'hidden' | 'visible';
   readonly children: ReactNode;
 }
 
@@ -55,6 +56,7 @@ export const HealthTrendsCardShell = ({
   loadingContent,
   isError,
   errorMessage,
+  overflow = 'hidden',
   children,
 }: HealthTrendsCardShellProps) => (
   <Card
@@ -63,6 +65,7 @@ export const HealthTrendsCardShell = ({
     sx={{
       borderRadius: radii.md,
       width: '100%',
+      overflow,
       boxSizing: 'border-box',
       flexShrink: 0,
       boxShadow: elevations.card,

@@ -22,19 +22,25 @@ import {
 
 import { DeviceStateCounts } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { HealthBreakdownViewModel } from './breakdown_view_model';
+import {
+  HealthStatePopover,
+  HealthStatePopoverContent,
+  SegmentedHealthBar,
+} from './chromeos_breakdown_wrappers';
 import {
   BreakdownStats,
   computeBreakdownStats,
   convertProtoCountsToBreakdown,
   DeviceStateBreakdown,
 } from './compute_breakdown_stats';
+import { HealthBreakdownPopoverContent } from './health_breakdown_popover_content';
+import { HealthSeriesTooltipCard } from './health_series_tooltip_card';
 import {
   HEALTH_CATEGORIES,
   STATE_VISUAL_CONFIGS,
 } from './health_state_definitions';
-import { HealthStatePopover } from './health_state_popover';
-import { HealthStatePopoverContent } from './health_state_popover_content';
-import { SegmentedHealthBar } from './segmented_health_bar';
+import { HealthTooltipFooterMetrics } from './health_tooltip_card';
 import {
   adaptHealthFilterToDeviceList,
   getDeviceListStateUrl,
@@ -497,7 +503,7 @@ describe('HealthStatePopoverContent', () => {
     );
 
     expect(screen.getByText('98.5%')).toBeInTheDocument();
-    expect(screen.getByText('94.5%')).toBeInTheDocument();
+    expect(screen.getAllByText('94.5%')).toHaveLength(2);
     expect(screen.queryByText(/target/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/fleet/i)).not.toBeInTheDocument();
   });
@@ -553,5 +559,308 @@ describe('HealthStatePopoverContent', () => {
     expect(
       screen.queryByText('HEALTHY (OPERABLE CAPACITY)'),
     ).not.toBeInTheDocument();
+  });
+
+  it('enables HealthStatePopover when total is 0 if availabilityPct is provided', () => {
+    jest.useFakeTimers();
+    try {
+      render(
+        <HealthStatePopover
+          title="kpi-only-slice"
+          availabilityPct={95.2}
+          breakdown={{
+            total: 0,
+            ready: 0,
+            needsRepair: 0,
+            repairFailed: 0,
+            needsManualRepair: 0,
+            needsReplacement: 0,
+            reserved: 0,
+            needsDeploy: 0,
+          }}
+        >
+          <span data-testid="kpi-only-trigger">Hover me</span>
+        </HealthStatePopover>,
+      );
+
+      fireEvent.mouseEnter(screen.getByTestId('kpi-only-trigger'));
+      act(() => {
+        jest.advanceTimersByTime(130);
+      });
+
+      expect(screen.getByTestId('popover-empty-state')).toBeInTheDocument();
+      expect(screen.getByText('95.2%')).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('HealthBreakdownPopoverContent generic options', () => {
+  const buildViewModel = (
+    overrides?: Partial<HealthBreakdownViewModel>,
+  ): HealthBreakdownViewModel => ({
+    title: 'All Android',
+    subtitle: '100 devices (latest hr)',
+    total: 100,
+    headerMetrics: [{ label: 'Health', valueText: '90.0%' }],
+    segments: [
+      {
+        key: 'testing',
+        label: 'Testing',
+        color: '#2e7d32',
+        count: 90,
+        countText: '90',
+        pct: 90,
+        peakPct: 95.5,
+      },
+      {
+        key: 'idle',
+        label: 'Idle',
+        color: '#66bb6a',
+        count: 0,
+        countText: '0',
+        pct: 0,
+        peakPct: 4.2,
+      },
+      {
+        key: 'broken',
+        label: 'Broken',
+        color: '#d32f2f',
+        count: 10,
+        countText: '10',
+        pct: 10,
+        peakPct: 12.1,
+      },
+    ],
+    categories: [
+      {
+        key: 'healthy',
+        label: 'Healthy',
+        color: '#2e7d32',
+        countText: '90',
+        pct: 90,
+        peakPct: 96.0,
+        items: [
+          {
+            key: 'testing',
+            label: 'Testing',
+            color: '#2e7d32',
+            count: 90,
+            countText: '90',
+            pct: 90,
+            peakPct: 95.5,
+          },
+          {
+            key: 'idle',
+            label: 'Idle',
+            color: '#66bb6a',
+            count: 0,
+            countText: '0',
+            pct: 0,
+            peakPct: 4.2,
+          },
+        ],
+      },
+      {
+        key: 'unhealthy',
+        label: 'Unhealthy',
+        color: '#d32f2f',
+        countText: '10',
+        pct: 10,
+        peakPct: 12.1,
+        items: [
+          {
+            key: 'broken',
+            label: 'Broken',
+            color: '#d32f2f',
+            count: 10,
+            countText: '10',
+            pct: 10,
+            peakPct: 12.1,
+          },
+        ],
+      },
+    ],
+    showPeakColumn: true,
+    hideZeroStates: false,
+    ...overrides,
+  });
+
+  it('renders 72h peak column and retains zero-count states when hideZeroStates is false', () => {
+    render(<HealthBreakdownPopoverContent viewModel={buildViewModel()} />);
+
+    expect(screen.getByText('Devices')).toBeInTheDocument();
+    expect(screen.getByText('Now')).toBeInTheDocument();
+    expect(screen.getByText('72h Pk')).toBeInTheDocument();
+    expect(screen.getByTestId('state-row-idle')).toBeInTheDocument();
+    expect(screen.getByText('4.2%')).toBeInTheDocument();
+    expect(screen.getByText('95.5%')).toBeInTheDocument();
+  });
+
+  it('hides zero-count states when hideZeroStates is true and supports comparison variant', () => {
+    const viewModel = buildViewModel({
+      hideZeroStates: true,
+      variant: 'comparison',
+      columnLabels: {
+        primary: 'Start',
+        secondary: 'End',
+        tertiary: 'Change',
+      },
+      categories: [
+        {
+          key: 'healthy',
+          label: 'Healthy',
+          color: '#2e7d32',
+          countText: '88.0%',
+          pct: 90,
+          tertiaryText: '+2.0 pp',
+          items: [
+            {
+              key: 'testing',
+              label: 'Testing',
+              color: '#2e7d32',
+              count: 90,
+              countText: '88.0%',
+              pct: 90,
+              tertiaryText: '+2.0 pp',
+            },
+            {
+              key: 'idle',
+              label: 'Idle',
+              color: '#66bb6a',
+              count: 0,
+              countText: '0.0%',
+              pct: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    render(<HealthBreakdownPopoverContent viewModel={viewModel} />);
+
+    expect(screen.getByText('Start')).toBeInTheDocument();
+    expect(screen.getByText('End')).toBeInTheDocument();
+    expect(screen.getByText('Change')).toBeInTheDocument();
+    expect(screen.getAllByText('+2.0 pp').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId('state-row-idle')).not.toBeInTheDocument();
+  });
+});
+
+describe('HealthTooltipFooterMetrics', () => {
+  it('renders derived metrics with optional hover formula tooltips', async () => {
+    render(
+      <HealthTooltipFooterMetrics
+        metrics={[
+          {
+            label: 'In-Service Testing',
+            valueText: '72.0%',
+            secondaryText: 'Peak 78.5%',
+            tooltip: 'Testing / (Idle + Testing)',
+          },
+          {
+            label: 'Operational Time',
+            valueText: '68.4%',
+          },
+        ]}
+      />,
+    );
+
+    const tooltipTrigger = screen.getByText('In-Service Testing');
+    expect(tooltipTrigger).toBeInTheDocument();
+    expect(screen.getByText('72.0%')).toBeInTheDocument();
+    expect(screen.getByText('Peak 78.5%')).toBeInTheDocument();
+    expect(screen.getByText('Operational Time')).toBeInTheDocument();
+    expect(screen.getByText('68.4%')).toBeInTheDocument();
+
+    fireEvent.mouseOver(tooltipTrigger);
+    expect(
+      await screen.findByText('Testing / (Idle + Testing)'),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('HealthSeriesTooltipCard', () => {
+  it('renders 1-column, 2-column, and 3-column modes with overflow notices', () => {
+    const { rerender } = render(
+      <HealthSeriesTooltipCard
+        title="12/10 09:00 GMT-7"
+        subtitle="Health %"
+        columnLabels={{ primary: 'Value' }}
+        rows={[
+          {
+            key: 'alpha',
+            color: '#1a73e8',
+            label: 'alpha',
+            valueText: '95.0%',
+            isHighlighted: true,
+          },
+        ]}
+        hiddenAbove={2}
+        hiddenBelow={1}
+      />,
+    );
+
+    expect(screen.getByText('Value')).toBeInTheDocument();
+    expect(screen.getByText('95.0%')).toBeInTheDocument();
+    expect(screen.getByTestId('trends-tooltip-more-above')).toHaveTextContent(
+      '+2 more series',
+    );
+    expect(screen.getByTestId('trends-tooltip-more-below')).toHaveTextContent(
+      '+1 more series',
+    );
+
+    rerender(
+      <HealthSeriesTooltipCard
+        title="12/10 09:00 GMT-7"
+        subtitle="Health %"
+        columnLabels={{ primary: 'Devices', secondary: 'Value' }}
+        rows={[
+          {
+            key: 'alpha',
+            color: '#1a73e8',
+            label: 'alpha',
+            valueText: '420',
+            secondaryText: '95.0%',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Devices')).toBeInTheDocument();
+    expect(screen.getByText('Value')).toBeInTheDocument();
+    expect(screen.getByText('420')).toBeInTheDocument();
+    expect(screen.getByText('95.0%')).toBeInTheDocument();
+
+    rerender(
+      <HealthSeriesTooltipCard
+        title="12/09 09:00 → 12/10 09:00"
+        badge="24h span"
+        columnLabels={{
+          primary: 'Start',
+          secondary: 'End',
+          tertiary: 'Change',
+        }}
+        rows={[
+          {
+            key: 'alpha',
+            color: '#1a73e8',
+            label: 'alpha',
+            valueText: '91.0%',
+            secondaryText: '95.0%',
+            tertiaryText: '+4.0 pp',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('24h span')).toBeInTheDocument();
+    expect(screen.getByText('Start')).toBeInTheDocument();
+    expect(screen.getByText('End')).toBeInTheDocument();
+    expect(screen.getByText('Change')).toBeInTheDocument();
+    expect(screen.getByText('91.0%')).toBeInTheDocument();
+    expect(screen.getByText('95.0%')).toBeInTheDocument();
+    expect(screen.getByText('+4.0 pp')).toBeInTheDocument();
   });
 });
