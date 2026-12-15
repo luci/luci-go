@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,40 +25,36 @@ import (
 func TestLogStreamEncoding(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Testing log stream key encode/decode`, t, func(t *ftt.Test) {
-		t.Run(`Will encode "quux" into "Key_cXV1eA~~".`, func(t *ftt.Test) {
-			// Note that we test a key whose length is not a multiple of 3 so that we
-			// can assert that the padding is correct, too.
-			enc := encodeKey("quux")
-			assert.Loosely(t, enc, should.Equal("Key_cXV1eA~~"))
+	t.Run(`Will encode "quux" into "Key_cXV1eA~~".`, func(t *testing.T) {
+		// Note that we test a key whose length is not a multiple of 3 so that we
+		// can assert that the padding is correct, too.
+		enc := encodeKey("quux")
+		assert.Loosely(t, enc, should.Equal("Key_cXV1eA~~"))
+	})
+
+	for _, s := range []string{
+		"",
+		"hello",
+		"from the outside",
+		"+-#$!? \t\n",
+	} {
+		t.Run(fmt.Sprintf(`Can encode and decode: %q`, s), func(t *testing.T) {
+			enc := encodeKey(s)
+			assert.Loosely(t, enc, should.HavePrefix(encodedKeyPrefix))
+
+			dec, err := decodeKey(enc)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, dec, should.Equal(s))
 		})
+	}
 
-		for _, s := range []string{
-			"",
-			"hello",
-			"from the outside",
-			"+-#$!? \t\n",
-		} {
-			t.Run(fmt.Sprintf(`Can encode: %q`, s), func(t *ftt.Test) {
-				enc := encodeKey(s)
-				assert.Loosely(t, enc, should.HavePrefix(encodedKeyPrefix))
+	t.Run(`Will fail to decode a string that doesn't begin with the encoded prefix.`, func(t *testing.T) {
+		_, err := decodeKey("foo")
+		assert.Loosely(t, err, should.ErrLike("encoded key missing prefix"))
+	})
 
-				t.Run(`And then decode back into the original string.`, func(t *ftt.Test) {
-					dec, err := decodeKey(enc)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, dec, should.Equal(s))
-				})
-			})
-		}
-
-		t.Run(`Will fail to decode a string that doesn't begin with the encoded prefix.`, func(t *ftt.Test) {
-			_, err := decodeKey("foo")
-			assert.Loosely(t, err, should.ErrLike("encoded key missing prefix"))
-		})
-
-		t.Run(`Will fail to decode a string that's not properly encoded.`, func(t *ftt.Test) {
-			_, err := decodeKey(encodedKeyPrefix + "!!!")
-			assert.Loosely(t, err, should.ErrLike("failed to decode key"))
-		})
+	t.Run(`Will fail to decode a string that's not properly encoded.`, func(t *testing.T) {
+		_, err := decodeKey(encodedKeyPrefix + "!!!")
+		assert.Loosely(t, err, should.ErrLike("failed to decode key"))
 	})
 }

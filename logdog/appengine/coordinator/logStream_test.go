@@ -25,7 +25,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/stringset"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
 	"go.chromium.org/luci/common/testing/truth/failure"
@@ -83,7 +82,9 @@ func updateLogStreamID(ls *LogStream) {
 func TestLogStream(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing log stream`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, time.Time, LogStream, *logpb.LogStreamDescriptor) {
+		t.Helper()
+
 		c, tc := testclock.UseTime(context.Background(), testclock.TestTimeLocal)
 		c = memory.Use(c)
 		ds.GetTestable(c).AutoIndex(true)
@@ -112,143 +113,158 @@ func TestLogStream(t *testing.T) {
 			},
 		}
 
-		t.Run(`Can populate the LogStream with descriptor state.`, func(t *ftt.Test) {
+		return c, now, ls, desc
+	}
+
+	t.Run(`Can populate the LogStream with descriptor state.`, func(t *testing.T) {
+		setupLoaded := func(t *testing.T) (context.Context, LogStream) {
+			t.Helper()
+			c, _, ls, desc := setup(t)
 			assert.Loosely(t, ls.LoadDescriptor(desc), should.BeNil)
 			assert.Loosely(t, ls.Validate(), should.BeNil)
+			return c, ls
+		}
 
-			t.Run(`Will not validate`, func(t *ftt.Test) {
-				t.Run(`Without a valid Prefix`, func(t *ftt.Test) {
-					ls.Prefix = "!!!not a valid prefix!!!"
-					updateLogStreamID(&ls)
+		t.Run(`Will not validate`, func(t *testing.T) {
+			t.Run(`Without a valid Prefix`, func(t *testing.T) {
+				_, ls := setupLoaded(t)
+				ls.Prefix = "!!!not a valid prefix!!!"
+				updateLogStreamID(&ls)
 
-					assert.Loosely(t, ls.Validate(), should.ErrLike("invalid prefix"))
-				})
-				t.Run(`Without a valid Name`, func(t *ftt.Test) {
-					ls.Name = "!!!not a valid name!!!"
-					updateLogStreamID(&ls)
-
-					assert.Loosely(t, ls.Validate(), should.ErrLike("invalid name"))
-				})
-				t.Run(`Without a valid created time`, func(t *ftt.Test) {
-					ls.Created = time.Time{}
-					assert.Loosely(t, ls.Validate(), should.ErrLike("created time is not set"))
-				})
-				t.Run(`With an invalid descriptor protobuf`, func(t *ftt.Test) {
-					ls.Descriptor = []byte{0x00} // Invalid tag, "0".
-					assert.Loosely(t, ls.Validate(), should.ErrLike("could not unmarshal descriptor"))
-				})
+				assert.Loosely(t, ls.Validate(), should.ErrLike("invalid prefix"))
 			})
+			t.Run(`Without a valid Name`, func(t *testing.T) {
+				_, ls := setupLoaded(t)
+				ls.Name = "!!!not a valid name!!!"
+				updateLogStreamID(&ls)
 
-			t.Run(`Can write the LogStream to the Datastore.`, func(t *ftt.Test) {
-				assert.Loosely(t, ds.Put(c, &ls), should.BeNil)
-
-				t.Run(`Can read the LogStream back from the Datastore.`, func(t *ftt.Test) {
-					ls2 := LogStream{ID: ls.ID}
-					assert.Loosely(t, ds.Get(c, &ls2), should.BeNil)
-					assert.Loosely(t, ls2, should.Resemble(ls))
-				})
+				assert.Loosely(t, ls.Validate(), should.ErrLike("invalid name"))
+			})
+			t.Run(`Without a valid created time`, func(t *testing.T) {
+				_, ls := setupLoaded(t)
+				ls.Created = time.Time{}
+				assert.Loosely(t, ls.Validate(), should.ErrLike("created time is not set"))
+			})
+			t.Run(`With an invalid descriptor protobuf`, func(t *testing.T) {
+				_, ls := setupLoaded(t)
+				ls.Descriptor = []byte{0x00} // Invalid tag, "0".
+				assert.Loosely(t, ls.Validate(), should.ErrLike("could not unmarshal descriptor"))
 			})
 		})
 
-		t.Run(`Will refuse to populate from an invalid descriptor.`, func(t *ftt.Test) {
-			desc.StreamType = -1
-			assert.Loosely(t, ls.LoadDescriptor(desc), should.ErrLike("invalid descriptor"))
+		t.Run(`Can write the LogStream to the Datastore.`, func(t *testing.T) {
+			c, ls := setupLoaded(t)
+			assert.Loosely(t, ds.Put(c, &ls), should.BeNil)
+
+			t.Run(`Can read the LogStream back from the Datastore.`, func(t *testing.T) {
+				ls2 := LogStream{ID: ls.ID}
+				assert.Loosely(t, ds.Get(c, &ls2), should.BeNil)
+				assert.Loosely(t, ls2, should.Resemble(ls))
+			})
 		})
+	})
 
-		t.Run(`Writing multiple LogStream entries`, func(t *ftt.Test) {
-			times := map[string]*timestamppb.Timestamp{}
-			streamPaths := []string{
-				"testing/+/foo/bar",
-				"testing/+/foo/bar/baz",
-				"testing/+/baz/qux",
-				"testing/+/cat/dog",
-				"testing/+/cat/bird/dog",
-				"testing/+/bird/plane",
+	t.Run(`Will refuse to populate from an invalid descriptor.`, func(t *testing.T) {
+		_, _, ls, desc := setup(t)
+		desc.StreamType = -1
+		assert.Loosely(t, ls.LoadDescriptor(desc), should.ErrLike("invalid descriptor"))
+	})
+
+	t.Run(`Writing multiple LogStream entries`, func(t *testing.T) {
+		c, now, ls, desc := setup(t)
+		times := map[string]*timestamppb.Timestamp{}
+		streamPaths := []string{
+			"testing/+/foo/bar",
+			"testing/+/foo/bar/baz",
+			"testing/+/baz/qux",
+			"testing/+/cat/dog",
+			"testing/+/cat/bird/dog",
+			"testing/+/bird/plane",
+		}
+		for i, path := range streamPaths {
+			_, splitName := types.StreamPath(path).Split()
+			name := string(splitName)
+
+			lsCopy := ls
+			lsCopy.Name = name
+			lsCopy.Created = ds.RoundTime(now.Add(time.Duration(i) * time.Second))
+			lsCopy.ExpireAt = lsCopy.Created.Add(LogStreamExpiry)
+			updateLogStreamID(&lsCopy)
+
+			descCopy := proto.Clone(desc).(*logpb.LogStreamDescriptor)
+			descCopy.Name = name
+
+			if err := lsCopy.LoadDescriptor(descCopy); err != nil {
+				panic(fmt.Errorf("in %#v: %s", descCopy, err))
 			}
-			for i, path := range streamPaths {
-				_, splitName := types.StreamPath(path).Split()
-				name := string(splitName)
+			assert.Loosely(t, ds.Put(c, &lsCopy), should.BeNil)
 
-				lsCopy := ls
-				lsCopy.Name = name
-				lsCopy.Created = ds.RoundTime(now.Add(time.Duration(i) * time.Second))
-				lsCopy.ExpireAt = lsCopy.Created.Add(LogStreamExpiry)
-				updateLogStreamID(&lsCopy)
+			times[name] = timestamppb.New(lsCopy.Created)
+		}
 
-				descCopy := proto.Clone(desc).(*logpb.LogStreamDescriptor)
-				descCopy.Name = name
-
-				if err := lsCopy.LoadDescriptor(descCopy); err != nil {
-					panic(fmt.Errorf("in %#v: %s", descCopy, err))
-				}
-				assert.Loosely(t, ds.Put(c, &lsCopy), should.BeNil)
-
-				times[name] = timestamppb.New(lsCopy.Created)
+		getAll := func(t *testing.T, q *LogStreamQuery) []*LogStream {
+			t.Helper()
+			var streams []*LogStream
+			for ls, err := range q.Run(c).Results {
+				assert.NoErr(t, err)
+				streams = append(streams, ls)
 			}
+			return streams
+		}
 
-			getAll := func(q *LogStreamQuery) []*LogStream {
-				var streams []*LogStream
-				for ls, err := range q.Run(c).Results {
-					assert.NoErr(t, err)
-					streams = append(streams, ls)
-				}
-				return streams
-			}
-
-			t.Run(`When querying LogStream`, func(t *ftt.Test) {
-				t.Run(`LogStream path queries`, func(t *ftt.Test) {
-					t.Run(`A query for "foo/bar" should return "foo/bar".`, func(t *ftt.Test) {
-						q, err := NewLogStreamQuery("testing/+/foo/bar")
-						assert.Loosely(t, err, should.BeNil)
-
-						assert.Loosely(t, getAll(q), shouldHaveLogPaths("testing/+/foo/bar"))
-					})
-
-					t.Run(`A query for "foo/bar/*" should return "foo/bar/baz".`, func(t *ftt.Test) {
-						q, err := NewLogStreamQuery("testing/+/foo/bar/*")
-						assert.Loosely(t, err, should.BeNil)
-
-						assert.Loosely(t, getAll(q), shouldHaveLogPaths("testing/+/foo/bar/baz"))
-					})
-
-					t.Run(`A query for "foo/**" should return "foo/bar/baz" and "foo/bar".`, func(t *ftt.Test) {
-						q, err := NewLogStreamQuery("testing/+/foo/**")
-						assert.Loosely(t, err, should.BeNil)
-
-						assert.Loosely(t, getAll(q), shouldHaveLogPaths(
-							"testing/+/foo/bar/baz", "testing/+/foo/bar"))
-					})
-
-					t.Run(`A query for "cat/**/dog" should return "cat/dog" and "cat/bird/dog".`, func(t *ftt.Test) {
-						q, err := NewLogStreamQuery("testing/+/cat/**/dog")
-						assert.Loosely(t, err, should.BeNil)
-
-						assert.Loosely(t, getAll(q), shouldHaveLogPaths(
-							"testing/+/cat/bird/dog",
-							"testing/+/cat/dog",
-						))
-					})
-				})
-
-				t.Run(`A timestamp inequality query for all records returns them in reverse order.`, func(t *ftt.Test) {
-					// Reverse "streamPaths".
-					si := make([]string, len(streamPaths))
-					for i := range streamPaths {
-						si[i] = streamPaths[len(streamPaths)-i-1]
-					}
-
-					q, err := NewLogStreamQuery("testing")
+		t.Run(`When querying LogStream`, func(t *testing.T) {
+			t.Run(`LogStream path queries`, func(t *testing.T) {
+				t.Run(`A query for "foo/bar" should return "foo/bar".`, func(t *testing.T) {
+					q, err := NewLogStreamQuery("testing/+/foo/bar")
 					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, getAll(q), shouldHaveLogPaths(si...))
+
+					assert.Loosely(t, getAll(t, q), shouldHaveLogPaths("testing/+/foo/bar"))
 				})
 
-				t.Run(`A query for "cat/**/dog" should return "cat/bird/dog" and "cat/dog".`, func(t *ftt.Test) {
+				t.Run(`A query for "foo/bar/*" should return "foo/bar/baz".`, func(t *testing.T) {
+					q, err := NewLogStreamQuery("testing/+/foo/bar/*")
+					assert.Loosely(t, err, should.BeNil)
+
+					assert.Loosely(t, getAll(t, q), shouldHaveLogPaths("testing/+/foo/bar/baz"))
+				})
+
+				t.Run(`A query for "foo/**" should return "foo/bar/baz" and "foo/bar".`, func(t *testing.T) {
+					q, err := NewLogStreamQuery("testing/+/foo/**")
+					assert.Loosely(t, err, should.BeNil)
+
+					assert.Loosely(t, getAll(t, q), shouldHaveLogPaths(
+						"testing/+/foo/bar/baz", "testing/+/foo/bar"))
+				})
+
+				t.Run(`A query for "cat/**/dog" should return "cat/dog" and "cat/bird/dog".`, func(t *testing.T) {
 					q, err := NewLogStreamQuery("testing/+/cat/**/dog")
 					assert.Loosely(t, err, should.BeNil)
 
-					assert.Loosely(t, getAll(q), shouldHaveLogPaths(
-						"testing/+/cat/bird/dog", "testing/+/cat/dog"))
+					assert.Loosely(t, getAll(t, q), shouldHaveLogPaths(
+						"testing/+/cat/bird/dog",
+						"testing/+/cat/dog",
+					))
 				})
+			})
+
+			t.Run(`A timestamp inequality query for all records returns them in reverse order.`, func(t *testing.T) {
+				// Reverse "streamPaths".
+				si := make([]string, len(streamPaths))
+				for i := range streamPaths {
+					si[i] = streamPaths[len(streamPaths)-i-1]
+				}
+
+				q, err := NewLogStreamQuery("testing")
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, getAll(t, q), shouldHaveLogPaths(si...))
+			})
+
+			t.Run(`A query for "cat/**/dog" should return "cat/bird/dog" and "cat/dog".`, func(t *testing.T) {
+				q, err := NewLogStreamQuery("testing/+/cat/**/dog")
+				assert.Loosely(t, err, should.BeNil)
+
+				assert.Loosely(t, getAll(t, q), shouldHaveLogPaths(
+					"testing/+/cat/bird/dog", "testing/+/cat/dog"))
 			})
 		})
 	})
@@ -257,7 +273,8 @@ func TestLogStream(t *testing.T) {
 func TestNewLogStreamGlob(t *testing.T) {
 	t.Parallel()
 
-	mkLS := func(path string, now time.Time) *LogStream {
+	mkLS := func(t *testing.T, path string, now time.Time) *LogStream {
+		t.Helper()
 		prefix, name := types.StreamPath(path).Split()
 		ret := &LogStream{Created: now, ExpireAt: now.Add(LogStreamExpiry)}
 		assert.Loosely(t, ret.LoadDescriptor(&logpb.LogStreamDescriptor{
@@ -270,7 +287,8 @@ func TestNewLogStreamGlob(t *testing.T) {
 		return ret
 	}
 
-	getAllMatches := func(q *LogStreamQuery, logPaths ...string) []*LogStream {
+	getAllMatches := func(t *testing.T, q *LogStreamQuery, logPaths ...string) []*LogStream {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		ds.GetTestable(ctx).AutoIndex(true)
 		ds.GetTestable(ctx).Consistent(true)
@@ -278,7 +296,7 @@ func TestNewLogStreamGlob(t *testing.T) {
 		logStreams := make([]*LogStream, len(logPaths))
 		now := testclock.TestTimeUTC
 		for i, path := range logPaths {
-			logStreams[i] = mkLS(path, now)
+			logStreams[i] = mkLS(t, path, now)
 			now = now.Add(time.Second)
 		}
 		assert.Loosely(t, ds.Put(ctx, logStreams), should.BeNil)
@@ -291,133 +309,131 @@ func TestNewLogStreamGlob(t *testing.T) {
 		return streams
 	}
 
-	ftt.Run(`A testing query`, t, func(t *ftt.Test) {
-		t.Run(`Will construct a non-globbing query as Prefix/Name equality.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("foo/bar/+/baz/qux")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Will construct a non-globbing query as Prefix/Name equality.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("foo/bar/+/baz/qux")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"foo/bar/+/baz/qux",
+		assert.Loosely(t, getAllMatches(t, q,
+			"foo/bar/+/baz/qux",
 
-				"foo/bar/+/baz/qux/other",
-				"foo/bar/+/baz",
-				"other/prefix/+/baz/qux",
-			), shouldHaveLogPaths(
-				"foo/bar/+/baz/qux",
-			))
-		})
+			"foo/bar/+/baz/qux/other",
+			"foo/bar/+/baz",
+			"other/prefix/+/baz/qux",
+		), shouldHaveLogPaths(
+			"foo/bar/+/baz/qux",
+		))
+	})
 
-		t.Run(`Will refuse to query an invalid Prefix/Name.`, func(t *ftt.Test) {
-			_, err := NewLogStreamQuery("////+/baz/qux")
-			assert.Loosely(t, err, should.ErrLike("prefix invalid"))
+	t.Run(`Will refuse to query an invalid Prefix/Name.`, func(t *testing.T) {
+		_, err := NewLogStreamQuery("////+/baz/qux")
+		assert.Loosely(t, err, should.ErrLike("prefix invalid"))
 
-			_, err = NewLogStreamQuery("foo/bar/+//////")
-			assert.Loosely(t, err, should.ErrLike("name invalid"))
-		})
+		_, err = NewLogStreamQuery("foo/bar/+//////")
+		assert.Loosely(t, err, should.ErrLike("name invalid"))
+	})
 
-		t.Run(`Returns error on empty prefix.`, func(t *ftt.Test) {
-			_, err := NewLogStreamQuery("/+/baz/qux")
-			assert.Loosely(t, err, should.ErrLike("prefix invalid: empty"))
-		})
+	t.Run(`Returns error on empty prefix.`, func(t *testing.T) {
+		_, err := NewLogStreamQuery("/+/baz/qux")
+		assert.Loosely(t, err, should.ErrLike("prefix invalid: empty"))
+	})
 
-		t.Run(`Treats empty name like **.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("baz/qux")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Treats empty name like **.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("baz/qux")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"baz/qux/+/narp",
-				"baz/qux/+/blats/stuff",
-				"baz/qux/+/nerds/cool_pants",
+		assert.Loosely(t, getAllMatches(t, q,
+			"baz/qux/+/narp",
+			"baz/qux/+/blats/stuff",
+			"baz/qux/+/nerds/cool_pants",
 
-				"other/prefix/+/baz/qux",
-			), shouldHaveLogPaths(
-				"baz/qux/+/nerds/cool_pants",
-				"baz/qux/+/blats/stuff",
-				"baz/qux/+/narp",
-			))
-		})
+			"other/prefix/+/baz/qux",
+		), shouldHaveLogPaths(
+			"baz/qux/+/nerds/cool_pants",
+			"baz/qux/+/blats/stuff",
+			"baz/qux/+/narp",
+		))
+	})
 
-		t.Run(`Properly escapes non-* metachars.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("baz/qux/+/hi..../**")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Properly escapes non-* metachars.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("baz/qux/+/hi..../**")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"baz/qux/+/hi....",
-				"baz/qux/+/hi..../some_stuff",
+		assert.Loosely(t, getAllMatches(t, q,
+			"baz/qux/+/hi....",
+			"baz/qux/+/hi..../some_stuff",
 
-				"baz/qux/+/hiblat",
-				"baz/qux/+/hiblat/some_stuff",
-			), shouldHaveLogPaths(
-				"baz/qux/+/hi..../some_stuff",
-				"baz/qux/+/hi....",
-			))
-		})
+			"baz/qux/+/hiblat",
+			"baz/qux/+/hiblat/some_stuff",
+		), shouldHaveLogPaths(
+			"baz/qux/+/hi..../some_stuff",
+			"baz/qux/+/hi....",
+		))
+	})
 
-		t.Run(`Will glob out single Name components.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("pfx/+/foo/*/*/bar/*/baz/qux/*")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Will glob out single Name components.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("pfx/+/foo/*/*/bar/*/baz/qux/*")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"pfx/+/foo/a/b/bar/c/baz/qux/d",
+		assert.Loosely(t, getAllMatches(t, q,
+			"pfx/+/foo/a/b/bar/c/baz/qux/d",
 
-				"pfx/+/foo/bar/baz/qux",
-				"pfx/+/foo/a/extra/b/bar/c/baz/qux/d",
-			), shouldHaveLogPaths(
-				"pfx/+/foo/a/b/bar/c/baz/qux/d",
-			))
-		})
+			"pfx/+/foo/bar/baz/qux",
+			"pfx/+/foo/a/extra/b/bar/c/baz/qux/d",
+		), shouldHaveLogPaths(
+			"pfx/+/foo/a/b/bar/c/baz/qux/d",
+		))
+	})
 
-		t.Run(`Will handle end-of-query globbing.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("pfx/+/foo/*/bar/**")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Will handle end-of-query globbing.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("pfx/+/foo/*/bar/**")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"pfx/+/foo/a/bar",
-				"pfx/+/foo/a/bar/stuff",
-				"pfx/+/foo/a/bar/even/more/stuff",
+		assert.Loosely(t, getAllMatches(t, q,
+			"pfx/+/foo/a/bar",
+			"pfx/+/foo/a/bar/stuff",
+			"pfx/+/foo/a/bar/even/more/stuff",
 
-				"pfx/+/foo/a/extra/bar",
-				"pfx/+/nope/a/bar",
-			), shouldHaveLogPaths(
-				"pfx/+/foo/a/bar/even/more/stuff",
-				"pfx/+/foo/a/bar/stuff",
-				"pfx/+/foo/a/bar",
-			))
-		})
+			"pfx/+/foo/a/extra/bar",
+			"pfx/+/nope/a/bar",
+		), shouldHaveLogPaths(
+			"pfx/+/foo/a/bar/even/more/stuff",
+			"pfx/+/foo/a/bar/stuff",
+			"pfx/+/foo/a/bar",
+		))
+	})
 
-		t.Run(`Will handle beginning-of-query globbing.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("pfx/+/**/foo/*/bar")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Will handle beginning-of-query globbing.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("pfx/+/**/foo/*/bar")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"pfx/+/extra/foo/a/bar",
-				"pfx/+/even/more/extra/foo/a/bar",
-				"pfx/+/foo/a/bar",
+		assert.Loosely(t, getAllMatches(t, q,
+			"pfx/+/extra/foo/a/bar",
+			"pfx/+/even/more/extra/foo/a/bar",
+			"pfx/+/foo/a/bar",
 
-				"pfx/+/foo/a/bar/extra",
-				"pfx/+/foo/bar",
-			), shouldHaveLogPaths(
-				"pfx/+/foo/a/bar",
-				"pfx/+/even/more/extra/foo/a/bar",
-				"pfx/+/extra/foo/a/bar",
-			))
-		})
+			"pfx/+/foo/a/bar/extra",
+			"pfx/+/foo/bar",
+		), shouldHaveLogPaths(
+			"pfx/+/foo/a/bar",
+			"pfx/+/even/more/extra/foo/a/bar",
+			"pfx/+/extra/foo/a/bar",
+		))
+	})
 
-		t.Run(`Can handle middle-of-query globbing.`, func(t *ftt.Test) {
-			q, err := NewLogStreamQuery("pfx/+/*/foo/*/**/bar/*/baz/*")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`Can handle middle-of-query globbing.`, func(t *testing.T) {
+		q, err := NewLogStreamQuery("pfx/+/*/foo/*/**/bar/*/baz/*")
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, getAllMatches(q,
-				"pfx/+/a/foo/b/stuff/bar/c/baz/d",
-				"pfx/+/a/foo/b/lots/of/stuff/bar/c/baz/d",
-				"pfx/+/a/foo/b/bar/c/baz/d",
+		assert.Loosely(t, getAllMatches(t, q,
+			"pfx/+/a/foo/b/stuff/bar/c/baz/d",
+			"pfx/+/a/foo/b/lots/of/stuff/bar/c/baz/d",
+			"pfx/+/a/foo/b/bar/c/baz/d",
 
-				"pfx/+/foo/a/bar/b/baz/c",
-			), shouldHaveLogPaths(
-				"pfx/+/a/foo/b/bar/c/baz/d",
-				"pfx/+/a/foo/b/lots/of/stuff/bar/c/baz/d",
-				"pfx/+/a/foo/b/stuff/bar/c/baz/d",
-			))
-		})
+			"pfx/+/foo/a/bar/b/baz/c",
+		), shouldHaveLogPaths(
+			"pfx/+/a/foo/b/bar/c/baz/d",
+			"pfx/+/a/foo/b/lots/of/stuff/bar/c/baz/d",
+			"pfx/+/a/foo/b/stuff/bar/c/baz/d",
+		))
 	})
 }

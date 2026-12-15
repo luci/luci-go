@@ -28,7 +28,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/rand/cryptorand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -48,24 +47,35 @@ import (
 func TestRegisterPrefix(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`With a testing configuration`, t, func(t *ftt.Test) {
+	randSecret := []byte{
+		250, 18, 249, 42, 251, 224, 15, 133, 8, 208, 232, 59,
+		171, 156, 248, 206, 191, 66, 226, 94, 139, 20, 234, 252,
+		129, 234, 224, 208, 15, 44, 173, 228, 193, 124, 22, 209,
+	}
+	nonce := []byte{
+		20, 57, 74, 77, 46, 8, 108, 144, 0, 31, 138, 106, 154, 46, 215, 125, 142,
+		23, 246, 192, 81, 14, 187, 119, 241, 171, 82, 85, 182, 233, 7, 119,
+	}
+
+	const project = "some-project"
+	const realm = "some-realm"
+
+	type testFixture struct {
+		c   context.Context
+		env *ct.Environment
+		fb  featureBreaker.FeatureBreaker
+		req logdog.RegisterPrefixRequest
+		pfx *coordinator.LogPrefix
+		svr logdog.RegistrationServer
+	}
+
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
 		c, env := ct.Install(t.Context())
 		c, fb := featureBreaker.FilterRDS(c, nil)
 
 		// Mock random number generator so we can predict secrets.
 		c = cryptorand.MockForTest(c, 0)
-		randSecret := []byte{
-			250, 18, 249, 42, 251, 224, 15, 133, 8, 208, 232, 59,
-			171, 156, 248, 206, 191, 66, 226, 94, 139, 20, 234, 252,
-			129, 234, 224, 208, 15, 44, 173, 228, 193, 124, 22, 209,
-		}
-		nonce := []byte{
-			20, 57, 74, 77, 46, 8, 108, 144, 0, 31, 138, 106, 154, 46, 215, 125, 142,
-			23, 246, 192, 81, 14, 187, 119, 241, 171, 82, 85, 182, 233, 7, 119,
-		}
-
-		const project = "some-project"
-		const realm = "some-realm"
 
 		env.AddProject(c, project)
 		env.ActAsWriter(project, realm)
@@ -75,153 +85,175 @@ func TestRegisterPrefix(t *testing.T) {
 			Realm:      realm,
 			Prefix:     "testing/prefix",
 			SourceInfo: []string{"unit test"},
-			OpNonce:    nonce,
+			OpNonce:    append([]byte(nil), nonce...),
 		}
 		pfx := &coordinator.LogPrefix{ID: coordinator.LogPrefixID(types.StreamName(req.Prefix))}
 
-		svr := New()
+		return &testFixture{
+			c:   c,
+			env: env,
+			fb:  fb,
+			req: req,
+			pfx: pfx,
+			svr: New(),
+		}
+	}
 
-		t.Run(`Authorization rules`, func(t *ftt.Test) {
-			const (
-				User   = "user:caller@example.com"
-				Anon   = "anonymous:anonymous"
-				Legacy = "user:legacy-caller@example.com"
-			)
-			const (
-				NoRealm        = ""
-				AllowedRealm   = "allowed"
-				ForbiddenRealm = "forbidden"
-			)
+	t.Run(`Authorization rules`, func(t *testing.T) {
+		const (
+			User   = "user:caller@example.com"
+			Anon   = "anonymous:anonymous"
+			Legacy = "user:legacy-caller@example.com"
+		)
+		const (
+			NoRealm        = ""
+			AllowedRealm   = "allowed"
+			ForbiddenRealm = "forbidden"
+		)
 
-			realm := func(short string) string {
-				return realms.Join(project, short)
-			}
-			authDB := authtest.NewFakeDB(
-				authtest.MockPermission(User, realm(AllowedRealm), coordinator.PermLogsCreate),
-				authtest.MockPermission(Legacy, realm(realms.LegacyRealm), coordinator.PermLogsCreate),
-			)
+		realm := func(short string) string {
+			return realms.Join(project, short)
+		}
+		authDB := authtest.NewFakeDB(
+			authtest.MockPermission(User, realm(AllowedRealm), coordinator.PermLogsCreate),
+			authtest.MockPermission(Legacy, realm(realms.LegacyRealm), coordinator.PermLogsCreate),
+		)
 
-			cases := []struct {
-				ident identity.Identity // who's making the call
-				realm string            // the realm in the RPC
-				code  codes.Code        // the expected gRPC code
-			}{
-				{User, AllowedRealm, codes.OK},
-				{User, ForbiddenRealm, codes.PermissionDenied},
-				{Anon, ForbiddenRealm, codes.Unauthenticated},
+		cases := []struct {
+			ident identity.Identity // who's making the call
+			realm string            // the realm in the RPC
+			code  codes.Code        // the expected gRPC code
+		}{
+			{User, AllowedRealm, codes.OK},
+			{User, ForbiddenRealm, codes.PermissionDenied},
+			{Anon, ForbiddenRealm, codes.Unauthenticated},
 
-				// Fallback to "@legacy" realm.
-				{User, NoRealm, codes.PermissionDenied},
-				{Legacy, NoRealm, codes.OK},
-				{Anon, NoRealm, codes.Unauthenticated},
-			}
+			// Fallback to "@legacy" realm.
+			{User, NoRealm, codes.PermissionDenied},
+			{Legacy, NoRealm, codes.OK},
+			{Anon, NoRealm, codes.Unauthenticated},
+		}
 
-			for i, test := range cases {
-				t.Run(fmt.Sprintf("Case #%d", i), func(t *ftt.Test) {
-					// Note: this overrides mocks set by ActAsWriter.
-					c := auth.WithState(c, &authtest.FakeState{
-						Identity: test.ident,
-						FakeDB:   authDB,
-					})
-					req.Realm = test.realm
-					_, err := svr.RegisterPrefix(c, &req)
-					assert.Loosely(t, status.Code(err), should.Equal(test.code))
+		for i, test := range cases {
+			t.Run(fmt.Sprintf("Case #%d", i), func(t *testing.T) {
+				f := setup(t)
+				// Note: this overrides mocks set by ActAsWriter.
+				c := auth.WithState(f.c, &authtest.FakeState{
+					Identity: test.ident,
+					FakeDB:   authDB,
 				})
-			}
-		})
+				f.req.Realm = test.realm
+				_, err := f.svr.RegisterPrefix(c, &f.req)
+				assert.Loosely(t, status.Code(err), should.Equal(test.code))
+			})
+		}
+	})
 
-		t.Run(`Will register a new prefix.`, func(t *ftt.Test) {
-			resp, err := svr.RegisterPrefix(c, &req)
+	t.Run(`Will register a new prefix.`, func(t *testing.T) {
+		setupRegistered := func(t *testing.T) *testFixture {
+			t.Helper()
+			f := setup(t)
+			resp, err := f.svr.RegisterPrefix(f.c, &f.req)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, resp, should.Resemble(&logdog.RegisterPrefixResponse{
 				LogBundleTopic: "projects/logdog-app-id/topics/test-topic",
 				Secret:         randSecret,
 			}))
 
-			ct.WithProjectNamespace(c, project, func(c context.Context) {
-				assert.Loosely(t, ds.Get(c, pfx), should.BeNil)
+			ct.WithProjectNamespace(f.c, project, func(c context.Context) {
+				assert.Loosely(t, ds.Get(c, f.pfx), should.BeNil)
 			})
-			assert.Loosely(t, pfx, should.Resemble(&coordinator.LogPrefix{
+			assert.Loosely(t, f.pfx, should.Resemble(&coordinator.LogPrefix{
 				Schema:  coordinator.CurrentSchemaVersion,
-				ID:      pfx.ID,
+				ID:      f.pfx.ID,
 				Prefix:  "testing/prefix",
 				Realm:   realms.Join(project, realm),
-				Created: ds.RoundTime(clock.Now(c)),
+				Created: ds.RoundTime(clock.Now(f.c)),
 				Source:  []string{"unit test"},
 				Secret:  randSecret,
 				OpNonce: nonce,
 
 				// 24 hours is default service prefix expiration.
-				Expiration: ds.RoundTime(clock.Now(c).Add(24 * time.Hour)),
+				Expiration: ds.RoundTime(clock.Now(f.c).Add(24 * time.Hour)),
 			}))
+			return f
+		}
 
-			t.Run(`Will refuse to register it again without nonce.`, func(t *ftt.Test) {
-				req.OpNonce = nil
-				_, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
-			})
+		setupRegistered(t)
 
-			t.Run(`Is happy to return the same data if the nonce matches.`, func(t *ftt.Test) {
-				resp, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, resp, should.Resemble(&logdog.RegisterPrefixResponse{
-					LogBundleTopic: "projects/logdog-app-id/topics/test-topic",
-					Secret:         randSecret,
-				}))
-			})
-
-			t.Run(`Expires the nonce after 15 minutes.`, func(t *ftt.Test) {
-				env.Clock.Add(coordinator.RegistrationNonceTimeout + time.Second)
-				_, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
-			})
+		t.Run(`Will refuse to register it again without nonce.`, func(t *testing.T) {
+			f := setupRegistered(t)
+			f.req.OpNonce = nil
+			_, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
 		})
 
-		t.Run(`Uses the correct prefix expiration`, func(t *ftt.Test) {
-			t.Run(`When service, project, and request have expiration, chooses smallest.`, func(t *ftt.Test) {
-				env.ModProjectConfig(c, project, func(pcfg *svcconfig.ProjectConfig) {
-					pcfg.PrefixExpiration = durationpb.New(time.Hour)
-				})
-				req.Expiration = durationpb.New(time.Minute)
-
-				_, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, should.BeNil)
-
-				ct.WithProjectNamespace(c, project, func(c context.Context) {
-					assert.Loosely(t, ds.Get(c, pfx), should.BeNil)
-				})
-				assert.Loosely(t, pfx.Expiration, should.Resemble(clock.Now(c).Add(time.Minute)))
-			})
-
-			t.Run(`When service, and project have expiration, chooses smallest.`, func(t *ftt.Test) {
-				env.ModProjectConfig(c, project, func(pcfg *svcconfig.ProjectConfig) {
-					pcfg.PrefixExpiration = durationpb.New(time.Hour)
-				})
-
-				_, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, should.BeNil)
-
-				ct.WithProjectNamespace(c, project, func(c context.Context) {
-					assert.Loosely(t, ds.Get(c, pfx), should.BeNil)
-				})
-				assert.Loosely(t, pfx.Expiration, should.Resemble(clock.Now(c).Add(time.Hour)))
-			})
-
-			t.Run(`When no expiration is defined, failed with internal error.`, func(t *ftt.Test) {
-				env.ModServiceConfig(c, func(cfg *svcconfig.Config) {
-					cfg.Coordinator.PrefixExpiration = nil
-				})
-
-				_, err := svr.RegisterPrefix(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("no prefix expiration defined"))
-			})
+		t.Run(`Is happy to return the same data if the nonce matches.`, func(t *testing.T) {
+			f := setupRegistered(t)
+			resp, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, resp, should.Resemble(&logdog.RegisterPrefixResponse{
+				LogBundleTopic: "projects/logdog-app-id/topics/test-topic",
+				Secret:         randSecret,
+			}))
 		})
 
-		t.Run(`Will fail to register the prefix if Put is broken.`, func(t *ftt.Test) {
-			fb.BreakFeatures(errors.New("test error"), "PutMulti")
-			_, err := svr.RegisterPrefix(c, &req)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		t.Run(`Expires the nonce after 15 minutes.`, func(t *testing.T) {
+			f := setupRegistered(t)
+			f.env.Clock.Add(coordinator.RegistrationNonceTimeout + time.Second)
+			_, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.AlreadyExists))
 		})
+	})
+
+	t.Run(`Uses the correct prefix expiration`, func(t *testing.T) {
+		t.Run(`When service, project, and request have expiration, chooses smallest.`, func(t *testing.T) {
+			f := setup(t)
+			f.env.ModProjectConfig(f.c, project, func(pcfg *svcconfig.ProjectConfig) {
+				pcfg.PrefixExpiration = durationpb.New(time.Hour)
+			})
+			f.req.Expiration = durationpb.New(time.Minute)
+
+			_, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, should.BeNil)
+
+			ct.WithProjectNamespace(f.c, project, func(c context.Context) {
+				assert.Loosely(t, ds.Get(c, f.pfx), should.BeNil)
+			})
+			assert.Loosely(t, f.pfx.Expiration, should.Resemble(clock.Now(f.c).Add(time.Minute)))
+		})
+
+		t.Run(`When service, and project have expiration, chooses smallest.`, func(t *testing.T) {
+			f := setup(t)
+			f.env.ModProjectConfig(f.c, project, func(pcfg *svcconfig.ProjectConfig) {
+				pcfg.PrefixExpiration = durationpb.New(time.Hour)
+			})
+
+			_, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, should.BeNil)
+
+			ct.WithProjectNamespace(f.c, project, func(c context.Context) {
+				assert.Loosely(t, ds.Get(c, f.pfx), should.BeNil)
+			})
+			assert.Loosely(t, f.pfx.Expiration, should.Resemble(clock.Now(f.c).Add(time.Hour)))
+		})
+
+		t.Run(`When no expiration is defined, failed with internal error.`, func(t *testing.T) {
+			f := setup(t)
+			f.env.ModServiceConfig(f.c, func(cfg *svcconfig.Config) {
+				cfg.Coordinator.PrefixExpiration = nil
+			})
+
+			_, err := f.svr.RegisterPrefix(f.c, &f.req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("no prefix expiration defined"))
+		})
+	})
+
+	t.Run(`Will fail to register the prefix if Put is broken.`, func(t *testing.T) {
+		f := setup(t)
+		f.fb.BreakFeatures(errors.New("test error"), "PutMulti")
+		_, err := f.svr.RegisterPrefix(f.c, &f.req)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
 	})
 }

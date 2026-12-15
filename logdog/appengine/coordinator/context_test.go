@@ -21,7 +21,6 @@ import (
 	"github.com/golang/protobuf/proto"
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	cfglib "go.chromium.org/luci/config"
@@ -39,34 +38,38 @@ import (
 func TestWithProjectNamespace(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing environment`, t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := context.Background()
 		ctx = memory.Use(ctx)
 
-		ctx = withProjectConfigs(ctx, map[string]*svcconfig.ProjectConfig{
+		return withProjectConfigs(ctx, map[string]*svcconfig.ProjectConfig{
 			"existing": {ArchiveGsBucket: "some-bucket"},
 		})
+	}
 
-		t.Run(`Entering existing project`, func(t *ftt.Test) {
-			assert.Loosely(t, WithProjectNamespace(&ctx, "existing"), should.BeNil)
-			assert.Loosely(t, Project(ctx), should.Equal("existing"))
-			cfg, err := ProjectConfig(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cfg.ArchiveGsBucket, should.Equal("some-bucket"))
+	t.Run(`Entering existing project`, func(t *testing.T) {
+		ctx := setup(t)
+		assert.Loosely(t, WithProjectNamespace(&ctx, "existing"), should.BeNil)
+		assert.Loosely(t, Project(ctx), should.Equal("existing"))
+		cfg, err := ProjectConfig(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, cfg.ArchiveGsBucket, should.Equal("some-bucket"))
+	})
+
+	t.Run(`Entering non-existing project`, func(t *testing.T) {
+		t.Run(`Anonymous`, func(t *testing.T) {
+			ctx := setup(t)
+			err := WithProjectNamespace(&ctx, "non-existing")
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
 		})
-
-		t.Run(`Entering non-existing project`, func(t *ftt.Test) {
-			t.Run(`Anonymous`, func(t *ftt.Test) {
-				err := WithProjectNamespace(&ctx, "non-existing")
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
+		t.Run(`Non-anonymous`, func(t *testing.T) {
+			ctx := setup(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: "user:someone@example.com",
 			})
-			t.Run(`Non-anonymous`, func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: "user:someone@example.com",
-				})
-				err := WithProjectNamespace(&ctx, "non-existing")
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			})
+			err := WithProjectNamespace(&ctx, "non-existing")
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 	})
 }
