@@ -171,19 +171,21 @@ func reportMaxAge(ctx context.Context, project, bucket, legacyBucket, builder st
 
 	base := pb.CustomMetricBase_CUSTOM_METRIC_BASE_MAX_AGE_SCHEDULED
 	cms, cmNames := getBuilderDefinedMetricsPerBase(ctx, base, bldrDefinedMetrics)
-	cmRes := make(map[string]time.Time)
+	cmRes := make(map[string]time.Time, len(cmNames))
 	var mu sync.Mutex
 	for _, name := range cmNames {
-		wg.Go(func() (err error) {
+		wg.Go(func() error {
 			b, err := datastore.RunQuery[*model.Build](ctx, q.Eq("custom_builder_max_age_metrics", name)).AsSlice()
 			if err != nil {
 				return err
 			}
+			var ct time.Time
 			if len(b) > 0 {
-				mu.Lock()
-				cmRes[name] = b[0].CreateTime
-				mu.Unlock()
+				ct = b[0].CreateTime
 			}
+			mu.Lock()
+			cmRes[name] = ct
+			mu.Unlock()
 			return nil
 		})
 	}
@@ -217,10 +219,14 @@ func reportMaxAge(ctx context.Context, project, bucket, legacyBucket, builder st
 
 	// Report all custom metrics that we managed to fetch successfully.
 	for _, name := range cmNames {
-		if cmRes[name].IsZero() {
+		ct, ok := cmRes[name]
+		if !ok {
 			continue
 		}
-		max := now.Sub(cmRes[name]).Seconds()
+		var max float64
+		if !ct.IsZero() {
+			max = now.Sub(ct).Seconds()
+		}
 		cms.Report(ctx, &Report{
 			Base:  base,
 			Name:  name,

@@ -16,6 +16,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"go.chromium.org/luci/common/tsmon"
 	"go.chromium.org/luci/common/tsmon/distribution"
 	"go.chromium.org/luci/common/tsmon/target"
+	"go.chromium.org/luci/gae/filter/featureBreaker"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
 
@@ -227,7 +229,7 @@ func TestReportBuilderMetrics(t *testing.T) {
 						assert.Loosely(t, ReportBuilderMetrics(ctx), should.BeNil)
 						res, err := GetCustomMetricsData(ctx, base, name, nil)
 						assert.Loosely(t, err, should.BeNil)
-						assert.Loosely(t, res, should.BeNil)
+						assert.Loosely(t, res, should.Equal(0.0))
 					})
 
 					t.Run("work", func(t *ftt.Test) {
@@ -238,6 +240,26 @@ func TestReportBuilderMetrics(t *testing.T) {
 						res, err := GetCustomMetricsData(ctx, base, name, nil)
 						assert.Loosely(t, err, should.BeNil)
 						assert.Loosely(t, res, should.Equal(age))
+
+						t.Run("drops to 0 when queue drains", func(t *ftt.Test) {
+							builds[0].Proto.Status = pb.Status_STARTED
+							assert.Loosely(t, datastore.Put(ctx, builds[0]), should.BeNil)
+							assert.Loosely(t, ReportBuilderMetrics(ctx), should.BeNil)
+
+							res, err := GetCustomMetricsData(ctx, base, name, nil)
+							assert.Loosely(t, err, should.BeNil)
+							assert.Loosely(t, res, should.Equal(0.0))
+						})
+
+						t.Run("datastore error preserves existing metric", func(t *ftt.Test) {
+							errCtx, fb := featureBreaker.FilterRDS(ctx, nil)
+							fb.BreakFeatures(errors.New("datastore error"), "RunQuery")
+							assert.Loosely(t, reportMaxAge(errCtx, prj, bkt, bkt, "b1", []string{name}), should.NotBeNil)
+
+							res, err := GetCustomMetricsData(ctx, base, name, nil)
+							assert.Loosely(t, err, should.BeNil)
+							assert.Loosely(t, res, should.Equal(age))
+						})
 					})
 				})
 			})
