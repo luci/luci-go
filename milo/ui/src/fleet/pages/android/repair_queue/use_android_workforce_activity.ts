@@ -42,6 +42,8 @@ const ANDROID_TIMEFRAME_TO_PROTO: Record<
 export const useAndroidWorkforceActivity = (
   workspace: AndroidPageWorkspace,
   timeframe: TimeframeOption,
+  siteId = '',
+  enabled = true,
 ) => {
   const client = useFleetConsoleClient();
   const request = useMemo(
@@ -49,12 +51,14 @@ export const useAndroidWorkforceActivity = (
       GetAndroidWorkforceActivityRequest.fromPartial({
         workspace: toAndroidWorkspaceEnum(workspace),
         timeframe: ANDROID_TIMEFRAME_TO_PROTO[timeframe],
+        siteId,
       }),
-    [workspace, timeframe],
+    [workspace, timeframe, siteId],
   );
   return useQuery({
     ...client.GetAndroidWorkforceActivity.query(request),
     queryKey: [...ANDROID_WORKFORCE_ACTIVITY_QUERY_KEY, request],
     refetchInterval: 10000,
+    enabled,
   });
 };

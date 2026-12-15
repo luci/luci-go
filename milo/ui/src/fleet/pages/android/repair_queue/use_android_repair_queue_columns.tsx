@@ -79,6 +79,7 @@ export const useAndroidRepairQueueColumns = (
 ) => {
   const { mutate: claimTask, isPending: isClaimPending } =
     useClaimAndroidRepairTask({
+      siteId,
       onError: (err) => {
         onError?.(getErrorMessage(err, 'claim repair task'));
       },

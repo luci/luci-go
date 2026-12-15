@@ -261,4 +261,172 @@ describe('<AndroidWorkforceActivityView /> (Full Page Integration with Fake pRPC
       timeframe: 'TIMEFRAME_1D',
     });
   });
+
+  it('hides the site selector when enablePhysicalSites is false', async () => {
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(false);
+    given.workforceActivity({ technicians: [] });
+
+    when.viewIsRendered({ workspace: 'Android' });
+
+    await then.kpiCardIsVisible('Active Repairers', '0');
+    then.siteSelectorIsHidden();
+  });
+
+  it('scopes workforce activity by ?site=, switches sites, persists to localStorage, and returns site to queue', async () => {
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(true);
+    given.physicalSites([
+      {
+        id: 'US-SJC-MDPT9',
+        name: 'MDPT9 Lab',
+        androidFilter: 'lab_name = "sjc-mdpt9"',
+      },
+      {
+        id: 'US-MTV-1950',
+        name: 'MTV 1950',
+        androidFilter: 'lab_name = "atc"',
+      },
+    ]);
+    given.workforceActivity({
+      activeRepairers: 1,
+      technicians: [anAndroidTechnician({ name: 'Casey Kim' })],
+    });
+    given.initialUrl('/?site=us-sjc-mdpt9');
+
+    when.viewIsRendered({ workspace: 'Android' });
+
+    await then.siteSelectorShows('Site: US-SJC-MDPT9');
+    await then.textIsVisible('Casey Kim');
+    await waitFor(() => {
+      then.rpcWasCalledWith('GetAndroidWorkforceActivity', {
+        workspace: 'ANDROID_WORKSPACE_ANDROID',
+        timeframe: 'TIMEFRAME_1D',
+        siteId: 'US-SJC-MDPT9',
+      });
+    });
+
+    await when.userSelectsSite('US-MTV-1950');
+    await then.siteSelectorShows('Site: US-MTV-1950');
+    then.searchParamIs('site', 'US-MTV-1950');
+    expect(
+      window.localStorage.getItem('fleet-console:selected-repair-site:android'),
+    ).toBe('US-MTV-1950');
+    await waitFor(() => {
+      then.rpcWasCalledWith('GetAndroidWorkforceActivity', {
+        workspace: 'ANDROID_WORKSPACE_ANDROID',
+        timeframe: 'TIMEFRAME_1D',
+        siteId: 'US-MTV-1950',
+      });
+    });
+
+    await when.userClicksBackToQueue();
+    then.navigatedTo('/ui/fleet/p/android/repairs');
+    then.searchParamIs('site', 'US-MTV-1950');
+    then.searchParamIs('view', 'queue');
+  });
+
+  it('gates GetAndroidWorkforceActivity while PhysicalSites load for a non-empty ?site=', async () => {
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(true);
+    const sitesRpc = given.deferredPhysicalSites();
+    given.workforceActivity({
+      activeRepairers: 1,
+      technicians: [anAndroidTechnician({ name: 'Morgan Diaz' })],
+    });
+    given.initialUrl('/?site=US-SJC-MDPT9');
+
+    when.viewIsRendered({ workspace: 'Android' });
+
+    then.rpcWasNotCalled('GetAndroidWorkforceActivity');
+
+    await sitesRpc.resolveWith({
+      physicalSites: [
+        {
+          id: 'US-SJC-MDPT9',
+          name: 'MDPT9 Lab',
+          platformFilters: [
+            { platform: 'ANDROID', filter: 'lab_name = "sjc-mdpt9"' },
+          ],
+        },
+      ],
+    });
+
+    await then.textIsVisible('Morgan Diaz');
+    then.rpcWasCalledWith('GetAndroidWorkforceActivity', {
+      workspace: 'ANDROID_WORKSPACE_ANDROID',
+      timeframe: 'TIMEFRAME_1D',
+      siteId: 'US-SJC-MDPT9',
+    });
+  });
+
+  it('restores stored workspace site from localStorage when ?site= is omitted and propagates it on Back to queue', async () => {
+    window.localStorage.setItem(
+      'fleet-console:selected-repair-site:pixel',
+      'US-MTV-1950',
+    );
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(true);
+    given.physicalSites([
+      {
+        id: 'US-MTV-1950',
+        name: 'MTV 1950',
+        androidFilter: 'lab_name = "atc"',
+      },
+    ]);
+    given.workforceActivity({ technicians: [] });
+
+    when.viewIsRendered({ workspace: 'Pixel' });
+
+    await then.siteSelectorShows('Site: US-MTV-1950');
+    await waitFor(() => {
+      then.rpcWasCalledWith('GetAndroidWorkforceActivity', {
+        workspace: 'ANDROID_WORKSPACE_PIXEL',
+        timeframe: 'TIMEFRAME_1D',
+        siteId: 'US-MTV-1950',
+      });
+    });
+
+    await when.userClicksBackToQueue();
+    then.navigatedTo('/ui/fleet/p/pixel/repairs');
+    then.searchParamIs('site', 'US-MTV-1950');
+    then.searchParamIs('view', 'queue');
+  });
+
+  it('clears unrecognized ?site= param when navigating Back to queue', async () => {
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(true);
+    given.physicalSites([
+      {
+        id: 'US-SJC-MDPT9',
+        name: 'MDPT9 Lab',
+        androidFilter: 'lab_name = "sjc-mdpt9"',
+      },
+    ]);
+    given.workforceActivity({ technicians: [] });
+    given.initialUrl('/?site=UNKNOWN-SITE');
+
+    when.viewIsRendered({ workspace: 'Android' });
+
+    await then.siteSelectorShows('All sites');
+    await when.userClicksBackToQueue();
+    then.navigatedTo('/ui/fleet/p/android/repairs');
+    then.searchParamIs('site', null);
+    then.searchParamIs('view', 'queue');
+  });
+
+  it('clears stale ?site= param on Back to queue when enablePhysicalSites is false', async () => {
+    given.allFlagsEnabled();
+    given.physicalSitesEnabled(false);
+    given.workforceActivity({ technicians: [] });
+    given.initialUrl('/?site=US-SJC-MDPT9');
+
+    when.viewIsRendered({ workspace: 'Android' });
+
+    await then.kpiCardIsVisible('Active Repairers', '0');
+    await when.userClicksBackToQueue();
+    then.navigatedTo('/ui/fleet/p/android/repairs');
+    then.searchParamIs('site', null);
+    then.searchParamIs('view', 'queue');
+  });
 });

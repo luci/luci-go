@@ -12,10 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { enablePhysicalSites } from '@/fleet/features';
 import {
   anAndroidPriorityRule,
   anAndroidRepairQueueItem,
 } from '@/fleet/testing_tools/builders/android_repair_queue_item_builder';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
+import {
+  Platform,
+  PlatformDeviceFilter,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { given } from './android_repair_dashboard_given';
 import { then } from './android_repair_dashboard_then';
@@ -202,5 +208,37 @@ describe('<AndroidRepairDashboard /> (Repair Queue & Claiming)', () => {
     when.dashboardIsRendered('Android');
     await then.errorAlertIsVisible('Error Loading Android Repair Queue');
     await then.errorAlertIsVisible(/Android rules unavailable/i);
+  });
+
+  it('forwards active siteId on ClaimAndroidRepairTask when claiming from a site-scoped queue', async () => {
+    given.featureFlag(enablePhysicalSites, true);
+    fakeFleetConsoleBackend.physicalSites.seed([
+      {
+        id: 'SITE-ALPHA',
+        name: 'Alpha Lab',
+        platformFilters: [
+          PlatformDeviceFilter.fromPartial({
+            platform: Platform.ANDROID,
+            filter: 'lab_name = "MTV-1"',
+          }),
+        ],
+      },
+    ]);
+    given.initialUrl('/?site=SITE-ALPHA');
+    given.repairQueue([
+      anAndroidRepairQueueItem(1)
+        .withDeviceId('android-device-101')
+        .withLab('MTV-1')
+        .unclaimed(),
+    ]);
+
+    when.dashboardIsRendered('Android');
+    await when.userClaimsTask('android-device-101');
+    await then.repairTaskIsClaimed('android-device-101');
+
+    then.rpcWasCalledWith('ClaimAndroidRepairTask', {
+      taskId: '101',
+      siteId: 'SITE-ALPHA',
+    });
   });
 });

@@ -153,4 +153,47 @@ describe('<AndroidMyRepairTasksActions />', () => {
     expect(filter).not.toContain('other-dev');
     expect(filter).not.toContain('unclaimed-dev');
   });
+
+  it('passes siteId and gates the query while site resolution is pending', () => {
+    const spy = mockQueue([item('d1', DEVICE, ME, '1')]);
+    const { rerender } = render(
+      <FakeAuthStateProvider value={{ identity: `user:${ME}`, email: ME }}>
+        <AndroidMyRepairTasksActions
+          workspace="Android"
+          siteId="US-MTV-1950"
+          isSitePending
+        />
+      </FakeAuthStateProvider>,
+    );
+
+    expect(spy).toHaveBeenCalledWith(
+      ListAndroidRepairQueueRequest.fromPartial({
+        pageSize: 100,
+        pageToken: '',
+        workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
+        siteId: 'US-MTV-1950',
+      }),
+      { enabled: false },
+    );
+
+    rerender(
+      <FakeAuthStateProvider value={{ identity: `user:${ME}`, email: ME }}>
+        <AndroidMyRepairTasksActions
+          workspace="Android"
+          siteId="US-MTV-1950"
+          isSitePending={false}
+        />
+      </FakeAuthStateProvider>,
+    );
+
+    expect(spy).toHaveBeenLastCalledWith(
+      ListAndroidRepairQueueRequest.fromPartial({
+        pageSize: 100,
+        pageToken: '',
+        workspace: AndroidWorkspace.ANDROID_WORKSPACE_ANDROID,
+        siteId: 'US-MTV-1950',
+      }),
+      { enabled: true },
+    );
+  });
 });

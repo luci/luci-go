@@ -114,6 +114,7 @@ describe('<AndroidRepairDashboard />', () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
+    window.localStorage.clear();
     queryClient = new QueryClient({
       defaultOptions: {
         queries: {
@@ -128,6 +129,7 @@ describe('<AndroidRepairDashboard />', () => {
   });
 
   afterEach(() => {
+    window.localStorage.clear();
     jest.restoreAllMocks();
   });
 
@@ -1106,6 +1108,165 @@ describe('<AndroidRepairDashboard />', () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId('location-search')).toHaveTextContent(
       '?site=US-SJC-MDPT9',
+    );
+  });
+
+  it('persists selected site per workspace in localStorage, isolates Android vs Pixel, and clears on All sites', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    jest.spyOn(UsePhysicalSitesModule, 'usePhysicalSites').mockReturnValue({
+      sites: [
+        PhysicalSite.fromPartial({
+          id: 'SITE-ALPHA',
+          name: 'Alpha Lab',
+          platformFilters: [
+            PlatformDeviceFilter.fromPartial({
+              platform: Platform.ANDROID,
+              filter: 'lab_name = "alpha"',
+            }),
+          ],
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+    const mockClaimHook = jest
+      .spyOn(UseClaimAndroidRepairTaskModule, 'useClaimAndroidRepairTask')
+      .mockReturnValue({
+        mutate: jest.fn(),
+        isPending: false,
+      } as unknown as ReturnType<
+        typeof UseClaimAndroidRepairTaskModule.useClaimAndroidRepairTask
+      >);
+    jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: { repairQueueItems: [], totalSize: 0, nextPageToken: '' },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    const first = renderDashboard('Android');
+    fireEvent.click(screen.getByTestId('android-repair-site-select'));
+    fireEvent.click(
+      screen.getByTestId('android-repair-site-option-SITE-ALPHA'),
+    );
+    expect(
+      window.localStorage.getItem('fleet-console:selected-repair-site:android'),
+    ).toBe('SITE-ALPHA');
+    expect(mockClaimHook).toHaveBeenLastCalledWith(
+      expect.objectContaining({ siteId: 'SITE-ALPHA' }),
+    );
+    first.unmount();
+
+    // Remounting Android without ?site= restores SITE-ALPHA from localStorage.
+    const second = renderDashboard('Android');
+    expect(screen.getByTestId('android-repair-site-select')).toHaveTextContent(
+      'Site: SITE-ALPHA',
+    );
+    second.unmount();
+
+    // Pixel workspace uses an isolated key and remains on All sites.
+    const pixel = renderDashboard('Pixel');
+    expect(screen.getByTestId('android-repair-site-select')).toHaveTextContent(
+      'All sites',
+    );
+    pixel.unmount();
+
+    // Selecting All sites in Android clears the stored Android key.
+    const third = renderDashboard('Android');
+    fireEvent.click(screen.getByTestId('android-repair-site-select'));
+    fireEvent.click(screen.getByTestId('android-repair-site-option-all'));
+    expect(
+      window.localStorage.getItem('fleet-console:selected-repair-site:android'),
+    ).toBeNull();
+    expect(screen.getByTestId('android-repair-site-select')).toHaveTextContent(
+      'All sites',
+    );
+    third.unmount();
+  });
+
+  it('preserves ?site= when usePhysicalSites fails and does not block All sites while loading', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    const mockUseSites = jest
+      .spyOn(UsePhysicalSitesModule, 'usePhysicalSites')
+      .mockReturnValue({
+        sites: [],
+        isLoading: true,
+        isError: false,
+        error: null,
+      } as unknown as ReturnType<
+        typeof UsePhysicalSitesModule.usePhysicalSites
+      >);
+    const mockUseRules = jest.spyOn(
+      UseAndroidPriorityRulesModule,
+      'useAndroidPriorityRules',
+    );
+    const mockUseQueue = jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: { repairQueueItems: [], totalSize: 0, nextPageToken: '' },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    // 1. Bare URL + no localStorage while PhysicalSites loads -> no All sites waterfall.
+    const bare = renderDashboard('Android');
+    expect(mockUseRules).toHaveBeenCalledWith('Android', '', true);
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: '' }),
+      { enabled: true },
+    );
+    bare.unmount();
+
+    // 2. PhysicalSites error -> preserve ?site=SITE-ALPHA instead of resetting to All sites.
+    mockUseSites.mockReturnValue({
+      sites: [],
+      isLoading: false,
+      isError: true,
+      error: new Error('unavailable'),
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FakeContextProvider
+          mountedPath="/p/:platform/repairs"
+          routerOptions={{
+            initialEntries: ['/p/android/repairs?site=SITE-ALPHA'],
+          }}
+        >
+          <SettingsProvider>
+            <ShortcutProvider>
+              <AndroidRepairDashboard workspace="Android" />
+            </ShortcutProvider>
+          </SettingsProvider>
+        </FakeContextProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('android-repair-site-select')).toHaveTextContent(
+      'Site: SITE-ALPHA',
+    );
+    expect(mockUseRules).toHaveBeenLastCalledWith(
+      'Android',
+      'SITE-ALPHA',
+      true,
+    );
+    expect(mockUseQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: 'SITE-ALPHA' }),
+      { enabled: true },
     );
   });
 });

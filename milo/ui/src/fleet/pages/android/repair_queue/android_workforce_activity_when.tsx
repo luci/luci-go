@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 
 import { TimeframeOption } from '@/fleet/components/repair_queue/workforce_helpers';
 import {
@@ -58,5 +58,16 @@ export const when = {
 
   async userClicksBackToQueue() {
     await genericWhen.userClicksButton(/Prioritized Manual Repair Queue/i);
+  },
+
+  async userSelectsSite(siteId: string) {
+    await getUser().click(
+      await screen.findByTestId('android-workforce-site-select'),
+    );
+    await getUser().click(
+      await screen.findByTestId(
+        `android-workforce-site-option-${siteId || 'all'}`,
+      ),
+    );
   },
 };

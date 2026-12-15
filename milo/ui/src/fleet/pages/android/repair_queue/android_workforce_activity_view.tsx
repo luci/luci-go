@@ -18,8 +18,10 @@ import { useNavigate } from 'react-router';
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import { useFeatureFlag } from '@/common/feature_flags';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
+import { RepairSiteSelector } from '@/fleet/components/repair_queue/repair_site_selector';
 import { SharedWorkforceActivityView } from '@/fleet/components/repair_queue/workforce_activity_view';
 import { TimeframeOption } from '@/fleet/components/repair_queue/workforce_helpers';
+import { SITE_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { generateRepairsURL } from '@/fleet/constants/paths';
 import {
   enableAndroidRepairQueue,
@@ -33,6 +35,7 @@ import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analyti
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import { UnclaimAndroidRepairTaskRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { useAndroidRepairSite } from './use_android_repair_site';
 import { useAndroidWorkforceActivity } from './use_android_workforce_activity';
 import { useUnclaimAndroidRepairTask } from './use_claim_android_repair_task';
 
@@ -54,9 +57,12 @@ export const AndroidWorkforceActivityView = ({
   const navigate = useNavigate();
   const [searchParams] = useSyncedSearchParams();
   const [timeframe, setTimeframe] = useState<TimeframeOption>('1D');
+  const st = useAndroidRepairSite(workspace);
   const { data, isPending, isError, error } = useAndroidWorkforceActivity(
     workspace,
     timeframe,
+    st.siteId,
+    !st.isSitePending,
   );
   const { mutateAsync: unclaimTask, isPending: isUnclaimPending } =
     useUnclaimAndroidRepairTask();
@@ -64,23 +70,42 @@ export const AndroidWorkforceActivityView = ({
   return (
     <SharedWorkforceActivityView
       data={data}
-      isPending={isPending}
+      isPending={isPending || st.isSitePending}
       isError={isError}
       error={error}
       timeframe={timeframe}
       onTimeframeChange={setTimeframe}
       onBackToQueue={
         onBackToQueue ??
-        (() =>
+        (() => {
+          const nextParams = new URLSearchParams(searchParams);
+          if (st.siteId) {
+            nextParams.set(SITE_PARAM_KEY, st.siteId);
+          } else {
+            nextParams.delete(SITE_PARAM_KEY);
+          }
           navigate({
             pathname: generateRepairsURL(workspaces[workspace].baseUrl),
-            search: buildAndroidRepairViewSearch(searchParams, 'queue'),
-          }))
+            search: buildAndroidRepairViewSearch(nextParams, 'queue'),
+          });
+        })
       }
       onUnclaimTask={(taskId) =>
         unclaimTask(UnclaimAndroidRepairTaskRequest.fromPartial({ taskId }))
       }
       isUnclaimPending={isUnclaimPending}
+      headerActions={
+        st.isPhysicalSitesMode ? (
+          <RepairSiteSelector
+            value={st.siteId}
+            options={st.siteOptions}
+            onChange={st.setSiteId}
+            triggerTestId="android-workforce-site-select"
+            optionTestIdPrefix="android-workforce-site-option"
+            manageSitesTestId="android-workforce-manage-sites-link"
+          />
+        ) : undefined
+      }
       labels={ANDROID_WORKFORCE_LABELS}
     />
   );

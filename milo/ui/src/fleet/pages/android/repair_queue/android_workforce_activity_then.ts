@@ -106,4 +106,17 @@ export const then = {
   async pageNotFoundIsVisible() {
     expect(await screen.findByText('Page not found')).toBeInTheDocument();
   },
+
+  async siteSelectorShows(label: string) {
+    const trigger = await screen.findByTestId('android-workforce-site-select');
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent(label);
+    });
+  },
+
+  siteSelectorIsHidden() {
+    expect(
+      screen.queryByTestId('android-workforce-site-select'),
+    ).not.toBeInTheDocument();
+  },
 };

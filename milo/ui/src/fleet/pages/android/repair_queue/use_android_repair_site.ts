@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { useFeatureFlag } from '@/common/feature_flags';
 import {
@@ -37,6 +37,41 @@ const ALL: PlatformRepairSiteOption = {
   brokenCount: null,
 };
 const P_ANDROID = rpc.Platform.ANDROID;
+const STORAGE_KEY_PREFIX = 'fleet-console:selected-repair-site:';
+
+export const getAndroidRepairSiteStorageKey = (
+  ws: AndroidPageWorkspace,
+): string => `${STORAGE_KEY_PREFIX}${ws.toLowerCase()}`;
+
+const storedSiteListeners = new Set<() => void>();
+
+const subscribeStoredSite = (listener: () => void) => {
+  storedSiteListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key.startsWith(STORAGE_KEY_PREFIX)) {
+      listener();
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    storedSiteListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+};
+
+const notifyStoredSiteListeners = () => {
+  for (const listener of storedSiteListeners) {
+    listener();
+  }
+};
+
+const readStoredSite = (storageKey: string): string => {
+  try {
+    return localStorage.getItem(storageKey)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+};
 
 export const resolveAndroidRepairSiteOptions = (
   sites: readonly rpc.PhysicalSite[],
@@ -46,7 +81,13 @@ export const resolveAndroidRepairSiteOptions = (
 export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
   const [params, setParams] = useSyncedSearchParams();
   const on = useFeatureFlag(enablePhysicalSites);
-  const { sites, isLoading } = ps.usePhysicalSites({ enabled: on });
+  const storageKey = getAndroidRepairSiteStorageKey(ws);
+  const storedSite = useSyncExternalStore(
+    subscribeStoredSite,
+    () => readStoredSite(storageKey),
+    () => '',
+  );
+  const { sites, isLoading, isError } = ps.usePhysicalSites({ enabled: on });
   const aSites = useMemo(
     () => (on ? resolvePlatformRepairSites(sites, P_ANDROID) : []),
     [on, sites],
@@ -57,24 +98,40 @@ export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
     () => (on ? resolveAndroidRepairSiteOptions(sites, broken) : [ALL]),
     [broken, on, sites],
   );
-  const raw = on ? (params.get(SITE_PARAM_KEY)?.trim() ?? '') : '';
-  const hit = raw
-    ? siteOptions.find((o) => o.id.toLowerCase() === raw.toLowerCase())
+  const rawParam = params.get(SITE_PARAM_KEY);
+  const hasParam = on && rawParam !== null;
+  const paramSite = hasParam ? rawParam.trim() : '';
+  const candidate = on ? (hasParam ? paramSite : storedSite) : '';
+  const hit = candidate
+    ? siteOptions.find((o) => o.id.toLowerCase() === candidate.toLowerCase())
     : ALL;
-  const resolving = on && isLoading && Boolean(raw) && !hit;
-  const active = hit ?? ALL;
+  const resolving =
+    on && isLoading && !sites.length && Boolean(candidate) && !hit;
+  const isSitesError = on && isError && !sites.length;
+  const siteId = resolving || isSitesError ? candidate : (hit ?? ALL).id;
   const setSiteId = useCallback(
-    (id: string) =>
+    (id: string) => {
+      const trimmed = id.trim();
+      try {
+        if (trimmed) {
+          localStorage.setItem(storageKey, trimmed);
+        } else {
+          localStorage.removeItem(storageKey);
+        }
+      } catch {
+        // Ignore localStorage errors.
+      }
+      notifyStoredSiteListeners();
       setParams((prev) => {
         const next = new URLSearchParams(prev);
-        if (id.trim()) next.set(SITE_PARAM_KEY, id.trim());
+        if (trimmed) next.set(SITE_PARAM_KEY, trimmed);
         else next.delete(SITE_PARAM_KEY);
         next.delete(PAGE_TOKEN_PARAM_KEY);
         return next;
-      }),
-    [setParams],
+      });
+    },
+    [setParams, storageKey],
   );
-  const siteId = resolving ? raw : active.id;
   return useMemo(
     () => ({
       siteId,

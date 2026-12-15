@@ -160,7 +160,11 @@ export const AndroidRepairDashboard = ({
             matching rules.
           </Typography>
         </div>
-        <AndroidMyRepairTasksActions workspace={workspace} />
+        <AndroidMyRepairTasksActions
+          workspace={workspace}
+          siteId={st.siteId}
+          isSitePending={st.isSitePending}
+        />
       </Box>
 
       <div css={{ marginTop: 16 }}>

@@ -32,6 +32,8 @@ const MY_TASKS_PAGE_SIZE = 100;
 
 export interface AndroidMyRepairTasksActionsProps {
   workspace: AndroidPageWorkspace;
+  siteId?: string;
+  isSitePending?: boolean;
 }
 
 /**
@@ -40,6 +42,8 @@ export interface AndroidMyRepairTasksActionsProps {
  */
 export const AndroidMyRepairTasksActions = ({
   workspace,
+  siteId = '',
+  isSitePending = false,
 }: AndroidMyRepairTasksActionsProps) => {
   const currentUser = useCurrentUserEmail();
   const isKnownUser = currentUser !== UNKNOWN_USER_EMAIL;
@@ -50,10 +54,13 @@ export const AndroidMyRepairTasksActions = ({
         pageSize: MY_TASKS_PAGE_SIZE,
         pageToken: '',
         workspace: toAndroidWorkspaceEnum(workspace),
+        siteId,
       }),
-    [workspace],
+    [workspace, siteId],
   );
-  const queueQuery = useAndroidRepairQueue(request, { enabled: isKnownUser });
+  const queueQuery = useAndroidRepairQueue(request, {
+    enabled: isKnownUser && !isSitePending,
+  });
 
   return (
     <MyRepairTasksActions

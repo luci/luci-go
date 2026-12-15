@@ -15,14 +15,18 @@
 import {
   enableAndroidRepairQueue,
   enableAndroidWorkforceActivity,
+  enablePhysicalSites,
   enableWorkforceInProgressRepairs,
   enableWorkforcePickupRank,
   enableWorkforceTimeframeFilter,
 } from '@/fleet/features';
 import { genericGiven } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
 import {
   AndroidTechnicianActivity,
   GetAndroidWorkforceActivityResponse,
+  Platform,
+  PlatformDeviceFilter,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 type AndroidWorkforceActivityInput = Parameters<
@@ -86,5 +90,32 @@ export const given = {
 
   androidWorkforceActivityEnabled(enabled = true) {
     genericGiven.featureFlag(enableAndroidWorkforceActivity, enabled);
+  },
+
+  physicalSitesEnabled(enabled = true) {
+    genericGiven.featureFlag(enablePhysicalSites, enabled);
+  },
+
+  physicalSites(
+    sites: readonly { id: string; name: string; androidFilter?: string }[],
+  ) {
+    fakeFleetConsoleBackend.physicalSites.seed(
+      sites.map((s) => ({
+        id: s.id,
+        name: s.name,
+        platformFilters: s.androidFilter
+          ? [
+              PlatformDeviceFilter.fromPartial({
+                platform: Platform.ANDROID,
+                filter: s.androidFilter,
+              }),
+            ]
+          : [],
+      })),
+    );
+  },
+
+  deferredPhysicalSites() {
+    return genericGiven.deferredRpc('ListPhysicalSites');
   },
 };
