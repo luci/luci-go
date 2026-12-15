@@ -33,7 +33,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/recordio"
 	"go.chromium.org/luci/common/iotools"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
 	"go.chromium.org/luci/common/testing/truth/failure"
@@ -95,13 +94,26 @@ func zeroRecords(d []byte) {
 }
 
 func testGetImpl(t *testing.T, archived bool) {
-	ftt.Run(fmt.Sprintf(`With a testing configuration, a Get request (archived=%v)`, archived), t, func(t *ftt.Test) {
+	const project = "some-project"
+	const realm = "some-realm"
+
+	type testFixture struct {
+		c            context.Context
+		env          *ct.Environment
+		svr          logdog.LogsServer
+		tls          *ct.TestStream
+		entries      []*logpb.LogEntry
+		protobufs    map[uint64][]byte
+		putLogStream func(c context.Context)
+		frameSize    func(indices ...uint64) int32
+	}
+
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
+
 		c, env := ct.Install(t.Context())
 
 		svr := New()
-
-		const project = "some-project"
-		const realm = "some-realm"
 
 		env.AddProject(c, project)
 		env.ActAsReader(project, realm)
@@ -109,12 +121,18 @@ func testGetImpl(t *testing.T, archived bool) {
 		// Generate our test stream.
 		tls := ct.MakeStream(c, project, realm, "testing/+/foo/bar")
 
-		putLogStream := func(c context.Context) {
-			if err := tls.Put(c); err != nil {
+		f := &testFixture{
+			c:   c,
+			env: env,
+			svr: svr,
+			tls: tls,
+		}
+		f.putLogStream = func(c context.Context) {
+			if err := f.tls.Put(c); err != nil {
 				panic(err)
 			}
 		}
-		putLogStream(c)
+		f.putLogStream(c)
 
 		env.Clock.Add(time.Second)
 		var entries []*logpb.LogEntry
@@ -153,10 +171,12 @@ func testGetImpl(t *testing.T, archived bool) {
 			}
 			protobufs[uint64(v)] = d
 		}
+		f.entries = entries
+		f.protobufs = protobufs
 
 		// frameSize returns the full RecordIO frame size for the named log protobuf
 		// indices.
-		frameSize := func(indices ...uint64) int32 {
+		f.frameSize = func(indices ...uint64) int32 {
 			var size int
 			for _, idx := range indices {
 				pb := protobufs[idx]
@@ -168,485 +188,552 @@ func testGetImpl(t *testing.T, archived bool) {
 			return int32(size)
 		}
 
-		t.Run(`Testing Get requests (no logs)`, func(t *ftt.Test) {
+		return f
+	}
+
+	t.Run(`Testing Get requests (no logs)`, func(t *testing.T) {
+		setupNoLogs := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+			t.Helper()
+			f := setup(t)
 			req := logdog.GetRequest{
 				Project: project,
-				Path:    string(tls.Path),
+				Path:    string(f.tls.Path),
 			}
+			return f, req
+		}
 
-			t.Run(`Will fail if the Path is not a stream path or a hash.`, func(t *ftt.Test) {
-				req.Path = "not/a/full/stream/path"
-				_, err := svr.Get(c, &req)
-				assert.Loosely(t, err, should.ErrLike("invalid path value"))
-			})
+		t.Run(`Will fail if the Path is not a stream path or a hash.`, func(t *testing.T) {
+			f, req := setupNoLogs(t)
+			req.Path = "not/a/full/stream/path"
+			_, err := f.svr.Get(f.c, &req)
+			assert.Loosely(t, err, should.ErrLike("invalid path value"))
+		})
 
-			t.Run(`Will fail with Internal if the datastore Get() doesn't work.`, func(t *ftt.Test) {
-				c, fb := featureBreaker.FilterRDS(c, nil)
-				fb.BreakFeatures(errors.New("testing error"), "GetMulti")
+		t.Run(`Will fail with Internal if the datastore Get() doesn't work.`, func(t *testing.T) {
+			f, req := setupNoLogs(t)
+			c, fb := featureBreaker.FilterRDS(f.c, nil)
+			fb.BreakFeatures(errors.New("testing error"), "GetMulti")
 
-				_, err := svr.Get(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-			})
+			_, err := f.svr.Get(c, &req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+		})
 
-			t.Run(`Will fail with InvalidArgument if the project name is invalid.`, func(t *ftt.Test) {
-				req.Project = "!!! invalid project name !!!"
-				_, err := svr.Get(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
+		t.Run(`Will fail with InvalidArgument if the project name is invalid.`, func(t *testing.T) {
+			f, req := setupNoLogs(t)
+			req.Project = "!!! invalid project name !!!"
+			_, err := f.svr.Get(f.c, &req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
 
-			t.Run(`Will fail with NotFound if the log path does not exist (different path).`, func(t *ftt.Test) {
-				req.Path = "testing/+/does/not/exist"
-				_, err := svr.Get(c, &req)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			})
+		t.Run(`Will fail with NotFound if the log path does not exist (different path).`, func(t *testing.T) {
+			f, req := setupNoLogs(t)
+			req.Path = "testing/+/does/not/exist"
+			_, err := f.svr.Get(f.c, &req)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		})
 
-			t.Run(`Will handle non-existent project.`, func(t *ftt.Test) {
+		t.Run(`Will handle non-existent project.`, func(t *testing.T) {
+			setupMissingProject := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+				t.Helper()
+				f, req := setupNoLogs(t)
 				req.Project = "does-not-exist"
 				req.Path = "testing/+/**"
+				return f, req
+			}
 
-				t.Run(`Anon`, func(t *ftt.Test) {
-					env.ActAsAnon()
-					_, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
-				})
-
-				t.Run(`User`, func(t *ftt.Test) {
-					env.ActAsNobody()
-					_, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				})
+			t.Run(`Anon`, func(t *testing.T) {
+				f, req := setupMissingProject(t)
+				f.env.ActAsAnon()
+				_, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Unauthenticated))
 			})
 
-			t.Run(`Authorization rules`, func(t *ftt.Test) {
-				const (
-					User   = "user:caller@example.com"
-					Anon   = identity.AnonymousIdentity
-					Legacy = "user:legacy@example.com" // present in @legacy realm ACL
-				)
-				const (
-					NoRealm        = ""
-					AllowedRealm   = "allowed"
-					ForbiddenRealm = "forbidden"
-				)
-
-				realm := func(short string) string {
-					return realms.Join(project, short)
-				}
-				authDB := authtest.NewFakeDB(
-					authtest.MockPermission(User, realm(AllowedRealm), coordinator.PermLogsGet),
-					authtest.MockPermission(Legacy, realm(realms.LegacyRealm), coordinator.PermLogsGet),
-				)
-
-				cases := []struct {
-					ident identity.Identity // who's making the call
-					realm string            // the realm to put the stream in
-					code  codes.Code        // the expected gRPC code
-				}{
-					{User, NoRealm, codes.PermissionDenied},
-					{User, AllowedRealm, codes.OK},
-					{User, ForbiddenRealm, codes.PermissionDenied},
-					{Legacy, NoRealm, codes.OK},
-
-					// Permission denied for anon => Unauthenticated.
-					{Anon, ForbiddenRealm, codes.Unauthenticated},
-					{Anon, NoRealm, codes.Unauthenticated},
-				}
-
-				for i, test := range cases {
-					t.Run(fmt.Sprintf("Case #%d", i), func(t *ftt.Test) {
-						tls = ct.MakeStream(c, project, test.realm, types.StreamPath(req.Path))
-						putLogStream(c)
-
-						// Note: this overrides mocks set by ActAsReader.
-						c := auth.WithState(c, &authtest.FakeState{
-							Identity: test.ident,
-							FakeDB:   authDB,
-						})
-
-						resp, err := svr.Get(c, &req)
-						assert.Loosely(t, status.Code(err), should.Equal(test.code))
-						if err == nil {
-							assert.Loosely(t, resp, shouldHaveLogs())
-							assert.Loosely(t, resp.Project, should.Equal(project))
-							assert.Loosely(t, resp.Realm, should.Equal(test.realm))
-						}
-					})
-				}
+			t.Run(`User`, func(t *testing.T) {
+				f, req := setupMissingProject(t)
+				f.env.ActAsNobody()
+				_, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 			})
 		})
 
-		t.Run(`When testing log data is added`, func(t *ftt.Test) {
-			putLogData := func() {
-				if !archived {
-					// Add the logs to the in-memory temporary storage.
-					for _, le := range entries {
-						err := env.BigTable.Put(c, storage.PutRequest{
-							Project: project,
-							Path:    tls.Path,
-							Index:   types.MessageIndex(le.StreamIndex),
-							Values:  [][]byte{protobufs[le.StreamIndex]},
-						})
-						if err != nil {
-							panic(fmt.Errorf("failed to Put() LogEntry: %v", err))
-						}
-					}
-				} else {
-					// Archive this log stream. We will generate one index entry for every
-					// 2 log entries.
-					src := renderer.StaticSource(entries)
-					var lbuf, ibuf bytes.Buffer
-					m := archive.Manifest{
-						Desc:             tls.Desc,
-						Source:           &src,
-						LogWriter:        &lbuf,
-						IndexWriter:      &ibuf,
-						StreamIndexRange: 2,
-					}
-					if _, err := archive.Archive(m); err != nil {
-						panic(err)
-					}
+		t.Run(`Authorization rules`, func(t *testing.T) {
+			const (
+				User   = "user:caller@example.com"
+				Anon   = identity.AnonymousIdentity
+				Legacy = "user:legacy@example.com" // present in @legacy realm ACL
+			)
+			const (
+				NoRealm        = ""
+				AllowedRealm   = "allowed"
+				ForbiddenRealm = "forbidden"
+			)
 
-					now := env.Clock.Now().UTC()
-
-					env.GSClient.Put("gs://testbucket/stream", lbuf.Bytes())
-					env.GSClient.Put("gs://testbucket/index", ibuf.Bytes())
-					tls.State.TerminatedTime = now
-					tls.State.ArchivedTime = now
-					tls.State.ArchiveStreamURL = "gs://testbucket/stream"
-					tls.State.ArchiveIndexURL = "gs://testbucket/index"
-
-					assert.Loosely(t, tls.State.ArchivalState().Archived(), should.BeTrue)
-				}
+			realm := func(short string) string {
+				return realms.Join(project, short)
 			}
-			putLogData()
-			putLogStream(c)
+			authDB := authtest.NewFakeDB(
+				authtest.MockPermission(User, realm(AllowedRealm), coordinator.PermLogsGet),
+				authtest.MockPermission(Legacy, realm(realms.LegacyRealm), coordinator.PermLogsGet),
+			)
 
-			t.Run(`Testing Get requests`, func(t *ftt.Test) {
+			cases := []struct {
+				ident identity.Identity // who's making the call
+				realm string            // the realm to put the stream in
+				code  codes.Code        // the expected gRPC code
+			}{
+				{User, NoRealm, codes.PermissionDenied},
+				{User, AllowedRealm, codes.OK},
+				{User, ForbiddenRealm, codes.PermissionDenied},
+				{Legacy, NoRealm, codes.OK},
+
+				// Permission denied for anon => Unauthenticated.
+				{Anon, ForbiddenRealm, codes.Unauthenticated},
+				{Anon, NoRealm, codes.Unauthenticated},
+			}
+
+			for i, test := range cases {
+				t.Run(fmt.Sprintf("Case #%d", i), func(t *testing.T) {
+					f, req := setupNoLogs(t)
+					f.tls = ct.MakeStream(f.c, project, test.realm, types.StreamPath(req.Path))
+					f.putLogStream(f.c)
+
+					// Note: this overrides mocks set by ActAsReader.
+					c := auth.WithState(f.c, &authtest.FakeState{
+						Identity: test.ident,
+						FakeDB:   authDB,
+					})
+
+					resp, err := f.svr.Get(c, &req)
+					assert.Loosely(t, status.Code(err), should.Equal(test.code))
+					if err == nil {
+						assert.Loosely(t, resp, shouldHaveLogs())
+						assert.Loosely(t, resp.Project, should.Equal(project))
+						assert.Loosely(t, resp.Realm, should.Equal(test.realm))
+					}
+				})
+			}
+		})
+	})
+
+	t.Run(`When testing log data is added`, func(t *testing.T) {
+		setupWithData := func(t *testing.T) *testFixture {
+			t.Helper()
+			f := setup(t)
+			if !archived {
+				// Add the logs to the in-memory temporary storage.
+				for _, le := range f.entries {
+					err := f.env.BigTable.Put(f.c, storage.PutRequest{
+						Project: project,
+						Path:    f.tls.Path,
+						Index:   types.MessageIndex(le.StreamIndex),
+						Values:  [][]byte{f.protobufs[le.StreamIndex]},
+					})
+					if err != nil {
+						panic(fmt.Errorf("failed to Put() LogEntry: %v", err))
+					}
+				}
+			} else {
+				// Archive this log stream. We will generate one index entry for every
+				// 2 log entries.
+				src := renderer.StaticSource(f.entries)
+				var lbuf, ibuf bytes.Buffer
+				m := archive.Manifest{
+					Desc:             f.tls.Desc,
+					Source:           &src,
+					LogWriter:        &lbuf,
+					IndexWriter:      &ibuf,
+					StreamIndexRange: 2,
+				}
+				if _, err := archive.Archive(m); err != nil {
+					panic(err)
+				}
+
+				now := f.env.Clock.Now().UTC()
+
+				f.env.GSClient.Put("gs://testbucket/stream", lbuf.Bytes())
+				f.env.GSClient.Put("gs://testbucket/index", ibuf.Bytes())
+				f.tls.State.TerminatedTime = now
+				f.tls.State.ArchivedTime = now
+				f.tls.State.ArchiveStreamURL = "gs://testbucket/stream"
+				f.tls.State.ArchiveIndexURL = "gs://testbucket/index"
+
+				assert.Loosely(t, f.tls.State.ArchivalState().Archived(), should.BeTrue)
+			}
+			f.putLogStream(f.c)
+			return f
+		}
+
+		t.Run(`Testing Get requests`, func(t *testing.T) {
+			setupGet := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+				t.Helper()
+				f := setupWithData(t)
 				req := logdog.GetRequest{
 					Project: string(project),
-					Path:    string(tls.Path),
+					Path:    string(f.tls.Path),
+				}
+				return f, req
+			}
+
+			t.Run(`When the log stream is purged`, func(t *testing.T) {
+				setupPurged := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+					t.Helper()
+					f, req := setupGet(t)
+					f.tls.Stream.Purged = true
+					f.putLogStream(f.c)
+					return f, req
 				}
 
-				t.Run(`When the log stream is purged`, func(t *ftt.Test) {
-					tls.Stream.Purged = true
-					putLogStream(c)
-
-					t.Run(`Will return NotFound if the user is not an administrator.`, func(t *ftt.Test) {
-						_, err := svr.Get(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-					})
-
-					t.Run(`Will process the request if the user is an administrator.`, func(t *ftt.Test) {
-						env.JoinAdmins()
-
-						resp, err := svr.Get(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-						assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-					})
+				t.Run(`Will return NotFound if the user is not an administrator.`, func(t *testing.T) {
+					f, req := setupPurged(t)
+					_, err := f.svr.Get(f.c, &req)
+					assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 				})
 
-				t.Run(`Will return empty if no records were requested.`, func(t *ftt.Test) {
-					req.LogCount = -1
-					req.State = false
+				t.Run(`Will process the request if the user is an administrator.`, func(t *testing.T) {
+					f, req := setupPurged(t)
+					f.env.JoinAdmins()
 
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp.Logs, should.HaveLength(0))
-				})
-
-				t.Run(`Will successfully retrieve a stream path.`, func(t *ftt.Test) {
-					resp, err := svr.Get(c, &req)
+					resp, err := f.svr.Get(f.c, &req)
 					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
 					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-
-					t.Run(`Will successfully retrieve the stream path again (caching).`, func(t *ftt.Test) {
-						resp, err := svr.Get(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-						assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-					})
 				})
+			})
 
-				t.Run(`Will successfully retrieve a stream path offset at 4.`, func(t *ftt.Test) {
-					req.Index = 4
+			t.Run(`Will return empty if no records were requested.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.LogCount = -1
+				req.State = false
 
-					resp, err := svr.Get(c, &req)
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp.Logs, should.HaveLength(0))
+			})
+
+			t.Run(`Will successfully retrieve a stream path.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
+
+				t.Run(`Will successfully retrieve the stream path again (caching).`, func(t *testing.T) {
+					resp, err := f.svr.Get(f.c, &req)
 					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(4, 5))
+					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
 				})
+			})
 
-				t.Run(`Will retrieve no logs for contiguous offset 6.`, func(t *ftt.Test) {
-					req.Index = 6
+			t.Run(`Will successfully retrieve a stream path offset at 4.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.Index = 4
 
-					resp, err := svr.Get(c, &req)
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(4, 5))
+			})
+
+			t.Run(`Will retrieve no logs for contiguous offset 6.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.Index = 6
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, len(resp.Logs), should.BeZero)
+			})
+
+			t.Run(`Will retrieve log 7 for non-contiguous offset 6.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.NonContiguous = true
+				req.Index = 6
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(7))
+			})
+
+			t.Run(`With a byte limit of 1, will still return at least one log entry.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = 1
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0))
+			})
+
+			t.Run(`With a byte limit of sizeof(0), will return log entry 0.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = f.frameSize(0)
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0))
+			})
+
+			t.Run(`With a byte limit of sizeof(0)+1, will return log entry 0.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = f.frameSize(0) + 1
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0))
+			})
+
+			t.Run(`With a byte limit of sizeof({0, 1}), will return log entries {0, 1}.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = f.frameSize(0, 1)
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1))
+			})
+
+			t.Run(`With a byte limit of sizeof({0, 1, 2}), will return log entries {0, 1, 2}.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = f.frameSize(0, 1, 2)
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
+			})
+
+			t.Run(`With a byte limit of sizeof({0, 1, 2})+1, will return log entries {0, 1, 2}.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.ByteCount = f.frameSize(0, 1, 2) + 1
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
+			})
+
+			t.Run(`When requesting state`, func(t *testing.T) {
+				setupState := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+					t.Helper()
+					f, req := setupGet(t)
+					req.State = true
+					req.LogCount = -1
+					return f, req
+				}
+
+				t.Run(`Will successfully retrieve stream state.`, func(t *testing.T) {
+					f, req := setupState(t)
+					resp, err := f.svr.Get(f.c, &req)
 					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+					assert.Loosely(t, resp.State, should.Match(buildLogStreamState(f.tls.Stream, f.tls.State)))
 					assert.Loosely(t, len(resp.Logs), should.BeZero)
 				})
 
-				t.Run(`Will retrieve log 7 for non-contiguous offset 6.`, func(t *ftt.Test) {
-					req.NonContiguous = true
-					req.Index = 6
+				t.Run(`Will return Internal if the protobuf descriptor data is corrupt.`, func(t *testing.T) {
+					f, req := setupState(t)
+					f.tls.Stream.SetDSValidate(false)
+					f.tls.Stream.Descriptor = []byte{0x00} // Invalid protobuf, zero tag.
+					f.putLogStream(f.c)
 
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(7))
+					_, err := f.svr.Get(f.c, &req)
+					assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
 				})
+			})
 
-				t.Run(`With a byte limit of 1, will still return at least one log entry.`, func(t *ftt.Test) {
-					req.ByteCount = 1
+			t.Run(`When requesting a signed URL`, func(t *testing.T) {
+				const duration = 10 * time.Hour
 
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0))
-				})
-
-				t.Run(`With a byte limit of sizeof(0), will return log entry 0.`, func(t *ftt.Test) {
-					req.ByteCount = frameSize(0)
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0))
-				})
-
-				t.Run(`With a byte limit of sizeof(0)+1, will return log entry 0.`, func(t *ftt.Test) {
-					req.ByteCount = frameSize(0) + 1
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0))
-				})
-
-				t.Run(`With a byte limit of sizeof({0, 1}), will return log entries {0, 1}.`, func(t *ftt.Test) {
-					req.ByteCount = frameSize(0, 1)
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1))
-				})
-
-				t.Run(`With a byte limit of sizeof({0, 1, 2}), will return log entries {0, 1, 2}.`, func(t *ftt.Test) {
-					req.ByteCount = frameSize(0, 1, 2)
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-				})
-
-				t.Run(`With a byte limit of sizeof({0, 1, 2})+1, will return log entries {0, 1, 2}.`, func(t *ftt.Test) {
-					req.ByteCount = frameSize(0, 1, 2) + 1
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-				})
-
-				t.Run(`When requesting state`, func(t *ftt.Test) {
-					req.State = true
+				setupSignedURL := func(t *testing.T) (*testFixture, logdog.GetRequest) {
+					t.Helper()
+					f, req := setupGet(t)
 					req.LogCount = -1
-
-					t.Run(`Will successfully retrieve stream state.`, func(t *ftt.Test) {
-						resp, err := svr.Get(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-						assert.Loosely(t, resp.State, should.Match(buildLogStreamState(tls.Stream, tls.State)))
-						assert.Loosely(t, len(resp.Logs), should.BeZero)
-					})
-
-					t.Run(`Will return Internal if the protobuf descriptor data is corrupt.`, func(t *ftt.Test) {
-						tls.Stream.SetDSValidate(false)
-						tls.Stream.Descriptor = []byte{0x00} // Invalid protobuf, zero tag.
-						putLogStream(c)
-
-						_, err := svr.Get(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-					})
-				})
-
-				t.Run(`When requesting a signed URL`, func(t *ftt.Test) {
-					const duration = 10 * time.Hour
-					req.LogCount = -1
-
-					sr := logdog.GetRequest_SignURLRequest{
+					req.GetSignedUrls = &logdog.GetRequest_SignURLRequest{
 						Lifetime: durationpb.New(duration),
 						Stream:   true,
 						Index:    true,
 					}
-					req.GetSignedUrls = &sr
+					return f, req
+				}
 
-					if archived {
-						t.Run(`Will successfully retrieve the URL.`, func(t *ftt.Test) {
-							resp, err := svr.Get(c, &req)
-							assert.Loosely(t, err, should.BeNil)
-							assert.Loosely(t, resp.Logs, should.HaveLength(0))
+				if archived {
+					t.Run(`Will successfully retrieve the URL.`, func(t *testing.T) {
+						f, req := setupSignedURL(t)
+						resp, err := f.svr.Get(f.c, &req)
+						assert.Loosely(t, err, should.BeNil)
+						assert.Loosely(t, resp.Logs, should.HaveLength(0))
 
-							assert.Loosely(t, resp.SignedUrls, should.NotBeNil)
-							assert.Loosely(t, resp.SignedUrls.Stream, should.HaveSuffix("&signed=true"))
-							assert.Loosely(t, resp.SignedUrls.Index, should.HaveSuffix("&signed=true"))
-							assert.Loosely(t, resp.SignedUrls.Expiration.AsTime(), should.Match(clock.Now(c).Add(duration)))
-						})
-					} else {
-						t.Run(`Will succeed, but return no URL.`, func(t *ftt.Test) {
-							resp, err := svr.Get(c, &req)
-							assert.Loosely(t, err, should.BeNil)
-							assert.Loosely(t, resp.Logs, should.HaveLength(0))
-							assert.Loosely(t, resp.SignedUrls, should.BeNil)
-						})
-					}
-				})
-
-				t.Run(`Will return Internal if the protobuf log entry data is corrupt.`, func(t *ftt.Test) {
-					if archived {
-						// Corrupt the archive datastream.
-						stream := env.GSClient.Get("gs://testbucket/stream")
-						zeroRecords(stream)
-					} else {
-						// Add corrupted entry to Storage. Create a new entry here, since
-						// the storage will reject a duplicate/overwrite.
-						err := env.BigTable.Put(c, storage.PutRequest{
-							Project: project,
-							Path:    types.StreamPath(req.Path),
-							Index:   666,
-							Values:  [][]byte{{0x00}}, // Invalid protobuf, zero tag.
-						})
-						if err != nil {
-							panic(err)
-						}
-						req.Index = 666
-					}
-
-					_, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-				})
-
-				t.Run(`Will successfully retrieve both logs and stream state.`, func(t *ftt.Test) {
-					req.State = true
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp.State, should.Match(buildLogStreamState(tls.Stream, tls.State)))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-				})
-
-				t.Run(`Will return Internal if the Storage is not working.`, func(t *ftt.Test) {
-					if archived {
-						env.GSClient["error"] = []byte("test error")
-					} else {
-						env.BigTable.SetErr(errors.New("not working"))
-					}
-
-					_, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-				})
-
-				t.Run(`Will enforce a maximum count of 2.`, func(t *ftt.Test) {
-					req.LogCount = 2
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1))
-				})
-
-				t.Run(`When requesting protobufs`, func(t *ftt.Test) {
-					req.State = true
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
-
-					// Confirm that this has protobufs.
-					assert.Loosely(t, len(resp.Logs), should.Equal(3))
-					assert.Loosely(t, resp.Logs[0], should.NotBeNil)
-
-					// Confirm that there is a descriptor protobuf.
-					assert.Loosely(t, resp.Desc, should.Match(tls.Desc))
-
-					// Confirm that the state was returned.
-					assert.Loosely(t, resp.State, should.NotBeNil)
-				})
-
-				t.Run(`Will successfully retrieve all records if non-contiguous is allowed.`, func(t *ftt.Test) {
-					req.NonContiguous = true
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2, 4, 5, 7))
-				})
-
-				t.Run(`When newlines are not requested, does not include delimiters.`, func(t *ftt.Test) {
-					req.LogCount = 1
-
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(0))
-
-					assert.Loosely(t, resp.Logs[0].GetText(), should.Match(&logpb.Text{
-						Lines: []*logpb.Text_Line{
-							{Value: []byte("log entry #0"), Delimiter: "\n"},
-							{Value: []byte("another line of text"), Delimiter: ""},
-						},
-					}))
-				})
-
-				t.Run(`Will get a Binary LogEntry`, func(t *ftt.Test) {
-					req.Index = 4
-					req.LogCount = 1
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(4))
-					assert.Loosely(t, resp.Logs[0].GetBinary(), should.Match(&logpb.Binary{
-						Data: []byte{0x00, 0x01, 0x02, 0x03},
-					}))
-				})
-
-				t.Run(`Will get a Datagram LogEntry`, func(t *ftt.Test) {
-					req.Index = 5
-					req.LogCount = 1
-					resp, err := svr.Get(c, &req)
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-					assert.Loosely(t, resp, shouldHaveLogs(5))
-					assert.Loosely(t, resp.Logs[0].GetDatagram(), should.Match(&logpb.Datagram{
-						Data: []byte{0x00, 0x01, 0x02, 0x03},
-						Partial: &logpb.Datagram_Partial{
-							Index: 2,
-							Size:  1024,
-							Last:  false,
-						},
-					}))
-				})
+						assert.Loosely(t, resp.SignedUrls, should.NotBeNil)
+						assert.Loosely(t, resp.SignedUrls.Stream, should.HaveSuffix("&signed=true"))
+						assert.Loosely(t, resp.SignedUrls.Index, should.HaveSuffix("&signed=true"))
+						assert.Loosely(t, resp.SignedUrls.Expiration.AsTime(), should.Match(clock.Now(f.c).Add(duration)))
+					})
+				} else {
+					t.Run(`Will succeed, but return no URL.`, func(t *testing.T) {
+						f, req := setupSignedURL(t)
+						resp, err := f.svr.Get(f.c, &req)
+						assert.Loosely(t, err, should.BeNil)
+						assert.Loosely(t, resp.Logs, should.HaveLength(0))
+						assert.Loosely(t, resp.SignedUrls, should.BeNil)
+					})
+				}
 			})
 
-			t.Run(`Testing tail requests`, func(t *ftt.Test) {
+			t.Run(`Will return Internal if the protobuf log entry data is corrupt.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				if archived {
+					// Corrupt the archive datastream.
+					stream := f.env.GSClient.Get("gs://testbucket/stream")
+					zeroRecords(stream)
+				} else {
+					// Add corrupted entry to Storage. Create a new entry here, since
+					// the storage will reject a duplicate/overwrite.
+					err := f.env.BigTable.Put(f.c, storage.PutRequest{
+						Project: project,
+						Path:    types.StreamPath(req.Path),
+						Index:   666,
+						Values:  [][]byte{{0x00}}, // Invalid protobuf, zero tag.
+					})
+					if err != nil {
+						panic(err)
+					}
+					req.Index = 666
+				}
+
+				_, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+			})
+
+			t.Run(`Will successfully retrieve both logs and stream state.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.State = true
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp.State, should.Match(buildLogStreamState(f.tls.Stream, f.tls.State)))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
+			})
+
+			t.Run(`Will return Internal if the Storage is not working.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				if archived {
+					f.env.GSClient["error"] = []byte("test error")
+				} else {
+					f.env.BigTable.SetErr(errors.New("not working"))
+				}
+
+				_, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+			})
+
+			t.Run(`Will enforce a maximum count of 2.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.LogCount = 2
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1))
+			})
+
+			t.Run(`When requesting protobufs`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.State = true
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2))
+
+				// Confirm that this has protobufs.
+				assert.Loosely(t, len(resp.Logs), should.Equal(3))
+				assert.Loosely(t, resp.Logs[0], should.NotBeNil)
+
+				// Confirm that there is a descriptor protobuf.
+				assert.Loosely(t, resp.Desc, should.Match(f.tls.Desc))
+
+				// Confirm that the state was returned.
+				assert.Loosely(t, resp.State, should.NotBeNil)
+			})
+
+			t.Run(`Will successfully retrieve all records if non-contiguous is allowed.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.NonContiguous = true
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0, 1, 2, 4, 5, 7))
+			})
+
+			t.Run(`When newlines are not requested, does not include delimiters.`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.LogCount = 1
+
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(0))
+
+				assert.Loosely(t, resp.Logs[0].GetText(), should.Match(&logpb.Text{
+					Lines: []*logpb.Text_Line{
+						{Value: []byte("log entry #0"), Delimiter: "\n"},
+						{Value: []byte("another line of text"), Delimiter: ""},
+					},
+				}))
+			})
+
+			t.Run(`Will get a Binary LogEntry`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.Index = 4
+				req.LogCount = 1
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(4))
+				assert.Loosely(t, resp.Logs[0].GetBinary(), should.Match(&logpb.Binary{
+					Data: []byte{0x00, 0x01, 0x02, 0x03},
+				}))
+			})
+
+			t.Run(`Will get a Datagram LogEntry`, func(t *testing.T) {
+				f, req := setupGet(t)
+				req.Index = 5
+				req.LogCount = 1
+				resp, err := f.svr.Get(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(5))
+				assert.Loosely(t, resp.Logs[0].GetDatagram(), should.Match(&logpb.Datagram{
+					Data: []byte{0x00, 0x01, 0x02, 0x03},
+					Partial: &logpb.Datagram_Partial{
+						Index: 2,
+						Size:  1024,
+						Last:  false,
+					},
+				}))
+			})
+		})
+
+		t.Run(`Testing tail requests`, func(t *testing.T) {
+			// If the stream is archived, the tail index will be 7. Otherwise, it
+			// will be 2 (streaming).
+			tailIndex := 7
+			if !archived {
+				tailIndex = 2
+			}
+
+			t.Run(`Will successfully retrieve a stream path.`, func(t *testing.T) {
+				f := setupWithData(t)
 				req := logdog.TailRequest{
 					Project: string(project),
-					Path:    string(tls.Path),
+					Path:    string(f.tls.Path),
 					State:   true,
 				}
 
-				// If the stream is archived, the tail index will be 7. Otherwise, it
-				// will be 2 (streaming).
-				tailIndex := 7
-				if !archived {
-					tailIndex = 2
-				}
+				resp, err := f.svr.Tail(f.c, &req)
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
+				assert.Loosely(t, resp, shouldHaveLogs(tailIndex))
+				assert.Loosely(t, resp.State, should.Match(buildLogStreamState(f.tls.Stream, f.tls.State)))
 
-				t.Run(`Will successfully retrieve a stream path.`, func(t *ftt.Test) {
-					resp, err := svr.Tail(c, &req)
+				// For non-archival: 1 miss and 1 put, for the tail row.
+				// For archival: 1 miss and 1 put, for the index.
+				assert.Loosely(t, f.env.StorageCache.Stats(), should.Match(ct.StorageCacheStats{Puts: 1, Misses: 1}))
+
+				t.Run(`Will retrieve the stream path again (caching).`, func(t *testing.T) {
+					f.env.StorageCache.Clear()
+
+					resp, err := f.svr.Tail(f.c, &req)
 					assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
 					assert.Loosely(t, resp, shouldHaveLogs(tailIndex))
-					assert.Loosely(t, resp.State, should.Match(buildLogStreamState(tls.Stream, tls.State)))
+					assert.Loosely(t, resp.State, should.Match(buildLogStreamState(f.tls.Stream, f.tls.State)))
 
-					// For non-archival: 1 miss and 1 put, for the tail row.
-					// For archival: 1 miss and 1 put, for the index.
-					assert.Loosely(t, env.StorageCache.Stats(), should.Match(ct.StorageCacheStats{Puts: 1, Misses: 1}))
-
-					t.Run(`Will retrieve the stream path again (caching).`, func(t *ftt.Test) {
-						env.StorageCache.Clear()
-
-						resp, err := svr.Tail(c, &req)
-						assert.Loosely(t, err, grpccode.ShouldBe(codes.OK))
-						assert.Loosely(t, resp, shouldHaveLogs(tailIndex))
-						assert.Loosely(t, resp.State, should.Match(buildLogStreamState(tls.Stream, tls.State)))
-
-						// For non-archival: 1 hit, for the tail row.
-						// For archival: 1 hit, for the index.
-						assert.Loosely(t, env.StorageCache.Stats(), should.Match(ct.StorageCacheStats{Hits: 1}))
-					})
+					// For non-archival: 1 hit, for the tail row.
+					// For archival: 1 hit, for the index.
+					assert.Loosely(t, f.env.StorageCache.Stats(), should.Match(ct.StorageCacheStats{Hits: 1}))
 				})
 			})
 		})

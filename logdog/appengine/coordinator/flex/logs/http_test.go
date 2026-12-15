@@ -16,6 +16,7 @@ package logs
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -29,7 +30,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,7 +43,18 @@ import (
 func TestHTTP(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`With a testing configuration`, t, func(t *ftt.Test) {
+	type testFixture struct {
+		c        context.Context
+		tc       testclock.TestClock
+		tls      *ct.TestStream
+		resp     *httptest.ResponseRecorder
+		options  userOptions
+		fakeData func(data []logResp) logData
+	}
+
+	setup := func(t *testing.T) *testFixture {
+		t.Helper()
+
 		c, env := ct.Install(t.Context())
 		c, tc := testclock.UseTime(c, testclock.TestRecentTimeUTC)
 
@@ -56,14 +67,17 @@ func TestHTTP(t *testing.T) {
 		tls := ct.MakeStream(c, project, realm, "testing/+/foo/bar")
 		assert.Loosely(t, tls.Put(c), should.BeNil)
 
-		resp := httptest.NewRecorder()
-		var options userOptions
-
-		fakeData := func(data []logResp) logData {
+		f := &testFixture{
+			c:    c,
+			tc:   tc,
+			tls:  tls,
+			resp: httptest.NewRecorder(),
+		}
+		f.fakeData = func(data []logResp) logData {
 			ch := make(chan logResp)
 			result := logData{
 				ch:      ch,
-				options: options,
+				options: f.options,
 				logDesc: tls.Desc,
 			}
 			go func() {
@@ -75,70 +89,76 @@ func TestHTTP(t *testing.T) {
 			return result
 		}
 
-		t.Run(`Do nothing`, func(t *ftt.Test) {
-			data := fakeData([]logResp{})
-			assert.Loosely(t, serve(c, data, resp), should.BeNil)
-		})
+		return f
+	}
 
-		t.Run(`Single Log raw`, func(t *ftt.Test) {
-			options.format = "raw"
-			data := fakeData([]logResp{
-				{desc: tls.Desc, log: tls.LogEntry(c, 0)},
-			})
-			assert.Loosely(t, serve(c, data, resp), should.BeNil)
-			assert.Loosely(t, resp.Body.String(), should.Match("log entry #0\n"))
-			// Note: It's not helpful to assert HTTP header values here,
-			// because this tests serve(), which doesn't set HTTP headers.
-		})
+	t.Run(`Do nothing`, func(t *testing.T) {
+		f := setup(t)
+		data := f.fakeData([]logResp{})
+		assert.Loosely(t, serve(f.c, data, f.resp), should.BeNil)
+	})
 
-		t.Run(`Single Log full HTML`, func(t *ftt.Test) {
-			options.format = "full"
-			l1 := tls.LogEntry(c, 0)
-			tc.Add(time.Minute)
-			l2 := tls.LogEntry(c, 1)
-			data := fakeData([]logResp{
-				{desc: tls.Desc, log: l1},
-				{desc: tls.Desc, log: l2},
-			})
-			assert.Loosely(t, serve(c, data, resp), should.BeNil)
-			body := resp.Body.String()
-			body = strings.Replace(body, "\n", "", -1)
-			body = strings.Replace(body, "\t", "", -1)
-			assert.Loosely(t, body, should.ContainSubstring(`<div class="line" id="L0_0">`))
-			assert.Loosely(t, body, should.ContainSubstring(`data-timestamp="1454472306000"`))
-			assert.Loosely(t, body, should.ContainSubstring(`log entry #1`))
+	t.Run(`Single Log raw`, func(t *testing.T) {
+		f := setup(t)
+		f.options.format = "raw"
+		data := f.fakeData([]logResp{
+			{desc: f.tls.Desc, log: f.tls.LogEntry(f.c, 0)},
 		})
+		assert.Loosely(t, serve(f.c, data, f.resp), should.BeNil)
+		assert.Loosely(t, f.resp.Body.String(), should.Match("log entry #0\n"))
+		// Note: It's not helpful to assert HTTP header values here,
+		// because this tests serve(), which doesn't set HTTP headers.
+	})
 
-		t.Run(`Single error, full HTML`, func(t *ftt.Test) {
-			options.format = "full"
-			msg := "error encountered <script>alert()</script>"
-			data := fakeData([]logResp{
-				{err: errors.New(msg)},
-			})
-			assert.Loosely(t, serve(c, data, resp).Error(), should.Match(msg))
-			body := resp.Body.String()
-			body = strings.Replace(body, "\n", "", -1)
-			body = strings.Replace(body, "\t", "", -1)
-			// Note: HTML escapes don't show up in the GoConvey web interface.
-			assert.Loosely(t, body, should.Equal(fmt.Sprintf(`<div class="error line">LOGDOG ERROR: %s</div>`, template.HTMLEscapeString(msg))))
+	t.Run(`Single Log full HTML`, func(t *testing.T) {
+		f := setup(t)
+		f.options.format = "full"
+		l1 := f.tls.LogEntry(f.c, 0)
+		f.tc.Add(time.Minute)
+		l2 := f.tls.LogEntry(f.c, 1)
+		data := f.fakeData([]logResp{
+			{desc: f.tls.Desc, log: l1},
+			{desc: f.tls.Desc, log: l2},
 		})
+		assert.Loosely(t, serve(f.c, data, f.resp), should.BeNil)
+		body := f.resp.Body.String()
+		body = strings.Replace(body, "\n", "", -1)
+		body = strings.Replace(body, "\t", "", -1)
+		assert.Loosely(t, body, should.ContainSubstring(`<div class="line" id="L0_0">`))
+		assert.Loosely(t, body, should.ContainSubstring(`data-timestamp="1454472306000"`))
+		assert.Loosely(t, body, should.ContainSubstring(`log entry #1`))
+	})
+
+	t.Run(`Single error, full HTML`, func(t *testing.T) {
+		f := setup(t)
+		f.options.format = "full"
+		msg := "error encountered <script>alert()</script>"
+		data := f.fakeData([]logResp{
+			{err: errors.New(msg)},
+		})
+		assert.Loosely(t, serve(f.c, data, f.resp).Error(), should.Match(msg))
+		body := f.resp.Body.String()
+		body = strings.Replace(body, "\n", "", -1)
+		body = strings.Replace(body, "\t", "", -1)
+		// Note: HTML escapes don't show up in the GoConvey web interface.
+		assert.Loosely(t, body, should.Equal(fmt.Sprintf(`<div class="error line">LOGDOG ERROR: %s</div>`, template.HTMLEscapeString(msg))))
 	})
 }
 
 func TestHelperFunctions(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`linkify changes URLs to HTML links`, t, func(t *ftt.Test) {
-		t.Run(`with nothing that looks like a URL`, func(t *ftt.Test) {
+	t.Run(`linkify changes URLs to HTML links`, func(t *testing.T) {
+		t.Run(`with nothing that looks like a URL`, func(t *testing.T) {
 			assert.Loosely(t, linkify(""), should.Equal(template.HTML("")))
 			assert.Loosely(t, linkify(" foo "), should.Equal(template.HTML(" foo ")))
 		})
 
-		t.Run(`does normal HTML escaping`, func(t *ftt.Test) {
+		t.Run(`does normal HTML escaping`, func(t *testing.T) {
 			assert.Loosely(t, linkify("<foo>"), should.Equal(template.HTML("&lt;foo&gt;")))
 		})
 
-		t.Run(`with invalid URLs`, func(t *ftt.Test) {
+		t.Run(`with invalid URLs`, func(t *testing.T) {
 			assert.Loosely(t, linkify("example.com"), should.Equal(template.HTML("example.com")))
 			assert.Loosely(t, linkify("http: //example.com"), should.Equal(template.HTML("http: //example.com")))
 			assert.Loosely(t, linkify("ftp://example.com/foo"), should.Equal(template.HTML("ftp://example.com/foo")))
@@ -146,7 +166,7 @@ func TestHelperFunctions(t *testing.T) {
 			assert.Loosely(t, linkify("http://ex~ample.com"), should.Equal(template.HTML("http://ex~ample.com")))
 		})
 
-		t.Run(`with single simple URLs`, func(t *ftt.Test) {
+		t.Run(`with single simple URLs`, func(t *testing.T) {
 			assert.Loosely(t, linkify("http://example.com"), should.Equal(
 				template.HTML(`<a href="http://example.com">http://example.com</a>`)))
 			assert.Loosely(t, linkify("https://example2.com"), should.Equal(
@@ -159,31 +179,31 @@ func TestHelperFunctions(t *testing.T) {
 				template.HTML(`<a href="https://example.com.:443">https://example.com.:443</a>`)))
 		})
 
-		t.Run(`with single URLs that have " and & in the path part`, func(t *ftt.Test) {
+		t.Run(`with single URLs that have " and & in the path part`, func(t *testing.T) {
 			assert.Loosely(t, linkify("https://example.com/\"/x"), should.Equal(
 				template.HTML(`<a href="https://example.com/%22/x">https://example.com/&#34;/x</a>`)))
 			assert.Loosely(t, linkify("https://example.com/&/x"), should.Equal(
 				template.HTML(`<a href="https://example.com/&amp;/x">https://example.com/&amp;/x</a>`)))
 		})
 
-		t.Run(`with single URLs that have " and <> immediately after the domain`, func(t *ftt.Test) {
+		t.Run(`with single URLs that have " and <> immediately after the domain`, func(t *testing.T) {
 			assert.Loosely(t, linkify(`https://example.com"lol</a>CRAFTED_HTML`), should.Equal(
 				template.HTML(`<a href="https://example.com">https://example.com</a>&#34;lol&lt;/a&gt;CRAFTED_HTML`)))
 		})
 
-		t.Run(`with single URLs that have " and <> in the path part`, func(t *ftt.Test) {
+		t.Run(`with single URLs that have " and <> in the path part`, func(t *testing.T) {
 			assert.Loosely(t, linkify(`https://example.com/"lol</a>CRAFTED_HTML`), should.Equal(
 				template.HTML(`<a href="https://example.com/%22lol%3c/a%3eCRAFTED_HTML">https://example.com/&#34;lol&lt;/a&gt;CRAFTED_HTML</a>`)))
 		})
 
-		t.Run(`with multiple URLs`, func(t *ftt.Test) {
+		t.Run(`with multiple URLs`, func(t *testing.T) {
 			assert.Loosely(t, linkify("x http://x.com z http://y.com y"), should.Equal(
 				template.HTML(`x <a href="http://x.com">http://x.com</a> z <a href="http://y.com">http://y.com</a> y`)))
 			assert.Loosely(t, linkify("http://x.com http://y.com"), should.Equal(
 				template.HTML(`<a href="http://x.com">http://x.com</a> <a href="http://y.com">http://y.com</a>`)))
 		})
 
-		t.Run(`lineTemplate uses linkify`, func(t *ftt.Test) {
+		t.Run(`lineTemplate uses linkify`, func(t *testing.T) {
 			lt := logLineStruct{Text: "See https://crbug.com/1167332."}
 			w := bytes.NewBuffer([]byte{})
 			assert.Loosely(t, lineTemplate.Execute(w, lt), should.BeNil)
@@ -192,55 +212,55 @@ func TestHelperFunctions(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`contentTypeHeader adjusts based on format and data content type`, t, func(t *ftt.Test) {
+	t.Run(`contentTypeHeader adjusts based on format and data content type`, func(t *testing.T) {
 		// Using incomplete logData as the headers only depend on metadata, not
 		// actual log responses. This is a small unit test only testing one
 		// small behavior which is not covered by the larger serve() tests
 		// above.
 
-		t.Run(`Raw text with default text encoding`, func(t *ftt.Test) {
+		t.Run(`Raw text with default text encoding`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "raw"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/plain; charset=utf-8"},
 			}), should.Equal("text/plain; charset=utf-8"))
 		})
 
-		t.Run(`Raw text with alternate text encoding`, func(t *ftt.Test) {
+		t.Run(`Raw text with alternate text encoding`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "raw"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/plain; charset=iso-unicorns"},
 			}), should.Equal("text/plain; charset=iso-unicorns"))
 		})
 
-		t.Run(`Raw text with dangerous HTML content type is sanitized`, func(t *ftt.Test) {
+		t.Run(`Raw text with dangerous HTML content type is sanitized`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "raw"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/html"},
 			}), should.Equal("text/plain; charset=utf-8"))
 		})
 
-		t.Run(`Raw text with dangerous SVG content type is sanitized`, func(t *ftt.Test) {
+		t.Run(`Raw text with dangerous SVG content type is sanitized`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "raw"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "image/svg+xml"},
 			}), should.Equal("text/plain; charset=utf-8"))
 		})
 
-		t.Run(`HTML with default text encoding`, func(t *ftt.Test) {
+		t.Run(`HTML with default text encoding`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "full"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/plain; charset=utf-8"},
 			}), should.Equal("text/html; charset=utf-8"))
 		})
 
-		t.Run(`HTML with alternate text encoding`, func(t *ftt.Test) {
+		t.Run(`HTML with alternate text encoding`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "full"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/plain; charset=iso-unicorns"},
 			}), should.Equal("text/html; charset=iso-unicorns"))
 		})
 
-		t.Run(`HTML with HTML content type retains HTML`, func(t *ftt.Test) {
+		t.Run(`HTML with HTML content type retains HTML`, func(t *testing.T) {
 			assert.Loosely(t, contentTypeHeader(logData{
 				options: userOptions{format: "full"},
 				logDesc: &logpb.LogStreamDescriptor{ContentType: "text/html"},
@@ -248,7 +268,7 @@ func TestHelperFunctions(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`Raw format with HTML content type is sanitized and served safely`, t, func(t *ftt.Test) {
+	t.Run(`Raw format with HTML content type is sanitized and served safely`, func(t *testing.T) {
 		resp := httptest.NewRecorder()
 		rctx := &router.Context{
 			Writer: resp,
@@ -363,82 +383,78 @@ func TestViewerURL(t *testing.T) {
 		},
 	}
 
-	ftt.Run("viewerURL validation", t, func(t *ftt.Test) {
+	renderHeader := func(t *testing.T, data logData) string {
+		t.Helper()
 		c, _ := ct.Install(t.Context())
+		resp := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/logs/proj-foo/testing/+/foo/bar", nil).WithContext(c)
+		writeHTMLHeader(&router.Context{
+			Writer:  resp,
+			Request: req,
+		}, data)
+		return resp.Body.String()
+	}
 
-		renderHeader := func(data logData) string {
-			resp := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/logs/proj-foo/testing/+/foo/bar", nil).WithContext(c)
-			writeHTMLHeader(&router.Context{
-				Writer:  resp,
-				Request: req,
-			}, data)
-			return resp.Body.String()
-		}
+	for _, tc := range allowedCases {
+		t.Run("allows "+tc.name, func(t *testing.T) {
+			data := logData{
+				logDesc: &logpb.LogStreamDescriptor{
+					Tags: map[string]string{viewer.LogDogViewerURLTag: tc.raw},
+				},
+			}
+			assert.Loosely(t, data.viewerURL(), should.Equal(tc.want), truth.Explain("case %s", tc.name))
 
-		for _, tc := range allowedCases {
-			t.Run("allows "+tc.name, func(t *ftt.Test) {
-				data := logData{
-					logDesc: &logpb.LogStreamDescriptor{
-						Tags: map[string]string{viewer.LogDogViewerURLTag: tc.raw},
-					},
-				}
-				assert.Loosely(t, data.viewerURL(), should.Equal(tc.want), truth.Explain("case %s", tc.name))
+			body := renderHeader(t, data)
+			assert.Loosely(t, body, should.ContainSubstring(fmt.Sprintf(`<a href="%s">Back to build</a>`, template.HTMLEscapeString(tc.want))))
+		})
+	}
 
-				body := renderHeader(data)
-				assert.Loosely(t, body, should.ContainSubstring(fmt.Sprintf(`<a href="%s">Back to build</a>`, template.HTMLEscapeString(tc.want))))
-			})
-		}
+	for _, tc := range rejectedCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			data := logData{logDesc: tc.logDesc}
+			assert.Loosely(t, data.viewerURL(), should.BeEmpty, truth.Explain("case %s", tc.name))
 
-		for _, tc := range rejectedCases {
-			t.Run("rejects "+tc.name, func(t *ftt.Test) {
-				data := logData{logDesc: tc.logDesc}
-				assert.Loosely(t, data.viewerURL(), should.BeEmpty, truth.Explain("case %s", tc.name))
-
-				body := renderHeader(data)
-				assert.Loosely(t, strings.Contains(body, "Back to build"), should.BeFalse, truth.Explain("case %s should omit Back to build link", tc.name))
-			})
-		}
-	})
+			body := renderHeader(t, data)
+			assert.Loosely(t, strings.Contains(body, "Back to build"), should.BeFalse, truth.Explain("case %s should omit Back to build link", tc.name))
+		})
+	}
 }
 
 func TestWriteErrorPage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("writeErrorPage", t, func(t *ftt.Test) {
+	renderError := func(t *testing.T, err error, format string) *httptest.ResponseRecorder {
+		t.Helper()
 		c, _ := ct.Install(t.Context())
+		resp := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/logs/proj-foo/testing/+/foo/bar", nil).WithContext(c)
+		writeErrorPage(&router.Context{
+			Writer:  resp,
+			Request: req,
+		}, err, logData{options: userOptions{format: format}})
+		return resp
+	}
 
-		renderError := func(err error, format string) *httptest.ResponseRecorder {
-			resp := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/logs/proj-foo/testing/+/foo/bar", nil).WithContext(c)
-			writeErrorPage(&router.Context{
-				Writer:  resp,
-				Request: req,
-			}, err, logData{options: userOptions{format: format}})
-			return resp
-		}
+	notFoundErr := errors.Fmt("start fetch: %w", status.Error(codes.NotFound, "stream path not found"))
+	const wantNotFoundMsg = "Log stream not found. It may be empty or expired."
 
-		notFoundErr := errors.Fmt("start fetch: %w", status.Error(codes.NotFound, "stream path not found"))
-		const wantNotFoundMsg = "Log stream not found. It may be empty or expired."
+	t.Run("NotFound HTML", func(t *testing.T) {
+		resp := renderError(t, notFoundErr, formatHTMLFull)
+		assert.Loosely(t, resp.Code, should.Equal(http.StatusNotFound))
+		assert.Loosely(t, resp.Body.String(), should.ContainSubstring(wantNotFoundMsg))
+		assert.Loosely(t, resp.Body.String(), should.NotContainSubstring("start fetch"))
+	})
 
-		t.Run("NotFound HTML", func(t *ftt.Test) {
-			resp := renderError(notFoundErr, formatHTMLFull)
-			assert.Loosely(t, resp.Code, should.Equal(http.StatusNotFound))
-			assert.Loosely(t, resp.Body.String(), should.ContainSubstring(wantNotFoundMsg))
-			assert.Loosely(t, resp.Body.String(), should.NotContainSubstring("start fetch"))
-		})
+	t.Run("NotFound raw", func(t *testing.T) {
+		resp := renderError(t, notFoundErr, formatRAW)
+		assert.Loosely(t, resp.Code, should.Equal(http.StatusNotFound))
+		assert.Loosely(t, resp.Body.String(), should.Equal(wantNotFoundMsg))
+	})
 
-		t.Run("NotFound raw", func(t *ftt.Test) {
-			resp := renderError(notFoundErr, formatRAW)
-			assert.Loosely(t, resp.Code, should.Equal(http.StatusNotFound))
-			assert.Loosely(t, resp.Body.String(), should.Equal(wantNotFoundMsg))
-		})
-
-		t.Run("PermissionDenied raw", func(t *ftt.Test) {
-			err := errors.Fmt("start fetch: %w", status.Error(codes.PermissionDenied, "access denied"))
-			resp := renderError(err, formatRAW)
-			assert.Loosely(t, resp.Code, should.Equal(http.StatusForbidden))
-			assert.Loosely(t, resp.Body.String(), should.ContainSubstring("ERROR: start fetch:"))
-		})
+	t.Run("PermissionDenied raw", func(t *testing.T) {
+		err := errors.Fmt("start fetch: %w", status.Error(codes.PermissionDenied, "access denied"))
+		resp := renderError(t, err, formatRAW)
+		assert.Loosely(t, resp.Code, should.Equal(http.StatusForbidden))
+		assert.Loosely(t, resp.Body.String(), should.ContainSubstring("ERROR: start fetch:"))
 	})
 }
