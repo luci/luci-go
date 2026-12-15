@@ -22,7 +22,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -38,7 +37,11 @@ import (
 func TestGetResult(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("TestGetResult", t, func(t *ftt.Test) {
+	testTime := time.Date(2023, time.January, 1, 2, 3, 4, 0, time.UTC)
+
+	setup := func(t *testing.T) (context.Context, *datastore.Key, TasksServer) {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		state := NewMockedRequestState()
 		state.MockPerm("project:visible-realm", acls.PermTasksGet)
@@ -46,7 +49,6 @@ func TestGetResult(t *testing.T) {
 		srv := TasksServer{}
 		reqKey, err := model.TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
-		var testTime = time.Date(2023, time.January, 1, 2, 3, 4, 0, time.UTC)
 		tr := &model.TaskRequest{
 			Key:     reqKey,
 			TxnUUID: "txn-uuid",
@@ -195,155 +197,162 @@ func TestGetResult(t *testing.T) {
 		}
 
 		assert.NoErr(t, datastore.Put(ctx, tr, trs))
+		return ctx, reqKey, srv
+	}
 
-		t.Run("with performance stats", func(t *ftt.Test) {
-			ps := &model.PerformanceStats{
-				Key:                  model.PerformanceStatsKey(ctx, reqKey),
-				BotOverheadSecs:      float64(200),
-				CacheTrim:            model.OperationStats{DurationSecs: float64(1)},
-				PackageInstallation:  model.OperationStats{DurationSecs: float64(2)},
-				NamedCachesInstall:   model.OperationStats{DurationSecs: float64(3)},
-				NamedCachesUninstall: model.OperationStats{DurationSecs: float64(4)},
-			}
-			assert.NoErr(t, datastore.Put(ctx, ps))
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99310", IncludePerformanceStats: true}
-			resp, err := srv.GetResult(ctx, req)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&apipb.TaskResultResponse{
-				BotDimensions: []*apipb.StringListPair{
-					{Key: "cpu", Value: []string{"x86_64"}},
-					{Key: "os", Value: []string{"linux"}},
+	t.Run("with performance stats", func(t *testing.T) {
+		ctx, reqKey, srv := setup(t)
+		ps := &model.PerformanceStats{
+			Key:                  model.PerformanceStatsKey(ctx, reqKey),
+			BotOverheadSecs:      float64(200),
+			CacheTrim:            model.OperationStats{DurationSecs: float64(1)},
+			PackageInstallation:  model.OperationStats{DurationSecs: float64(2)},
+			NamedCachesInstall:   model.OperationStats{DurationSecs: float64(3)},
+			NamedCachesUninstall: model.OperationStats{DurationSecs: float64(4)},
+		}
+		assert.NoErr(t, datastore.Put(ctx, ps))
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99310", IncludePerformanceStats: true}
+		resp, err := srv.GetResult(ctx, req)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&apipb.TaskResultResponse{
+			BotDimensions: []*apipb.StringListPair{
+				{Key: "cpu", Value: []string{"x86_64"}},
+				{Key: "os", Value: []string{"linux"}},
+			},
+			BotId:               "bot123",
+			BotLogsCloudProject: "example-cloud-project",
+			BotVersion:          "bot_version_123",
+			BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
+			CasOutputRoot: &apipb.CASReference{
+				CasInstance: "cas-instance",
+				Digest: &apipb.Digest{
+					Hash:      "cas-hash",
+					SizeBytes: 1024,
 				},
-				BotId:               "bot123",
-				BotLogsCloudProject: "example-cloud-project",
-				BotVersion:          "bot_version_123",
-				BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
-				CasOutputRoot: &apipb.CASReference{
-					CasInstance: "cas-instance",
-					Digest: &apipb.Digest{
-						Hash:      "cas-hash",
-						SizeBytes: 1024,
-					},
+			},
+			CipdPins: &apipb.CipdPins{
+				ClientPackage: &apipb.CipdPackage{
+					PackageName: "client_pkg",
+					Version:     "1.0.0",
+					Path:        "client",
 				},
-				CipdPins: &apipb.CipdPins{
-					ClientPackage: &apipb.CipdPackage{
-						PackageName: "client_pkg",
-						Version:     "1.0.0",
-						Path:        "client",
-					},
-				},
-				CompletedTs:      timestamppb.New(testTime),
-				CostsUsd:         []float32{0.05},
-				CreatedTs:        timestamppb.New(testTime.Add(-2 * time.Hour)),
-				CurrentTaskSlice: 1,
-				Duration:         float32(3600),
-				ModifiedTs:       timestamppb.New(testTime),
-				Name:             "example-request",
-				PerformanceStats: &apipb.PerformanceStats{
-					BotOverhead:          200,
-					PackageInstallation:  &apipb.OperationStats{Duration: 2},
-					CacheTrim:            &apipb.OperationStats{Duration: 1},
-					NamedCachesInstall:   &apipb.OperationStats{Duration: 3},
-					NamedCachesUninstall: &apipb.OperationStats{Duration: 4},
-				},
-				ResultdbInfo: &apipb.ResultDBInfo{
-					Hostname:   "results.api.example.dev",
-					Invocation: "inv123",
-				},
-				RunId:          "65aba3a3e6b99311",
-				ServerVersions: []string{"v1.0"},
-				StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
-				State:          apipb.TaskState_COMPLETED,
-				Tags:           []string{"tag1", "tag2"},
-				TaskId:         "65aba3a3e6b99310",
-				User:           "user@example.com",
-			}))
-		})
+			},
+			CompletedTs:      timestamppb.New(testTime),
+			CostsUsd:         []float32{0.05},
+			CreatedTs:        timestamppb.New(testTime.Add(-2 * time.Hour)),
+			CurrentTaskSlice: 1,
+			Duration:         float32(3600),
+			ModifiedTs:       timestamppb.New(testTime),
+			Name:             "example-request",
+			PerformanceStats: &apipb.PerformanceStats{
+				BotOverhead:          200,
+				PackageInstallation:  &apipb.OperationStats{Duration: 2},
+				CacheTrim:            &apipb.OperationStats{Duration: 1},
+				NamedCachesInstall:   &apipb.OperationStats{Duration: 3},
+				NamedCachesUninstall: &apipb.OperationStats{Duration: 4},
+			},
+			ResultdbInfo: &apipb.ResultDBInfo{
+				Hostname:   "results.api.example.dev",
+				Invocation: "inv123",
+			},
+			RunId:          "65aba3a3e6b99311",
+			ServerVersions: []string{"v1.0"},
+			StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
+			State:          apipb.TaskState_COMPLETED,
+			Tags:           []string{"tag1", "tag2"},
+			TaskId:         "65aba3a3e6b99310",
+			User:           "user@example.com",
+		}))
+	})
 
-		t.Run("no performance stats", func(t *ftt.Test) {
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99310", IncludePerformanceStats: false}
-			resp, err := srv.GetResult(ctx, req)
-			assert.NoErr(t, err)
-			assert.Loosely(t, resp, should.Match(&apipb.TaskResultResponse{
-				BotDimensions: []*apipb.StringListPair{
-					{Key: "cpu", Value: []string{"x86_64"}},
-					{Key: "os", Value: []string{"linux"}},
+	t.Run("no performance stats", func(t *testing.T) {
+		ctx, _, srv := setup(t)
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99310", IncludePerformanceStats: false}
+		resp, err := srv.GetResult(ctx, req)
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp, should.Match(&apipb.TaskResultResponse{
+			BotDimensions: []*apipb.StringListPair{
+				{Key: "cpu", Value: []string{"x86_64"}},
+				{Key: "os", Value: []string{"linux"}},
+			},
+			BotId:               "bot123",
+			BotLogsCloudProject: "example-cloud-project",
+			BotVersion:          "bot_version_123",
+			BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
+			CasOutputRoot: &apipb.CASReference{
+				CasInstance: "cas-instance",
+				Digest: &apipb.Digest{
+					Hash:      "cas-hash",
+					SizeBytes: 1024,
 				},
-				BotId:               "bot123",
-				BotLogsCloudProject: "example-cloud-project",
-				BotVersion:          "bot_version_123",
-				BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
-				CasOutputRoot: &apipb.CASReference{
-					CasInstance: "cas-instance",
-					Digest: &apipb.Digest{
-						Hash:      "cas-hash",
-						SizeBytes: 1024,
-					},
+			},
+			CipdPins: &apipb.CipdPins{
+				ClientPackage: &apipb.CipdPackage{
+					PackageName: "client_pkg",
+					Version:     "1.0.0",
+					Path:        "client",
 				},
-				CipdPins: &apipb.CipdPins{
-					ClientPackage: &apipb.CipdPackage{
-						PackageName: "client_pkg",
-						Version:     "1.0.0",
-						Path:        "client",
-					},
-				},
-				CompletedTs:      timestamppb.New(testTime),
-				CostsUsd:         []float32{0.05},
-				CreatedTs:        timestamppb.New(testTime.Add(-2 * time.Hour)),
-				CurrentTaskSlice: 1,
-				Duration:         float32(3600),
-				ModifiedTs:       timestamppb.New(testTime),
-				Name:             "example-request",
-				ResultdbInfo: &apipb.ResultDBInfo{
-					Hostname:   "results.api.example.dev",
-					Invocation: "inv123",
-				},
-				RunId:          "65aba3a3e6b99311",
-				ServerVersions: []string{"v1.0"},
-				StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
-				State:          apipb.TaskState_COMPLETED,
-				Tags:           []string{"tag1", "tag2"},
-				TaskId:         "65aba3a3e6b99310",
-				User:           "user@example.com",
-			}))
-		})
+			},
+			CompletedTs:      timestamppb.New(testTime),
+			CostsUsd:         []float32{0.05},
+			CreatedTs:        timestamppb.New(testTime.Add(-2 * time.Hour)),
+			CurrentTaskSlice: 1,
+			Duration:         float32(3600),
+			ModifiedTs:       timestamppb.New(testTime),
+			Name:             "example-request",
+			ResultdbInfo: &apipb.ResultDBInfo{
+				Hostname:   "results.api.example.dev",
+				Invocation: "inv123",
+			},
+			RunId:          "65aba3a3e6b99311",
+			ServerVersions: []string{"v1.0"},
+			StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
+			State:          apipb.TaskState_COMPLETED,
+			Tags:           []string{"tag1", "tag2"},
+			TaskId:         "65aba3a3e6b99310",
+			User:           "user@example.com",
+		}))
+	})
 
-		t.Run("no task_id", func(t *ftt.Test) {
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "", IncludePerformanceStats: false}
-			_, err := srv.GetResult(ctx, req)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("task_id is required"))
-		})
+	t.Run("no task_id", func(t *testing.T) {
+		ctx, _, srv := setup(t)
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "", IncludePerformanceStats: false}
+		_, err := srv.GetResult(ctx, req)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("task_id is required"))
+	})
 
-		t.Run("error with task_id", func(t *ftt.Test) {
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "1", IncludePerformanceStats: false}
-			_, err := srv.GetResult(ctx, req)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("task_id 1: bad task ID: too small"))
-		})
+	t.Run("error with task_id", func(t *testing.T) {
+		ctx, _, srv := setup(t)
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "1", IncludePerformanceStats: false}
+		_, err := srv.GetResult(ctx, req)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("task_id 1: bad task ID: too small"))
+	})
 
-		t.Run("no such task", func(t *ftt.Test) {
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99320", IncludePerformanceStats: false}
-			_, err := srv.GetResult(ctx, req)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("no such task"))
-		})
+	t.Run("no such task", func(t *testing.T) {
+		ctx, _, srv := setup(t)
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99320", IncludePerformanceStats: false}
+		_, err := srv.GetResult(ctx, req)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("no such task"))
+	})
 
-		t.Run("requestor does not have ACLs", func(t *ftt.Test) {
-			reqKey, err := model.TaskIDToRequestKey(ctx, "65aba3a3e6b99320")
-			assert.NoErr(t, err)
-			trs := model.TaskResultSummary{
-				Key:                  model.TaskResultSummaryKey(ctx, reqKey),
-				RequestRealm:         "project:no-access-realm",
-				RequestPool:          "no-access-pool",
-				RequestBotID:         "da bot",
-				RequestAuthenticated: "user:someone@notyou.com",
-			}
-			assert.NoErr(t, datastore.Put(ctx, &trs))
-			req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99320", IncludePerformanceStats: false}
-			_, err = srv.GetResult(ctx, req)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-			assert.Loosely(t, err, should.ErrLike("the caller \"user:test@example.com\" doesn't have permission \"swarming.tasks.get\" for the task \"65aba3a3e6b99320\""))
-		})
+	t.Run("requestor does not have ACLs", func(t *testing.T) {
+		ctx, _, srv := setup(t)
+		reqKey, err := model.TaskIDToRequestKey(ctx, "65aba3a3e6b99320")
+		assert.NoErr(t, err)
+		trs := model.TaskResultSummary{
+			Key:                  model.TaskResultSummaryKey(ctx, reqKey),
+			RequestRealm:         "project:no-access-realm",
+			RequestPool:          "no-access-pool",
+			RequestBotID:         "da bot",
+			RequestAuthenticated: "user:someone@notyou.com",
+		}
+		assert.NoErr(t, datastore.Put(ctx, &trs))
+		req := &apipb.TaskIdWithPerfRequest{TaskId: "65aba3a3e6b99320", IncludePerformanceStats: false}
+		_, err = srv.GetResult(ctx, req)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+		assert.Loosely(t, err, should.ErrLike("the caller \"user:test@example.com\" doesn't have permission \"swarming.tasks.get\" for the task \"65aba3a3e6b99320\""))
 	})
 }

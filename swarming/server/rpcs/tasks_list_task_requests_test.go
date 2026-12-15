@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -64,7 +63,7 @@ func TestListTaskRequests(t *testing.T) {
 		return callImpl(MockRequestState(ctx, state.SetCaller(AdminFakeCaller)), req)
 	}
 
-	ftt.Run("Limit is checked", t, func(t *ftt.Test) {
+	t.Run("Limit is checked", func(t *testing.T) {
 		_, err := call(&apipb.TasksRequest{
 			Limit: -10,
 		})
@@ -75,14 +74,14 @@ func TestListTaskRequests(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Cursor is checked", t, func(t *ftt.Test) {
+	t.Run("Cursor is checked", func(t *testing.T) {
 		_, err := call(&apipb.TasksRequest{
 			Cursor: "!!!!",
 		})
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Tags filter is checked", t, func(t *ftt.Test) {
+	t.Run("Tags filter is checked", func(t *testing.T) {
 		_, err := callAsAdmin(&apipb.TasksRequest{
 			Start: startTS,
 			End:   endTS,
@@ -91,8 +90,8 @@ func TestListTaskRequests(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Time range is checked", t, func(t *ftt.Test) {
-		t.Run("Ancient start time", func(t *ftt.Test) {
+	t.Run("Time range is checked", func(t *testing.T) {
+		t.Run("Ancient start time", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.TasksRequest{
 				Start: timestamppb.New(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)),
 			})
@@ -100,7 +99,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("invalid time range"))
 		})
 
-		t.Run("Ancient end time", func(t *ftt.Test) {
+		t.Run("Ancient end time", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.TasksRequest{
 				Start: startTS,
 				End:   timestamppb.New(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)),
@@ -109,7 +108,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("invalid time range"))
 		})
 
-		t.Run("End must be after start", func(t *ftt.Test) {
+		t.Run("End must be after start", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.TasksRequest{
 				Start: endTS,
 				End:   startTS,
@@ -119,8 +118,8 @@ func TestListTaskRequests(t *testing.T) {
 		})
 	})
 
-	ftt.Run("ACLs", t, func(t *ftt.Test) {
-		t.Run("Listing only visible pools: OK", func(t *ftt.Test) {
+	t.Run("ACLs", func(t *testing.T) {
+		t.Run("Listing only visible pools: OK", func(t *testing.T) {
 			_, err := call(&apipb.TasksRequest{
 				Start: startTS,
 				End:   endTS,
@@ -129,7 +128,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing visible and invisible pool: permission denied", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.TasksRequest{
 				Start: startTS,
 				End:   endTS,
@@ -138,7 +137,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing visible and invisible pool as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing visible and invisible pool as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.TasksRequest{
 				Start: startTS,
 				End:   endTS,
@@ -147,7 +146,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.NoErr(t, err)
 		})
 
-		t.Run("Listing all pools as non-admin: permission denied", func(t *ftt.Test) {
+		t.Run("Listing all pools as non-admin: permission denied", func(t *testing.T) {
 			_, err := call(&apipb.TasksRequest{
 				Start: startTS,
 				End:   endTS,
@@ -155,7 +154,7 @@ func TestListTaskRequests(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 		})
 
-		t.Run("Listing all pools as admin: OK", func(t *ftt.Test) {
+		t.Run("Listing all pools as admin: OK", func(t *testing.T) {
 			_, err := callAsAdmin(&apipb.TasksRequest{
 				Start: startTS,
 				End:   endTS,
@@ -164,7 +163,7 @@ func TestListTaskRequests(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Filtering", t, func(t *ftt.Test) {
+	t.Run("Filtering", func(t *testing.T) {
 		endRange := endTS
 
 		checkQuery := func(state apipb.StateQuery, tags []string, expected []string) {

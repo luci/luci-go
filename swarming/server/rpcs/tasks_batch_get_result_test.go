@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -55,13 +54,13 @@ func TestBatchGetResult(t *testing.T) {
 		return
 	}
 
-	ftt.Run("Requires task_ids", t, func(t *ftt.Test) {
+	t.Run("Requires task_ids", func(t *testing.T) {
 		_, err := call(&apipb.BatchGetResultRequest{})
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("task_ids is required"))
 	})
 
-	ftt.Run("Limits task_ids", t, func(t *ftt.Test) {
+	t.Run("Limits task_ids", func(t *testing.T) {
 		_, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: make([]string, 1001),
 		})
@@ -69,7 +68,7 @@ func TestBatchGetResult(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("task_ids length should be no more than"))
 	})
 
-	ftt.Run("Checks task_ids are valid", t, func(t *ftt.Test) {
+	t.Run("Checks task_ids are valid", func(t *testing.T) {
 		_, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: []string{tasks["running-0"], "zzz"},
 		})
@@ -77,7 +76,7 @@ func TestBatchGetResult(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("task_ids: zzz: bad task ID"))
 	})
 
-	ftt.Run("Checks for dups", t, func(t *ftt.Test) {
+	t.Run("Checks for dups", func(t *testing.T) {
 		_, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: []string{
 				tasks["running-0"],
@@ -90,7 +89,7 @@ func TestBatchGetResult(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(fmt.Sprintf("%s is specified more than once", tasks["running-0"])))
 	})
 
-	ftt.Run("All missing", t, func(t *ftt.Test) {
+	t.Run("All missing", func(t *testing.T) {
 		resp, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: []string{
 				tasks["missing-0"],
@@ -106,7 +105,7 @@ func TestBatchGetResult(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("All access denied", t, func(t *ftt.Test) {
+	t.Run("All access denied", func(t *testing.T) {
 		resp, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: []string{
 				tasks["running-1"],
@@ -122,7 +121,7 @@ func TestBatchGetResult(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Mix of codes", t, func(t *ftt.Test) {
+	t.Run("Mix of codes", func(t *testing.T) {
 		resp, err := call(&apipb.BatchGetResultRequest{
 			TaskIds: []string{
 				tasks["running-0"], // visible

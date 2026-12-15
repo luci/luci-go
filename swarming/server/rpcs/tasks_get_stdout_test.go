@@ -22,7 +22,6 @@ import (
 	"github.com/klauspost/compress/zlib"
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -114,56 +113,56 @@ func TestGetStdout(t *testing.T) {
 		})
 	}
 
-	ftt.Run("Missing task ID", t, func(t *ftt.Test) {
+	t.Run("Missing task ID", func(t *testing.T) {
 		_, err := call("", 0, 100)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Bad task ID", t, func(t *ftt.Test) {
+	t.Run("Bad task ID", func(t *testing.T) {
 		_, err := call("not-a-task-id", 0, 100)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Missing task", t, func(t *ftt.Test) {
+	t.Run("Missing task", func(t *testing.T) {
 		// Note: existence of a task is not a secret (task IDs are predictable).
 		_, err := call(missingID, 0, 100)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 	})
 
-	ftt.Run("No permissions", t, func(t *ftt.Test) {
+	t.Run("No permissions", func(t *testing.T) {
 		_, err := call(hiddenID, 0, 100)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("Negative offset", t, func(t *ftt.Test) {
+	t.Run("Negative offset", func(t *testing.T) {
 		_, err := call(visibleID, -1, 100)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Negative length", t, func(t *ftt.Test) {
+	t.Run("Negative length", func(t *testing.T) {
 		_, err := call(visibleID, 0, -1)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Read all", t, func(t *ftt.Test) {
+	t.Run("Read all", func(t *testing.T) {
 		res, err := call(visibleID, 0, 0)
 		assert.NoErr(t, err)
 		assert.Loosely(t, string(res.Output), should.Equal("visible log"))
 	})
 
-	ftt.Run("Read all from dedupped", t, func(t *ftt.Test) {
+	t.Run("Read all from dedupped", func(t *testing.T) {
 		res, err := call(deduppedID, 0, 0)
 		assert.NoErr(t, err)
 		assert.Loosely(t, string(res.Output), should.Equal("dedupped log"))
 	})
 
-	ftt.Run("Read all from pending", t, func(t *ftt.Test) {
+	t.Run("Read all from pending", func(t *testing.T) {
 		res, err := call(pendingID, 0, 0)
 		assert.NoErr(t, err)
 		assert.Loosely(t, res.Output, should.HaveLength(0))
 	})
 
-	ftt.Run("Respects offset and length", t, func(t *ftt.Test) {
+	t.Run("Respects offset and length", func(t *testing.T) {
 		res, err := call(visibleID, 1, len("visible log")-2)
 		assert.NoErr(t, err)
 		assert.Loosely(t, string(res.Output), should.Equal("isible lo"))

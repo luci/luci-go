@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -82,29 +81,29 @@ func TestGetRequest(t *testing.T) {
 		})
 	}
 
-	ftt.Run("Bad task ID", t, func(t *ftt.Test) {
+	t.Run("Bad task ID", func(t *testing.T) {
 		_, err := call("")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("Missing task", t, func(t *ftt.Test) {
+	t.Run("Missing task", func(t *testing.T) {
 		// Note: existence of a task is not a secret (task IDs are predictable).
 		_, err := call(model.RequestKeyToTaskID(missingReq, model.AsRequest))
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
 	})
 
-	ftt.Run("No permissions", t, func(t *ftt.Test) {
+	t.Run("No permissions", func(t *testing.T) {
 		_, err := call(model.RequestKeyToTaskID(hiddenReq, model.AsRequest))
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
 
-	ftt.Run("OK", t, func(t *ftt.Test) {
+	t.Run("OK", func(t *testing.T) {
 		resp, err := call(model.RequestKeyToTaskID(visibleReq, model.AsRequest))
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.TaskId, should.Equal(model.RequestKeyToTaskID(visibleReq, model.AsRequest)))
 	})
 
-	ftt.Run("OK via ID of RunResult", t, func(t *ftt.Test) {
+	t.Run("OK via ID of RunResult", func(t *testing.T) {
 		resp, err := call(model.RequestKeyToTaskID(visibleReq, model.AsRunResult))
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.TaskId, should.Equal(model.RequestKeyToTaskID(visibleReq, model.AsRequest)))
