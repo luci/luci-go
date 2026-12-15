@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -28,7 +27,7 @@ import (
 func TestError(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Setting and getting code", t, func(t *ftt.Test) {
+	t.Run("Setting and getting code", func(t *testing.T) {
 		assert.Loosely(t, ToCode(nil), should.Equal(Unknown))
 		assert.Loosely(t, ToCode(fmt.Errorf("old school")), should.Equal(Unknown))
 		assert.Loosely(t, ToCode(errors.New("new")), should.Equal(Unknown))
@@ -55,7 +54,7 @@ func TestError(t *testing.T) {
 		assert.Loosely(t, ToCode(err4), should.Equal(Timeout))
 	})
 
-	ftt.Run("Details", t, func(t *ftt.Test) {
+	t.Run("Details", func(t *testing.T) {
 		assert.Loosely(t, ToDetails(nil), should.BeNil)
 		assert.Loosely(t, ToDetails(errors.New("blah", Auth)), should.BeNil)
 

@@ -20,7 +20,6 @@ import (
 	"runtime"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,19 +29,19 @@ func TestRecoverSymlinkPath(t *testing.T) {
 		t.Skip("Skipping test on Windows")
 	}
 
-	ftt.Run("recoverSymlinkPath works", t, func(c *ftt.Test) {
-		assert.Loosely(c, recoverSymlinkPath("/a/b/.cipd/pkgs/cipd_mac-amd64_L8/08c6146/cipd"), should.Equal("/a/b/cipd"))
-		assert.Loosely(c, recoverSymlinkPath("/a/b/.cipd/pkgs/cipd_mac-amd64_L8/08c6146/c/d/cipd"), should.Equal("/a/b/c/d/cipd"))
-		assert.Loosely(c, recoverSymlinkPath("/a/b/.cipd/pkgs/0/_current/c/d/cipd"), should.Equal("/a/b/c/d/cipd"))
-		assert.Loosely(c, recoverSymlinkPath(".cipd/pkgs/cipd_mac-amd64_L8/08c6146/a"), should.Equal("a"))
+	t.Run("recoverSymlinkPath works", func(t *testing.T) {
+		assert.Loosely(t, recoverSymlinkPath("/a/b/.cipd/pkgs/cipd_mac-amd64_L8/08c6146/cipd"), should.Equal("/a/b/cipd"))
+		assert.Loosely(t, recoverSymlinkPath("/a/b/.cipd/pkgs/cipd_mac-amd64_L8/08c6146/c/d/cipd"), should.Equal("/a/b/c/d/cipd"))
+		assert.Loosely(t, recoverSymlinkPath("/a/b/.cipd/pkgs/0/_current/c/d/cipd"), should.Equal("/a/b/c/d/cipd"))
+		assert.Loosely(t, recoverSymlinkPath(".cipd/pkgs/cipd_mac-amd64_L8/08c6146/a"), should.Equal("a"))
 	})
 
-	ftt.Run("recoverSymlinkPath handles bad paths", t, func(c *ftt.Test) {
-		assert.Loosely(c, recoverSymlinkPath(""), should.BeEmpty)
-		assert.Loosely(c, recoverSymlinkPath("/a/b/c"), should.BeEmpty)
-		assert.Loosely(c, recoverSymlinkPath("/a/b/c/d/e/f"), should.BeEmpty)
-		assert.Loosely(c, recoverSymlinkPath("/a/b/c/.cipd/pkgs/d"), should.BeEmpty)
-		assert.Loosely(c, recoverSymlinkPath("/a/b/c/.cipd/pkgs/abc/d"), should.BeEmpty)
+	t.Run("recoverSymlinkPath handles bad paths", func(t *testing.T) {
+		assert.Loosely(t, recoverSymlinkPath(""), should.BeEmpty)
+		assert.Loosely(t, recoverSymlinkPath("/a/b/c"), should.BeEmpty)
+		assert.Loosely(t, recoverSymlinkPath("/a/b/c/d/e/f"), should.BeEmpty)
+		assert.Loosely(t, recoverSymlinkPath("/a/b/c/.cipd/pkgs/d"), should.BeEmpty)
+		assert.Loosely(t, recoverSymlinkPath("/a/b/c/.cipd/pkgs/abc/d"), should.BeEmpty)
 	})
 }
 
@@ -51,37 +50,31 @@ func TestEvalSymlinksAndAbs(t *testing.T) {
 		t.Skip("Skipping test on Windows")
 	}
 
-	ftt.Run(`evalSymlinksAndAbs`, t, func(t *ftt.Test) {
-		t.Run(`works`, func(t *ftt.Test) {
-			dir, err := os.MkdirTemp("", "")
-			assert.Loosely(t, err, should.BeNil)
-			defer os.RemoveAll(dir)
+	dir := t.TempDir()
 
-			p := func(path string) string {
-				return fmt.Sprintf("%s/%s", dir, path)
-			}
+	p := func(path string) string {
+		return fmt.Sprintf("%s/%s", dir, path)
+	}
 
-			err = os.MkdirAll(p(`.cipd/pkgs/0/deadbeef`), 0755)
-			assert.Loosely(t, err, should.BeNil)
-			err = os.MkdirAll(p(`a`), 0755)
-			assert.Loosely(t, err, should.BeNil)
+	err := os.MkdirAll(p(`.cipd/pkgs/0/deadbeef`), 0755)
+	assert.Loosely(t, err, should.BeNil)
+	err = os.MkdirAll(p(`a`), 0755)
+	assert.Loosely(t, err, should.BeNil)
 
-			f, err := os.Create(p(`.cipd/pkgs/0/deadbeef/foo`))
-			assert.Loosely(t, err, should.BeNil)
-			f.Close()
+	f, err := os.Create(p(`.cipd/pkgs/0/deadbeef/foo`))
+	assert.Loosely(t, err, should.BeNil)
+	f.Close()
 
-			err = os.Symlink(p(`.cipd/pkgs/0/deadbeef/foo`), p(`.cipd/pkgs/0/deadbeef/bar`))
-			assert.Loosely(t, err, should.BeNil)
+	err = os.Symlink(p(`.cipd/pkgs/0/deadbeef/foo`), p(`.cipd/pkgs/0/deadbeef/bar`))
+	assert.Loosely(t, err, should.BeNil)
 
-			err = os.Symlink(p(`.cipd/pkgs/0/deadbeef`), p(`.cipd/pkgs/0/_current`))
-			assert.Loosely(t, err, should.BeNil)
+	err = os.Symlink(p(`.cipd/pkgs/0/deadbeef`), p(`.cipd/pkgs/0/_current`))
+	assert.Loosely(t, err, should.BeNil)
 
-			err = os.Symlink(p(`.cipd/pkgs/0/_current/foo`), p(`a/foo`))
-			assert.Loosely(t, err, should.BeNil)
+	err = os.Symlink(p(`.cipd/pkgs/0/_current/foo`), p(`a/foo`))
+	assert.Loosely(t, err, should.BeNil)
 
-			pth, err := evalSymlinksAndAbs(p(`a/foo`), nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, pth, should.HaveSuffix(`.cipd/pkgs/0/deadbeef/foo`))
-		})
-	})
+	pth, err := evalSymlinksAndAbs(p(`a/foo`), nil)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, pth, should.HaveSuffix(`.cipd/pkgs/0/deadbeef/foo`))
 }
