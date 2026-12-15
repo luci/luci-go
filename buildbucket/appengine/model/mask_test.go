@@ -26,7 +26,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/proto/structmask"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -161,8 +160,8 @@ func TestBuildMask(t *testing.T) {
 		return b, err
 	}
 
-	ftt.Run("Default", t, func(t *ftt.Test) {
-		t.Run("No masks at all", func(t *ftt.Test) {
+	t.Run("Default", func(t *testing.T) {
+		t.Run("No masks at all", func(t *testing.T) {
 			m, err := NewBuildMask("", nil, nil)
 			assert.Loosely(t, err, should.BeNil)
 			b, err := apply(m)
@@ -170,7 +169,7 @@ func TestBuildMask(t *testing.T) {
 			assert.Loosely(t, b, should.Match(afterDefaultMask))
 		})
 
-		t.Run("Legacy", func(t *ftt.Test) {
+		t.Run("Legacy", func(t *testing.T) {
 			m, err := NewBuildMask("", &fieldmaskpb.FieldMask{}, nil)
 			assert.Loosely(t, err, should.BeNil)
 			b, err := apply(m)
@@ -178,7 +177,7 @@ func TestBuildMask(t *testing.T) {
 			assert.Loosely(t, b, should.Match(afterDefaultMask))
 		})
 
-		t.Run("BuildMask", func(t *ftt.Test) {
+		t.Run("BuildMask", func(t *testing.T) {
 			m, err := NewBuildMask("", nil, &pb.BuildMask{})
 			assert.Loosely(t, err, should.BeNil)
 			b, err := apply(m)
@@ -187,7 +186,7 @@ func TestBuildMask(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Legacy", t, func(t *ftt.Test) {
+	t.Run("Legacy", func(t *testing.T) {
 		m, err := NewBuildMask("", &fieldmaskpb.FieldMask{
 			Paths: []string{
 				"builder",
@@ -212,7 +211,7 @@ func TestBuildMask(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Simple build mask", t, func(t *ftt.Test) {
+	t.Run("Simple build mask", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			Fields: &fieldmaskpb.FieldMask{
 				Paths: []string{
@@ -239,7 +238,7 @@ func TestBuildMask(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Struct filters", t, func(t *ftt.Test) {
+	t.Run("Struct filters", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			Fields: &fieldmaskpb.FieldMask{
 				Paths: []string{
@@ -291,7 +290,7 @@ func TestBuildMask(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Struct filters and default mask", t, func(t *ftt.Test) {
+	t.Run("Struct filters and default mask", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			OutputProperties: []*structmask.StructMask{
 				{Path: []string{"str"}},
@@ -309,7 +308,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, b, should.Match(expected))
 	})
 
-	ftt.Run("Step status with steps", t, func(t *ftt.Test) {
+	t.Run("Step status with steps", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			Fields: &fieldmaskpb.FieldMask{
 				Paths: []string{
@@ -337,7 +336,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, b, should.Match(expected))
 	})
 
-	ftt.Run("Step status no steps", t, func(t *ftt.Test) {
+	t.Run("Step status no steps", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			StepStatus: []pb.Status{
 				pb.Status_FAILURE,
@@ -353,7 +352,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, b, should.Match(expected))
 	})
 
-	ftt.Run("Step status all fields", t, func(t *ftt.Test) {
+	t.Run("Step status all fields", func(t *testing.T) {
 		m, err := NewBuildMask("", nil, &pb.BuildMask{
 			AllFields: true,
 			StepStatus: []pb.Status{
@@ -376,7 +375,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, b, should.Match(expected))
 	})
 
-	ftt.Run("Unknown mask paths", t, func(t *ftt.Test) {
+	t.Run("Unknown mask paths", func(t *testing.T) {
 		_, err := NewBuildMask("", nil, &pb.BuildMask{
 			Fields: &fieldmaskpb.FieldMask{
 				Paths: []string{"builderzzz"},
@@ -385,7 +384,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`field "builderzzz" does not exist in message Build`))
 	})
 
-	ftt.Run("Bad struct mask", t, func(t *ftt.Test) {
+	t.Run("Bad struct mask", func(t *testing.T) {
 		_, err := NewBuildMask("", nil, &pb.BuildMask{
 			InputProperties: []*structmask.StructMask{
 				{Path: []string{"'unbalanced"}},
@@ -394,7 +393,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`bad "input_properties" struct mask: bad element "'unbalanced" in the mask`))
 	})
 
-	ftt.Run("Unsupported extended syntax", t, func(t *ftt.Test) {
+	t.Run("Unsupported extended syntax", func(t *testing.T) {
 		_, err := NewBuildMask("", nil, &pb.BuildMask{
 			Fields: &fieldmaskpb.FieldMask{
 				Paths: []string{"steps.*.name"},
@@ -403,13 +402,13 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("no longer supported"))
 	})
 
-	ftt.Run("Legacy and new at the same time are not allowed", t, func(t *ftt.Test) {
+	t.Run("Legacy and new at the same time are not allowed", func(t *testing.T) {
 		_, err := NewBuildMask("", &fieldmaskpb.FieldMask{}, &pb.BuildMask{})
 		assert.Loosely(t, err, should.ErrLike("can't be used together"))
 	})
 
-	ftt.Run("all_fields", t, func(t *ftt.Test) {
-		t.Run("fail", func(t *ftt.Test) {
+	t.Run("all_fields", func(t *testing.T) {
+		t.Run("fail", func(t *testing.T) {
 			_, err := NewBuildMask("", nil, &pb.BuildMask{
 				AllFields: true,
 				Fields: &fieldmaskpb.FieldMask{
@@ -418,7 +417,7 @@ func TestBuildMask(t *testing.T) {
 			})
 			assert.Loosely(t, err, should.ErrLike("mask.AllFields is mutually exclusive with other mask fields"))
 		})
-		t.Run("pass", func(t *ftt.Test) {
+		t.Run("pass", func(t *testing.T) {
 			m, err := NewBuildMask("", nil, &pb.BuildMask{AllFields: true})
 			assert.Loosely(t, err, should.BeNil)
 			b, err := apply(m)
@@ -427,7 +426,7 @@ func TestBuildMask(t *testing.T) {
 		})
 	})
 
-	ftt.Run("sanity check mask for list-only permission", t, func(t *ftt.Test) {
+	t.Run("sanity check mask for list-only permission", func(t *testing.T) {
 		expectedFields := []string{
 			"id",
 			"status",
@@ -438,7 +437,7 @@ func TestBuildMask(t *testing.T) {
 		assert.Loosely(t, BuildFieldsWithVisibility(pb.BuildFieldVisibility_BUILDS_LIST_PERMISSION), should.Match(expectedFields))
 	})
 
-	ftt.Run("sanity check mask for get-limited permission", t, func(t *ftt.Test) {
+	t.Run("sanity check mask for get-limited permission", func(t *testing.T) {
 		expectedFields := []string{
 			"id",
 			"builder",

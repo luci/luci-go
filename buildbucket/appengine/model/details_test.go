@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -34,20 +33,18 @@ import (
 )
 
 func TestDetails(t *testing.T) {
-	t.Parallel()
-
-	ftt.Run("Details", t, func(t *ftt.Test) {
-		t.Run("BuildSteps", func(t *ftt.Test) {
+	t.Run("Details", func(t *testing.T) {
+		t.Run("BuildSteps", func(t *testing.T) {
 			ctx := memory.Use(context.Background())
 			datastore.GetTestable(ctx).AutoIndex(true)
 			datastore.GetTestable(ctx).Consistent(true)
 
-			t.Run("CancelIncomplete", func(t *ftt.Test) {
+			t.Run("CancelIncomplete", func(t *testing.T) {
 				now := &timestamppb.Timestamp{
 					Seconds: 123,
 				}
 
-				t.Run("error", func(t *ftt.Test) {
+				t.Run("error", func(t *testing.T) {
 					s := &BuildSteps{
 						IsZipped: true,
 					}
@@ -59,8 +56,8 @@ func TestDetails(t *testing.T) {
 					}))
 				})
 
-				t.Run("not changed", func(t *ftt.Test) {
-					t.Run("empty", func(t *ftt.Test) {
+				t.Run("not changed", func(t *testing.T) {
+					t.Run("empty", func(t *testing.T) {
 						b, err := proto.Marshal(&pb.Build{})
 						assert.Loosely(t, err, should.BeNil)
 
@@ -77,7 +74,7 @@ func TestDetails(t *testing.T) {
 						}))
 					})
 
-					t.Run("completed", func(t *ftt.Test) {
+					t.Run("completed", func(t *testing.T) {
 						b, err := proto.Marshal(&pb.Build{
 							Steps: []*pb.Step{
 								{
@@ -100,7 +97,7 @@ func TestDetails(t *testing.T) {
 					})
 				})
 
-				t.Run("changed", func(t *ftt.Test) {
+				t.Run("changed", func(t *testing.T) {
 					b, err := proto.Marshal(&pb.Build{
 						Steps: []*pb.Step{
 							{
@@ -133,8 +130,8 @@ func TestDetails(t *testing.T) {
 				})
 			})
 
-			t.Run("FromProto", func(t *ftt.Test) {
-				t.Run("not zipped", func(t *ftt.Test) {
+			t.Run("FromProto", func(t *testing.T) {
+				t.Run("not zipped", func(t *testing.T) {
 					b, err := proto.Marshal(&pb.Build{
 						Steps: []*pb.Step{
 							{
@@ -154,9 +151,9 @@ func TestDetails(t *testing.T) {
 				})
 			})
 
-			t.Run("ToProto", func(t *ftt.Test) {
-				t.Run("zipped", func(t *ftt.Test) {
-					t.Run("error", func(t *ftt.Test) {
+			t.Run("ToProto", func(t *testing.T) {
+				t.Run("zipped", func(t *testing.T) {
+					t.Run("error", func(t *testing.T) {
 						s := &BuildSteps{
 							IsZipped: true,
 						}
@@ -165,7 +162,7 @@ func TestDetails(t *testing.T) {
 						assert.Loosely(t, p, should.BeNil)
 					})
 
-					t.Run("ok", func(t *ftt.Test) {
+					t.Run("ok", func(t *testing.T) {
 						s := &BuildSteps{
 							// { name: "step" }
 							Bytes:    []byte{120, 156, 234, 98, 100, 227, 98, 41, 46, 73, 45, 0, 4, 0, 0, 255, 255, 9, 199, 2, 92},
@@ -181,7 +178,7 @@ func TestDetails(t *testing.T) {
 					})
 				})
 
-				t.Run("not zipped", func(t *ftt.Test) {
+				t.Run("not zipped", func(t *testing.T) {
 					b, err := proto.Marshal(&pb.Build{
 						Steps: []*pb.Step{
 							{
@@ -205,18 +202,18 @@ func TestDetails(t *testing.T) {
 			})
 		})
 
-		t.Run("defaultStructValue", func(t *ftt.Test) {
-			t.Run("nil struct", func(t *ftt.Test) {
+		t.Run("defaultStructValue", func(t *testing.T) {
+			t.Run("nil struct", func(t *testing.T) {
 				defaultStructValues(nil)
 			})
 
-			t.Run("empty struct", func(t *ftt.Test) {
+			t.Run("empty struct", func(t *testing.T) {
 				s := &structpb.Struct{}
 				defaultStructValues(s)
 				assert.Loosely(t, s, should.Resemble(&structpb.Struct{}))
 			})
 
-			t.Run("empty fields", func(t *ftt.Test) {
+			t.Run("empty fields", func(t *testing.T) {
 				s := &structpb.Struct{
 					Fields: map[string]*structpb.Value{},
 				}
@@ -226,7 +223,7 @@ func TestDetails(t *testing.T) {
 				}))
 			})
 
-			t.Run("nil value", func(t *ftt.Test) {
+			t.Run("nil value", func(t *testing.T) {
 				s := &structpb.Struct{
 					Fields: map[string]*structpb.Value{
 						"key": nil,
@@ -242,7 +239,7 @@ func TestDetails(t *testing.T) {
 				}))
 			})
 
-			t.Run("empty value", func(t *ftt.Test) {
+			t.Run("empty value", func(t *testing.T) {
 				s := &structpb.Struct{
 					Fields: map[string]*structpb.Value{
 						"key": {},
@@ -258,7 +255,7 @@ func TestDetails(t *testing.T) {
 				}))
 			})
 
-			t.Run("recursive", func(t *ftt.Test) {
+			t.Run("recursive", func(t *testing.T) {
 				s := &structpb.Struct{
 					Fields: map[string]*structpb.Value{
 						"key": {
@@ -292,34 +289,44 @@ func TestDetails(t *testing.T) {
 		})
 	})
 
-	ftt.Run("BuildOutputProperties", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("BuildOutputProperties", func(t *testing.T) {
+		setup := func(t *testing.T) context.Context {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			return ctx
+		}
 
-		t.Run("normal", func(t *ftt.Test) {
-			prop, err := structpb.NewStruct(map[string]any{"key": "value"})
-			assert.Loosely(t, err, should.BeNil)
-			outProp := &BuildOutputProperties{
-				Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
-				Proto: prop,
+		t.Run("normal", func(t *testing.T) {
+			setupNormal := func(t *testing.T) (context.Context, *structpb.Struct, *BuildOutputProperties) {
+				t.Helper()
+				ctx := setup(t)
+				prop, err := structpb.NewStruct(map[string]any{"key": "value"})
+				assert.Loosely(t, err, should.BeNil)
+				outProp := &BuildOutputProperties{
+					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+					Proto: prop,
+				}
+				assert.Loosely(t, outProp.Put(ctx), should.BeNil)
+
+				count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, count, should.BeZero)
+
+				outPropInDB := &BuildOutputProperties{
+					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+				}
+				assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
+				assert.Loosely(t, outPropInDB.Proto, should.Resemble(mustStruct(map[string]any{
+					"key": "value",
+				})))
+				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
+				return ctx, prop, outProp
 			}
-			assert.Loosely(t, outProp.Put(ctx), should.BeNil)
 
-			count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, count, should.BeZero)
-
-			outPropInDB := &BuildOutputProperties{
-				Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
-			}
-			assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
-			assert.Loosely(t, outPropInDB.Proto, should.Resemble(mustStruct(map[string]any{
-				"key": "value",
-			})))
-			assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
-
-			t.Run("normal -> larger", func(t *ftt.Test) {
+			t.Run("normal -> larger", func(t *testing.T) {
+				ctx, prop, outProp := setupNormal(t)
 				larger := proto.Clone(prop).(*structpb.Struct)
 				larger.Fields["new_key"] = &structpb.Value{
 					Kind: &structpb.Value_StringValue{
@@ -341,7 +348,8 @@ func TestDetails(t *testing.T) {
 				})))
 			})
 
-			t.Run("normal -> extreme large", func(t *ftt.Test) {
+			t.Run("normal -> extreme large", func(t *testing.T) {
+				ctx, _, outProp := setupNormal(t)
 				larger, err := structpb.NewStruct(map[string]any{})
 				assert.Loosely(t, err, should.BeNil)
 				k := "laaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaarge_key"
@@ -366,41 +374,47 @@ func TestDetails(t *testing.T) {
 			})
 		})
 
-		t.Run("large", func(t *ftt.Test) {
-			largeProps, err := structpb.NewStruct(map[string]any{})
-			assert.Loosely(t, err, should.BeNil)
+		t.Run("large", func(t *testing.T) {
 			k := "laaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaarge_key"
 			v := "laaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaarge_value"
-			for i := range 10000 {
-				largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
-					Kind: &structpb.Value_StringValue{
-						StringValue: v,
-					},
+			setupLarge := func(t *testing.T) (context.Context, *structpb.Struct, *BuildOutputProperties) {
+				t.Helper()
+				ctx := setup(t)
+				largeProps, err := structpb.NewStruct(map[string]any{})
+				assert.Loosely(t, err, should.BeNil)
+				for i := range 10000 {
+					largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
+						Kind: &structpb.Value_StringValue{
+							StringValue: v,
+						},
+					}
 				}
+				outProp := &BuildOutputProperties{
+					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+					Proto: largeProps,
+				}
+				assert.Loosely(t, outProp.Put(ctx), should.BeNil)
+				assert.Loosely(t, outProp.Proto, should.Resemble(largeProps))
+				assert.Loosely(t, outProp.ChunkCount, should.Equal(1))
+
+				count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, count, should.Equal(1))
+
+				outPropInDB := &BuildOutputProperties{
+					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+				}
+				assert.Loosely(t, datastore.Get(ctx, outPropInDB), should.BeNil)
+				assert.Loosely(t, outPropInDB.ChunkCount, should.Equal(1))
+
+				assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
+				assert.Loosely(t, outPropInDB.Proto, should.Resemble(largeProps))
+				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
+				return ctx, largeProps, outProp
 			}
-			outProp := &BuildOutputProperties{
-				Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
-				Proto: largeProps,
-			}
-			assert.Loosely(t, outProp.Put(ctx), should.BeNil)
-			assert.Loosely(t, outProp.Proto, should.Resemble(largeProps))
-			assert.Loosely(t, outProp.ChunkCount, should.Equal(1))
 
-			count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, count, should.Equal(1))
-
-			outPropInDB := &BuildOutputProperties{
-				Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
-			}
-			assert.Loosely(t, datastore.Get(ctx, outPropInDB), should.BeNil)
-			assert.Loosely(t, outPropInDB.ChunkCount, should.Equal(1))
-
-			assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
-			assert.Loosely(t, outPropInDB.Proto, should.Resemble(largeProps))
-			assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
-
-			t.Run("large -> small", func(t *ftt.Test) {
+			t.Run("large -> small", func(t *testing.T) {
+				ctx, _, outProp := setupLarge(t)
 				prop, err := structpb.NewStruct(map[string]any{"key": "value"})
 				assert.Loosely(t, err, should.BeNil)
 				// Proto got updated to a smaller one.
@@ -417,7 +431,8 @@ func TestDetails(t *testing.T) {
 				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
 			})
 
-			t.Run("large -> larger", func(t *ftt.Test) {
+			t.Run("large -> larger", func(t *testing.T) {
+				ctx, largeProps, outProp := setupLarge(t)
 				larger := proto.Clone(largeProps).(*structpb.Struct)
 				curLen := len(larger.Fields)
 				for i := range 10 {
@@ -443,20 +458,21 @@ func TestDetails(t *testing.T) {
 			})
 		})
 
-		t.Run("too large (>1 chunks)", func(t *ftt.Test) {
+		t.Run("too large (>1 chunks)", func(t *testing.T) {
 			originMaxPropertySize := maxPropertySize
-			defer func() {
+			t.Cleanup(func() {
 				maxPropertySize = originMaxPropertySize
-			}()
+			})
 			// to avoid take up too much memory in testing.
 			maxPropertySize = 100
 
-			largeProps, err := structpb.NewStruct(map[string]any{})
-			assert.Loosely(t, err, should.BeNil)
 			k := "largeeeeeee_key"
 			v := "largeeeeeee_value"
 
-			t.Run(">1 and <4 chunks", func(t *ftt.Test) {
+			t.Run(">1 and <4 chunks", func(t *testing.T) {
+				ctx := setup(t)
+				largeProps, err := structpb.NewStruct(map[string]any{})
+				assert.Loosely(t, err, should.BeNil)
 				for i := range 60 {
 					largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
 						Kind: &structpb.Value_StringValue{
@@ -484,7 +500,10 @@ func TestDetails(t *testing.T) {
 				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
 			})
 
-			t.Run("~4 chunks", func(t *ftt.Test) {
+			t.Run("~4 chunks", func(t *testing.T) {
+				ctx := setup(t)
+				largeProps, err := structpb.NewStruct(map[string]any{})
+				assert.Loosely(t, err, should.BeNil)
 				for i := range 120 {
 					largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
 						Kind: &structpb.Value_StringValue{
@@ -512,34 +531,42 @@ func TestDetails(t *testing.T) {
 				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
 			})
 
-			t.Run("> 4 chunks", func(t *ftt.Test) {
-				for i := range 500 {
-					largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
-						Kind: &structpb.Value_StringValue{
-							StringValue: v,
-						},
+			t.Run("> 4 chunks", func(t *testing.T) {
+				setupGT4 := func(t *testing.T) context.Context {
+					t.Helper()
+					ctx := setup(t)
+					largeProps, err := structpb.NewStruct(map[string]any{})
+					assert.Loosely(t, err, should.BeNil)
+					for i := range 500 {
+						largeProps.Fields[k+strconv.Itoa(i)] = &structpb.Value{
+							Kind: &structpb.Value_StringValue{
+								StringValue: v,
+							},
+						}
 					}
-				}
-				outProp := &BuildOutputProperties{
-					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
-					Proto: largeProps,
-				}
-				assert.Loosely(t, outProp.Put(ctx), should.BeNil)
-				assert.Loosely(t, outProp.Proto, should.Resemble(largeProps))
-				assert.Loosely(t, outProp.ChunkCount, should.BeGreaterThan(4))
+					outProp := &BuildOutputProperties{
+						Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+						Proto: largeProps,
+					}
+					assert.Loosely(t, outProp.Put(ctx), should.BeNil)
+					assert.Loosely(t, outProp.Proto, should.Resemble(largeProps))
+					assert.Loosely(t, outProp.ChunkCount, should.BeGreaterThan(4))
 
-				count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, count, should.BeGreaterThan(4))
+					count, err := datastore.Count(ctx, datastore.NewQuery("PropertyChunk"))
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, count, should.BeGreaterThan(4))
 
-				outPropInDB := &BuildOutputProperties{
-					Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+					outPropInDB := &BuildOutputProperties{
+						Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
+					}
+					assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
+					assert.Loosely(t, outPropInDB.Proto, should.Resemble(largeProps))
+					assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
+					return ctx
 				}
-				assert.Loosely(t, outPropInDB.Get(ctx), should.BeNil)
-				assert.Loosely(t, outPropInDB.Proto, should.Resemble(largeProps))
-				assert.Loosely(t, outPropInDB.ChunkCount, should.BeZero)
 
-				t.Run("missing 2nd Chunk", func(t *ftt.Test) {
+				t.Run("missing 2nd Chunk", func(t *testing.T) {
+					ctx := setupGT4(t)
 					// Originally, it has >4 chunks. Now, intentionally delete the 2nd chunk
 					chunk2 := &PropertyChunk{
 						ID:    2,
@@ -553,11 +580,12 @@ func TestDetails(t *testing.T) {
 					outPropInDB := &BuildOutputProperties{
 						Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
 					}
-					err = outPropInDB.Get(ctx)
+					err := outPropInDB.Get(ctx)
 					assert.Loosely(t, err, should.ErrLike("failed to decompress output properties bytes"))
 				})
 
-				t.Run("missing 5nd Chunk", func(t *ftt.Test) {
+				t.Run("missing 5nd Chunk", func(t *testing.T) {
+					ctx := setupGT4(t)
 					// Originally, it has >4 chunks. Now, intentionally delete the 5nd chunk
 					chunk5 := &PropertyChunk{
 						ID: 5,
@@ -570,13 +598,14 @@ func TestDetails(t *testing.T) {
 					outPropInDB := &BuildOutputProperties{
 						Build: datastore.KeyForObj(ctx, &Build{ID: 123}),
 					}
-					err = outPropInDB.Get(ctx)
+					err := outPropInDB.Get(ctx)
 					assert.Loosely(t, err, should.ErrLike("failed to fetch the rest chunks for BuildOutputProperties: datastore: no such entity"))
 				})
 			})
 		})
 
-		t.Run("BuildOutputProperties not exist", func(t *ftt.Test) {
+		t.Run("BuildOutputProperties not exist", func(t *testing.T) {
+			ctx := setup(t)
 			outProp := &BuildOutputProperties{
 				Build: datastore.KeyForObj(ctx, &Build{
 					ID: 999,
@@ -585,7 +614,8 @@ func TestDetails(t *testing.T) {
 			assert.Loosely(t, outProp.Get(ctx), should.Equal(datastore.ErrNoSuchEntity))
 		})
 
-		t.Run("GetMultiOutputProperties", func(t *ftt.Test) {
+		t.Run("GetMultiOutputProperties", func(t *testing.T) {
+			ctx := setup(t)
 			largeProps, err := structpb.NewStruct(map[string]any{})
 			assert.Loosely(t, err, should.BeNil)
 			k := "laaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaarge_key"
@@ -618,7 +648,7 @@ func TestDetails(t *testing.T) {
 			assert.Loosely(t, outPropInDB1.Proto, should.Resemble(largeProps))
 			assert.Loosely(t, outPropInDB2.Proto, should.Resemble(largeProps))
 
-			t.Run("one empty, one found", func(t *ftt.Test) {
+			t.Run("one empty, one found", func(t *testing.T) {
 				outPropInDB1 := &BuildOutputProperties{}
 				outPropInDB2 := &BuildOutputProperties{
 					Build: datastore.KeyForObj(ctx, &Build{ID: 456}),
@@ -628,7 +658,7 @@ func TestDetails(t *testing.T) {
 				assert.Loosely(t, outPropInDB2.Proto, should.Resemble(largeProps))
 			})
 
-			t.Run("one not found, one found", func(t *ftt.Test) {
+			t.Run("one not found, one found", func(t *testing.T) {
 				outPropInDB1 := &BuildOutputProperties{
 					Build: datastore.KeyForObj(ctx, &Build{ID: 999}),
 				}

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -28,78 +27,66 @@ import (
 func TestSequence(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GenerateSequenceNumbers", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
+		return ctx
+	}
 
-		t.Run("not found", func(t *ftt.Test) {
-			t.Run("zero", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 0)
+	t.Run("not found", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			n      int
+			first  int32
+			second int32
+		}{
+			{name: "zero", n: 0, first: 1, second: 1},
+			{name: "one", n: 1, first: 1, second: 2},
+			{name: "many", n: 10, first: 1, second: 11},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := setup(t)
+				seq, err := GenerateSequenceNumbers(ctx, "seq", tc.n)
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(1))
+				assert.Loosely(t, seq, should.Equal(tc.first))
 
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 0)
+				seq, err = GenerateSequenceNumbers(ctx, "seq", tc.n)
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(1))
+				assert.Loosely(t, seq, should.Equal(tc.second))
 			})
+		}
+	})
 
-			t.Run("one", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 1)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(1))
+	t.Run("found", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			n      int
+			first  int32
+			second int32
+		}{
+			{name: "zero", n: 0, first: 2, second: 2},
+			{name: "one", n: 1, first: 2, second: 3},
+			{name: "many", n: 10, first: 2, second: 12},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := setup(t)
+				assert.Loosely(t, datastore.Put(ctx, &NumberSequence{
+					ID:   "seq",
+					Next: 2,
+				}), should.BeNil)
 
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 1)
+				seq, err := GenerateSequenceNumbers(ctx, "seq", tc.n)
 				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(2))
+				assert.Loosely(t, seq, should.Equal(tc.first))
+
+				seq, err = GenerateSequenceNumbers(ctx, "seq", tc.n)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, seq, should.Equal(tc.second))
 			})
-
-			t.Run("many", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 10)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(1))
-
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 10)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(11))
-			})
-		})
-
-		t.Run("found", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &NumberSequence{
-				ID:   "seq",
-				Next: 2,
-			}), should.BeNil)
-
-			t.Run("zero", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 0)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(2))
-
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 0)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(2))
-			})
-
-			t.Run("one", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 1)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(2))
-
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 1)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(3))
-			})
-
-			t.Run("many", func(t *ftt.Test) {
-				seq, err := GenerateSequenceNumbers(ctx, "seq", 10)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(2))
-
-				seq, err = GenerateSequenceNumbers(ctx, "seq", 10)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, seq, should.Equal(12))
-			})
-		})
+		}
 	})
 }

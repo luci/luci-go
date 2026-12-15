@@ -20,11 +20,11 @@ import (
 	"fmt"
 	"testing"
 
+	"cloud.google.com/go/pubsub/pstest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -41,7 +41,8 @@ import (
 func TestRunTask(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RunTask", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *pstest.Server, func() error, *TaskBackendLite, *pb.RunTaskRequest) {
+		t.Helper()
 		ctx := memory.UseWithAppID(context.Background(), "myApp-dev")
 		ctx = cachingtest.WithGlobalCache(ctx, map[string]caching.BlobCache{
 			"taskbackendlite-run-task": cachingtest.NewBlobCache(),
@@ -52,10 +53,10 @@ func TestRunTask(t *testing.T) {
 		})
 		ctx, psserver, psclient, err := clients.SetupTestPubsub(ctx, "myApp-dev")
 		assert.Loosely(t, err, should.BeNil)
-		defer func() {
+		t.Cleanup(func() {
 			psclient.Close()
 			psserver.Close()
-		}()
+		})
 		myTopic, err := psclient.CreateTopic(ctx, fmt.Sprintf(TopicIDFormat, "myProject"))
 		assert.Loosely(t, err, should.BeNil)
 
@@ -82,145 +83,157 @@ func TestRunTask(t *testing.T) {
 				},
 			},
 		}
-		t.Run("ok", func(t *ftt.Test) {
-			res, err := srv.RunTask(ctx, req)
+		deleteTopic := func() error {
+			return myTopic.Delete(ctx)
+		}
+		return ctx, psserver, deleteTopic, srv, req
+	}
 
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "123_request_id",
-						Target: "target",
-					},
-					UpdateId: 1,
+	t.Run("ok", func(t *testing.T) {
+		ctx, psserver, _, srv, req := setup(t)
+		res, err := srv.RunTask(ctx, req)
+
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "123_request_id",
+					Target: "target",
 				},
-			}))
-			assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
-			publishedMsg := psserver.Messages()[0]
-			assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
-			assert.Loosely(t, publishedMsg.Attributes["project"], should.Equal("infra"))
-			assert.Loosely(t, publishedMsg.Attributes["bucket"], should.Equal("try"))
-			assert.Loosely(t, publishedMsg.Attributes["builder"], should.Equal("foo"))
-			data := &TaskNotification{}
-			err = json.Unmarshal(publishedMsg.Data, data)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, data, should.Match(&TaskNotification{
-				BuildID:         "123",
-				StartBuildToken: "token",
-			}))
-		})
+				UpdateId: 1,
+			},
+		}))
+		assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
+		publishedMsg := psserver.Messages()[0]
+		assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
+		assert.Loosely(t, publishedMsg.Attributes["project"], should.Equal("infra"))
+		assert.Loosely(t, publishedMsg.Attributes["bucket"], should.Equal("try"))
+		assert.Loosely(t, publishedMsg.Attributes["builder"], should.Equal("foo"))
+		data := &TaskNotification{}
+		err = json.Unmarshal(publishedMsg.Data, data)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, data, should.Match(&TaskNotification{
+			BuildID:         "123",
+			StartBuildToken: "token",
+		}))
+	})
 
-		t.Run("nil BackendConfig", func(t *ftt.Test) {
-			req.BackendConfig = nil
+	t.Run("nil BackendConfig", func(t *testing.T) {
+		ctx, psserver, _, srv, req := setup(t)
+		req.BackendConfig = nil
 
-			res, err := srv.RunTask(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "123_request_id",
-						Target: "target",
-					},
-					UpdateId: 1,
+		res, err := srv.RunTask(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "123_request_id",
+					Target: "target",
 				},
-			}))
+				UpdateId: 1,
+			},
+		}))
 
-			assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
-			publishedMsg := psserver.Messages()[0]
-			assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
-			assert.Loosely(t, publishedMsg.Attributes["project"], should.BeEmpty)
-			assert.Loosely(t, publishedMsg.Attributes["bucket"], should.BeEmpty)
-			assert.Loosely(t, publishedMsg.Attributes["builder"], should.BeEmpty)
-		})
+		assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
+		publishedMsg := psserver.Messages()[0]
+		assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
+		assert.Loosely(t, publishedMsg.Attributes["project"], should.BeEmpty)
+		assert.Loosely(t, publishedMsg.Attributes["bucket"], should.BeEmpty)
+		assert.Loosely(t, publishedMsg.Attributes["builder"], should.BeEmpty)
+	})
 
-		t.Run("no builder related tags in req", func(t *ftt.Test) {
-			req.BackendConfig = &structpb.Struct{
-				Fields: map[string]*structpb.Value{
-					"tags": {
-						Kind: &structpb.Value_ListValue{
-							ListValue: &structpb.ListValue{
-								Values: []*structpb.Value{
-									{Kind: &structpb.Value_NumberValue{NumberValue: 10}},
-									{Kind: &structpb.Value_StringValue{StringValue: "any"}},
-								},
+	t.Run("no builder related tags in req", func(t *testing.T) {
+		ctx, psserver, _, srv, req := setup(t)
+		req.BackendConfig = &structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"tags": {
+					Kind: &structpb.Value_ListValue{
+						ListValue: &structpb.ListValue{
+							Values: []*structpb.Value{
+								{Kind: &structpb.Value_NumberValue{NumberValue: 10}},
+								{Kind: &structpb.Value_StringValue{StringValue: "any"}},
 							},
 						},
 					},
 				},
-			}
+			},
+		}
 
-			res, err := srv.RunTask(ctx, req)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "123_request_id",
-						Target: "target",
-					},
-					UpdateId: 1,
+		res, err := srv.RunTask(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "123_request_id",
+					Target: "target",
 				},
-			}))
+				UpdateId: 1,
+			},
+		}))
 
-			assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
-			publishedMsg := psserver.Messages()[0]
-			assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
-			assert.Loosely(t, publishedMsg.Attributes["project"], should.BeEmpty)
-			assert.Loosely(t, publishedMsg.Attributes["bucket"], should.BeEmpty)
-			assert.Loosely(t, publishedMsg.Attributes["builder"], should.BeEmpty)
-		})
+		assert.Loosely(t, psserver.Messages(), should.HaveLength(1))
+		publishedMsg := psserver.Messages()[0]
+		assert.Loosely(t, publishedMsg.Attributes["dummy_task_id"], should.Equal("123_request_id"))
+		assert.Loosely(t, publishedMsg.Attributes["project"], should.BeEmpty)
+		assert.Loosely(t, publishedMsg.Attributes["bucket"], should.BeEmpty)
+		assert.Loosely(t, publishedMsg.Attributes["builder"], should.BeEmpty)
+	})
 
-		t.Run("duplicate req", func(t *ftt.Test) {
-			cache := caching.GlobalCache(ctx, "taskbackendlite-run-task")
-			err := cache.Set(ctx, "123_request_id", []byte{1}, DefaultTaskCreationTimeout)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("duplicate req", func(t *testing.T) {
+		ctx, psserver, _, srv, req := setup(t)
+		cache := caching.GlobalCache(ctx, "taskbackendlite-run-task")
+		err := cache.Set(ctx, "123_request_id", []byte{1}, DefaultTaskCreationTimeout)
+		assert.Loosely(t, err, should.BeNil)
 
-			res, err := srv.RunTask(ctx, req)
+		res, err := srv.RunTask(ctx, req)
 
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "123_request_id",
-						Target: "target",
-					},
-					UpdateId: 1,
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.RunTaskResponse{
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "123_request_id",
+					Target: "target",
 				},
-			}))
-			assert.Loosely(t, psserver.Messages(), should.HaveLength(0))
-		})
+				UpdateId: 1,
+			},
+		}))
+		assert.Loosely(t, psserver.Messages(), should.HaveLength(0))
+	})
 
-		t.Run("topic not exist", func(t *ftt.Test) {
-			err := myTopic.Delete(ctx)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("topic not exist", func(t *testing.T) {
+		ctx, _, deleteTopic, srv, req := setup(t)
+		err := deleteTopic()
+		assert.Loosely(t, err, should.BeNil)
+		res, err := srv.RunTask(ctx, req)
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.Loosely(t, err, should.ErrLike("topic taskbackendlite-myProject does not exist on Cloud project myApp-dev"))
+	})
+
+	t.Run("perm errors", func(t *testing.T) {
+		t.Run("no access", func(t *testing.T) {
+			ctx, _, _, srv, req := setup(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity:             identity.Identity("project:myProject"),
+				PeerIdentityOverride: identity.Identity("user:user1@example.com"),
+			})
 			res, err := srv.RunTask(ctx, req)
 			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.Loosely(t, err, should.ErrLike("topic taskbackendlite-myProject does not exist on Cloud project myApp-dev"))
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike(`the peer "user:user1@example.com" is not allowed to access this task backend`))
 		})
 
-		t.Run("perm errors", func(t *ftt.Test) {
-			t.Run("no access", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity:             identity.Identity("project:myProject"),
-					PeerIdentityOverride: identity.Identity("user:user1@example.com"),
-				})
-				res, err := srv.RunTask(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`the peer "user:user1@example.com" is not allowed to access this task backend`))
+		t.Run("not a project identity", func(t *testing.T) {
+			ctx, _, _, srv, req := setup(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity:             identity.Identity("user:user1"),
+				PeerIdentityOverride: identity.Identity("user:cr-buildbucket-dev@appspot.gserviceaccount.com"),
 			})
-
-			t.Run("not a project identity", func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity:             identity.Identity("user:user1"),
-					PeerIdentityOverride: identity.Identity("user:cr-buildbucket-dev@appspot.gserviceaccount.com"),
-				})
-				res, err := srv.RunTask(ctx, req)
-				assert.Loosely(t, res, should.BeNil)
-				assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
-				assert.Loosely(t, err, should.ErrLike(`The caller's user identity "user:user1" is not a project identity`))
-			})
+			res, err := srv.RunTask(ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
+			assert.Loosely(t, err, should.ErrLike(`The caller's user identity "user:user1" is not a project identity`))
 		})
 	})
 }

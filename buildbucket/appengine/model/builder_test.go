@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -32,7 +31,8 @@ import (
 func TestBuilderStat(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("BuilderStat", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, time.Time) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -42,65 +42,68 @@ func TestBuilderStat(t *testing.T) {
 			ID:            "proj:bucket:builder1",
 			LastScheduled: ts,
 		}), should.BeNil)
+		return ctx, ts
+	}
 
-		t.Run("update builder", func(t *ftt.Test) {
-			builds := []*Build{
-				{
-					ID: 1,
-					Proto: &pb.Build{
-						Builder: &pb.BuilderID{
-							Project: "proj",
-							Bucket:  "bucket",
-							Builder: "builder1",
-						},
+	t.Run("update builder", func(t *testing.T) {
+		ctx, ts := setup(t)
+		builds := []*Build{
+			{
+				ID: 1,
+				Proto: &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "proj",
+						Bucket:  "bucket",
+						Builder: "builder1",
 					},
 				},
-				{
-					ID: 2,
-					Proto: &pb.Build{
-						Builder: &pb.BuilderID{
-							Project: "proj",
-							Bucket:  "bucket",
-							Builder: "builder2",
-						},
+			},
+			{
+				ID: 2,
+				Proto: &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "proj",
+						Bucket:  "bucket",
+						Builder: "builder2",
 					},
 				},
-				{
-					ID: 3,
-					Proto: &pb.Build{
-						Builder: &pb.BuilderID{
-							Project: "proj",
-							Bucket:  "bucket",
-							Builder: "builder1",
-						},
+			},
+			{
+				ID: 3,
+				Proto: &pb.Build{
+					Builder: &pb.BuilderID{
+						Project: "proj",
+						Bucket:  "bucket",
+						Builder: "builder1",
 					},
 				},
-			}
-			now := ts.Add(3600 * time.Second)
-			err := UpdateBuilderStat(ctx, builds, now)
-			assert.Loosely(t, err, should.BeNil)
+			},
+		}
+		now := ts.Add(3600 * time.Second)
+		err := UpdateBuilderStat(ctx, builds, now)
+		assert.Loosely(t, err, should.BeNil)
 
-			currentBuilders := []*BuilderStat{
-				{ID: "proj:bucket:builder1"},
-				{ID: "proj:bucket:builder2"},
-			}
-			err = datastore.Get(ctx, currentBuilders)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, currentBuilders, should.Resemble([]*BuilderStat{
-				{
-					ID:            "proj:bucket:builder1",
-					LastScheduled: datastore.RoundTime(now),
-				},
-				{
-					ID:            "proj:bucket:builder2",
-					LastScheduled: datastore.RoundTime(now),
-				},
-			}))
-		})
+		currentBuilders := []*BuilderStat{
+			{ID: "proj:bucket:builder1"},
+			{ID: "proj:bucket:builder2"},
+		}
+		err = datastore.Get(ctx, currentBuilders)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, currentBuilders, should.Resemble([]*BuilderStat{
+			{
+				ID:            "proj:bucket:builder1",
+				LastScheduled: datastore.RoundTime(now),
+			},
+			{
+				ID:            "proj:bucket:builder2",
+				LastScheduled: datastore.RoundTime(now),
+			},
+		}))
+	})
 
-		t.Run("uninitialized build.proto.builder", func(t *ftt.Test) {
-			builds := []*Build{{ID: 1}}
-			assert.Loosely(t, func() { UpdateBuilderStat(ctx, builds, ts) }, should.Panic)
-		})
+	t.Run("uninitialized build.proto.builder", func(t *testing.T) {
+		ctx, ts := setup(t)
+		builds := []*Build{{ID: 1}}
+		assert.Loosely(t, func() { UpdateBuilderStat(ctx, builds, ts) }, should.Panic)
 	})
 }
