@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -38,7 +37,8 @@ func TestCustomMetricPreview(t *testing.T) {
 
 	const userID = identity.Identity("user:user@example.com")
 
-	ftt.Run("CustomMetricPreview", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *Builds) {
+		t.Helper()
 		srv := &Builds{}
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
@@ -47,88 +47,97 @@ func TestCustomMetricPreview(t *testing.T) {
 		ctx = auth.WithState(ctx, &authtest.FakeState{
 			Identity: userID,
 		})
+		return ctx, srv
+	}
 
-		t.Run("validation", func(t *ftt.Test) {
-			t.Run("empty request", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(".build_id: required"))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-			t.Run("no metric", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(".metric_definition: required"))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-			t.Run("no base", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/started",
-						Predicates: []string{`build.tags.get_value("os")!=""`},
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike("metric_base is required"))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-			t.Run("metric has no predicates", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name: "chrome/infra/custom/builds/started",
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike("metric_definition.predicates is required"))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-
-			t.Run("builder metric has extra_fields", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/count",
-						Predicates: []string{`build.tags.get_value("os")!=""`},
-						ExtraFields: map[string]string{
-							"os": `"os"`,
-						},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(`custom builder metric cannot have extra_fields`))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-
-			t.Run("metric reuses base fields in extra_fields", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/completed",
-						Predicates: []string{`build.tags.get_value("os")!=""`},
-						ExtraFields: map[string]string{
-							"status": `"status"`,
-						},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike(`cannot contain base fields ["status"] in extra_fields`))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
-
+	t.Run("validation", func(t *testing.T) {
+		t.Run("empty request", func(t *testing.T) {
+			ctx, srv := setup(t)
+			req := &pb.CustomMetricPreviewRequest{}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(".build_id: required"))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+		t.Run("no metric", func(t *testing.T) {
+			ctx, srv := setup(t)
 			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(".metric_definition: required"))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+		t.Run("no base", func(t *testing.T) {
+			ctx, srv := setup(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/started",
+					Predicates: []string{`build.tags.get_value("os")!=""`},
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike("metric_base is required"))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+		t.Run("metric has no predicates", func(t *testing.T) {
+			ctx, srv := setup(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name: "chrome/infra/custom/builds/started",
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike("metric_definition.predicates is required"))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+
+		t.Run("builder metric has extra_fields", func(t *testing.T) {
+			ctx, srv := setup(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/count",
+					Predicates: []string{`build.tags.get_value("os")!=""`},
+					ExtraFields: map[string]string{
+						"os": `"os"`,
+					},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(`custom builder metric cannot have extra_fields`))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+
+		t.Run("metric reuses base fields in extra_fields", func(t *testing.T) {
+			ctx, srv := setup(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/completed",
+					Predicates: []string{`build.tags.get_value("os")!=""`},
+					ExtraFields: map[string]string{
+						"status": `"status"`,
+					},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.ErrLike(`cannot contain base fields ["status"] in extra_fields`))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
+
+		newValidReq := func() *pb.CustomMetricPreviewRequest {
+			return &pb.CustomMetricPreviewRequest{
 				BuildId: 1,
 				MetricDefinition: &pb.CustomMetricDefinition{
 					Name:       "chrome/infra/custom/builds/started",
@@ -138,13 +147,18 @@ func TestCustomMetricPreview(t *testing.T) {
 					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
 				},
 			}
-			t.Run("build not found", func(t *ftt.Test) {
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.ErrLike("not found"))
-				assert.Loosely(t, rsp, should.BeNil)
-			})
+		}
+		t.Run("build not found", func(t *testing.T) {
+			ctx, srv := setup(t)
+			rsp, err := srv.CustomMetricPreview(ctx, newValidReq())
+			assert.Loosely(t, err, should.ErrLike("not found"))
+			assert.Loosely(t, rsp, should.BeNil)
+		})
 
-			t.Run("with build", func(t *ftt.Test) {
+		t.Run("with build", func(t *testing.T) {
+			setupWithBuild := func(t *testing.T) (context.Context, *Builds) {
+				t.Helper()
+				ctx, srv := setup(t)
 				testutil.PutBucket(ctx, "project", "bucket", nil)
 				build := &model.Build{
 					Proto: &pb.Build{
@@ -157,26 +171,33 @@ func TestCustomMetricPreview(t *testing.T) {
 					},
 				}
 				assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
-				t.Run("no access", func(t *ftt.Test) {
-					rsp, err := srv.CustomMetricPreview(ctx, req)
-					assert.Loosely(t, err, should.ErrLike("not found"))
-					assert.Loosely(t, rsp, should.BeNil)
+				return ctx, srv
+			}
+			t.Run("no access", func(t *testing.T) {
+				ctx, srv := setupWithBuild(t)
+				rsp, err := srv.CustomMetricPreview(ctx, newValidReq())
+				assert.Loosely(t, err, should.ErrLike("not found"))
+				assert.Loosely(t, rsp, should.BeNil)
+			})
+			t.Run("OK", func(t *testing.T) {
+				ctx, srv := setupWithBuild(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity: userID,
+					FakeDB: authtest.NewFakeDB(
+						authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
+					),
 				})
-				t.Run("OK", func(t *ftt.Test) {
-					ctx = auth.WithState(ctx, &authtest.FakeState{
-						Identity: userID,
-						FakeDB: authtest.NewFakeDB(
-							authtest.MockPermission(userID, "project:bucket", bbperms.BuildsGet),
-						),
-					})
-					rsp, err := srv.CustomMetricPreview(ctx, req)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, rsp, should.NotBeNil)
-				})
+				rsp, err := srv.CustomMetricPreview(ctx, newValidReq())
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, rsp, should.NotBeNil)
 			})
 		})
+	})
 
-		t.Run("preview", func(t *ftt.Test) {
+	t.Run("preview", func(t *testing.T) {
+		setupPreview := func(t *testing.T) (context.Context, *Builds) {
+			t.Helper()
+			ctx, srv := setup(t)
 			testutil.PutBucket(ctx, "project", "bucket", nil)
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: userID,
@@ -206,121 +227,127 @@ func TestCustomMetricPreview(t *testing.T) {
 				},
 			}
 			assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
+			return ctx, srv
+		}
 
-			t.Run("invalid predicate", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name: "chrome/infra/custom/builds/completed",
-						// not a bool expression
-						Predicates: []string{`build.tags.get_value("os")`},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				expected := &pb.CustomMetricPreviewResponse{
-					Response: &pb.CustomMetricPreviewResponse_Error{
-						Error: "failed to evaluate the build with predicates: failed to generate CEL expression: expect bool, got string",
-					},
-				}
-				assert.Loosely(t, rsp, should.Match(expected))
-			})
+		t.Run("invalid predicate", func(t *testing.T) {
+			ctx, srv := setupPreview(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name: "chrome/infra/custom/builds/completed",
+					// not a bool expression
+					Predicates: []string{`build.tags.get_value("os")`},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			expected := &pb.CustomMetricPreviewResponse{
+				Response: &pb.CustomMetricPreviewResponse_Error{
+					Error: "failed to evaluate the build with predicates: failed to generate CEL expression: expect bool, got string",
+				},
+			}
+			assert.Loosely(t, rsp, should.Match(expected))
+		})
 
-			t.Run("build not pass predicate", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/completed",
-						Predicates: []string{`build.tags.get_value("os")=="linux"`},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				expected := &pb.CustomMetricPreviewResponse{
-					Response: &pb.CustomMetricPreviewResponse_Error{
-						Error: "the build doesn't pass the predicates evaluation, it will not be reported by the custom metric",
-					},
-				}
-				assert.Loosely(t, rsp, should.Match(expected))
-			})
+		t.Run("build not pass predicate", func(t *testing.T) {
+			ctx, srv := setupPreview(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/completed",
+					Predicates: []string{`build.tags.get_value("os")=="linux"`},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			expected := &pb.CustomMetricPreviewResponse{
+				Response: &pb.CustomMetricPreviewResponse_Error{
+					Error: "the build doesn't pass the predicates evaluation, it will not be reported by the custom metric",
+				},
+			}
+			assert.Loosely(t, rsp, should.Match(expected))
+		})
 
-			t.Run("invalid field", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/completed",
-						Predicates: []string{`build.tags.exists(t, t.key=="os")`},
-						ExtraFields: map[string]string{
-							// Not a string expression
-							"os": `build.tags.get_value("os")==""`,
+		t.Run("invalid field", func(t *testing.T) {
+			ctx, srv := setupPreview(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/completed",
+					Predicates: []string{`build.tags.exists(t, t.key=="os")`},
+					ExtraFields: map[string]string{
+						// Not a string expression
+						"os": `build.tags.get_value("os")==""`,
+					},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			expected := &pb.CustomMetricPreviewResponse{
+				Response: &pb.CustomMetricPreviewResponse_Error{
+					Error: "failed to evaluate the build with extra_fields: failed to generate CEL expression: expect string, got bool",
+				},
+			}
+			assert.Loosely(t, rsp, should.Match(expected))
+		})
+
+		t.Run("ok", func(t *testing.T) {
+			ctx, srv := setupPreview(t)
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/completed",
+					Predicates: []string{`build.tags.exists(t, t.key=="os")`},
+					ExtraFields: map[string]string{
+						"os": `build.tags.get_value("os")`,
+					},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			expected := &pb.CustomMetricPreviewResponse{
+				Response: &pb.CustomMetricPreviewResponse_Report_{
+					Report: &pb.CustomMetricPreviewResponse_Report{
+						Fields: []*pb.StringPair{
+							{Key: "status", Value: "FAILURE"},
+							{Key: "os", Value: "mac"},
 						},
 					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				expected := &pb.CustomMetricPreviewResponse{
-					Response: &pb.CustomMetricPreviewResponse_Error{
-						Error: "failed to evaluate the build with extra_fields: failed to generate CEL expression: expect string, got bool",
-					},
-				}
-				assert.Loosely(t, rsp, should.Match(expected))
-			})
+				},
+			}
+			assert.Loosely(t, rsp, should.Match(expected))
+		})
 
-			t.Run("ok", func(t *ftt.Test) {
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/completed",
-						Predicates: []string{`build.tags.exists(t, t.key=="os")`},
-						ExtraFields: map[string]string{
-							"os": `build.tags.get_value("os")`,
-						},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				expected := &pb.CustomMetricPreviewResponse{
-					Response: &pb.CustomMetricPreviewResponse_Report_{
-						Report: &pb.CustomMetricPreviewResponse_Report{
-							Fields: []*pb.StringPair{
-								{Key: "status", Value: "FAILURE"},
-								{Key: "os", Value: "mac"},
-							},
-						},
-					},
-				}
-				assert.Loosely(t, rsp, should.Match(expected))
-			})
-
-			t.Run("predicate exceeds cost limit", func(t *ftt.Test) {
-				nested := `[0,1,2,3,4,5,6,7,8,9].all(a,[0,1,2,3,4,5,6,7,8,9].all(b,[0,1,2,3,4,5,6,7,8,9].all(c,[0,1,2,3,4,5,6,7,8,9].all(d,[0,1,2,3,4,5,6,7,8,9].all(e,[0,1,2,3,4,5,6,7,8,9].all(f,true))))))`
-				req := &pb.CustomMetricPreviewRequest{
-					BuildId: 1,
-					MetricDefinition: &pb.CustomMetricDefinition{
-						Name:       "chrome/infra/custom/builds/completed",
-						Predicates: []string{nested},
-					},
-					Class: &pb.CustomMetricPreviewRequest_MetricBase{
-						MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
-					},
-				}
-				rsp, err := srv.CustomMetricPreview(ctx, req)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, rsp.GetError(), should.ContainSubstring("failed to evaluate the build with predicates"))
-				assert.Loosely(t, rsp.GetError(), should.ContainSubstring("cost limit exceeded"))
-			})
+		t.Run("predicate exceeds cost limit", func(t *testing.T) {
+			ctx, srv := setupPreview(t)
+			nested := `[0,1,2,3,4,5,6,7,8,9].all(a,[0,1,2,3,4,5,6,7,8,9].all(b,[0,1,2,3,4,5,6,7,8,9].all(c,[0,1,2,3,4,5,6,7,8,9].all(d,[0,1,2,3,4,5,6,7,8,9].all(e,[0,1,2,3,4,5,6,7,8,9].all(f,true))))))`
+			req := &pb.CustomMetricPreviewRequest{
+				BuildId: 1,
+				MetricDefinition: &pb.CustomMetricDefinition{
+					Name:       "chrome/infra/custom/builds/completed",
+					Predicates: []string{nested},
+				},
+				Class: &pb.CustomMetricPreviewRequest_MetricBase{
+					MetricBase: pb.CustomMetricBase_CUSTOM_METRIC_BASE_COMPLETED,
+				},
+			}
+			rsp, err := srv.CustomMetricPreview(ctx, req)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, rsp.GetError(), should.ContainSubstring("failed to evaluate the build with predicates"))
+			assert.Loosely(t, rsp.GetError(), should.ContainSubstring("cost limit exceeded"))
 		})
 	})
 }
