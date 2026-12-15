@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/gcloud/gs"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -217,18 +216,23 @@ func (c *fakeGSClient) NewReader(p gs.Path, offset, length int64) (io.ReadCloser
 }
 
 func testArchiveStorage(t *testing.T, limit int64) {
-	ftt.Run(`A testing archive instance`, t, func(t *ftt.Test) {
-		var (
-			c      = context.Background()
-			client fakeGSClient
-			gen    logStreamGenerator
-		)
-		defer client.Close()
+	type archiveFixture struct {
+		c      context.Context
+		client *fakeGSClient
+		gen    *logStreamGenerator
+		st     storage.Storage
+		stImpl *storageImpl
+	}
+
+	setup := func(t *testing.T) *archiveFixture {
+		t.Helper()
+		client := &fakeGSClient{}
+		t.Cleanup(func() { client.Close() })
 
 		opts := Options{
 			Index:  testIndexPath,
 			Stream: testStreamPath,
-			Client: &client,
+			Client: client,
 		}
 		if limit > 0 {
 			opts.Client = &gs.LimitedClient{
@@ -239,171 +243,197 @@ func testArchiveStorage(t *testing.T, limit int64) {
 
 		st, err := New(opts)
 		assert.Loosely(t, err, should.BeNil)
-		defer st.Close()
+		t.Cleanup(func() { st.Close() })
 
-		stImpl := st.(*storageImpl)
+		return &archiveFixture{
+			c:      context.Background(),
+			client: client,
+			gen:    &logStreamGenerator{},
+			st:     st,
+			stImpl: st.(*storageImpl),
+		}
+	}
 
-		t.Run(`Will fail to Put with ErrReadOnly`, func(t *ftt.Test) {
-			assert.Loosely(t, st.Put(c, storage.PutRequest{}), should.Equal(storage.ErrReadOnly))
-		})
+	t.Run(`Will fail to Put with ErrReadOnly`, func(t *testing.T) {
+		fx := setup(t)
+		assert.Loosely(t, fx.st.Put(fx.c, storage.PutRequest{}), should.Equal(storage.ErrReadOnly))
+	})
 
-		t.Run(`Given a stream with 5 log entries`, func(t *ftt.Test) {
-			gen.generate("foo", "bar", "baz", "qux", "quux")
-
-			// Basic test cases.
-			for _, tc := range []struct {
-				title string
-				mod   func()
-			}{
-				{`Complete index`, func() {}},
-				{`Empty index protobuf`, func() { gen.sparseIndex() }},
-				{`No index provided`, func() { stImpl.Index = "" }},
-				{`Invalid index path`, func() { stImpl.Index = "does-not-exist" }},
-				{`Sparse index with a start and terminal entry`, func() { gen.sparseIndex(0, 2, 4) }},
-				{`Sparse index with a terminal entry`, func() { gen.sparseIndex(1, 3, 4) }},
-				{`Sparse index missing a terminal entry`, func() { gen.sparseIndex(1, 3) }},
-			} {
-				t.Run(fmt.Sprintf(`Test Case: %q`, tc.title), func(t *ftt.Test) {
-					tc.mod()
-
-					// Run through per-testcase variant set.
-					for _, variant := range []struct {
-						title string
-						mod   func()
-					}{
-						{"with hints", func() {}},
-						{"without hints", func() { gen.pruneIndexHints() }},
-					} {
-						t.Run(variant.title, func(t *ftt.Test) {
-							variant.mod()
-							client.load(&gen)
+	t.Run(`Given a stream with 5 log entries`, func(t *testing.T) {
+		// Basic test cases.
+		for _, tc := range []struct {
+			title string
+			mod   func(fx *archiveFixture)
+		}{
+			{`Complete index`, func(fx *archiveFixture) {}},
+			{`Empty index protobuf`, func(fx *archiveFixture) { fx.gen.sparseIndex() }},
+			{`No index provided`, func(fx *archiveFixture) { fx.stImpl.Index = "" }},
+			{`Invalid index path`, func(fx *archiveFixture) { fx.stImpl.Index = "does-not-exist" }},
+			{`Sparse index with a start and terminal entry`, func(fx *archiveFixture) { fx.gen.sparseIndex(0, 2, 4) }},
+			{`Sparse index with a terminal entry`, func(fx *archiveFixture) { fx.gen.sparseIndex(1, 3, 4) }},
+			{`Sparse index missing a terminal entry`, func(fx *archiveFixture) { fx.gen.sparseIndex(1, 3) }},
+		} {
+			t.Run(fmt.Sprintf(`Test Case: %q`, tc.title), func(t *testing.T) {
+				// Run through per-testcase variant set.
+				for _, variant := range []struct {
+					title string
+					mod   func(fx *archiveFixture)
+				}{
+					{"with hints", func(fx *archiveFixture) {}},
+					{"without hints", func(fx *archiveFixture) { fx.gen.pruneIndexHints() }},
+				} {
+					t.Run(variant.title, func(t *testing.T) {
+						setupVariant := func(t *testing.T) (*archiveFixture, *[]string, func(*storage.Entry) bool) {
+							t.Helper()
+							fx := setup(t)
+							fx.gen.generate("foo", "bar", "baz", "qux", "quux")
+							tc.mod(fx)
+							variant.mod(fx)
+							fx.client.load(fx.gen)
 
 							var entries []string
 							collect := func(e *storage.Entry) bool {
-								entries = append(entries, gen.lineFromEntry(e))
+								entries = append(entries, fx.gen.lineFromEntry(e))
 								return true
 							}
-
-							t.Run(`Can Get [0..]`, func(t *ftt.Test) {
-								assert.Loosely(t, st.Get(c, storage.GetRequest{}, collect), should.BeNil)
-								assert.Loosely(t, entries, should.Match(gen.lines))
-							})
-
-							t.Run(`Can Get [1..].`, func(t *ftt.Test) {
-								assert.Loosely(t, st.Get(c, storage.GetRequest{Index: 1}, collect), should.BeNil)
-								assert.Loosely(t, entries, should.Match(gen.lines[1:]))
-							})
-
-							t.Run(`Can Get [1..2].`, func(t *ftt.Test) {
-								assert.Loosely(t, st.Get(c, storage.GetRequest{Index: 1, Limit: 2}, collect), should.BeNil)
-								assert.Loosely(t, entries, should.Match(gen.lines[1:3]))
-							})
-
-							t.Run(`Can Get [5..].`, func(t *ftt.Test) {
-								assert.Loosely(t, st.Get(c, storage.GetRequest{Index: 5}, collect), should.BeNil)
-								assert.Loosely(t, entries, should.HaveLength(0))
-							})
-
-							t.Run(`Can Get [4].`, func(t *ftt.Test) {
-								assert.Loosely(t, st.Get(c, storage.GetRequest{Index: 4, Limit: 1}, collect), should.BeNil)
-								assert.Loosely(t, entries, should.Match(gen.lines[4:]))
-							})
-
-							t.Run(`Can tail.`, func(t *ftt.Test) {
-								e, err := st.Tail(c, "", "")
-								assert.Loosely(t, err, should.BeNil)
-								assert.Loosely(t, gen.lineFromEntry(e), should.Equal(gen.lines[len(gen.lines)-1]))
-							})
-						})
-					}
-				})
-			}
-		})
-
-		// Individual error test cases.
-		for _, tc := range []struct {
-			title string
-			fn    func() error
-		}{
-			{"Get", func() error { return st.Get(c, storage.GetRequest{}, func(*storage.Entry) bool { return true }) }},
-			{"Tail", func() (err error) {
-				_, err = st.Tail(c, "", "")
-				return
-			}},
-		} {
-			t.Run(fmt.Sprintf("Testing retrieval: %q", tc.title), func(t *ftt.Test) {
-				t.Run(`With missing log stream returns ErrDoesNotExist.`, func(t *ftt.Test) {
-					stImpl.Stream = "does-not-exist"
-
-					assert.Loosely(t, st.Get(c, storage.GetRequest{}, nil), should.Equal(storage.ErrDoesNotExist))
-				})
-
-				t.Run(`With a client error returns that error.`, func(t *ftt.Test) {
-					client.err = errors.New("test error")
-
-					assert.Loosely(t, tc.fn(), should.ErrLike(client.err))
-				})
-
-				t.Run(`With an index reader error returns that error.`, func(t *ftt.Test) {
-					client.indexErr = errors.New("test error")
-
-					assert.Loosely(t, tc.fn(), should.ErrLike(client.indexErr))
-				})
-
-				t.Run(`With an stream reader error returns that error.`, func(t *ftt.Test) {
-					client.streamErr = errors.New("test error")
-
-					assert.Loosely(t, tc.fn(), should.ErrLike(client.streamErr))
-				})
-
-				t.Run(`With junk index data returns an error.`, func(t *ftt.Test) {
-					client.index = []byte{0x00}
-
-					assert.Loosely(t, tc.fn(), should.ErrLike("failed to unmarshal index"))
-				})
-
-				t.Run(`With junk stream data returns an error.`, func(t *ftt.Test) {
-					client.stream = []byte{0x00, 0x01, 0xff}
-
-					assert.Loosely(t, tc.fn(), should.ErrLike("failed to unmarshal"))
-				})
-
-				t.Run(`With data entries and a cache, only loads the index once.`, func(t *ftt.Test) {
-					var cache memory.Cache
-					stImpl.Cache = &cache
-
-					gen.generate("foo", "bar", "baz", "qux", "quux")
-					client.load(&gen)
-
-					// Assert that an attempted load will fail with an error. This is so
-					// we don't accidentally test something that doesn't follow the path
-					// we're intending to follow.
-					client.indexErr = errors.New("not using a cache")
-					assert.Loosely(t, tc.fn(), should.ErrLike(client.indexErr))
-
-					for i := range 10 {
-						if i == 0 {
-							// First time successfully reads the index.
-							client.indexErr = nil
-						} else {
-							// Subsequent attempts to load the index will result in an error.
-							// This ensures that if they are successful, it's because we're
-							// hitting the cache.
-							client.indexErr = errors.New("not using a cache")
+							return fx, &entries, collect
 						}
 
-						assert.Loosely(t, tc.fn(), should.BeNil)
-					}
-				})
+						t.Run(`Can Get [0..]`, func(t *testing.T) {
+							fx, entries, collect := setupVariant(t)
+							assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{}, collect), should.BeNil)
+							assert.Loosely(t, *entries, should.Match(fx.gen.lines))
+						})
+
+						t.Run(`Can Get [1..].`, func(t *testing.T) {
+							fx, entries, collect := setupVariant(t)
+							assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{Index: 1}, collect), should.BeNil)
+							assert.Loosely(t, *entries, should.Match(fx.gen.lines[1:]))
+						})
+
+						t.Run(`Can Get [1..2].`, func(t *testing.T) {
+							fx, entries, collect := setupVariant(t)
+							assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{Index: 1, Limit: 2}, collect), should.BeNil)
+							assert.Loosely(t, *entries, should.Match(fx.gen.lines[1:3]))
+						})
+
+						t.Run(`Can Get [5..].`, func(t *testing.T) {
+							fx, entries, collect := setupVariant(t)
+							assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{Index: 5}, collect), should.BeNil)
+							assert.Loosely(t, *entries, should.HaveLength(0))
+						})
+
+						t.Run(`Can Get [4].`, func(t *testing.T) {
+							fx, entries, collect := setupVariant(t)
+							assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{Index: 4, Limit: 1}, collect), should.BeNil)
+							assert.Loosely(t, *entries, should.Match(fx.gen.lines[4:]))
+						})
+
+						t.Run(`Can tail.`, func(t *testing.T) {
+							fx, _, _ := setupVariant(t)
+							e, err := fx.st.Tail(fx.c, "", "")
+							assert.Loosely(t, err, should.BeNil)
+							assert.Loosely(t, fx.gen.lineFromEntry(e), should.Equal(fx.gen.lines[len(fx.gen.lines)-1]))
+						})
+					})
+				}
 			})
 		}
+	})
 
-		t.Run(`Tail with no log entries returns ErrDoesNotExist.`, func(t *ftt.Test) {
-			client.load(&gen)
+	// Individual error test cases.
+	for _, tc := range []struct {
+		title string
+		fn    func(fx *archiveFixture) error
+	}{
+		{"Get", func(fx *archiveFixture) error {
+			return fx.st.Get(fx.c, storage.GetRequest{}, func(*storage.Entry) bool { return true })
+		}},
+		{"Tail", func(fx *archiveFixture) (err error) {
+			_, err = fx.st.Tail(fx.c, "", "")
+			return
+		}},
+	} {
+		t.Run(fmt.Sprintf("Testing retrieval: %q", tc.title), func(t *testing.T) {
+			t.Run(`With missing log stream returns ErrDoesNotExist.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.stImpl.Stream = "does-not-exist"
 
-			_, err := st.Tail(c, "", "")
-			assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
+				assert.Loosely(t, fx.st.Get(fx.c, storage.GetRequest{}, nil), should.Equal(storage.ErrDoesNotExist))
+			})
+
+			t.Run(`With a client error returns that error.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.client.err = errors.New("test error")
+
+				assert.Loosely(t, tc.fn(fx), should.ErrLike(fx.client.err))
+			})
+
+			t.Run(`With an index reader error returns that error.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.client.indexErr = errors.New("test error")
+
+				assert.Loosely(t, tc.fn(fx), should.ErrLike(fx.client.indexErr))
+			})
+
+			t.Run(`With an stream reader error returns that error.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.client.streamErr = errors.New("test error")
+
+				assert.Loosely(t, tc.fn(fx), should.ErrLike(fx.client.streamErr))
+			})
+
+			t.Run(`With junk index data returns an error.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.client.index = []byte{0x00}
+
+				assert.Loosely(t, tc.fn(fx), should.ErrLike("failed to unmarshal index"))
+			})
+
+			t.Run(`With junk stream data returns an error.`, func(t *testing.T) {
+				fx := setup(t)
+				fx.client.stream = []byte{0x00, 0x01, 0xff}
+
+				assert.Loosely(t, tc.fn(fx), should.ErrLike("failed to unmarshal"))
+			})
+
+			t.Run(`With data entries and a cache, only loads the index once.`, func(t *testing.T) {
+				fx := setup(t)
+				var cache memory.Cache
+				fx.stImpl.Cache = &cache
+
+				fx.gen.generate("foo", "bar", "baz", "qux", "quux")
+				fx.client.load(fx.gen)
+
+				// Assert that an attempted load will fail with an error. This is so
+				// we don't accidentally test something that doesn't follow the path
+				// we're intending to follow.
+				fx.client.indexErr = errors.New("not using a cache")
+				assert.Loosely(t, tc.fn(fx), should.ErrLike(fx.client.indexErr))
+
+				for i := range 10 {
+					if i == 0 {
+						// First time successfully reads the index.
+						fx.client.indexErr = nil
+					} else {
+						// Subsequent attempts to load the index will result in an error.
+						// This ensures that if they are successful, it's because we're
+						// hitting the cache.
+						fx.client.indexErr = errors.New("not using a cache")
+					}
+
+					assert.Loosely(t, tc.fn(fx), should.BeNil)
+				}
+			})
 		})
+	}
+
+	t.Run(`Tail with no log entries returns ErrDoesNotExist.`, func(t *testing.T) {
+		fx := setup(t)
+		fx.client.load(fx.gen)
+
+		_, err := fx.st.Tail(fx.c, "", "")
+		assert.Loosely(t, err, should.Equal(storage.ErrDoesNotExist))
 	})
 }
 

@@ -32,7 +32,6 @@ import (
 	"go.chromium.org/luci/common/data/recordio"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/iotools"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -211,266 +210,303 @@ func (ic *indexChecker) shouldContainIndexFor(t testing.TB, indexB *bytes.Buffer
 }
 
 func TestArchive(t *testing.T) {
-	ftt.Run(`A Manifest connected to Buffer Writers`, t, func(t *ftt.Test) {
-		var logB, indexB bytes.Buffer
-		desc := &logpb.LogStreamDescriptor{
-			Prefix:    "test",
-			Name:      "foo",
-			Timestamp: timestamppb.New(testclock.TestTimeUTC),
+	type archiveFixture struct {
+		logB   bytes.Buffer
+		indexB bytes.Buffer
+		desc   *logpb.LogStreamDescriptor
+		ic     indexChecker
+		ts     testSource
+		m      Manifest
+	}
+
+	setup := func() *archiveFixture {
+		f := &archiveFixture{
+			desc: &logpb.LogStreamDescriptor{
+				Prefix:    "test",
+				Name:      "foo",
+				Timestamp: timestamppb.New(testclock.TestTimeUTC),
+			},
 		}
-		ic := indexChecker{}
-		ts := testSource{}
-		m := Manifest{
+		f.m = Manifest{
 			LUCIProject: "chromium",
-			Desc:        desc,
-			Source:      &ts,
-			LogWriter:   &logB,
-			IndexWriter: &indexB,
+			Desc:        f.desc,
+			Source:      &f.ts,
+			LogWriter:   &f.logB,
+			IndexWriter: &f.indexB,
 			CloudLogger: &testCLLogger{},
 		}
+		return f
+	}
 
-		t.Run(`A sequence of logs will build a complete index.`, func(t *ftt.Test) {
-			ts.add(0, 1, 2, 3, 4, 5, 6)
-			_, err := Archive(m)
+	t.Run(`A sequence of logs will build a complete index.`, func(t *testing.T) {
+		f := setup()
+		f.ts.add(0, 1, 2, 3, 4, 5, 6)
+		_, err := Archive(f.m)
+		assert.Loosely(t, err, should.BeNil)
+
+		f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB)
+		assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+			Desc:            f.desc,
+			LastPrefixIndex: 12,
+			LastStreamIndex: 6,
+			LogEntryCount:   7,
+		}))
+	})
+
+	t.Run(`A sequence of non-contiguous logs will build a complete index.`, func(t *testing.T) {
+		f := setup()
+		f.ts.add(0, 1, 3, 6)
+		_, err := Archive(f.m)
+		assert.Loosely(t, err, should.BeNil)
+
+		f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 1, 3, 6)
+		assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+			Desc:            f.desc,
+			LastPrefixIndex: 12,
+			LastStreamIndex: 6,
+			LogEntryCount:   4,
+		}))
+	})
+
+	t.Run(`Out of order logs are ignored`, func(t *testing.T) {
+		t.Run(`When StreamIndex is out of order.`, func(t *testing.T) {
+			f := setup()
+			f.ts.add(0, 2, 1, 3)
+			_, err := Archive(f.m)
 			assert.Loosely(t, err, should.BeNil)
 
-			ic.shouldContainIndexFor(t, &indexB, desc, &logB)
-			assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-				Desc:            desc,
-				LastPrefixIndex: 12,
-				LastStreamIndex: 6,
-				LogEntryCount:   7,
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 2, 3)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
+				LastPrefixIndex: 6,
+				LastStreamIndex: 3,
+				LogEntryCount:   3,
 			}))
 		})
 
-		t.Run(`A sequence of non-contiguous logs will build a complete index.`, func(t *ftt.Test) {
-			ts.add(0, 1, 3, 6)
-			_, err := Archive(m)
+		t.Run(`When PrefixIndex is out of order.`, func(t *testing.T) {
+			f := setup()
+			f.ts.add(0, 1)
+			le := gen(2)
+			le.PrefixIndex = 1
+			f.ts.addEntries(le)
+			f.ts.add(3, 4)
+			_, err := Archive(f.m)
 			assert.Loosely(t, err, should.BeNil)
 
-			ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 1, 3, 6)
-			assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-				Desc:            desc,
-				LastPrefixIndex: 12,
-				LastStreamIndex: 6,
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 1, 3, 4)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
+				LastPrefixIndex: 8,
+				LastStreamIndex: 4,
 				LogEntryCount:   4,
 			}))
 		})
 
-		t.Run(`Out of order logs are ignored`, func(t *ftt.Test) {
-			t.Run(`When StreamIndex is out of order.`, func(t *ftt.Test) {
-				ts.add(0, 2, 1, 3)
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 2, 3)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 6,
-					LastStreamIndex: 3,
-					LogEntryCount:   3,
-				}))
-			})
-
-			t.Run(`When PrefixIndex is out of order.`, func(t *ftt.Test) {
-				ts.add(0, 1)
-				le := gen(2)
-				le.PrefixIndex = 1
-				ts.addEntries(le)
-				ts.add(3, 4)
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 1, 3, 4)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 8,
-					LastStreamIndex: 4,
-					LogEntryCount:   4,
-				}))
-			})
-
-			t.Run(`When Sequence is out of order.`, func(t *ftt.Test) {
-				ts.add(0, 1)
-				le := gen(2)
-				le.Sequence = 0
-				ts.addEntries(le)
-				ts.add(3, 4)
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 1, 3, 4)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 8,
-					LastStreamIndex: 4,
-					LogEntryCount:   4,
-				}))
-			})
-		})
-
-		t.Run(`When TimeOffset is out of order, it is bumped to max.`, func(t *ftt.Test) {
-			ts.add(0, 1)
+		t.Run(`When Sequence is out of order.`, func(t *testing.T) {
+			f := setup()
+			f.ts.add(0, 1)
 			le := gen(2)
-			le.TimeOffset = nil // 0
-			ts.addEntries(le)
-			ts.add(3, 4)
-			_, err := Archive(m)
+			le.Sequence = 0
+			f.ts.addEntries(le)
+			f.ts.add(3, 4)
+			_, err := Archive(f.m)
 			assert.Loosely(t, err, should.BeNil)
 
-			ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 1, 2, 3, 4)
-			assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-				Desc:            desc,
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 1, 3, 4)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
 				LastPrefixIndex: 8,
 				LastStreamIndex: 4,
-				LogEntryCount:   5,
+				LogEntryCount:   4,
+			}))
+		})
+	})
+
+	t.Run(`When TimeOffset is out of order, it is bumped to max.`, func(t *testing.T) {
+		f := setup()
+		f.ts.add(0, 1)
+		le := gen(2)
+		le.TimeOffset = nil // 0
+		f.ts.addEntries(le)
+		f.ts.add(3, 4)
+		_, err := Archive(f.m)
+		assert.Loosely(t, err, should.BeNil)
+
+		f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 1, 2, 3, 4)
+		assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+			Desc:            f.desc,
+			LastPrefixIndex: 8,
+			LastStreamIndex: 4,
+			LogEntryCount:   5,
+		}))
+	})
+
+	t.Run(`Source errors will be returned`, func(t *testing.T) {
+		t.Run(`nil LogEntry`, func(t *testing.T) {
+			f := setup()
+			f.ts.addLogEntry(nil)
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.ErrLike("nil LogEntry"))
+		})
+
+		t.Run(`Error returned`, func(t *testing.T) {
+			f := setup()
+			f.ts.add(0, 1, 2, 3, 4, 5)
+			f.ts.err = errors.New("test error")
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.ErrLike("test error"))
+		})
+	})
+
+	t.Run(`Writer errors will be returned`, func(t *testing.T) {
+		setupWithLogs := func() *archiveFixture {
+			f := setup()
+			f.ts.add(0, 1, 2, 3, 4, 5)
+			return f
+		}
+
+		t.Run(`For log writer errors.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.m.LogWriter = &errWriter{f.m.LogWriter, errors.New("test error")}
+			_, err := Archive(f.m)
+			assert.Loosely(t, errors.SingleError(err), should.ErrLike("test error"))
+		})
+
+		t.Run(`For index writer errors.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.m.IndexWriter = &errWriter{f.m.IndexWriter, errors.New("test error")}
+			_, err := Archive(f.m)
+			assert.Loosely(t, errors.SingleError(err), should.ErrLike("test error"))
+		})
+
+		t.Run(`When all Writers fail.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.m.LogWriter = &errWriter{f.m.LogWriter, errors.New("test error")}
+			f.m.IndexWriter = &errWriter{f.m.IndexWriter, errors.New("test error")}
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.NotBeNil)
+		})
+	})
+
+	t.Run(`When building sparse index`, func(t *testing.T) {
+		setupWithLogs := func() *archiveFixture {
+			f := setup()
+			f.ts.add(0, 1, 2, 3, 4, 5)
+			return f
+		}
+
+		t.Run(`Can build an index for every 3 StreamIndex.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.m.StreamIndexRange = 3
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.BeNil)
+
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 3, 5)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
+				LastPrefixIndex: 10,
+				LastStreamIndex: 5,
+				LogEntryCount:   6,
 			}))
 		})
 
-		t.Run(`Source errors will be returned`, func(t *ftt.Test) {
-			t.Run(`nil LogEntry`, func(t *ftt.Test) {
-				ts.addLogEntry(nil)
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.ErrLike("nil LogEntry"))
-			})
+		t.Run(`Can build an index for every 3 PrefixIndex.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.m.PrefixIndexRange = 3
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.BeNil)
 
-			t.Run(`Error returned`, func(t *ftt.Test) {
-				ts.add(0, 1, 2, 3, 4, 5)
-				ts.err = errors.New("test error")
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.ErrLike("test error"))
-			})
+			// Note that in our generated logs, PrefixIndex = 2*StreamIndex.
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 2, 4, 5)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
+				LastPrefixIndex: 10,
+				LastStreamIndex: 5,
+				LogEntryCount:   6,
+			}))
 		})
 
-		t.Run(`Writer errors will be returned`, func(t *ftt.Test) {
-			ts.add(0, 1, 2, 3, 4, 5)
-
-			t.Run(`For log writer errors.`, func(t *ftt.Test) {
-				m.LogWriter = &errWriter{m.LogWriter, errors.New("test error")}
-				_, err := Archive(m)
-				assert.Loosely(t, errors.SingleError(err), should.ErrLike("test error"))
-			})
-
-			t.Run(`For index writer errors.`, func(t *ftt.Test) {
-				m.IndexWriter = &errWriter{m.IndexWriter, errors.New("test error")}
-				_, err := Archive(m)
-				assert.Loosely(t, errors.SingleError(err), should.ErrLike("test error"))
-			})
-
-			t.Run(`When all Writers fail.`, func(t *ftt.Test) {
-				m.LogWriter = &errWriter{m.LogWriter, errors.New("test error")}
-				m.IndexWriter = &errWriter{m.IndexWriter, errors.New("test error")}
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.NotBeNil)
-			})
-		})
-
-		t.Run(`When building sparse index`, func(t *ftt.Test) {
-			ts.add(0, 1, 2, 3, 4, 5)
-
-			t.Run(`Can build an index for every 3 StreamIndex.`, func(t *ftt.Test) {
-				m.StreamIndexRange = 3
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 3, 5)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 10,
-					LastStreamIndex: 5,
-					LogEntryCount:   6,
-				}))
-			})
-
-			t.Run(`Can build an index for every 3 PrefixIndex.`, func(t *ftt.Test) {
-				m.PrefixIndexRange = 3
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				// Note that in our generated logs, PrefixIndex = 2*StreamIndex.
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 2, 4, 5)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 10,
-					LastStreamIndex: 5,
-					LogEntryCount:   6,
-				}))
-			})
-
-			t.Run(`Can build an index for every 13 bytes.`, func(t *ftt.Test) {
-				ic.fixedSize = 5
-				m.ByteRange = 13
-				m.sizeFunc = func(pb proto.Message) int {
-					// Stub all LogEntry to be 5 bytes.
-					return 5
-				}
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-
-				ic.shouldContainIndexFor(t, &indexB, desc, &logB, 0, 2, 5)
-				assert.Loosely(t, indexParams(indexB.Bytes()), should.Match(&logpb.LogIndex{
-					Desc:            desc,
-					LastPrefixIndex: 10,
-					LastStreamIndex: 5,
-					LogEntryCount:   6,
-				}))
-			})
-		})
-
-		t.Run(`Exports entries to Cloud Logs`, func(t *ftt.Test) {
-			clogger := m.CloudLogger.(*testCLLogger)
-			line := func(msg, del string) *logpb.Text_Line {
-				return &logpb.Text_Line{Value: []byte(msg), Delimiter: del}
+		t.Run(`Can build an index for every 13 bytes.`, func(t *testing.T) {
+			f := setupWithLogs()
+			f.ic.fixedSize = 5
+			f.m.ByteRange = 13
+			f.m.sizeFunc = func(pb proto.Message) int {
+				// Stub all LogEntry to be 5 bytes.
+				return 5
 			}
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.BeNil)
+
+			f.ic.shouldContainIndexFor(t, &f.indexB, f.desc, &f.logB, 0, 2, 5)
+			assert.Loosely(t, indexParams(f.indexB.Bytes()), should.Match(&logpb.LogIndex{
+				Desc:            f.desc,
+				LastPrefixIndex: 10,
+				LastStreamIndex: 5,
+				LogEntryCount:   6,
+			}))
+		})
+	})
+
+	t.Run(`Exports entries to Cloud Logs`, func(t *testing.T) {
+		line := func(msg, del string) *logpb.Text_Line {
+			return &logpb.Text_Line{Value: []byte(msg), Delimiter: del}
+		}
+		setupCloudLogs := func() (*archiveFixture, *testCLLogger, []byte) {
+			f := setup()
+			clogger := f.m.CloudLogger.(*testCLLogger)
 			sha := sha256.New()
-			sha.Write([]byte(m.LUCIProject))
-			sha.Write([]byte(desc.Prefix))
-			sha.Write([]byte(desc.Name))
-			streamIDHash := sha.Sum(nil)
+			sha.Write([]byte(f.m.LUCIProject))
+			sha.Write([]byte(f.desc.Prefix))
+			sha.Write([]byte(f.desc.Name))
+			return f, clogger, sha.Sum(nil)
+		}
 
-			t.Run(`With nil LogEntry`, func(t *ftt.Test) {
-				ts.addLogEntry(nil)
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.ErrLike("nil LogEntry"))
-				assert.Loosely(t, clogger.entry, should.HaveLength(0))
-			})
+		t.Run(`With nil LogEntry`, func(t *testing.T) {
+			f, clogger, _ := setupCloudLogs()
+			f.ts.addLogEntry(nil)
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.ErrLike("nil LogEntry"))
+			assert.Loosely(t, clogger.entry, should.HaveLength(0))
+		})
 
-			t.Run(`With multiple LogEntry(s)`, func(t *ftt.Test) {
-				ts.add(123, 456, 789)
-				ts.logs[0].GetText().Lines = []*logpb.Text_Line{
-					line("this", "\n"),
-					line("is", "\n"),
-				}
-				ts.logs[1].GetText().Lines = []*logpb.Text_Line{line("a complete", "\n")}
-				ts.logs[2].GetText().Lines = []*logpb.Text_Line{
-					line("line.", "\n"),
-				}
+		t.Run(`With multiple LogEntry(s)`, func(t *testing.T) {
+			f, clogger, streamIDHash := setupCloudLogs()
+			f.ts.add(123, 456, 789)
+			f.ts.logs[0].GetText().Lines = []*logpb.Text_Line{
+				line("this", "\n"),
+				line("is", "\n"),
+			}
+			f.ts.logs[1].GetText().Lines = []*logpb.Text_Line{line("a complete", "\n")}
+			f.ts.logs[2].GetText().Lines = []*logpb.Text_Line{
+				line("line.", "\n"),
+			}
 
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, clogger.entry, should.HaveLength(3))
-				assert.Loosely(t, clogger.entry[0].Payload, should.Equal("this\nis"))
-				assert.Loosely(t, clogger.entry[1].Payload, should.Equal("a complete"))
-				assert.Loosely(t, clogger.entry[2].Payload, should.Equal("line."))
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, clogger.entry, should.HaveLength(3))
+			assert.Loosely(t, clogger.entry[0].Payload, should.Equal("this\nis"))
+			assert.Loosely(t, clogger.entry[1].Payload, should.Equal("a complete"))
+			assert.Loosely(t, clogger.entry[2].Payload, should.Equal("line."))
 
-				assert.Loosely(t, clogger.entry[0].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
-				assert.Loosely(t, clogger.entry[1].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
-				assert.Loosely(t, clogger.entry[2].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
-			})
+			assert.Loosely(t, clogger.entry[0].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
+			assert.Loosely(t, clogger.entry[1].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
+			assert.Loosely(t, clogger.entry[2].Trace, should.Equal(fmt.Sprintf("%x", streamIDHash)))
+		})
 
-			t.Run("Skip, if sum(tags) is too big", func(t *ftt.Test) {
-				ts.add(123)
-				str := make([]byte, maxTagSum/2+100)
-				for i := range str {
-					str[i] = "1234567890"[i%10]
-				}
-				desc.Tags = map[string]string{
-					string(str): string(str),
-				}
-				_, err := Archive(m)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, clogger.entry, should.HaveLength(0))
-			})
+		t.Run("Skip, if sum(tags) is too big", func(t *testing.T) {
+			f, clogger, _ := setupCloudLogs()
+			f.ts.add(123)
+			str := make([]byte, maxTagSum/2+100)
+			for i := range str {
+				str[i] = "1234567890"[i%10]
+			}
+			f.desc.Tags = map[string]string{
+				string(str): string(str),
+			}
+			_, err := Archive(f.m)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, clogger.entry, should.HaveLength(0))
 		})
 	})
 }

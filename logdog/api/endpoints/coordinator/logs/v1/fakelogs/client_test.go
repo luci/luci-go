@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -34,15 +33,16 @@ import (
 func TestFakeLogs(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`fakelogs`, t, func(t *ftt.Test) {
-		c := NewClient(t.Context())
-		ctx := gologger.StdConfig.Use(context.Background())
+	t.Run(`can open streams`, func(t *testing.T) {
+		setup := func(t *testing.T) (*Client, context.Context) {
+			t.Helper()
+			c := NewClient(t.Context())
+			ctx := gologger.StdConfig.Use(context.Background())
 
-		t.Run(`can open streams`, func(t *ftt.Test) {
 			st, err := c.OpenTextStream("some/prefix", "some/path", &streamproto.Flags{
 				Tags: streamproto.TagMap{"tag": "value"}})
 			assert.Loosely(t, err, should.BeNil)
-			defer st.Close()
+			t.Cleanup(func() { st.Close() })
 
 			_, err = c.Get(ctx, &logs.GetRequest{
 				Path:  "some/prefix/+/some/path",
@@ -53,94 +53,107 @@ func TestFakeLogs(t *testing.T) {
 			sd, err := c.OpenDatagramStream("some/prefix", "other/path", &streamproto.Flags{
 				ContentType: "application/json"})
 			assert.Loosely(t, err, should.BeNil)
-			defer sd.Close()
+			t.Cleanup(func() { sd.Close() })
 
-			t.Run(`can't open streams twice`, func(t *ftt.Test) {
-				_, err := c.OpenTextStream("some/prefix", "some/path", &streamproto.Flags{
-					Tags: streamproto.TagMap{"tag": "value"}})
-				assert.Loosely(t, err, should.ErrLike(`duplicate stream`))
+			return c, ctx
+		}
+
+		t.Run(`can't open streams twice`, func(t *testing.T) {
+			c, _ := setup(t)
+			_, err := c.OpenTextStream("some/prefix", "some/path", &streamproto.Flags{
+				Tags: streamproto.TagMap{"tag": "value"}})
+			assert.Loosely(t, err, should.ErrLike(`duplicate stream`))
+		})
+
+		t.Run(`can query`, func(t *testing.T) {
+			c, ctx := setup(t)
+			rsp, err := c.Query(ctx, &logs.QueryRequest{
+				Project: Project,
+				Path:    "some/prefix/+/**",
+				Tags: map[string]string{
+					"tag": "",
+				},
 			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, rsp, should.Match(&logs.QueryResponse{
+				Project: Project,
+				Realm:   Realm,
+				Streams: []*logs.QueryResponse_Stream{
+					{Path: "some/prefix/+/some/path"},
+				},
+			}))
 
-			t.Run(`can query`, func(t *ftt.Test) {
-				rsp, err := c.Query(ctx, &logs.QueryRequest{
-					Project: Project,
-					Path:    "some/prefix/+/**",
-					Tags: map[string]string{
-						"tag": "",
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, rsp, should.Match(&logs.QueryResponse{
-					Project: Project,
-					Realm:   Realm,
-					Streams: []*logs.QueryResponse_Stream{
-						{Path: "some/prefix/+/some/path"},
-					},
-				}))
-
-				rsp, err = c.Query(ctx, &logs.QueryRequest{
-					Path: "some/prefix/+/other/**",
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, rsp, should.Match(&logs.QueryResponse{
-					Project: Project,
-					Realm:   Realm,
-					Streams: []*logs.QueryResponse_Stream{
-						{Path: "some/prefix/+/other/path"},
-					},
-				}))
+			rsp, err = c.Query(ctx, &logs.QueryRequest{
+				Path: "some/prefix/+/other/**",
 			})
-		})
-
-		t.Run(`can write text streams`, func(t *ftt.Test) {
-			st, err := c.OpenTextStream("some/prefix", "some/path")
 			assert.Loosely(t, err, should.BeNil)
-
-			fmt.Fprintf(st, "I am a banana")
-			fmt.Fprintf(st, "this is\ntwo lines")
-			assert.Loosely(t, st.Close(), should.BeNil)
-
-			client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
-			stream := client.Stream(Project, "some/prefix/+/some/path")
-			data, err := io.ReadAll(stream.Fetcher(ctx, &fetcher.Options{
-				RequireCompleteStream: true,
-			}).Reader())
-			assert.Loosely(t, err, should.ErrLike(nil))
-
-			assert.Loosely(t, string(data), should.Match("I am a banana\nthis is\ntwo lines\n"))
+			assert.Loosely(t, rsp, should.Match(&logs.QueryResponse{
+				Project: Project,
+				Realm:   Realm,
+				Streams: []*logs.QueryResponse_Stream{
+					{Path: "some/prefix/+/other/path"},
+				},
+			}))
 		})
+	})
 
-		t.Run(`can write datagram streams`, func(t *ftt.Test) {
-			st, err := c.OpenDatagramStream("some/prefix", "some/path")
-			assert.Loosely(t, err, should.BeNil)
+	t.Run(`can write text streams`, func(t *testing.T) {
+		c := NewClient(t.Context())
+		ctx := gologger.StdConfig.Use(context.Background())
 
-			fmt.Fprintf(st, "I am a banana")
-			fmt.Fprintf(st, "this is\ntwo lines")
-			assert.Loosely(t, st.Close(), should.BeNil)
+		st, err := c.OpenTextStream("some/prefix", "some/path")
+		assert.Loosely(t, err, should.BeNil)
 
-			client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
-			stream := client.Stream(Project, "some/prefix/+/some/path")
-			ent, err := stream.Tail(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, string(ent.GetDatagram().Data), should.Match("this is\ntwo lines"))
-		})
+		fmt.Fprintf(st, "I am a banana")
+		fmt.Fprintf(st, "this is\ntwo lines")
+		assert.Loosely(t, st.Close(), should.BeNil)
 
-		t.Run(`can write binary streams`, func(t *ftt.Test) {
-			st, err := c.OpenBinaryStream("some/prefix", "some/path")
-			assert.Loosely(t, err, should.BeNil)
+		client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
+		stream := client.Stream(Project, "some/prefix/+/some/path")
+		data, err := io.ReadAll(stream.Fetcher(ctx, &fetcher.Options{
+			RequireCompleteStream: true,
+		}).Reader())
+		assert.Loosely(t, err, should.ErrLike(nil))
 
-			fmt.Fprintf(st, "I am a banana")
-			fmt.Fprintf(st, "this is\ntwo lines")
-			assert.Loosely(t, st.Close(), should.BeNil)
+		assert.Loosely(t, string(data), should.Match("I am a banana\nthis is\ntwo lines\n"))
+	})
 
-			client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
-			stream := client.Stream(Project, "some/prefix/+/some/path")
-			data, err := io.ReadAll(stream.Fetcher(ctx, &fetcher.Options{
-				RequireCompleteStream: true,
-			}).Reader())
-			assert.Loosely(t, err, should.ErrLike(nil))
+	t.Run(`can write datagram streams`, func(t *testing.T) {
+		c := NewClient(t.Context())
+		ctx := gologger.StdConfig.Use(context.Background())
 
-			assert.Loosely(t, data, should.Match([]byte("I am a bananathis is\ntwo lines")))
-		})
+		st, err := c.OpenDatagramStream("some/prefix", "some/path")
+		assert.Loosely(t, err, should.BeNil)
+
+		fmt.Fprintf(st, "I am a banana")
+		fmt.Fprintf(st, "this is\ntwo lines")
+		assert.Loosely(t, st.Close(), should.BeNil)
+
+		client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
+		stream := client.Stream(Project, "some/prefix/+/some/path")
+		ent, err := stream.Tail(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(ent.GetDatagram().Data), should.Match("this is\ntwo lines"))
+	})
+
+	t.Run(`can write binary streams`, func(t *testing.T) {
+		c := NewClient(t.Context())
+		ctx := gologger.StdConfig.Use(context.Background())
+
+		st, err := c.OpenBinaryStream("some/prefix", "some/path")
+		assert.Loosely(t, err, should.BeNil)
+
+		fmt.Fprintf(st, "I am a banana")
+		fmt.Fprintf(st, "this is\ntwo lines")
+		assert.Loosely(t, st.Close(), should.BeNil)
+
+		client := &coordinator.Client{C: c, Host: "testing-host.example.com"}
+		stream := client.Stream(Project, "some/prefix/+/some/path")
+		data, err := io.ReadAll(stream.Fetcher(ctx, &fetcher.Options{
+			RequireCompleteStream: true,
+		}).Reader())
+		assert.Loosely(t, err, should.ErrLike(nil))
+
+		assert.Loosely(t, data, should.Match([]byte("I am a bananathis is\ntwo lines")))
 	})
 }

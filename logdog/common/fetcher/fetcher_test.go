@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -173,176 +172,207 @@ func loadLogs(f *Fetcher, count int) (result []types.MessageIndex, err error) {
 func TestFetcher(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`A testing log Source`, t, func(t *ftt.Test) {
+	type fetcherFixture struct {
+		c          context.Context
+		tc         testclock.TestClock
+		cancelFunc context.CancelFunc
+		ts         *testSource
+		o          Options
+	}
+
+	setup := func(t *testing.T) *fetcherFixture {
+		t.Helper()
 		c, tc := testclock.UseTime(context.Background(), testclock.TestTimeLocal)
 		c, cancelFunc := context.WithCancel(c)
+		t.Cleanup(cancelFunc)
 
 		ts := newTestSource()
-		o := Options{
-			Source: ts,
+		return &fetcherFixture{
+			c:          c,
+			tc:         tc,
+			cancelFunc: cancelFunc,
+			ts:         ts,
+			o: Options{
+				Source: ts,
 
-			// All message byte sizes will be 5.
-			sizeFunc: func(proto.Message) int {
-				return 5
+				// All message byte sizes will be 5.
+				sizeFunc: func(proto.Message) int {
+					return 5
+				},
 			},
 		}
+	}
 
-		newFetcher := func() *Fetcher { return New(c, o) }
-		reap := func(f *Fetcher) {
-			cancelFunc()
-			loadLogs(f, 0)
+	newFetcher := func(fx *fetcherFixture) *Fetcher { return New(fx.c, fx.o) }
+	reap := func(fx *fetcherFixture, f *Fetcher) {
+		fx.cancelFunc()
+		loadLogs(f, 0)
+	}
+
+	t.Run(`Uses defaults values when not overridden, and stops when cancelled.`, func(t *testing.T) {
+		fx := setup(t)
+		f := newFetcher(fx)
+		defer reap(fx, f)
+
+		assert.Loosely(t, f.o.BufferCount, should.BeZero)
+		assert.Loosely(t, f.o.BufferBytes, should.Equal(DefaultBufferBytes))
+		assert.Loosely(t, f.o.PrefetchFactor, should.Equal(1))
+	})
+
+	t.Run(`With a Count limit of 3.`, func(t *testing.T) {
+		setupCount3 := func(t *testing.T) *fetcherFixture {
+			t.Helper()
+			fx := setup(t)
+			fx.o.BufferCount = 3
+			return fx
 		}
 
-		t.Run(`Uses defaults values when not overridden, and stops when cancelled.`, func(t *ftt.Test) {
-			f := newFetcher()
-			defer reap(f)
-
-			assert.Loosely(t, f.o.BufferCount, should.BeZero)
-			assert.Loosely(t, f.o.BufferBytes, should.Equal(DefaultBufferBytes))
-			assert.Loosely(t, f.o.PrefetchFactor, should.Equal(1))
-		})
-
-		t.Run(`With a Count limit of 3.`, func(t *ftt.Test) {
-			o.BufferCount = 3
-
-			t.Run(`Will pull 6 sequential log records.`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.logs(0, 1, 2, 3, 4, 5).terminalIndex(5))
-
-				f := newFetcher()
-				defer reap(f)
-
-				logs, err := loadLogs(f, 0)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-				assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1, 2, 3, 4, 5}))
-			})
-
-			t.Run(`Will immediately bail out if RequireCompleteStream is set`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.logs(0, 1, 2, 3, 4, 5).terminalIndex(-1))
-
-				o.RequireCompleteStream = true
-				f := newFetcher()
-				defer reap(f)
-
-				logs, err := loadLogs(f, 0)
-				assert.Loosely(t, err, should.Equal(ErrIncompleteStream))
-				assert.Loosely(t, logs, should.BeNil)
-			})
-
-			t.Run(`Can read two log records and be cancelled.`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.logs(0, 1, 2, 3, 4, 5))
-
-				f := newFetcher()
-				defer reap(f)
-
-				logs, err := loadLogs(f, 2)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1}))
-
-				cancelFunc()
-				_, err = loadLogs(f, 0)
-				assert.Loosely(t, err, should.Equal(context.Canceled))
-			})
-
-			t.Run(`Will delay for more log records if none are available.`, func(t *ftt.Test) {
-				delayed := false
-				tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
-					// Add the remaining logs.
-					delayed = true
-
-					var cmd testSourceCommand
-					ts.send(cmd.logs(1, 2).terminalIndex(2))
-
-					tc.Add(d)
-				})
-
-				var cmd testSourceCommand
-				ts.send(cmd.logs(0))
-
-				f := newFetcher()
-				defer reap(f)
-
-				logs, err := loadLogs(f, 1)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, logs, should.Match([]types.MessageIndex{0}))
-
-				logs, err = loadLogs(f, 0)
-				assert.Loosely(t, err, should.Equal(io.EOF))
-				assert.Loosely(t, logs, should.Match([]types.MessageIndex{1, 2}))
-				assert.Loosely(t, delayed, should.BeTrue)
-			})
-
-			t.Run(`When an error is countered getting the terminal index, returns the error.`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.error(errors.New("test error"), false))
-
-				f := newFetcher()
-				defer reap(f)
-
-				_, err := loadLogs(f, 0)
-				assert.Loosely(t, err, should.ErrLike("test error"))
-			})
-
-			t.Run(`When an error is countered fetching logs, returns the error.`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.logs(0, 1, 2).error(errors.New("test error"), false))
-
-				f := newFetcher()
-				defer reap(f)
-
-				_, err := loadLogs(f, 0)
-				assert.Loosely(t, err, should.ErrLike("test error"))
-			})
-
-			t.Run(`If the source panics, it is caught and returned as an error.`, func(t *ftt.Test) {
-				var cmd testSourceCommand
-				ts.send(cmd.error(errors.New("test error"), true))
-
-				f := newFetcher()
-				defer reap(f)
-
-				_, err := loadLogs(f, 0)
-				assert.Loosely(t, err, should.ErrLike("panic during fetch"))
-			})
-		})
-
-		t.Run(`With a byte limit of 15`, func(t *ftt.Test) {
-			o.BufferBytes = 15
-			o.PrefetchFactor = 2
-
+		t.Run(`Will pull 6 sequential log records.`, func(t *testing.T) {
+			fx := setupCount3(t)
 			var cmd testSourceCommand
-			ts.send(cmd.logs(0, 1, 2, 3, 4, 5, 6).terminalIndex(6))
+			fx.ts.send(cmd.logs(0, 1, 2, 3, 4, 5).terminalIndex(5))
 
-			f := newFetcher()
-			defer reap(f)
+			f := newFetcher(fx)
+			defer reap(fx, f)
 
-			// First fetch should have asked for 30 bytes (2*15), so 6 logs. After
-			// first log was kicked, there is a deficit of one log.
 			logs, err := loadLogs(f, 0)
 			assert.Loosely(t, err, should.Equal(io.EOF))
-			assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1, 2, 3, 4, 5, 6}))
-
-			assert.Loosely(t, ts.getHistory(), should.Match([]int{6, 1}))
+			assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1, 2, 3, 4, 5}))
 		})
 
-		t.Run(`With an index of 1 and a maximum count of 1, fetches exactly 1 log.`, func(t *ftt.Test) {
-			o.Index = 1
-			o.Count = 1
+		t.Run(`Will immediately bail out if RequireCompleteStream is set`, func(t *testing.T) {
+			fx := setupCount3(t)
+			var cmd testSourceCommand
+			fx.ts.send(cmd.logs(0, 1, 2, 3, 4, 5).terminalIndex(-1))
+
+			fx.o.RequireCompleteStream = true
+			f := newFetcher(fx)
+			defer reap(fx, f)
+
+			logs, err := loadLogs(f, 0)
+			assert.Loosely(t, err, should.Equal(ErrIncompleteStream))
+			assert.Loosely(t, logs, should.BeNil)
+		})
+
+		t.Run(`Can read two log records and be cancelled.`, func(t *testing.T) {
+			fx := setupCount3(t)
+			var cmd testSourceCommand
+			fx.ts.send(cmd.logs(0, 1, 2, 3, 4, 5))
+
+			f := newFetcher(fx)
+			defer reap(fx, f)
+
+			logs, err := loadLogs(f, 2)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1}))
+
+			fx.cancelFunc()
+			_, err = loadLogs(f, 0)
+			assert.Loosely(t, err, should.Equal(context.Canceled))
+		})
+
+		t.Run(`Will delay for more log records if none are available.`, func(t *testing.T) {
+			fx := setupCount3(t)
+			delayed := false
+			fx.tc.SetTimerCallback(func(d time.Duration, t clock.Timer) {
+				// Add the remaining logs.
+				delayed = true
+
+				var cmd testSourceCommand
+				fx.ts.send(cmd.logs(1, 2).terminalIndex(2))
+
+				fx.tc.Add(d)
+			})
 
 			var cmd testSourceCommand
-			ts.send(cmd.logs(0, 1, 2, 3, 4, 5, 6).terminalIndex(6))
+			fx.ts.send(cmd.logs(0))
 
-			f := newFetcher()
-			defer reap(f)
+			f := newFetcher(fx)
+			defer reap(fx, f)
 
-			// First fetch will ask for exactly one log.
-			logs, err := loadLogs(f, 0)
+			logs, err := loadLogs(f, 1)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, logs, should.Match([]types.MessageIndex{0}))
+
+			logs, err = loadLogs(f, 0)
 			assert.Loosely(t, err, should.Equal(io.EOF))
-			assert.Loosely(t, logs, should.Match([]types.MessageIndex{1}))
-
-			assert.Loosely(t, ts.getHistory(), should.Match([]int{1}))
+			assert.Loosely(t, logs, should.Match([]types.MessageIndex{1, 2}))
+			assert.Loosely(t, delayed, should.BeTrue)
 		})
+
+		t.Run(`When an error is countered getting the terminal index, returns the error.`, func(t *testing.T) {
+			fx := setupCount3(t)
+			var cmd testSourceCommand
+			fx.ts.send(cmd.error(errors.New("test error"), false))
+
+			f := newFetcher(fx)
+			defer reap(fx, f)
+
+			_, err := loadLogs(f, 0)
+			assert.Loosely(t, err, should.ErrLike("test error"))
+		})
+
+		t.Run(`When an error is countered fetching logs, returns the error.`, func(t *testing.T) {
+			fx := setupCount3(t)
+			var cmd testSourceCommand
+			fx.ts.send(cmd.logs(0, 1, 2).error(errors.New("test error"), false))
+
+			f := newFetcher(fx)
+			defer reap(fx, f)
+
+			_, err := loadLogs(f, 0)
+			assert.Loosely(t, err, should.ErrLike("test error"))
+		})
+
+		t.Run(`If the source panics, it is caught and returned as an error.`, func(t *testing.T) {
+			fx := setupCount3(t)
+			var cmd testSourceCommand
+			fx.ts.send(cmd.error(errors.New("test error"), true))
+
+			f := newFetcher(fx)
+			defer reap(fx, f)
+
+			_, err := loadLogs(f, 0)
+			assert.Loosely(t, err, should.ErrLike("panic during fetch"))
+		})
+	})
+
+	t.Run(`With a byte limit of 15`, func(t *testing.T) {
+		fx := setup(t)
+		fx.o.BufferBytes = 15
+		fx.o.PrefetchFactor = 2
+
+		var cmd testSourceCommand
+		fx.ts.send(cmd.logs(0, 1, 2, 3, 4, 5, 6).terminalIndex(6))
+
+		f := newFetcher(fx)
+		defer reap(fx, f)
+
+		// First fetch should have asked for 30 bytes (2*15), so 6 logs. After
+		// first log was kicked, there is a deficit of one log.
+		logs, err := loadLogs(f, 0)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, logs, should.Match([]types.MessageIndex{0, 1, 2, 3, 4, 5, 6}))
+
+		assert.Loosely(t, fx.ts.getHistory(), should.Match([]int{6, 1}))
+	})
+
+	t.Run(`With an index of 1 and a maximum count of 1, fetches exactly 1 log.`, func(t *testing.T) {
+		fx := setup(t)
+		fx.o.Index = 1
+		fx.o.Count = 1
+
+		var cmd testSourceCommand
+		fx.ts.send(cmd.logs(0, 1, 2, 3, 4, 5, 6).terminalIndex(6))
+
+		f := newFetcher(fx)
+		defer reap(fx, f)
+
+		// First fetch will ask for exactly one log.
+		logs, err := loadLogs(f, 0)
+		assert.Loosely(t, err, should.Equal(io.EOF))
+		assert.Loosely(t, logs, should.Match([]types.MessageIndex{1}))
+
+		assert.Loosely(t, fx.ts.getHistory(), should.Match([]int{1}))
 	})
 }
