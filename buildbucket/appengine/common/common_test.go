@@ -17,7 +17,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -30,9 +29,9 @@ import (
 func TestGetBuildEntities(t *testing.T) {
 	t.Parallel()
 
-	ctx := memory.Use(context.Background())
-	ftt.Run("GetBuild", t, func(t *ftt.Test) {
-		t.Run("ok", func(t *ftt.Test) {
+	t.Run("GetBuild", func(t *testing.T) {
+		t.Run("ok", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
 					Id: 1,
@@ -57,7 +56,7 @@ func TestGetBuildEntities(t *testing.T) {
 			}))
 		})
 
-		t.Run("wrong BuildID", func(t *ftt.Test) {
+		t.Run("wrong BuildID", func(t *testing.T) {
 			ctx := memory.Use(context.Background())
 			assert.Loosely(t, datastore.Put(ctx, &model.Build{
 				Proto: &pb.Build{
@@ -76,40 +75,53 @@ func TestGetBuildEntities(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetBuildEntities", t, func(t *ftt.Test) {
-		bld := &model.Build{
-			ID: 1,
-			Proto: &pb.Build{
-				Id: 1,
-				Builder: &pb.BuilderID{
-					Project: "project",
-					Bucket:  "bucket",
-					Builder: "builder",
+	t.Run("GetBuildEntities", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *model.Build, *datastore.Key) {
+			t.Helper()
+			ctx := memory.Use(context.Background())
+			bld := &model.Build{
+				ID: 1,
+				Proto: &pb.Build{
+					Id: 1,
+					Builder: &pb.BuilderID{
+						Project: "project",
+						Bucket:  "bucket",
+						Builder: "builder",
+					},
+					Status: pb.Status_SUCCESS,
 				},
-				Status: pb.Status_SUCCESS,
-			},
+			}
+			bk := datastore.KeyForObj(ctx, bld)
+			bs := &model.BuildStatus{Build: bk}
+			infra := &model.BuildInfra{Build: bk}
+			steps := &model.BuildSteps{Build: bk}
+			inputProp := &model.BuildInputProperties{Build: bk}
+			assert.Loosely(t, datastore.Put(ctx, bld, infra, bs, steps, inputProp), should.BeNil)
+			return ctx, bld, bk
 		}
-		bk := datastore.KeyForObj(ctx, bld)
-		bs := &model.BuildStatus{Build: bk}
-		infra := &model.BuildInfra{Build: bk}
-		steps := &model.BuildSteps{Build: bk}
-		inputProp := &model.BuildInputProperties{Build: bk}
-		assert.Loosely(t, datastore.Put(ctx, bld, infra, bs, steps, inputProp), should.BeNil)
 
-		t.Run("partial not found", func(t *ftt.Test) {
+		t.Run("partial not found", func(t *testing.T) {
+			ctx, bld, _ := setup(t)
 			_, err := GetBuildEntities(ctx, bld.Proto.Id, model.BuildOutputPropertiesKind)
 			assert.Loosely(t, err, should.ErrLike("not found"))
 		})
 
-		t.Run("pass", func(t *ftt.Test) {
-			outputProp := &model.BuildOutputProperties{Build: bk}
-			assert.Loosely(t, datastore.Put(ctx, outputProp), should.BeNil)
-			t.Run("all", func(t *ftt.Test) {
+		t.Run("pass", func(t *testing.T) {
+			setupPass := func(t *testing.T) (context.Context, *model.Build) {
+				t.Helper()
+				ctx, bld, bk := setup(t)
+				outputProp := &model.BuildOutputProperties{Build: bk}
+				assert.Loosely(t, datastore.Put(ctx, outputProp), should.BeNil)
+				return ctx, bld
+			}
+			t.Run("all", func(t *testing.T) {
+				ctx, bld := setupPass(t)
 				entities, err := GetBuildEntities(ctx, bld.Proto.Id, model.BuildKind, model.BuildStatusKind, model.BuildStepsKind, model.BuildInfraKind, model.BuildInputPropertiesKind, model.BuildOutputPropertiesKind)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, entities, should.HaveLength(6))
 			})
-			t.Run("only infra", func(t *ftt.Test) {
+			t.Run("only infra", func(t *testing.T) {
+				ctx, bld := setupPass(t)
 				entities, err := GetBuildEntities(ctx, bld.Proto.Id, model.BuildInfraKind)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, entities, should.HaveLength(1))

@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,19 +31,19 @@ func TestBuildCEL(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Bool", t, func(t *ftt.Test) {
-		t.Run("fail", func(t *ftt.Test) {
-			t.Run("empty predicates", func(t *ftt.Test) {
+	t.Run("Bool", func(t *testing.T) {
+		t.Run("fail", func(t *testing.T) {
+			t.Run("empty predicates", func(t *testing.T) {
 				_, err := NewBool([]string{})
 				assert.Loosely(t, err, should.ErrLike("predicates are required"))
 			})
-			t.Run("wrong build field", func(t *ftt.Test) {
+			t.Run("wrong build field", func(t *testing.T) {
 				_, err := NewBool([]string{`has(build.tags)`, `has(build.random)`})
 				assert.Loosely(t, err, should.NotBeNil)
 			})
 		})
 
-		t.Run("work", func(t *ftt.Test) {
+		t.Run("work", func(t *testing.T) {
 			predicates := []string{
 				`(has(build.tags)||(has(build.input)))`,
 				`has(build.input.properties.pro_key)`,
@@ -52,13 +51,13 @@ func TestBuildCEL(t *testing.T) {
 				`string(build.output.properties.out_key) == "out_val"`,
 			}
 
-			t.Run("not match", func(t *ftt.Test) {
+			t.Run("not match", func(t *testing.T) {
 				pass, err := BoolEval(ctx, &pb.Build{}, predicates)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, pass, should.BeFalse)
 			})
 
-			t.Run("partial match", func(t *ftt.Test) {
+			t.Run("partial match", func(t *testing.T) {
 				b := &pb.Build{
 					Input: &pb.Build_Input{
 						Properties: &structpb.Struct{
@@ -83,7 +82,7 @@ func TestBuildCEL(t *testing.T) {
 				assert.Loosely(t, pass, should.BeFalse)
 			})
 
-			t.Run("pass", func(t *ftt.Test) {
+			t.Run("pass", func(t *testing.T) {
 				b := &pb.Build{
 					Input: &pb.Build_Input{
 						Properties: &structpb.Struct{
@@ -118,22 +117,22 @@ func TestBuildCEL(t *testing.T) {
 		})
 	})
 
-	ftt.Run("StringMap", t, func(t *ftt.Test) {
-		t.Run("fail", func(t *ftt.Test) {
-			t.Run("string unrecognized", func(t *ftt.Test) {
+	t.Run("StringMap", func(t *testing.T) {
+		t.Run("fail", func(t *testing.T) {
+			t.Run("string unrecognized", func(t *testing.T) {
 				_, err := NewStringMap(map[string]string{
 					"b": `random_string_literal`,
 				})
 				assert.Loosely(t, err, should.NotBeNil)
 			})
-			t.Run("type unmatched", func(t *ftt.Test) {
+			t.Run("type unmatched", func(t *testing.T) {
 				_, err := NewStringMap(map[string]string{
 					"b": `build.tags`,
 				})
 				assert.Loosely(t, err, should.NotBeNil)
 			})
 		})
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			smbc, err := NewStringMap(map[string]string{
 				"a": `build.summary_markdown`,
 				"b": `"random_string_literal"`,
@@ -149,7 +148,7 @@ func TestBuildCEL(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, out, should.Match(expected))
 		})
-		t.Run("missing struct key", func(t *ftt.Test) {
+		t.Run("missing struct key", func(t *testing.T) {
 			smbc, err := NewStringMap(map[string]string{
 				"d": `string(build.input.properties.key)`,
 			})
@@ -157,7 +156,7 @@ func TestBuildCEL(t *testing.T) {
 			_, err = smbc.Eval(ctx, &pb.Build{})
 			assert.Loosely(t, err, should.ErrLike("no such key: key"))
 		})
-		t.Run("work", func(t *ftt.Test) {
+		t.Run("work", func(t *testing.T) {
 			fields := map[string]string{
 				"a": `build.summary_markdown`,
 				"b": `"random_string_literal"`,
@@ -197,14 +196,14 @@ func TestBuildCEL(t *testing.T) {
 		})
 	})
 
-	ftt.Run("tags", t, func(t *ftt.Test) {
-		t.Run("tag exists", func(t *ftt.Test) {
+	t.Run("tags", func(t *testing.T) {
+		t.Run("tag exists", func(t *testing.T) {
 			bbc, err := NewBool([]string{
 				`build.tags.exists(t, t.key=="os")`,
 				`build.tags.get_value("os")!=""`,
 			})
 			assert.Loosely(t, err, should.BeNil)
-			t.Run("not matched", func(t *ftt.Test) {
+			t.Run("not matched", func(t *testing.T) {
 				b := &pb.Build{
 					Tags: []*pb.StringPair{
 						{
@@ -217,7 +216,7 @@ func TestBuildCEL(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, pass, should.BeFalse)
 			})
-			t.Run("matched", func(t *ftt.Test) {
+			t.Run("matched", func(t *testing.T) {
 				b := &pb.Build{
 					Tags: []*pb.StringPair{
 						{
@@ -231,10 +230,10 @@ func TestBuildCEL(t *testing.T) {
 				assert.Loosely(t, pass, should.BeTrue)
 			})
 		})
-		t.Run("get_value", func(t *ftt.Test) {
+		t.Run("get_value", func(t *testing.T) {
 			bbc, err := NewStringMap(map[string]string{"os": `build.tags.get_value("os")`})
 			assert.Loosely(t, err, should.BeNil)
-			t.Run("not found", func(t *ftt.Test) {
+			t.Run("not found", func(t *testing.T) {
 				b := &pb.Build{
 					Tags: []*pb.StringPair{
 						{
@@ -247,7 +246,7 @@ func TestBuildCEL(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, res, should.Match(map[string]string{"os": ""}))
 			})
-			t.Run("found", func(t *ftt.Test) {
+			t.Run("found", func(t *testing.T) {
 				b := &pb.Build{
 					Tags: []*pb.StringPair{
 						{
@@ -263,16 +262,16 @@ func TestBuildCEL(t *testing.T) {
 		})
 	})
 
-	ftt.Run("experments", t, func(t *ftt.Test) {
+	t.Run("experments", func(t *testing.T) {
 		bbc, err := NewStringMap(map[string]string{"experiments": `build.input.experiments.to_string()`})
 		assert.Loosely(t, err, should.BeNil)
-		t.Run("not found", func(t *ftt.Test) {
+		t.Run("not found", func(t *testing.T) {
 			b := &pb.Build{}
 			res, err := bbc.Eval(ctx, b)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, res, should.Match(map[string]string{"experiments": "None"}))
 		})
-		t.Run("found", func(t *ftt.Test) {
+		t.Run("found", func(t *testing.T) {
 			b := &pb.Build{
 				Input: &pb.Build_Input{
 					Experiments: []string{
@@ -287,8 +286,8 @@ func TestBuildCEL(t *testing.T) {
 		})
 	})
 
-	ftt.Run("status", t, func(t *ftt.Test) {
-		t.Run("status match", func(t *ftt.Test) {
+	t.Run("status", func(t *testing.T) {
+		t.Run("status match", func(t *testing.T) {
 			b := &pb.Build{
 				Status: pb.Status_SUCCESS,
 			}
@@ -301,7 +300,7 @@ func TestBuildCEL(t *testing.T) {
 			assert.Loosely(t, matched, should.BeFalse)
 		})
 
-		t.Run("get status", func(t *ftt.Test) {
+		t.Run("get status", func(t *testing.T) {
 			b := &pb.Build{
 				Status: pb.Status_SUCCESS,
 			}
@@ -311,22 +310,22 @@ func TestBuildCEL(t *testing.T) {
 		})
 	})
 
-	ftt.Run("limits", t, func(t *ftt.Test) {
+	t.Run("limits", func(t *testing.T) {
 		nested := `[0,1,2,3,4,5,6,7,8,9].all(a,[0,1,2,3,4,5,6,7,8,9].all(b,[0,1,2,3,4,5,6,7,8,9].all(c,[0,1,2,3,4,5,6,7,8,9].all(d,[0,1,2,3,4,5,6,7,8,9].all(e,[0,1,2,3,4,5,6,7,8,9].all(f,true))))))`
 
-		t.Run("cost limit exceeded in BoolEval", func(t *ftt.Test) {
+		t.Run("cost limit exceeded in BoolEval", func(t *testing.T) {
 			_, err := BoolEval(ctx, &pb.Build{}, []string{nested})
 			assert.Loosely(t, err, should.ErrLike("cost limit exceeded"))
 		})
 
-		t.Run("cost limit exceeded in StringMapEval", func(t *ftt.Test) {
+		t.Run("cost limit exceeded in StringMapEval", func(t *testing.T) {
 			_, err := StringMapEval(ctx, &pb.Build{}, map[string]string{
 				"k": nested + ` ? "y" : "n"`,
 			})
 			assert.Loosely(t, err, should.ErrLike("cost limit exceeded"))
 		})
 
-		t.Run("context cancelled", func(t *ftt.Test) {
+		t.Run("context cancelled", func(t *testing.T) {
 			cctx, cancel := context.WithCancel(ctx)
 			cancel()
 			expr := `[0,1,2,3,4,5,6,7,8,9].all(a,[0,1,2,3,4,5,6,7,8,9].all(b,[0,1,2,3,4,5,6,7,8,9].all(c,true)))`
