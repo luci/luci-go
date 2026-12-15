@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -40,7 +39,8 @@ func TestGetBuilder(t *testing.T) {
 
 	const userID = identity.Identity("user:user@example.com")
 
-	ftt.Run("GetBuilder", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*Builders, context.Context, *pb.BuilderID) {
+		t.Helper()
 		srv := &Builders{}
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
@@ -51,67 +51,138 @@ func TestGetBuilder(t *testing.T) {
 			Bucket:  "bucket",
 			Builder: "builder",
 		}
+		return srv, ctx, bid
+	}
 
-		t.Run(`Request validation`, func(t *ftt.Test) {
-			t.Run(`Invalid ID`, func(t *ftt.Test) {
-				_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{})
-				assert.Loosely(t, appstatus.Code(err), should.Match(codes.InvalidArgument))
-				assert.Loosely(t, err, should.ErrLike("id: project must match"))
-			})
+	t.Run(`Request validation`, func(t *testing.T) {
+		t.Run(`Invalid ID`, func(t *testing.T) {
+			srv, ctx, _ := setup(t)
+			_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{})
+			assert.Loosely(t, appstatus.Code(err), should.Match(codes.InvalidArgument))
+			assert.Loosely(t, err, should.ErrLike("id: project must match"))
 		})
+	})
 
-		t.Run(`No permissions`, func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: userID,
-			})
-			assert.Loosely(t, datastore.Put(
-				ctx,
-				&model.Bucket{
-					Parent: model.ProjectKey(ctx, "project"),
-					ID:     "bucket",
-				},
-				&model.Builder{
-					Parent: model.BucketKey(ctx, "project", "bucket"),
-					ID:     "builder",
-					Config: &pb.BuilderConfig{Name: "builder"},
-				},
-			), should.BeNil)
-
-			_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
-			assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
-			assert.Loosely(t, err, should.ErrLike("not found"))
+	t.Run(`No permissions`, func(t *testing.T) {
+		srv, ctx, bid := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: userID,
 		})
-
-		t.Run(`End to end`, func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: userID,
-				FakeDB: authtest.NewFakeDB(
-					authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-				),
-			})
-			assert.Loosely(t, datastore.Put(
-				ctx,
-				&model.Bucket{
-					Parent: model.ProjectKey(ctx, "project"),
-					ID:     "bucket",
-					Proto:  &pb.Bucket{},
-				},
-				&model.Builder{
-					Parent: model.BucketKey(ctx, "project", "bucket"),
-					ID:     "builder",
-					Config: &pb.BuilderConfig{Name: "builder"},
-				},
-			), should.BeNil)
-
-			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-				Id:     bid,
+		assert.Loosely(t, datastore.Put(
+			ctx,
+			&model.Bucket{
+				Parent: model.ProjectKey(ctx, "project"),
+				ID:     "bucket",
+			},
+			&model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "builder",
 				Config: &pb.BuilderConfig{Name: "builder"},
-			}))
-		})
+			},
+		), should.BeNil)
 
-		t.Run(`metadata`, func(t *ftt.Test) {
+		_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
+		assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
+		assert.Loosely(t, err, should.ErrLike("not found"))
+	})
+
+	t.Run(`End to end`, func(t *testing.T) {
+		srv, ctx, bid := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: userID,
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+			),
+		})
+		assert.Loosely(t, datastore.Put(
+			ctx,
+			&model.Bucket{
+				Parent: model.ProjectKey(ctx, "project"),
+				ID:     "bucket",
+				Proto:  &pb.Bucket{},
+			},
+			&model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "builder",
+				Config: &pb.BuilderConfig{Name: "builder"},
+			},
+		), should.BeNil)
+
+		res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+			Id:     bid,
+			Config: &pb.BuilderConfig{Name: "builder"},
+		}))
+	})
+
+	t.Run(`metadata`, func(t *testing.T) {
+		srv, ctx, bid := setup(t)
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: userID,
+			FakeDB: authtest.NewFakeDB(
+				authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+			),
+		})
+		assert.Loosely(t, datastore.Put(
+			ctx,
+			&model.Bucket{
+				Parent: model.ProjectKey(ctx, "project"),
+				ID:     "bucket",
+				Proto:  &pb.Bucket{},
+			},
+			&model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "builder",
+				Config: &pb.BuilderConfig{Name: "builder"},
+				Metadata: &pb.BuilderMetadata{
+					Owner: "owner",
+					Health: &pb.HealthStatus{
+						HealthScore: 9,
+					},
+				},
+			},
+			&model.Builder{
+				Parent: model.BucketKey(ctx, "project", "bucket"),
+				ID:     "builder2",
+				Config: &pb.BuilderConfig{Name: "builder2"},
+			},
+		), should.BeNil)
+		res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+			Id: bid,
+			Mask: &pb.BuilderMask{
+				Type: pb.BuilderMask_ALL,
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+			Id:     bid,
+			Config: &pb.BuilderConfig{Name: "builder"},
+			Metadata: &pb.BuilderMetadata{
+				Owner: "owner",
+				Health: &pb.HealthStatus{
+					HealthScore: 9,
+				},
+			},
+		}))
+		bid.Builder = "builder2"
+		res, err = srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+			Id: bid,
+			Mask: &pb.BuilderMask{
+				Type: pb.BuilderMask_ALL,
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+			Id:     bid,
+			Config: &pb.BuilderConfig{Name: "builder2"},
+		}))
+	})
+
+	t.Run(`mask`, func(t *testing.T) {
+		setupMask := func(t *testing.T) (*Builders, context.Context, *pb.BuilderID) {
+			t.Helper()
+			srv, ctx, bid := setup(t)
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: userID,
 				FakeDB: authtest.NewFakeDB(
@@ -136,12 +207,57 @@ func TestGetBuilder(t *testing.T) {
 						},
 					},
 				},
-				&model.Builder{
-					Parent: model.BucketKey(ctx, "project", "bucket"),
-					ID:     "builder2",
-					Config: &pb.BuilderConfig{Name: "builder2"},
-				},
 			), should.BeNil)
+			return srv, ctx, bid
+		}
+
+		t.Run(`default mask`, func(t *testing.T) {
+			srv, ctx, bid := setupMask(t)
+			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+				Id:     bid,
+				Config: &pb.BuilderConfig{Name: "builder"},
+			}))
+		})
+
+		t.Run(`config only`, func(t *testing.T) {
+			srv, ctx, bid := setupMask(t)
+			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+				Id: bid,
+				Mask: &pb.BuilderMask{
+					Type: pb.BuilderMask_CONFIG_ONLY,
+				},
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+				Id:     bid,
+				Config: &pb.BuilderConfig{Name: "builder"},
+			}))
+		})
+
+		t.Run(`metadata only`, func(t *testing.T) {
+			srv, ctx, bid := setupMask(t)
+			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+				Id: bid,
+				Mask: &pb.BuilderMask{
+					Type: pb.BuilderMask_METADATA_ONLY,
+				},
+			})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+				Id: bid,
+				Metadata: &pb.BuilderMetadata{
+					Owner: "owner",
+					Health: &pb.HealthStatus{
+						HealthScore: 9,
+					},
+				},
+			}))
+		})
+
+		t.Run(`all`, func(t *testing.T) {
+			srv, ctx, bid := setupMask(t)
 			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
 				Id: bid,
 				Mask: &pb.BuilderMask{
@@ -159,111 +275,13 @@ func TestGetBuilder(t *testing.T) {
 					},
 				},
 			}))
-			bid.Builder = "builder2"
-			res, err = srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-				Id: bid,
-				Mask: &pb.BuilderMask{
-					Type: pb.BuilderMask_ALL,
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-				Id:     bid,
-				Config: &pb.BuilderConfig{Name: "builder2"},
-			}))
 		})
+	})
 
-		t.Run(`mask`, func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: userID,
-				FakeDB: authtest.NewFakeDB(
-					authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-				),
-			})
-			assert.Loosely(t, datastore.Put(
-				ctx,
-				&model.Bucket{
-					Parent: model.ProjectKey(ctx, "project"),
-					ID:     "bucket",
-					Proto:  &pb.Bucket{},
-				},
-				&model.Builder{
-					Parent: model.BucketKey(ctx, "project", "bucket"),
-					ID:     "builder",
-					Config: &pb.BuilderConfig{Name: "builder"},
-					Metadata: &pb.BuilderMetadata{
-						Owner: "owner",
-						Health: &pb.HealthStatus{
-							HealthScore: 9,
-						},
-					},
-				},
-			), should.BeNil)
-
-			t.Run(`default mask`, func(t *ftt.Test) {
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: bid})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id:     bid,
-					Config: &pb.BuilderConfig{Name: "builder"},
-				}))
-			})
-
-			t.Run(`config only`, func(t *ftt.Test) {
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-					Id: bid,
-					Mask: &pb.BuilderMask{
-						Type: pb.BuilderMask_CONFIG_ONLY,
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id:     bid,
-					Config: &pb.BuilderConfig{Name: "builder"},
-				}))
-			})
-
-			t.Run(`metadata only`, func(t *ftt.Test) {
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-					Id: bid,
-					Mask: &pb.BuilderMask{
-						Type: pb.BuilderMask_METADATA_ONLY,
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id: bid,
-					Metadata: &pb.BuilderMetadata{
-						Owner: "owner",
-						Health: &pb.HealthStatus{
-							HealthScore: 9,
-						},
-					},
-				}))
-			})
-
-			t.Run(`all`, func(t *ftt.Test) {
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-					Id: bid,
-					Mask: &pb.BuilderMask{
-						Type: pb.BuilderMask_ALL,
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id:     bid,
-					Config: &pb.BuilderConfig{Name: "builder"},
-					Metadata: &pb.BuilderMetadata{
-						Owner: "owner",
-						Health: &pb.HealthStatus{
-							HealthScore: 9,
-						},
-					},
-				}))
-			})
-		})
-
-		t.Run(`shadow`, func(t *ftt.Test) {
+	t.Run(`shadow`, func(t *testing.T) {
+		setupShadow := func(t *testing.T) (*Builders, context.Context, *pb.BuilderID) {
+			t.Helper()
+			srv, ctx, _ := setup(t)
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: userID,
 				FakeDB: authtest.NewFakeDB(
@@ -312,110 +330,119 @@ func TestGetBuilder(t *testing.T) {
 				Bucket:  "bucket.shadow",
 				Builder: "builder",
 			}
+			return srv, ctx, shadowBID
+		}
 
-			t.Run(`no permission on shadowed bucket`, func(t *ftt.Test) {
-				_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
-				assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("not found"))
+		t.Run(`no permission on shadowed bucket`, func(t *testing.T) {
+			srv, ctx, shadowBID := setupShadow(t)
+			_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
+			assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("not found"))
+		})
+
+		t.Run(`has permission on both shadow and shadowed buckets`, func(t *testing.T) {
+			srv, ctx, shadowBID := setupShadow(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB: authtest.NewFakeDB(
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+					authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
+				),
 			})
+			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+				Id: shadowBID,
+				Config: &pb.BuilderConfig{
+					Name:           "builder",
+					ServiceAccount: "shadow@example.com",
+					Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
+					Properties:     `{"a":"b2"}`,
+				},
+			}))
+		})
 
-			t.Run(`has permission on both shadow and shadowed buckets`, func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-						authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
-					),
-				})
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id: shadowBID,
+		t.Run(`builder not found in shadowed bucket`, func(t *testing.T) {
+			srv, ctx, _ := setupShadow(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB: authtest.NewFakeDB(
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+					authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
+				),
+			})
+			_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+				Id: &pb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket.shadow",
+					Builder: "nonexistent",
+				},
+			})
+			assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("not found"))
+		})
+
+		t.Run(`multiple shadowed buckets with unique builder`, func(t *testing.T) {
+			srv, ctx, shadowBID := setupShadow(t)
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+				FakeDB: authtest.NewFakeDB(
+					authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+					authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
+				),
+			})
+			assert.Loosely(t, datastore.Put(
+				ctx,
+				&model.Bucket{
+					Parent: model.ProjectKey(ctx, "project"),
+					ID:     "other",
+					Proto: &pb.Bucket{
+						Shadow: "bucket.shadow",
+					},
+				},
+				&model.Bucket{
+					Parent:  model.ProjectKey(ctx, "project"),
+					ID:      "bucket.shadow",
+					Proto:   &pb.Bucket{},
+					Shadows: []string{"other", "bucket"},
+				},
+				&model.Builder{
+					Parent: model.BucketKey(ctx, "project", "other"),
+					ID:     "other-only",
 					Config: &pb.BuilderConfig{
-						Name:           "builder",
-						ServiceAccount: "shadow@example.com",
-						Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
-						Properties:     `{"a":"b2"}`,
+						Name:           "other-only",
+						ServiceAccount: "other@example.com",
 					},
-				}))
+				},
+			), should.BeNil)
+
+			res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+				Id: shadowBID,
+				Config: &pb.BuilderConfig{
+					Name:           "builder",
+					ServiceAccount: "shadow@example.com",
+					Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
+					Properties:     `{"a":"b2"}`,
+				},
+			}))
+
+			_, err = srv.GetBuilder(ctx, &pb.GetBuilderRequest{
+				Id: &pb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket.shadow",
+					Builder: "other-only",
+				},
 			})
+			assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
+			assert.Loosely(t, err, should.ErrLike("not found"))
+		})
 
-			t.Run(`builder not found in shadowed bucket`, func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-						authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
-					),
-				})
-				_, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-					Id: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket.shadow",
-						Builder: "nonexistent",
-					},
-				})
-				assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("not found"))
-			})
-
-			t.Run(`multiple shadowed buckets with unique builder`, func(t *ftt.Test) {
-				ctx = auth.WithState(ctx, &authtest.FakeState{
-					Identity: userID,
-					FakeDB: authtest.NewFakeDB(
-						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-						authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
-					),
-				})
-				assert.Loosely(t, datastore.Put(
-					ctx,
-					&model.Bucket{
-						Parent: model.ProjectKey(ctx, "project"),
-						ID:     "other",
-						Proto: &pb.Bucket{
-							Shadow: "bucket.shadow",
-						},
-					},
-					&model.Bucket{
-						Parent:  model.ProjectKey(ctx, "project"),
-						ID:      "bucket.shadow",
-						Proto:   &pb.Bucket{},
-						Shadows: []string{"other", "bucket"},
-					},
-					&model.Builder{
-						Parent: model.BucketKey(ctx, "project", "other"),
-						ID:     "other-only",
-						Config: &pb.BuilderConfig{
-							Name:           "other-only",
-							ServiceAccount: "other@example.com",
-						},
-					},
-				), should.BeNil)
-
-				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-					Id: shadowBID,
-					Config: &pb.BuilderConfig{
-						Name:           "builder",
-						ServiceAccount: "shadow@example.com",
-						Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
-						Properties:     `{"a":"b2"}`,
-					},
-				}))
-
-				_, err = srv.GetBuilder(ctx, &pb.GetBuilderRequest{
-					Id: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket.shadow",
-						Builder: "other-only",
-					},
-				})
-				assert.Loosely(t, appstatus.Code(err), should.Match(codes.NotFound))
-				assert.Loosely(t, err, should.ErrLike("not found"))
-			})
-
-			t.Run(`multiple shadowed buckets with duplicate builder`, func(t *ftt.Test) {
+		t.Run(`multiple shadowed buckets with duplicate builder`, func(t *testing.T) {
+			setupDuplicate := func(t *testing.T) (*Builders, context.Context, *pb.BuilderID) {
+				t.Helper()
+				srv, ctx, shadowBID := setupShadow(t)
 				assert.Loosely(t, datastore.Put(
 					ctx,
 					&model.Bucket{
@@ -440,47 +467,50 @@ func TestGetBuilder(t *testing.T) {
 						},
 					},
 				), should.BeNil)
+				return srv, ctx, shadowBID
+			}
 
-				t.Run(`only permitted shadowed bucket is returned`, func(t *ftt.Test) {
-					ctx := auth.WithState(ctx, &authtest.FakeState{
-						Identity: userID,
-						FakeDB: authtest.NewFakeDB(
-							authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-							authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
-						),
-					})
-					res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-						Id: shadowBID,
-						Config: &pb.BuilderConfig{
-							Name:           "builder",
-							ServiceAccount: "shadow@example.com",
-							Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
-							Properties:     `{"a":"b2"}`,
-						},
-					}))
+			t.Run(`only permitted shadowed bucket is returned`, func(t *testing.T) {
+				srv, ctx, shadowBID := setupDuplicate(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity: userID,
+					FakeDB: authtest.NewFakeDB(
+						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+						authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
+					),
 				})
+				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+					Id: shadowBID,
+					Config: &pb.BuilderConfig{
+						Name:           "builder",
+						ServiceAccount: "shadow@example.com",
+						Dimensions:     []string{"120:toadd:v", "os:Linux", "pool:shadow.pool"},
+						Properties:     `{"a":"b2"}`,
+					},
+				}))
+			})
 
-				t.Run(`first permitted shadowed bucket is returned`, func(t *ftt.Test) {
-					ctx := auth.WithState(ctx, &authtest.FakeState{
-						Identity: userID,
-						FakeDB: authtest.NewFakeDB(
-							authtest.MockPermission(userID, "project:other", bbperms.BuildersGet),
-							authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
-							authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
-						),
-					})
-					res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, res, should.Match(&pb.BuilderItem{
-						Id: shadowBID,
-						Config: &pb.BuilderConfig{
-							Name:           "builder",
-							ServiceAccount: "other@example.com",
-						},
-					}))
+			t.Run(`first permitted shadowed bucket is returned`, func(t *testing.T) {
+				srv, ctx, shadowBID := setupDuplicate(t)
+				ctx = auth.WithState(ctx, &authtest.FakeState{
+					Identity: userID,
+					FakeDB: authtest.NewFakeDB(
+						authtest.MockPermission(userID, "project:other", bbperms.BuildersGet),
+						authtest.MockPermission(userID, "project:bucket", bbperms.BuildersGet),
+						authtest.MockPermission(userID, "project:bucket.shadow", bbperms.BuildersGet),
+					),
 				})
+				res, err := srv.GetBuilder(ctx, &pb.GetBuilderRequest{Id: shadowBID})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, res, should.Match(&pb.BuilderItem{
+					Id: shadowBID,
+					Config: &pb.BuilderConfig{
+						Name:           "builder",
+						ServiceAccount: "other@example.com",
+					},
+				}))
 			})
 		})
 	})

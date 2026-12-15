@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,18 +41,23 @@ func TestGetBuild(t *testing.T) {
 
 	const userID = identity.Identity("user:user@example.com")
 
-	ftt.Run("GetBuild", t, func(t *ftt.Test) {
-		srv := &Builds{}
-		ctx := memory.Use(context.Background())
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
+	t.Run("GetBuild", func(t *testing.T) {
+		setup := func(t *testing.T) (*Builds, context.Context) {
+			t.Helper()
+			srv := &Builds{}
+			ctx := memory.Use(context.Background())
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
 
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-		})
+			ctx = auth.WithState(ctx, &authtest.FakeState{
+				Identity: userID,
+			})
+			return srv, ctx
+		}
 
-		t.Run("id", func(t *ftt.Test) {
-			t.Run("not found", func(t *ftt.Test) {
+		t.Run("id", func(t *testing.T) {
+			t.Run("not found", func(t *testing.T) {
+				srv, ctx := setup(t)
 				req := &pb.GetBuildRequest{
 					Id: 1,
 				}
@@ -62,92 +66,99 @@ func TestGetBuild(t *testing.T) {
 				assert.Loosely(t, rsp, should.BeNil)
 			})
 
-			t.Run("with build entity", func(t *ftt.Test) {
-				testutil.PutBucket(ctx, "project", "bucket", nil)
-				build := &model.Build{
-					Proto: &pb.Build{
+			t.Run("with build entity", func(t *testing.T) {
+				setupBuild := func(t *testing.T) (*Builds, context.Context, *pb.GetBuildRequest) {
+					t.Helper()
+					srv, ctx := setup(t)
+					testutil.PutBucket(ctx, "project", "bucket", nil)
+					build := &model.Build{
+						Proto: &pb.Build{
+							Id: 1,
+							Builder: &pb.BuilderID{
+								Project: "project",
+								Bucket:  "bucket",
+								Builder: "builder",
+							},
+							Input: &pb.Build_Input{
+								GerritChanges: []*pb.GerritChange{
+									{Host: "h1"},
+									{Host: "h2"},
+								},
+							},
+							CancellationMarkdown: "cancelled",
+							SummaryMarkdown:      "summary",
+						},
+					}
+					assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
+					key := datastore.KeyForObj(ctx, build)
+					s, err := proto.Marshal(&pb.Build{
+						Steps: []*pb.Step{
+							{
+								Name: "step",
+							},
+						},
+					})
+					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildSteps{
+						Build:    key,
+						Bytes:    s,
+						IsZipped: false,
+					}), should.BeNil)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
+						Build: key,
+						Proto: &pb.BuildInfra{
+							Buildbucket: &pb.BuildInfra_Buildbucket{
+								Hostname: "example.com",
+							},
+							Resultdb: &pb.BuildInfra_ResultDB{
+								Hostname:   "rdb.example.com",
+								Invocation: "bb-12345",
+							},
+						},
+					}), should.BeNil)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
+						Build: key,
+						Proto: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"input": {
+									Kind: &structpb.Value_StringValue{
+										StringValue: "input value",
+									},
+								},
+							},
+						},
+					}), should.BeNil)
+					assert.Loosely(t, datastore.Put(ctx, &model.BuildOutputProperties{
+						Build: key,
+						Proto: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"output": {
+									Kind: &structpb.Value_StringValue{
+										StringValue: "output value",
+									},
+								},
+							},
+						},
+					}), should.BeNil)
+
+					req := &pb.GetBuildRequest{
 						Id: 1,
-						Builder: &pb.BuilderID{
-							Project: "project",
-							Bucket:  "bucket",
-							Builder: "builder",
+						Mask: &pb.BuildMask{
+							AllFields: true,
 						},
-						Input: &pb.Build_Input{
-							GerritChanges: []*pb.GerritChange{
-								{Host: "h1"},
-								{Host: "h2"},
-							},
-						},
-						CancellationMarkdown: "cancelled",
-						SummaryMarkdown:      "summary",
-					},
-				}
-				assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
-				key := datastore.KeyForObj(ctx, build)
-				s, err := proto.Marshal(&pb.Build{
-					Steps: []*pb.Step{
-						{
-							Name: "step",
-						},
-					},
-				})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildSteps{
-					Build:    key,
-					Bytes:    s,
-					IsZipped: false,
-				}), should.BeNil)
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
-					Build: key,
-					Proto: &pb.BuildInfra{
-						Buildbucket: &pb.BuildInfra_Buildbucket{
-							Hostname: "example.com",
-						},
-						Resultdb: &pb.BuildInfra_ResultDB{
-							Hostname:   "rdb.example.com",
-							Invocation: "bb-12345",
-						},
-					},
-				}), should.BeNil)
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
-					Build: key,
-					Proto: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"input": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "input value",
-								},
-							},
-						},
-					},
-				}), should.BeNil)
-				assert.Loosely(t, datastore.Put(ctx, &model.BuildOutputProperties{
-					Build: key,
-					Proto: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"output": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "output value",
-								},
-							},
-						},
-					},
-				}), should.BeNil)
-
-				req := &pb.GetBuildRequest{
-					Id: 1,
-					Mask: &pb.BuildMask{
-						AllFields: true,
-					},
+					}
+					return srv, ctx, req
 				}
 
-				t.Run("permission denied", func(t *ftt.Test) {
+				t.Run("permission denied", func(t *testing.T) {
+					srv, ctx, req := setupBuild(t)
 					rsp, err := srv.GetBuild(ctx, req)
 					assert.Loosely(t, err, should.ErrLike("not found"))
 					assert.Loosely(t, rsp, should.BeNil)
 				})
 
-				t.Run("permission denied if user only has BuildsList permission", func(t *ftt.Test) {
+				t.Run("permission denied if user only has BuildsList permission", func(t *testing.T) {
+					srv, ctx, req := setupBuild(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -160,7 +171,8 @@ func TestGetBuild(t *testing.T) {
 					assert.Loosely(t, rsp, should.BeNil)
 				})
 
-				t.Run("found with BuildsGetLimited permission only", func(t *ftt.Test) {
+				t.Run("found with BuildsGetLimited permission only", func(t *testing.T) {
+					srv, ctx, req := setupBuild(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -192,7 +204,8 @@ func TestGetBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("found", func(t *ftt.Test) {
+				t.Run("found", func(t *testing.T) {
+					srv, ctx, req := setupBuild(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -251,7 +264,8 @@ func TestGetBuild(t *testing.T) {
 					}))
 				})
 
-				t.Run("summary", func(t *ftt.Test) {
+				t.Run("summary", func(t *testing.T) {
+					srv, ctx, req := setupBuild(t)
 					ctx = auth.WithState(ctx, &authtest.FakeState{
 						Identity: userID,
 						FakeDB: authtest.NewFakeDB(
@@ -274,22 +288,28 @@ func TestGetBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("index", func(t *ftt.Test) {
-			assert.Loosely(t, datastore.Put(ctx, &model.Build{
-				Proto: &pb.Build{
-					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket",
-						Builder: "builder",
+		t.Run("index", func(t *testing.T) {
+			setupIndex := func(t *testing.T) (*Builds, context.Context) {
+				t.Helper()
+				srv, ctx := setup(t)
+				assert.Loosely(t, datastore.Put(ctx, &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket",
+							Builder: "builder",
+						},
 					},
-				},
-				BucketID: "project/bucket",
-				Tags:     []string{"build_address:luci.project.bucket/builder/1"},
-			}), should.BeNil)
+					BucketID: "project/bucket",
+					Tags:     []string{"build_address:luci.project.bucket/builder/1"},
+				}), should.BeNil)
+				return srv, ctx
+			}
 
-			t.Run("error", func(t *ftt.Test) {
-				t.Run("incomplete index", func(t *ftt.Test) {
+			t.Run("error", func(t *testing.T) {
+				t.Run("incomplete index", func(t *testing.T) {
+					srv, ctx := setupIndex(t)
 					assert.Loosely(t, datastore.Put(ctx, &model.TagIndex{
 						ID: ":2:build_address:luci.project.bucket/builder/1",
 						Entries: []model.TagIndexEntry{
@@ -312,7 +332,8 @@ func TestGetBuild(t *testing.T) {
 					assert.Loosely(t, rsp, should.BeNil)
 				})
 
-				t.Run("not found", func(t *ftt.Test) {
+				t.Run("not found", func(t *testing.T) {
+					srv, ctx := setupIndex(t)
 					req := &pb.GetBuildRequest{
 						Builder: &pb.BuilderID{
 							Project: "project",
@@ -326,7 +347,8 @@ func TestGetBuild(t *testing.T) {
 					assert.Loosely(t, rsp, should.BeNil)
 				})
 
-				t.Run("excessive results", func(t *ftt.Test) {
+				t.Run("excessive results", func(t *testing.T) {
+					srv, ctx := setupIndex(t)
 					assert.Loosely(t, datastore.Put(ctx, &model.TagIndex{
 						ID: ":2:build_address:luci.project.bucket/builder/1",
 						Entries: []model.TagIndexEntry{
@@ -354,7 +376,8 @@ func TestGetBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("ok", func(t *ftt.Test) {
+			t.Run("ok", func(t *testing.T) {
+				srv, ctx := setupIndex(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -393,96 +416,103 @@ func TestGetBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("led build", func(t *ftt.Test) {
-			testutil.PutBucket(ctx, "project", "bucket", nil)
-			testutil.PutBucket(ctx, "project", "bucket.shadow", nil)
-			build := &model.Build{
-				Proto: &pb.Build{
+		t.Run("led build", func(t *testing.T) {
+			setupLed := func(t *testing.T) (*Builds, context.Context, *pb.GetBuildRequest) {
+				t.Helper()
+				srv, ctx := setup(t)
+				testutil.PutBucket(ctx, "project", "bucket", nil)
+				testutil.PutBucket(ctx, "project", "bucket.shadow", nil)
+				build := &model.Build{
+					Proto: &pb.Build{
+						Id: 1,
+						Builder: &pb.BuilderID{
+							Project: "project",
+							Bucket:  "bucket.shadow",
+							Builder: "builder",
+						},
+						Input: &pb.Build_Input{
+							GerritChanges: []*pb.GerritChange{
+								{Host: "h1"},
+								{Host: "h2"},
+							},
+						},
+						CancellationMarkdown: "cancelled",
+						SummaryMarkdown:      "summary",
+					},
+				}
+				assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
+				key := datastore.KeyForObj(ctx, build)
+				s, err := proto.Marshal(&pb.Build{
+					Steps: []*pb.Step{
+						{
+							Name: "step",
+						},
+					},
+				})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildSteps{
+					Build:    key,
+					Bytes:    s,
+					IsZipped: false,
+				}), should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
+					Build: key,
+					Proto: &pb.BuildInfra{
+						Buildbucket: &pb.BuildInfra_Buildbucket{
+							Hostname: "example.com",
+						},
+						Resultdb: &pb.BuildInfra_ResultDB{
+							Hostname:   "rdb.example.com",
+							Invocation: "bb-12345",
+						},
+						Led: &pb.BuildInfra_Led{
+							ShadowedBucket: "bucket",
+						},
+					},
+				}), should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
+					Build: key,
+					Proto: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"input": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "input value",
+								},
+							},
+						},
+					},
+				}), should.BeNil)
+				assert.Loosely(t, datastore.Put(ctx, &model.BuildOutputProperties{
+					Build: key,
+					Proto: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"output": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "output value",
+								},
+							},
+						},
+					},
+				}), should.BeNil)
+
+				req := &pb.GetBuildRequest{
 					Id: 1,
-					Builder: &pb.BuilderID{
-						Project: "project",
-						Bucket:  "bucket.shadow",
-						Builder: "builder",
+					Mask: &pb.BuildMask{
+						AllFields: true,
 					},
-					Input: &pb.Build_Input{
-						GerritChanges: []*pb.GerritChange{
-							{Host: "h1"},
-							{Host: "h2"},
-						},
-					},
-					CancellationMarkdown: "cancelled",
-					SummaryMarkdown:      "summary",
-				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, build), should.BeNil)
-			key := datastore.KeyForObj(ctx, build)
-			s, err := proto.Marshal(&pb.Build{
-				Steps: []*pb.Step{
-					{
-						Name: "step",
-					},
-				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildSteps{
-				Build:    key,
-				Bytes:    s,
-				IsZipped: false,
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildInfra{
-				Build: key,
-				Proto: &pb.BuildInfra{
-					Buildbucket: &pb.BuildInfra_Buildbucket{
-						Hostname: "example.com",
-					},
-					Resultdb: &pb.BuildInfra_ResultDB{
-						Hostname:   "rdb.example.com",
-						Invocation: "bb-12345",
-					},
-					Led: &pb.BuildInfra_Led{
-						ShadowedBucket: "bucket",
-					},
-				},
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildInputProperties{
-				Build: key,
-				Proto: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"input": {
-							Kind: &structpb.Value_StringValue{
-								StringValue: "input value",
-							},
-						},
-					},
-				},
-			}), should.BeNil)
-			assert.Loosely(t, datastore.Put(ctx, &model.BuildOutputProperties{
-				Build: key,
-				Proto: &structpb.Struct{
-					Fields: map[string]*structpb.Value{
-						"output": {
-							Kind: &structpb.Value_StringValue{
-								StringValue: "output value",
-							},
-						},
-					},
-				},
-			}), should.BeNil)
-
-			req := &pb.GetBuildRequest{
-				Id: 1,
-				Mask: &pb.BuildMask{
-					AllFields: true,
-				},
+				}
+				return srv, ctx, req
 			}
 
-			t.Run("permission denied", func(t *ftt.Test) {
+			t.Run("permission denied", func(t *testing.T) {
+				srv, ctx, req := setupLed(t)
 				rsp, err := srv.GetBuild(ctx, req)
 				assert.Loosely(t, err, should.ErrLike("not found"))
 				assert.Loosely(t, rsp, should.BeNil)
 			})
 
-			t.Run("found with permission on shadowed bucket", func(t *ftt.Test) {
+			t.Run("found with permission on shadowed bucket", func(t *testing.T) {
+				srv, ctx, req := setupLed(t)
 				ctx = auth.WithState(ctx, &authtest.FakeState{
 					Identity: userID,
 					FakeDB: authtest.NewFakeDB(
@@ -546,19 +576,19 @@ func TestGetBuild(t *testing.T) {
 		})
 	})
 
-	ftt.Run("validateGet", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("validateGet", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			err := validateGet(nil)
 			assert.Loosely(t, err, should.ErrLike("id or (builder and build_number) is required"))
 		})
 
-		t.Run("empty", func(t *ftt.Test) {
+		t.Run("empty", func(t *testing.T) {
 			req := &pb.GetBuildRequest{}
 			err := validateGet(req)
 			assert.Loosely(t, err, should.ErrLike("id or (builder and build_number) is required"))
 		})
 
-		t.Run("builder", func(t *ftt.Test) {
+		t.Run("builder", func(t *testing.T) {
 			req := &pb.GetBuildRequest{
 				Builder: &pb.BuilderID{},
 			}
@@ -566,7 +596,7 @@ func TestGetBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("id or (builder and build_number) is required"))
 		})
 
-		t.Run("build number", func(t *ftt.Test) {
+		t.Run("build number", func(t *testing.T) {
 			req := &pb.GetBuildRequest{
 				BuildNumber: 1,
 			}
@@ -574,8 +604,8 @@ func TestGetBuild(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("id or (builder and build_number) is required"))
 		})
 
-		t.Run("mutual exclusion", func(t *ftt.Test) {
-			t.Run("builder", func(t *ftt.Test) {
+		t.Run("mutual exclusion", func(t *testing.T) {
+			t.Run("builder", func(t *testing.T) {
 				req := &pb.GetBuildRequest{
 					Id:      1,
 					Builder: &pb.BuilderID{},
@@ -584,7 +614,7 @@ func TestGetBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("id is mutually exclusive with (builder and build_number)"))
 			})
 
-			t.Run("build number", func(t *ftt.Test) {
+			t.Run("build number", func(t *testing.T) {
 				req := &pb.GetBuildRequest{
 					Id:          1,
 					BuildNumber: 1,
@@ -594,8 +624,8 @@ func TestGetBuild(t *testing.T) {
 			})
 		})
 
-		t.Run("builder ID", func(t *ftt.Test) {
-			t.Run("project", func(t *ftt.Test) {
+		t.Run("builder ID", func(t *testing.T) {
+			t.Run("project", func(t *testing.T) {
 				req := &pb.GetBuildRequest{
 					Builder:     &pb.BuilderID{},
 					BuildNumber: 1,
@@ -604,8 +634,8 @@ func TestGetBuild(t *testing.T) {
 				assert.Loosely(t, err, should.ErrLike("project must match"))
 			})
 
-			t.Run("bucket", func(t *ftt.Test) {
-				t.Run("empty", func(t *ftt.Test) {
+			t.Run("bucket", func(t *testing.T) {
+				t.Run("empty", func(t *testing.T) {
 					req := &pb.GetBuildRequest{
 						Builder: &pb.BuilderID{
 							Project: "project",
@@ -616,7 +646,7 @@ func TestGetBuild(t *testing.T) {
 					assert.Loosely(t, err, should.ErrLike("bucket is required"))
 				})
 
-				t.Run("v1", func(t *ftt.Test) {
+				t.Run("v1", func(t *testing.T) {
 					req := &pb.GetBuildRequest{
 						Builder: &pb.BuilderID{
 							Project: "project",
@@ -630,7 +660,7 @@ func TestGetBuild(t *testing.T) {
 				})
 			})
 
-			t.Run("builder", func(t *ftt.Test) {
+			t.Run("builder", func(t *testing.T) {
 				req := &pb.GetBuildRequest{
 					Builder: &pb.BuilderID{
 						Project: "project",
