@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/encoding/prototext"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -88,111 +87,110 @@ func getCurrentMetricsAndState(ctx context.Context) (map[pb.CustomMetricBase]map
 func TestWithCustomMetrics(t *testing.T) {
 	ctx, _ := tsmon.WithDummyInMemory(testContext)
 
-	ftt.Run("WithCustomMetrics", t, func(t *ftt.Test) {
-		globalCfg := &pb.SettingsCfg{}
-		_ = prototext.Unmarshal([]byte(cfgContent), globalCfg)
-
-		t.Run("check metrics from test context", func(t *ftt.Test) {
-			v2Custom, _ := getCurrentMetricsAndState(ctx)
-			startM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED]["/chrome/infra/custom/builds/started"]
-			_, ok := startM.(*counterMetric)
-			assert.Loosely(t, ok, should.BeTrue)
-			runDurationM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_RUN_DURATIONS]["/chrome/infra/custom/builds/run_duration"]
-			_, ok = runDurationM.(*cumulativeDistribution)
-			assert.Loosely(t, ok, should.BeTrue)
-			maxAgeM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_MAX_AGE_SCHEDULED]["/chrome/infra/custom/builds/max_age"]
-			_, ok = maxAgeM.(*floatMetric)
-			assert.Loosely(t, ok, should.BeTrue)
-			countM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT]["/chrome/infra/custom/builds/count"]
-			_, ok = countM.(*intMetric)
-			assert.Loosely(t, ok, should.BeTrue)
-		})
+	t.Run("check metrics from test context", func(t *testing.T) {
+		v2Custom, _ := getCurrentMetricsAndState(ctx)
+		startM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED]["/chrome/infra/custom/builds/started"]
+		_, ok := startM.(*counterMetric)
+		assert.Loosely(t, ok, should.BeTrue)
+		runDurationM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_RUN_DURATIONS]["/chrome/infra/custom/builds/run_duration"]
+		_, ok = runDurationM.(*cumulativeDistribution)
+		assert.Loosely(t, ok, should.BeTrue)
+		maxAgeM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_MAX_AGE_SCHEDULED]["/chrome/infra/custom/builds/max_age"]
+		_, ok = maxAgeM.(*floatMetric)
+		assert.Loosely(t, ok, should.BeTrue)
+		countM := v2Custom[pb.CustomMetricBase_CUSTOM_METRIC_BASE_COUNT]["/chrome/infra/custom/builds/count"]
+		_, ok = countM.(*intMetric)
+		assert.Loosely(t, ok, should.BeTrue)
 	})
 }
 
 func TestUpdateCustomMetrics(t *testing.T) {
-	ctx, _ := tsmon.WithDummyInMemory(testContext)
-
-	ftt.Run("Flush/report", t, func(t *ftt.Test) {
+	setup := func() (context.Context, *pb.SettingsCfg) {
+		ctx, _ := tsmon.WithDummyInMemory(testContext)
 		ctx = resetCustomMetrics(ctx)
 		globalCfg := &pb.SettingsCfg{}
 		_ = prototext.Unmarshal([]byte(cfgContent), globalCfg)
-		t.Run("normal report", func(t *ftt.Test) {
-			cms := GetCustomMetrics(ctx)
-			// Normal report.
-			cms.Report(ctx, &Report{
-				Base: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
-				Name: "/chrome/infra/custom/builds/started",
-				FieldMap: map[string]string{
-					"os": "linux",
-				},
-				Value: int64(1),
-			})
-			err := cms.Flush(ctx, globalCfg, monitor.NewNilMonitor())
-			assert.Loosely(t, err, should.BeNil)
+		return ctx, globalCfg
+	}
+
+	t.Run("normal report", func(t *testing.T) {
+		ctx, globalCfg := setup()
+		cms := GetCustomMetrics(ctx)
+		// Normal report.
+		cms.Report(ctx, &Report{
+			Base: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
+			Name: "/chrome/infra/custom/builds/started",
+			FieldMap: map[string]string{
+				"os": "linux",
+			},
+			Value: int64(1),
 		})
+		err := cms.Flush(ctx, globalCfg, monitor.NewNilMonitor())
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-		flushAndMultiReports := func(globalCfg *pb.SettingsCfg, buffered *bool) {
-			var wg sync.WaitGroup
-			var mu sync.Mutex
+	flushAndMultiReports := func(ctx context.Context, globalCfg *pb.SettingsCfg, buffered *bool) {
+		var wg sync.WaitGroup
+		var mu sync.Mutex
 
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cms := GetCustomMetrics(ctx)
+			_ = cms.Flush(ctx, globalCfg, monitor.NewNilMonitor())
+		}()
+
+		for range 10 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				cms := GetCustomMetrics(ctx)
-				_ = cms.Flush(ctx, globalCfg, monitor.NewNilMonitor())
+				directUpdated := cms.Report(ctx, &Report{
+					Base: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
+					Name: "/chrome/infra/custom/builds/started",
+					FieldMap: map[string]string{
+						"experiments": "None",
+						"os":          "linux",
+					},
+					Value: int64(1),
+				})
+				mu.Lock()
+				if !directUpdated && !*buffered {
+					*buffered = true
+				}
+				mu.Unlock()
 			}()
-
-			for range 10 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					cms := GetCustomMetrics(ctx)
-					directUpdated := cms.Report(ctx, &Report{
-						Base: pb.CustomMetricBase_CUSTOM_METRIC_BASE_STARTED,
-						Name: "/chrome/infra/custom/builds/started",
-						FieldMap: map[string]string{
-							"experiments": "None",
-							"os":          "linux",
-						},
-						Value: int64(1),
-					})
-					mu.Lock()
-					if !directUpdated && !*buffered {
-						*buffered = true
-					}
-					mu.Unlock()
-				}()
-			}
-			wg.Wait()
 		}
+		wg.Wait()
+	}
 
-		t.Run("normal report synced", func(t *ftt.Test) {
-			oldCms := GetCustomMetrics(ctx)
-			oldState := oldCms.state
+	t.Run("normal report synced", func(t *testing.T) {
+		ctx, globalCfg := setup()
+		oldCms := GetCustomMetrics(ctx)
+		oldState := oldCms.state
 
-			buffered := false
-			flushAndMultiReports(globalCfg, &buffered)
-			assert.Loosely(t, buffered, should.BeFalse)
-			newCms := GetCustomMetrics(ctx)
-			assert.Loosely(t, newCms.state, should.Equal(oldState))
-		})
+		buffered := false
+		flushAndMultiReports(ctx, globalCfg, &buffered)
+		assert.Loosely(t, buffered, should.BeFalse)
+		newCms := GetCustomMetrics(ctx)
+		assert.Loosely(t, newCms.state, should.Equal(oldState))
+	})
 
-		t.Run("with a metric updating extra_fields", func(t *ftt.Test) {
-			oldCms := GetCustomMetrics(ctx)
-			oldState := oldCms.state
+	t.Run("with a metric updating extra_fields", func(t *testing.T) {
+		ctx, globalCfg := setup()
+		oldCms := GetCustomMetrics(ctx)
+		oldState := oldCms.state
 
-			buffered := false
-			globalCfg.CustomMetrics[0].ExtraFields = append(globalCfg.CustomMetrics[0].ExtraFields, "new_field")
-			flushAndMultiReports(globalCfg, &buffered)
-			// This line makes the test flaky.
-			//So(buffered, ShouldBeTrue)
-			newCms := GetCustomMetrics(ctx)
-			newCms.m.RLock()
-			assert.Loosely(t, newCms.state, should.NotEqual(oldState))
-			newCms.m.RUnlock()
-			assert.Loosely(t, len(oldCms.buf), should.BeZero)
-			assert.Loosely(t, len(newCms.buf), should.BeZero)
-		})
+		buffered := false
+		globalCfg.CustomMetrics[0].ExtraFields = append(globalCfg.CustomMetrics[0].ExtraFields, "new_field")
+		flushAndMultiReports(ctx, globalCfg, &buffered)
+		// This line makes the test flaky.
+		//So(buffered, ShouldBeTrue)
+		newCms := GetCustomMetrics(ctx)
+		newCms.m.RLock()
+		assert.Loosely(t, newCms.state, should.NotEqual(oldState))
+		newCms.m.RUnlock()
+		assert.Loosely(t, len(oldCms.buf), should.BeZero)
+		assert.Loosely(t, len(newCms.buf), should.BeZero)
 	})
 }

@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -47,22 +46,23 @@ func testingContext() context.Context {
 func TestHasInBucket(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocked auth DB", t, func(t *ftt.Test) {
-		const (
-			anon   = identity.AnonymousIdentity
-			admin  = identity.Identity("user:admin@example.com")
-			reader = identity.Identity("user:reader@example.com")
-			writer = identity.Identity("user:writer@example.com")
+	const (
+		anon   = identity.AnonymousIdentity
+		admin  = identity.Identity("user:admin@example.com")
+		reader = identity.Identity("user:reader@example.com")
+		writer = identity.Identity("user:writer@example.com")
 
-			appID            = "buildbucket-app-id"
-			projectID        = "some-project"
-			existingBucketID = "existing-bucket"
-			missingBucketID  = "missing-bucket"
+		appID            = "buildbucket-app-id"
+		projectID        = "some-project"
+		existingBucketID = "existing-bucket"
+		missingBucketID  = "missing-bucket"
 
-			existingRealmID = projectID + ":" + existingBucketID
-			missingRealmID  = projectID + ":" + missingBucketID
-		)
+		existingRealmID = projectID + ":" + existingBucketID
+		missingRealmID  = projectID + ":" + missingBucketID
+	)
 
+	setup := func(t *testing.T) (*authtest.FakeState, func(string, realms.Permission, identity.Identity) codes.Code) {
+		t.Helper()
 		ctx := testingContext()
 
 		assert.Loosely(t, datastore.Put(ctx, &model.Bucket{
@@ -90,20 +90,26 @@ func TestHasInBucket(t *testing.T) {
 			}
 			return status.Code()
 		}
+		return s, check
+	}
 
-		t.Run("No realm ACLs", func(t *ftt.Test) {
-			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
-			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.OK))
-			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
-			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
+	t.Run("No realm ACLs", func(t *testing.T) {
+		_, check := setup(t)
+		assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
+		assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.OK))
+		assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
+		assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
 
-			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
-			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.NotFound))
-			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
-			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
-		})
+		assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
+		assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.NotFound))
+		assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
+		assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
+	})
 
-		t.Run("With realm ACLs", func(t *ftt.Test) {
+	t.Run("With realm ACLs", func(t *testing.T) {
+		setupWithACLs := func(t *testing.T) func(string, realms.Permission, identity.Identity) codes.Code {
+			t.Helper()
+			s, check := setup(t)
 			s.FakeDB.(*authtest.FakeDB).AddMocks(
 				authtest.MockPermission(reader, existingRealmID, bbperms.BuildersGet),
 				authtest.MockPermission(reader, existingRealmID, bbperms.BuildsGet),
@@ -117,39 +123,44 @@ func TestHasInBucket(t *testing.T) {
 				authtest.MockPermission(writer, missingRealmID, bbperms.BuildsGet),
 				authtest.MockPermission(writer, missingRealmID, bbperms.BuildsCancel),
 			)
+			return check
+		}
 
-			t.Run("Read perm", func(t *ftt.Test) {
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.OK))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.OK))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.OK))
-			})
+		t.Run("Read perm", func(t *testing.T) {
+			check := setupWithACLs(t)
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.OK))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.OK))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.OK))
+		})
 
-			t.Run("Create perm", func(t *ftt.Test) {
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, anon), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, admin), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, reader), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, writer), should.Equal(codes.PermissionDenied))
-			})
+		t.Run("Create perm", func(t *testing.T) {
+			check := setupWithACLs(t)
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, anon), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, admin), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, reader), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCreate, writer), should.Equal(codes.PermissionDenied))
+		})
 
-			t.Run("Write perm", func(t *ftt.Test) {
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, anon), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, admin), should.Equal(codes.OK))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, reader), should.Equal(codes.PermissionDenied))
-				assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, writer), should.Equal(codes.OK))
-			})
+		t.Run("Write perm", func(t *testing.T) {
+			check := setupWithACLs(t)
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, anon), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, admin), should.Equal(codes.OK))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, reader), should.Equal(codes.PermissionDenied))
+			assert.Loosely(t, check(existingBucketID, bbperms.BuildsCancel, writer), should.Equal(codes.OK))
+		})
 
-			t.Run("Missing bucket", func(t *ftt.Test) {
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
+		t.Run("Missing bucket", func(t *testing.T) {
+			check := setupWithACLs(t)
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, anon), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, admin), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, reader), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsGet, writer), should.Equal(codes.NotFound))
 
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, anon), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, admin), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, reader), should.Equal(codes.NotFound))
-				assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, writer), should.Equal(codes.NotFound))
-			})
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, anon), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, admin), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, reader), should.Equal(codes.NotFound))
+			assert.Loosely(t, check(missingBucketID, bbperms.BuildsCancel, writer), should.Equal(codes.NotFound))
 		})
 	})
 }
@@ -157,57 +168,55 @@ func TestHasInBucket(t *testing.T) {
 func TestBucketsByPerm(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GetAccessibleBuckets", t, func(t *ftt.Test) {
-		const reader = identity.Identity("user:reader@example.com")
+	const reader = identity.Identity("user:reader@example.com")
 
-		ctx := testingContext()
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: reader,
-			FakeDB: authtest.NewFakeDB(
-				authtest.MockPermission(reader, "project:bucket1", bbperms.BuildersList),
-				authtest.MockPermission(reader, "project:bucket2", bbperms.BuildersList),
-				authtest.MockPermission(reader, "project2:bucket1", bbperms.BuildersList),
-				authtest.MockPermission(reader, "project:bucket2", bbperms.BuildsCancel),
-			),
-		})
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-
-		assert.Loosely(t, datastore.Put(ctx,
-			&model.Bucket{
-				ID:     "bucket1",
-				Parent: model.ProjectKey(ctx, "project"),
-				Proto:  &pb.Bucket{},
-			},
-			&model.Bucket{
-				ID:     "bucket1",
-				Parent: model.ProjectKey(ctx, "project2"),
-				Proto:  &pb.Bucket{},
-			},
-			&model.Bucket{
-				ID:     "bucket2",
-				Parent: model.ProjectKey(ctx, "project"),
-				Proto:  &pb.Bucket{},
-			},
-		), should.BeNil)
-
-		buckets1, err := BucketsByPerm(ctx, bbperms.BuildersList, "")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, buckets1, should.Match([]string{"project/bucket1", "project/bucket2", "project2/bucket1"}))
-
-		buckets2, err := BucketsByPerm(ctx, bbperms.BuildsCancel, "")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, buckets2, should.Match([]string{"project/bucket2"}))
-
-		buckets3, err := BucketsByPerm(ctx, bbperms.BuildersList, "project2")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, buckets3, should.Match([]string{"project2/bucket1"}))
-
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: identity.Identity("user:unknown@example.com"),
-		})
-		buckets4, err := BucketsByPerm(ctx, bbperms.BuildersList, "")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, buckets4, should.BeNil)
+	ctx := testingContext()
+	ctx = auth.WithState(ctx, &authtest.FakeState{
+		Identity: reader,
+		FakeDB: authtest.NewFakeDB(
+			authtest.MockPermission(reader, "project:bucket1", bbperms.BuildersList),
+			authtest.MockPermission(reader, "project:bucket2", bbperms.BuildersList),
+			authtest.MockPermission(reader, "project2:bucket1", bbperms.BuildersList),
+			authtest.MockPermission(reader, "project:bucket2", bbperms.BuildsCancel),
+		),
 	})
+	datastore.GetTestable(ctx).AutoIndex(true)
+	datastore.GetTestable(ctx).Consistent(true)
+
+	assert.Loosely(t, datastore.Put(ctx,
+		&model.Bucket{
+			ID:     "bucket1",
+			Parent: model.ProjectKey(ctx, "project"),
+			Proto:  &pb.Bucket{},
+		},
+		&model.Bucket{
+			ID:     "bucket1",
+			Parent: model.ProjectKey(ctx, "project2"),
+			Proto:  &pb.Bucket{},
+		},
+		&model.Bucket{
+			ID:     "bucket2",
+			Parent: model.ProjectKey(ctx, "project"),
+			Proto:  &pb.Bucket{},
+		},
+	), should.BeNil)
+
+	buckets1, err := BucketsByPerm(ctx, bbperms.BuildersList, "")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, buckets1, should.Match([]string{"project/bucket1", "project/bucket2", "project2/bucket1"}))
+
+	buckets2, err := BucketsByPerm(ctx, bbperms.BuildsCancel, "")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, buckets2, should.Match([]string{"project/bucket2"}))
+
+	buckets3, err := BucketsByPerm(ctx, bbperms.BuildersList, "project2")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, buckets3, should.Match([]string{"project2/bucket1"}))
+
+	ctx = auth.WithState(ctx, &authtest.FakeState{
+		Identity: identity.Identity("user:unknown@example.com"),
+	})
+	buckets4, err := BucketsByPerm(ctx, bbperms.BuildersList, "")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, buckets4, should.BeNil)
 }
