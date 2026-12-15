@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,23 +32,28 @@ import (
 )
 
 func TestSendBatchReq(t *testing.T) {
-	ftt.Run("SendBatchReq", t, func(t *ftt.Test) {
-		ctl := gomock.NewController(t)
-		defer ctl.Finish()
-		mockBBClient := grpcpb.NewMockBuildsClient(ctl)
-		ctx := context.Background()
+	t.Run("SendBatchReq", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *grpcpb.MockBuildsClient, *pb.Build) {
+			t.Helper()
+			ctl := gomock.NewController(t)
+			t.Cleanup(ctl.Finish)
+			mockBBClient := grpcpb.NewMockBuildsClient(ctl)
+			ctx := context.Background()
 
-		build := &pb.Build{
-			Id: 1,
-			Builder: &pb.BuilderID{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "builder1",
-			},
-			Input: &pb.Build_Input{},
+			build := &pb.Build{
+				Id: 1,
+				Builder: &pb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder1",
+				},
+				Input: &pb.Build_Input{},
+			}
+			return ctx, mockBBClient, build
 		}
 
-		t.Run("success", func(t *ftt.Test) {
+		t.Run("success", func(t *testing.T) {
+			ctx, mockBBClient, build := setup(t)
 			req := &pb.BatchRequest{
 				Requests: []*pb.BatchRequest_Request{
 					{Request: &pb.BatchRequest_Request_ScheduleBuild{
@@ -70,7 +74,8 @@ func TestSendBatchReq(t *testing.T) {
 			assert.Loosely(t, res, should.Match(expectedRes))
 		})
 
-		t.Run("sub-requests transient errors", func(t *ftt.Test) {
+		t.Run("sub-requests transient errors", func(t *testing.T) {
+			ctx, mockBBClient, build := setup(t)
 			req := &pb.BatchRequest{
 				Requests: []*pb.BatchRequest_Request{
 					{Request: &pb.BatchRequest_Request_ScheduleBuild{
@@ -157,46 +162,44 @@ func TestSendBatchReq(t *testing.T) {
 			assert.Loosely(t, res, should.Match(expectedRes))
 		})
 	})
-	ftt.Run("updateRequest", t, func(t *ftt.Test) {
+
+	t.Run("updateRequest", func(t *testing.T) {
 		ctx := context.Background()
-		t.Run("updateRequest if dummy token", func(t *ftt.Test) {
-			req := &pb.BatchRequest{
-				Requests: []*pb.BatchRequest_Request{
-					{Request: &pb.BatchRequest_Request_ScheduleBuild{
-						ScheduleBuild: &pb.ScheduleBuildRequest{
-							CanOutliveParent: pb.Trinary_YES,
-						},
-					}},
-				},
-			}
-			updateRequest(ctx, req, buildbucket.DummyBuildbucketToken)
-			assert.Loosely(t, req.Requests[0].GetScheduleBuild().CanOutliveParent, should.Equal(pb.Trinary_UNSET))
-		})
-		t.Run("updateRequest if empty token", func(t *ftt.Test) {
-			req := &pb.BatchRequest{
-				Requests: []*pb.BatchRequest_Request{
-					{Request: &pb.BatchRequest_Request_ScheduleBuild{
-						ScheduleBuild: &pb.ScheduleBuildRequest{
-							CanOutliveParent: pb.Trinary_YES,
-						},
-					}},
-				},
-			}
-			updateRequest(ctx, req, "")
-			assert.Loosely(t, req.Requests[0].GetScheduleBuild().CanOutliveParent, should.Equal(pb.Trinary_YES))
-		})
-		t.Run("updateRequest if real token", func(t *ftt.Test) {
-			req := &pb.BatchRequest{
-				Requests: []*pb.BatchRequest_Request{
-					{Request: &pb.BatchRequest_Request_ScheduleBuild{
-						ScheduleBuild: &pb.ScheduleBuildRequest{
-							CanOutliveParent: pb.Trinary_YES,
-						},
-					}},
-				},
-			}
-			updateRequest(ctx, req, "real token")
-			assert.Loosely(t, req.Requests[0].GetScheduleBuild().CanOutliveParent, should.Equal(pb.Trinary_YES))
-		})
+		cases := []struct {
+			name     string
+			token    string
+			expected pb.Trinary
+		}{
+			{
+				name:     "updateRequest if dummy token",
+				token:    buildbucket.DummyBuildbucketToken,
+				expected: pb.Trinary_UNSET,
+			},
+			{
+				name:     "updateRequest if empty token",
+				token:    "",
+				expected: pb.Trinary_YES,
+			},
+			{
+				name:     "updateRequest if real token",
+				token:    "real token",
+				expected: pb.Trinary_YES,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := &pb.BatchRequest{
+					Requests: []*pb.BatchRequest_Request{
+						{Request: &pb.BatchRequest_Request_ScheduleBuild{
+							ScheduleBuild: &pb.ScheduleBuildRequest{
+								CanOutliveParent: pb.Trinary_YES,
+							},
+						}},
+					},
+				}
+				updateRequest(ctx, req, tc.token)
+				assert.Loosely(t, req.Requests[0].GetScheduleBuild().CanOutliveParent, should.Equal(tc.expected))
+			})
+		}
 	})
 }

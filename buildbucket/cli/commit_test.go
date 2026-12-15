@@ -17,7 +17,6 @@ package cli
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -25,101 +24,99 @@ import (
 )
 
 func TestParseCommit(t *testing.T) {
-	ftt.Run("ParseCommit", t, func(t *ftt.Test) {
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/7a63166bfab5de38ddb2cb8e29aca756bdc2a28d", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/7a63166bfab5de38ddb2cb8e29aca756bdc2a28d")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeFalse)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+	cases := []struct {
+		input    string
+		confirm  bool
+		expected *pb.GitilesCommit
+	}{
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/7a63166bfab5de38ddb2cb8e29aca756bdc2a28d",
+			confirm: false,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "",
 				Id:      "7a63166bfab5de38ddb2cb8e29aca756bdc2a28d",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeFalse)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x",
+			confirm: false,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/heads/x",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/tags/10.0.1", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/tags/10.0.1")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/refs/tags/10.0.1",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/tags/10.0.1",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x/y", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x/y")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x/y",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/heads/x",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/branch-heads/x", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/branch-heads/x")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/refs/branch-heads/x",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/branch-heads/x",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/main", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/main")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/main",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/heads/main",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/x", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/x")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium.googlesource.com/infra/luci/luci-go/+/refs/x",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/x",
 				Id:      "",
-			}))
-		})
-
-		t.Run("https://chromium-foo.googlesource.com/infra/luci/luci-go/+/refs/x", func(t *ftt.Test) {
-			actual, confirm, err := parseCommit("https://chromium-foo.googlesource.com/infra/luci/luci-go/+/refs/x")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, confirm, should.BeTrue)
-			assert.Loosely(t, actual, should.Match(&pb.GitilesCommit{
+			},
+		},
+		{
+			input:   "https://chromium-foo.googlesource.com/infra/luci/luci-go/+/refs/x",
+			confirm: true,
+			expected: &pb.GitilesCommit{
 				Host:    "chromium-foo.googlesource.com",
 				Project: "infra/luci/luci-go",
 				Ref:     "refs/x",
 				Id:      "",
-			}))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			actual, confirm, err := parseCommit(tc.input)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, confirm, should.Equal(tc.confirm))
+			assert.Loosely(t, actual, should.Match(tc.expected))
 		})
-	})
+	}
 }

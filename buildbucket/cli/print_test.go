@@ -26,7 +26,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -204,136 +203,146 @@ func ansifyTemplate(template string) string {
 }
 
 func TestPrint(t *testing.T) {
-	ftt.Run("Print", t, func(t *ftt.Test) {
+	setup := func() (*bytes.Buffer, *printer) {
 		buf := &bytes.Buffer{}
 		p := newPrinter(buf, false, func() time.Time {
 			return testclock.TestRecentTimeUTC
 		})
+		return buf, p
+	}
 
-		t.Run("Build", func(t *ftt.Test) {
-			build := &pb.Build{}
-			assert.Loosely(t, protojson.Unmarshal([]byte(buildJSON), build), should.BeNil)
+	t.Run("Build", func(t *testing.T) {
+		buf, p := setup()
+		build := &pb.Build{}
+		assert.Loosely(t, protojson.Unmarshal([]byte(buildJSON), build), should.BeNil)
 
-			expectedBuildPrinted := ansifyTemplate(expectedBuildPrintedTemplate)
-			p.Build(build, "")
+		expectedBuildPrinted := ansifyTemplate(expectedBuildPrintedTemplate)
+		p.Build(build, "")
 
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(expectedBuildPrinted))
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(expectedBuildPrinted))
+	})
+
+	t.Run("Partial build", func(t *testing.T) {
+		buf, p := setup()
+		// Only Id, Status and Builder are available
+		build := &pb.Build{
+			Id:     8917899588926498064,
+			Status: pb.Status_STARTED,
+			Builder: &pb.BuilderID{
+				Project: "chromium",
+				Bucket:  "try",
+				Builder: "linux-rel",
+			},
+		}
+		expectedBuildPrinted := ansifyTemplate("<white+b><white+u><yellow+h>http://cr-buildbucket-dev.appspot.com/build/8917899588926498064<reset><white+b><yellow+h> STARTED   'chromium/try/linux-rel'<reset>\n")
+		p.Build(build, "cr-buildbucket-dev.appspot.com")
+
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(expectedBuildPrinted))
+	})
+
+	t.Run("Build error when any of required fields is missing", func(t *testing.T) {
+		_, p := setup()
+		validBuild := &pb.Build{
+			Id:     8917899588926498064,
+			Status: pb.Status_STARTED,
+			Builder: &pb.BuilderID{
+				Project: "chromium",
+				Bucket:  "try",
+				Builder: "linux-rel",
+			},
+		}
+		// Make sure Build can be printed
+		p.Build(validBuild, "")
+		assert.Loosely(t, p.Err, should.BeNil)
+
+		buildWithoutID := proto.Clone(validBuild).(*pb.Build)
+		buildWithoutID.Id = 0
+		assert.Loosely(t, func() { p.Build(buildWithoutID, "") }, should.Panic)
+
+		buildWithoutStatus := proto.Clone(validBuild).(*pb.Build)
+		buildWithoutStatus.Status = pb.Status_STATUS_UNSPECIFIED
+		assert.Loosely(t, func() { p.Build(buildWithoutStatus, "") }, should.Panic)
+
+		buildWithoutBuilder := proto.Clone(validBuild).(*pb.Build)
+		buildWithoutBuilder.Builder = nil
+		assert.Loosely(t, func() { p.Build(buildWithoutBuilder, "") }, should.Panic)
+	})
+
+	t.Run("Chromium commit", func(t *testing.T) {
+		buf, p := setup()
+		p.commit(&pb.GitilesCommit{
+			Host:    "chromium.googlesource.com",
+			Project: "chromium/src",
+			Ref:     "refs/heads/x",
+			Id:      "deadbeef",
 		})
 
-		t.Run("Partial build", func(t *ftt.Test) {
-			// Only Id, Status and Builder are available
-			build := &pb.Build{
-				Id:     8917899588926498064,
-				Status: pb.Status_STARTED,
-				Builder: &pb.BuilderID{
-					Project: "chromium",
-					Bucket:  "try",
-					Builder: "linux-rel",
-				},
-			}
-			expectedBuildPrinted := ansifyTemplate("<white+b><white+u><yellow+h>http://cr-buildbucket-dev.appspot.com/build/8917899588926498064<reset><white+b><yellow+h> STARTED   'chromium/try/linux-rel'<reset>\n")
-			p.Build(build, "cr-buildbucket-dev.appspot.com")
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/deadbeef", "white+u")+" on refs/heads/x"))
+	})
 
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(expectedBuildPrinted))
+	t.Run("Chromium commit without id", func(t *testing.T) {
+		buf, p := setup()
+		p.commit(&pb.GitilesCommit{
+			Host:    "chromium.googlesource.com",
+			Project: "infra/luci/luci-go",
+			Ref:     "refs/heads/x",
 		})
 
-		t.Run("Build error when any of required fields is missing", func(t *ftt.Test) {
-			validBuild := &pb.Build{
-				Id:     8917899588926498064,
-				Status: pb.Status_STARTED,
-				Builder: &pb.BuilderID{
-					Project: "chromium",
-					Bucket:  "try",
-					Builder: "linux-rel",
-				},
-			}
-			// Make sure Build can be printed
-			p.Build(validBuild, "")
-			assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x", "white+u")))
+	})
 
-			buildWithoutID := proto.Clone(validBuild).(*pb.Build)
-			buildWithoutID.Id = 0
-			assert.Loosely(t, func() { p.Build(buildWithoutID, "") }, should.Panic)
-
-			buildWithoutStatus := proto.Clone(validBuild).(*pb.Build)
-			buildWithoutStatus.Status = pb.Status_STATUS_UNSPECIFIED
-			assert.Loosely(t, func() { p.Build(buildWithoutStatus, "") }, should.Panic)
-
-			buildWithoutBuilder := proto.Clone(validBuild).(*pb.Build)
-			buildWithoutBuilder.Builder = nil
-			assert.Loosely(t, func() { p.Build(buildWithoutBuilder, "") }, should.Panic)
+	t.Run("Arbitrary commit", func(t *testing.T) {
+		buf, p := setup()
+		p.commit(&pb.GitilesCommit{
+			Host:    "fuchsia.googlesource.com",
+			Project: "infra",
+			Ref:     "refs/heads/x",
+			Id:      "deadbeef",
 		})
 
-		t.Run("Chromium commit", func(t *ftt.Test) {
-			p.commit(&pb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "chromium/src",
-				Ref:     "refs/heads/x",
-				Id:      "deadbeef",
-			})
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://fuchsia.googlesource.com/infra/+/deadbeef", "white+u")+" on refs/heads/x"))
+	})
 
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/deadbeef", "white+u")+" on refs/heads/x"))
+	t.Run("Arbitrary commit without id", func(t *testing.T) {
+		buf, p := setup()
+		p.commit(&pb.GitilesCommit{
+			Host:    "fuchsia.googlesource.com",
+			Project: "infra",
+			Ref:     "refs/heads/x",
 		})
 
-		t.Run("Chromium commit without id", func(t *ftt.Test) {
-			p.commit(&pb.GitilesCommit{
-				Host:    "chromium.googlesource.com",
-				Project: "infra/luci/luci-go",
-				Ref:     "refs/heads/x",
-			})
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://fuchsia.googlesource.com/infra/+/refs/heads/x", "white+u")))
+	})
 
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/x", "white+u")))
+	t.Run("Chromium CL", func(t *testing.T) {
+		buf, p := setup()
+		p.change(&pb.GerritChange{
+			Host:     "chromium-review.googlesource.com",
+			Project:  "infra/luci/luci-go",
+			Change:   123,
+			Patchset: 4,
 		})
 
-		t.Run("Arbitrary commit", func(t *ftt.Test) {
-			p.commit(&pb.GitilesCommit{
-				Host:    "fuchsia.googlesource.com",
-				Project: "infra",
-				Ref:     "refs/heads/x",
-				Id:      "deadbeef",
-			})
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/c/123/4", "white+u")))
+	})
 
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://fuchsia.googlesource.com/infra/+/deadbeef", "white+u")+" on refs/heads/x"))
+	t.Run("Chrome CL", func(t *testing.T) {
+		buf, p := setup()
+		p.change(&pb.GerritChange{
+			Host:     "chrome-internal-review.googlesource.com",
+			Project:  "secret",
+			Change:   123,
+			Patchset: 4,
 		})
 
-		t.Run("Arbitrary commit without id", func(t *ftt.Test) {
-			p.commit(&pb.GitilesCommit{
-				Host:    "fuchsia.googlesource.com",
-				Project: "infra",
-				Ref:     "refs/heads/x",
-			})
-
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://fuchsia.googlesource.com/infra/+/refs/heads/x", "white+u")))
-		})
-
-		t.Run("Chromium CL", func(t *ftt.Test) {
-			p.change(&pb.GerritChange{
-				Host:     "chromium-review.googlesource.com",
-				Project:  "infra/luci/luci-go",
-				Change:   123,
-				Patchset: 4,
-			})
-
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/c/123/4", "white+u")))
-		})
-
-		t.Run("Chrome CL", func(t *ftt.Test) {
-			p.change(&pb.GerritChange{
-				Host:     "chrome-internal-review.googlesource.com",
-				Project:  "secret",
-				Change:   123,
-				Patchset: 4,
-			})
-
-			assert.Loosely(t, p.Err, should.BeNil)
-			assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/i/123/4", "white+u")))
-		})
+		assert.Loosely(t, p.Err, should.BeNil)
+		assert.Loosely(t, buf.String(), should.Equal(ansi.Color("https://crrev.com/i/123/4", "white+u")))
 	})
 }

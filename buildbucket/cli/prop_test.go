@@ -15,12 +15,12 @@
 package cli
 
 import (
+	"flag"
 	"os"
 	"testing"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -36,69 +36,79 @@ func mustStruct(data map[string]any) *structpb.Struct {
 func TestPropertiesFlag(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("PropertieFlag", t, func(t *ftt.Test) {
+	setup := func() (*structpb.Struct, flag.Getter) {
 		props := &structpb.Struct{}
-		f := PropertiesFlag(props)
+		return props, PropertiesFlag(props)
+	}
 
-		t.Run("File", func(t *ftt.Test) {
-			file, err := os.CreateTemp("", "")
-			assert.Loosely(t, err, should.BeNil)
-			defer file.Close()
+	t.Run("File", func(t *testing.T) {
+		props, f := setup()
 
-			_, err = file.WriteString(`{
-				"in-file-1": "orig",
-				"in-file-2": "orig"
-			}`)
-			assert.Loosely(t, err, should.BeNil)
+		file, err := os.CreateTemp(t.TempDir(), "")
+		assert.Loosely(t, err, should.BeNil)
+		defer file.Close()
 
-			assert.Loosely(t, f.Set("@"+file.Name()), should.BeNil)
+		_, err = file.WriteString(`{
+			"in-file-1": "orig",
+			"in-file-2": "orig"
+		}`)
+		assert.Loosely(t, err, should.BeNil)
 
+		assert.Loosely(t, f.Set("@"+file.Name()), should.BeNil)
+
+		assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
+			"in-file-1": "orig",
+			"in-file-2": "orig",
+		})))
+
+		t.Run("Override", func(t *testing.T) {
+			assert.Loosely(t, f.Set("in-file-2=override"), should.BeNil)
 			assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
 				"in-file-1": "orig",
-				"in-file-2": "orig",
+				"in-file-2": "override",
 			})))
 
-			t.Run("Override", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("in-file-2=override"), should.BeNil)
-				assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
-					"in-file-1": "orig",
-					"in-file-2": "override",
-				})))
-
-				assert.Loosely(t, f.Set("a=b"), should.BeNil)
-				assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
-					"in-file-1": "orig",
-					"in-file-2": "override",
-					"a":         "b",
-				})))
-			})
+			assert.Loosely(t, f.Set("a=b"), should.BeNil)
+			assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
+				"in-file-1": "orig",
+				"in-file-2": "override",
+				"a":         "b",
+			})))
 		})
+	})
 
-		t.Run("Name=Value", func(t *ftt.Test) {
+	t.Run("Name=Value", func(t *testing.T) {
+		setupNameValue := func(t *testing.T) (*structpb.Struct, flag.Getter) {
+			t.Helper()
+			props, f := setup()
 			assert.Loosely(t, f.Set("foo=bar"), should.BeNil)
 			assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
 				"foo": "bar",
 			})))
+			return props, f
+		}
 
-			t.Run("JSON", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("array=[1]"), should.BeNil)
-				assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
-					"foo":   "bar",
-					"array": []any{1},
-				})))
-			})
+		t.Run("JSON", func(t *testing.T) {
+			props, f := setupNameValue(t)
+			assert.Loosely(t, f.Set("array=[1]"), should.BeNil)
+			assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
+				"foo":   "bar",
+				"array": []any{1},
+			})))
+		})
 
-			t.Run("Trims spaces", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("array = [1]"), should.BeNil)
-				assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
-					"foo":   "bar",
-					"array": []any{1},
-				})))
-			})
+		t.Run("Trims spaces", func(t *testing.T) {
+			props, f := setupNameValue(t)
+			assert.Loosely(t, f.Set("array = [1]"), should.BeNil)
+			assert.Loosely(t, props, should.Match(mustStruct(map[string]any{
+				"foo":   "bar",
+				"array": []any{1},
+			})))
+		})
 
-			t.Run("Dup", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("foo=bar"), should.ErrLike(`duplicate property "foo`))
-			})
+		t.Run("Dup", func(t *testing.T) {
+			_, f := setupNameValue(t)
+			assert.Loosely(t, f.Set("foo=bar"), should.ErrLike(`duplicate property "foo`))
 		})
 	})
 }

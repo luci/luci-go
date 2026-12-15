@@ -17,7 +17,6 @@ package cli
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,37 +26,44 @@ import (
 func TestStatusFlag(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("StatusFlag", t, func(t *ftt.Test) {
+	t.Run("Get", func(t *testing.T) {
 		var status pb.Status
 		f := StatusFlag(&status)
+		assert.Loosely(t, f.Get(), should.Equal(status))
+		status = pb.Status_SUCCESS
+		assert.Loosely(t, f.Get(), should.Equal(status))
+	})
 
-		t.Run("Get", func(t *ftt.Test) {
-			assert.Loosely(t, f.Get(), should.Equal(status))
-			status = pb.Status_SUCCESS
-			assert.Loosely(t, f.Get(), should.Equal(status))
+	t.Run("String", func(t *testing.T) {
+		var status pb.Status
+		f := StatusFlag(&status)
+		assert.Loosely(t, f.String(), should.BeEmpty)
+		status = pb.Status_SUCCESS
+		assert.Loosely(t, f.String(), should.Equal("success"))
+	})
+
+	t.Run("Set", func(t *testing.T) {
+		t.Run("success", func(t *testing.T) {
+			var status pb.Status
+			f := StatusFlag(&status)
+			assert.Loosely(t, f.Set("success"), should.BeNil)
+			assert.Loosely(t, status, should.Equal(pb.Status_SUCCESS))
 		})
-
-		t.Run("String", func(t *ftt.Test) {
-			assert.Loosely(t, f.String(), should.BeEmpty)
-			status = pb.Status_SUCCESS
-			assert.Loosely(t, f.String(), should.Equal("success"))
+		t.Run("SUCCESS", func(t *testing.T) {
+			var status pb.Status
+			f := StatusFlag(&status)
+			assert.Loosely(t, f.Set("SUCCESS"), should.BeNil)
+			assert.Loosely(t, status, should.Equal(pb.Status_SUCCESS))
 		})
-
-		t.Run("Set", func(t *ftt.Test) {
-			t.Run("success", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("success"), should.BeNil)
-				assert.Loosely(t, status, should.Equal(pb.Status_SUCCESS))
-			})
-			t.Run("SUCCESS", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("SUCCESS"), should.BeNil)
-				assert.Loosely(t, status, should.Equal(pb.Status_SUCCESS))
-			})
-			t.Run("unspecified", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("unspecified"), should.ErrLike(`invalid status "unspecified"; expected one of canceled, ended, failure, infra_failure, scheduled, started, success`))
-			})
-			t.Run("garbage", func(t *ftt.Test) {
-				assert.Loosely(t, f.Set("garbage"), should.ErrLike(`invalid status "garbage"; expected one of canceled, ended, failure, infra_failure, scheduled, started, success`))
-			})
+		t.Run("unspecified", func(t *testing.T) {
+			var status pb.Status
+			f := StatusFlag(&status)
+			assert.Loosely(t, f.Set("unspecified"), should.ErrLike(`invalid status "unspecified"; expected one of canceled, ended, failure, infra_failure, scheduled, started, success`))
+		})
+		t.Run("garbage", func(t *testing.T) {
+			var status pb.Status
+			f := StatusFlag(&status)
+			assert.Loosely(t, f.Set("garbage"), should.ErrLike(`invalid status "garbage"; expected one of canceled, ended, failure, infra_failure, scheduled, started, success`))
 		})
 	})
 }
