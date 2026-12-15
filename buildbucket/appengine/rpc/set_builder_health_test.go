@@ -21,7 +21,6 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -38,173 +37,184 @@ import (
 
 func TestValidateSetBuilderHealthRequest(t *testing.T) {
 	t.Parallel()
-	ftt.Run("validateSetBuilderHealthRequest", t, func(t *ftt.Test) {
+
+	setup := func() context.Context {
 		ctx := memory.Use(context.Background())
 		testutil.PutBucket(ctx, "project", "bucket", nil)
+		return ctx
+	}
 
-		t.Run("empty req", func(t *ftt.Test) {
-			req := &pb.SetBuilderHealthRequest{}
-			err := validateRequest(ctx, req, nil, nil)
-			assert.Loosely(t, err, should.BeNil)
+	t.Run("empty req", func(t *testing.T) {
+		ctx := setup()
+		req := &pb.SetBuilderHealthRequest{}
+		err := validateRequest(ctx, req, nil, nil)
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("ok req", func(t *testing.T) {
+		ctx := setup()
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:someone@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder1", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder2", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder3", Permission: bbperms.BuildersSetHealth},
+			},
 		})
-
-		t.Run("ok req", func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:someone@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder1", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder2", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder3", Permission: bbperms.BuildersSetHealth},
-				},
-			})
-			req := &pb.SetBuilderHealthRequest{
-				Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder1",
-						},
-						Health: &pb.HealthStatus{HealthScore: 10},
-					},
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder2",
-						},
-						Health: &pb.HealthStatus{HealthScore: 0},
-					},
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder3",
-						},
-						Health: &pb.HealthStatus{HealthScore: 4},
-					},
-				},
-			}
-			resp := make([]*pb.SetBuilderHealthResponse_Response, 3)
-			err := validateRequest(ctx, req, nil, resp)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match([]*pb.SetBuilderHealthResponse_Response{
-				nil, nil, nil,
-			}))
-		})
-
-		t.Run("miltiple entries", func(t *ftt.Test) {
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:someone@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
-				},
-			})
-			req := &pb.SetBuilderHealthRequest{
-				Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder",
-						},
-						Health: &pb.HealthStatus{HealthScore: 10},
-					},
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder",
-						},
-						Health: &pb.HealthStatus{HealthScore: 0},
-					},
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder",
-						},
-						Health: &pb.HealthStatus{HealthScore: 4},
-					},
-				},
-			}
-			resp := make([]*pb.SetBuilderHealthResponse_Response, 3)
-			err := validateRequest(ctx, req, nil, resp)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.Equal("The following builder has multiple entries: project/bucket/builder"))
-		})
-
-		t.Run("bad health score", func(t *ftt.Test) {
-			errs := map[int]error{}
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:someone@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
-				},
-			})
-			req := &pb.SetBuilderHealthRequest{
-				Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
-					{
-						Id: &pb.BuilderID{
-							Bucket:  "bucket",
-							Project: "project",
-							Builder: "builder",
-						},
-						Health: &pb.HealthStatus{HealthScore: 11},
-					},
-				},
-			}
-			resp := make([]*pb.SetBuilderHealthResponse_Response, 1)
-			err := validateRequest(ctx, req, errs, resp)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Match([]*pb.SetBuilderHealthResponse_Response{
+		req := &pb.SetBuilderHealthRequest{
+			Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
 				{
-					Response: &pb.SetBuilderHealthResponse_Response_Error{
-						Error: &status.Status{
-							Code:    3,
-							Message: "Builder: project/bucket/builder: HealthScore should be between 0 and 10",
-						},
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder1",
 					},
+					Health: &pb.HealthStatus{HealthScore: 10},
 				},
-			}))
-		})
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder2",
+					},
+					Health: &pb.HealthStatus{HealthScore: 0},
+				},
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder3",
+					},
+					Health: &pb.HealthStatus{HealthScore: 4},
+				},
+			},
+		}
+		resp := make([]*pb.SetBuilderHealthResponse_Response, 3)
+		err := validateRequest(ctx, req, nil, resp)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match([]*pb.SetBuilderHealthResponse_Response{
+			nil, nil, nil,
+		}))
+	})
 
-		t.Run("builderID not present, health is", func(t *ftt.Test) {
-			errs := map[int]error{}
-			ctx = auth.WithState(ctx, &authtest.FakeState{
-				Identity: "user:someone@example.com",
-				IdentityPermissions: []authtest.RealmPermission{
-					{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
-					{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
+	t.Run("miltiple entries", func(t *testing.T) {
+		ctx := setup()
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:someone@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
+			},
+		})
+		req := &pb.SetBuilderHealthRequest{
+			Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder",
+					},
+					Health: &pb.HealthStatus{HealthScore: 10},
 				},
-			})
-			req := &pb.SetBuilderHealthRequest{
-				Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
-					{
-						Health: &pb.HealthStatus{HealthScore: 11},
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder",
+					},
+					Health: &pb.HealthStatus{HealthScore: 0},
+				},
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder",
+					},
+					Health: &pb.HealthStatus{HealthScore: 4},
+				},
+			},
+		}
+		resp := make([]*pb.SetBuilderHealthResponse_Response, 3)
+		err := validateRequest(ctx, req, nil, resp)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.Equal("The following builder has multiple entries: project/bucket/builder"))
+	})
+
+	t.Run("bad health score", func(t *testing.T) {
+		ctx := setup()
+		errs := map[int]error{}
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:someone@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
+			},
+		})
+		req := &pb.SetBuilderHealthRequest{
+			Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
+				{
+					Id: &pb.BuilderID{
+						Bucket:  "bucket",
+						Project: "project",
+						Builder: "builder",
+					},
+					Health: &pb.HealthStatus{HealthScore: 11},
+				},
+			},
+		}
+		resp := make([]*pb.SetBuilderHealthResponse_Response, 1)
+		err := validateRequest(ctx, req, errs, resp)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Match([]*pb.SetBuilderHealthResponse_Response{
+			{
+				Response: &pb.SetBuilderHealthResponse_Response_Error{
+					Error: &status.Status{
+						Code:    3,
+						Message: "Builder: project/bucket/builder: HealthScore should be between 0 and 10",
 					},
 				},
-			}
-			err := validateRequest(ctx, req, errs, nil)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring(".health[0].id: required"))
+			},
+		}))
+	})
+
+	t.Run("builderID not present, health is", func(t *testing.T) {
+		ctx := setup()
+		errs := map[int]error{}
+		ctx = auth.WithState(ctx, &authtest.FakeState{
+			Identity: "user:someone@example.com",
+			IdentityPermissions: []authtest.RealmPermission{
+				{Realm: "project:bucket", Permission: bbperms.BuildersSetHealth},
+				{Realm: "builder:builder", Permission: bbperms.BuildersSetHealth},
+			},
 		})
+		req := &pb.SetBuilderHealthRequest{
+			Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
+				{
+					Health: &pb.HealthStatus{HealthScore: 11},
+				},
+			},
+		}
+		err := validateRequest(ctx, req, errs, nil)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring(".health[0].id: required"))
 	})
 }
 
 func TestSetBuilderHealth(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("requests", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		srv := &Builders{}
-		testutil.PutBucket(ctx, "chrome", "cq", nil)
-		testutil.PutBucket(ctx, "chromeos", "cq", nil)
+	t.Run("requests", func(t *testing.T) {
+		setup := func() (context.Context, *Builders) {
+			ctx := memory.Use(context.Background())
+			srv := &Builders{}
+			testutil.PutBucket(ctx, "chrome", "cq", nil)
+			testutil.PutBucket(ctx, "chromeos", "cq", nil)
+			return ctx, srv
+		}
 
-		t.Run("bad request; no perms", func(t *ftt.Test) {
+		t.Run("bad request; no perms", func(t *testing.T) {
+			ctx, srv := setup()
 			req := &pb.SetBuilderHealthRequest{
 				Health: []*pb.SetBuilderHealthRequest_BuilderHealth{
 					{
@@ -249,7 +259,8 @@ func TestSetBuilderHealth(t *testing.T) {
 			}))
 		})
 
-		t.Run("bad request; has perms", func(t *ftt.Test) {
+		t.Run("bad request; has perms", func(t *testing.T) {
+			ctx, srv := setup()
 			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 				ID:     "amd-cq",
 				Parent: model.BucketKey(ctx, "chrome", "cq"),
@@ -281,7 +292,8 @@ func TestSetBuilderHealth(t *testing.T) {
 			assert.Loosely(t, err.Error(), should.ContainSubstring("err[2]: .health[1].id.builder: required"))
 		})
 
-		t.Run("bad req; one no perm, one validation err, one no builder saved", func(t *ftt.Test) {
+		t.Run("bad req; one no perm, one validation err, one no builder saved", func(t *testing.T) {
+			ctx, srv := setup()
 			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 				ID:     "amd-cq",
 				Parent: model.BucketKey(ctx, "chrome", "cq"),
@@ -359,15 +371,19 @@ func TestSetBuilderHealth(t *testing.T) {
 		})
 	})
 
-	ftt.Run("existing entities", t, func(t *ftt.Test) {
-		ctx := memory.UseWithAppID(context.Background(), "fake-cr-buildbucket")
-		datastore.GetTestable(ctx).AutoIndex(true)
-		datastore.GetTestable(ctx).Consistent(true)
-		ctx = txndefer.FilterRDS(ctx)
-		srv := &Builders{}
-		testutil.PutBucket(ctx, "chrome", "cq", nil)
+	t.Run("existing entities", func(t *testing.T) {
+		setup := func() (context.Context, *Builders) {
+			ctx := memory.UseWithAppID(context.Background(), "fake-cr-buildbucket")
+			datastore.GetTestable(ctx).AutoIndex(true)
+			datastore.GetTestable(ctx).Consistent(true)
+			ctx = txndefer.FilterRDS(ctx)
+			srv := &Builders{}
+			testutil.PutBucket(ctx, "chrome", "cq", nil)
+			return ctx, srv
+		}
 
-		t.Run("builders exists; update is normal", func(t *ftt.Test) {
+		t.Run("builders exists; update is normal", func(t *testing.T) {
+			ctx, srv := setup()
 			bktKey := model.BucketKey(ctx, "chrome", "cq")
 
 			bldrToPut1 := &model.Builder{
@@ -481,7 +497,8 @@ func TestSetBuilderHealth(t *testing.T) {
 			assert.Loosely(t, expectedBuilder3.Metadata.Health.ReportedTime, should.NotBeNil)
 		})
 
-		t.Run("one builder does not exist", func(t *ftt.Test) {
+		t.Run("one builder does not exist", func(t *testing.T) {
+			ctx, srv := setup()
 			bktKey := model.BucketKey(ctx, "chrome", "cq")
 			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 				ID:     "amd-cq",
@@ -542,7 +559,8 @@ func TestSetBuilderHealth(t *testing.T) {
 			assert.Loosely(t, expectedBuilder1.Metadata.Health.HealthScore, should.Equal(9))
 		})
 
-		t.Run("multiple requests for same builder", func(t *ftt.Test) {
+		t.Run("multiple requests for same builder", func(t *testing.T) {
+			ctx, srv := setup()
 			assert.Loosely(t, datastore.Put(ctx, &model.Builder{
 				ID:     "amd-cq",
 				Parent: model.BucketKey(ctx, "chrome", "cq"),
@@ -579,7 +597,7 @@ func TestSetBuilderHealth(t *testing.T) {
 		})
 	})
 
-	ftt.Run("links", t, func(t *ftt.Test) {
+	t.Run("links", func(t *testing.T) {
 		ctx := memory.UseWithAppID(context.Background(), "fake-cr-buildbucket")
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -604,7 +622,7 @@ func TestSetBuilderHealth(t *testing.T) {
 			},
 		}), should.BeNil)
 
-		t.Run("links from cfg", func(t *ftt.Test) {
+		t.Run("links from cfg", func(t *testing.T) {
 			ctx = auth.WithState(ctx, &authtest.FakeState{
 				Identity: "user:someone@google.com",
 				IdentityPermissions: []authtest.RealmPermission{

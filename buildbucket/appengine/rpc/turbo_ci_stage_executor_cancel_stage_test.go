@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -29,7 +28,9 @@ import (
 	"go.chromium.org/luci/gae/service/datastore"
 	"go.chromium.org/luci/grpc/appstatus"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 	executorpb "go.chromium.org/turboci/proto/go/graph/executor/v1"
+	idspb "go.chromium.org/turboci/proto/go/graph/ids/v1"
 	orchestratorpb "go.chromium.org/turboci/proto/go/graph/orchestrator/v1"
 	"go.chromium.org/turboci/proto/go/utils/ids"
 	"go.chromium.org/turboci/proto/go/utils/value"
@@ -43,14 +44,16 @@ import (
 func TestCancelStage(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("CancelStage", t, func(t *ftt.Test) {
+	const buildID = 123
+
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *turboci.FakeOrchestratorClient, *idspb.StageAttempt, *orchestratorpb.Stage, func(*testing.T, *executorpb.CancelStageRequest) error) {
+		t.Helper()
 		ctx := txndefer.FilterRDS(memory.Use(context.Background()))
 		ctx, sch := tq.TestingContext(ctx, nil)
 
 		orch := &turboci.FakeOrchestratorClient{}
 		ctx = turboci.WithTurboCIOrchestratorClient(ctx, orch)
 
-		const buildID = 123
 		build := &model.Build{
 			ID: buildID,
 			Proto: &pb.Build{
@@ -85,53 +88,58 @@ func TestCancelStage(t *testing.T) {
 			},
 		}.Build()
 
-		call := func(t *ftt.Test, req *executorpb.CancelStageRequest) error {
+		call := func(t *testing.T, req *executorpb.CancelStageRequest) error {
+			t.Helper()
 			info, err := extractTurboCICallInfo(req)
 			assert.NoErr(t, err)
 			_, err = (&TurboCIStageExecutor{}).CancelStage(context.WithValue(ctx, &turboCICallKey, info), req)
 			return err
 		}
 
-		t.Run("OK", func(t *ftt.Test) {
-			err = call(t, executorpb.CancelStageRequest_builder{
-				Stage:             stage,
-				Attempt:           attemptID,
-				StageAttemptToken: proto.String("secret-token"),
-			}.Build())
-			assert.NoErr(t, err)
+		return ctx, sch, orch, attemptID, stage, call
+	}
 
-			// Cancelled the build.
-			build := &model.Build{ID: buildID}
-			assert.NoErr(t, datastore.Get(ctx, build))
-			assert.That(t, build.Proto.CanceledBy, should.Equal("turboci"))
-			assert.That(t, sch.Tasks().Payloads(), should.Match([]proto.Message{
-				&taskdefs.CancelBuildTask{BuildId: buildID},
-			}))
+	t.Run("OK", func(t *testing.T) {
+		ctx, sch, orch, attemptID, stage, call := setup(t)
+		err := call(t, executorpb.CancelStageRequest_builder{
+			Stage:             stage,
+			Attempt:           attemptID,
+			StageAttemptToken: proto.String("secret-token"),
+		}.Build())
+		assert.NoErr(t, err)
 
-			// Switched the attempt to TEARING_DOWN.
-			assert.That(t, orch.LastWriteNodesCall, should.Match(orchestratorpb.WriteNodesRequest_builder{
-				CurrentAttempt: orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_builder{
-					StateTransition: orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_StateTransition_builder{
-						TearingDown: &orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_StateTransition_TearingDown{},
-					}.Build(),
-					Details: orch.LastWriteNodesCall.GetCurrentAttempt().GetDetails(),
+		// Cancelled the build.
+		build := &model.Build{ID: buildID}
+		assert.NoErr(t, datastore.Get(ctx, build))
+		assert.That(t, build.Proto.CanceledBy, should.Equal("turboci"))
+		assert.That(t, sch.Tasks().Payloads(), should.Match([]proto.Message{
+			&taskdefs.CancelBuildTask{BuildId: buildID},
+		}))
+
+		// Switched the attempt to TEARING_DOWN.
+		assert.That(t, orch.LastWriteNodesCall, should.Match(orchestratorpb.WriteNodesRequest_builder{
+			CurrentAttempt: orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_builder{
+				StateTransition: orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_StateTransition_builder{
+					TearingDown: &orchestratorpb.WriteNodesRequest_CurrentAttemptWrite_StateTransition_TearingDown{},
 				}.Build(),
-				Reason: orchestratorpb.WriteNodesRequest_Reason_builder{
-					Message: proto.String("Buildbucket build tearing down"),
-				}.Build(),
-				Token: proto.String("secret-token"),
-			}.Build()))
-		})
+				Details: orch.LastWriteNodesCall.GetCurrentAttempt().GetDetails(),
+			}.Build(),
+			Reason: orchestratorpb.WriteNodesRequest_Reason_builder{
+				Message: proto.String("Buildbucket build tearing down"),
+			}.Build(),
+			Token: proto.String("secret-token"),
+		}.Build()))
+	})
 
-		t.Run("No details", func(t *ftt.Test) {
-			stage := proto.CloneOf(stage)
-			stage.GetAttempts()[0].SetDetails(nil)
-			err = call(t, executorpb.CancelStageRequest_builder{
-				Stage:             stage,
-				Attempt:           attemptID,
-				StageAttemptToken: proto.String("secret-token"),
-			}.Build())
-			assert.That(t, appstatus.Code(err), should.Equal(codes.Internal))
-		})
+	t.Run("No details", func(t *testing.T) {
+		_, _, _, attemptID, stage, call := setup(t)
+		stage = proto.CloneOf(stage)
+		stage.GetAttempts()[0].SetDetails(nil)
+		err := call(t, executorpb.CancelStageRequest_builder{
+			Stage:             stage,
+			Attempt:           attemptID,
+			StageAttemptToken: proto.String("secret-token"),
+		}.Build())
+		assert.That(t, appstatus.Code(err), should.Equal(codes.Internal))
 	})
 }
