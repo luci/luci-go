@@ -17,7 +17,6 @@ package bbinput
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -38,15 +37,13 @@ func TestInputOK(t *testing.T) {
 		}},
 	}
 
-	ftt.Run(`Parse (ok)`, t, func(t *ftt.Test) {
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				ret, err := Parse(tc.input)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, ret, should.Match(tc.expect))
-			})
-		}
-	})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ret, err := Parse(tc.input)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, ret, should.Match(tc.expect))
+		})
+	}
 }
 
 func TestInputBad(t *testing.T) {
@@ -64,12 +61,10 @@ func TestInputBad(t *testing.T) {
 		{"proto", "eJxLSswDQgAITwJi", "parsing proto"},
 	}
 
-	ftt.Run(`Parse (err)`, t, func(t *ftt.Test) {
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *ftt.Test) {
-				_, err := Parse(tc.input)
-				assert.Loosely(t, err, should.ErrLike(tc.expect))
-			})
-		}
-	})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(tc.input)
+			assert.Loosely(t, err, should.ErrLike(tc.expect))
+		})
+	}
 }

@@ -23,7 +23,6 @@ import (
 
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -36,17 +35,22 @@ import (
 )
 
 func TestReadyToFinalize(t *testing.T) {
-	ctx := memory.Use(context.Background())
-	ctx = memlogger.Use(ctx)
-	outputFlag := luciexe.AddOutputFlagToSet(&flag.FlagSet{})
-	finalBuild := &bbpb.Build{}
+	setup := func() (context.Context, *luciexe.OutputFlag, *bbpb.Build) {
+		ctx := memory.Use(context.Background())
+		ctx = memlogger.Use(ctx)
+		outputFlag := luciexe.AddOutputFlagToSet(&flag.FlagSet{})
+		finalBuild := &bbpb.Build{}
+		return ctx, outputFlag, finalBuild
+	}
 
-	ftt.Run("Ready to finalize: success", t, func(t *ftt.Test) {
+	t.Run("Ready to finalize: success", func(t *testing.T) {
+		ctx, outputFlag, finalBuild := setup()
 		isReady := readyToFinalize(ctx, finalBuild, nil, nil, outputFlag)
 		assert.Loosely(t, isReady, should.Equal(true))
 	})
 
-	ftt.Run("Not ready to finalize: fatal error not nil", t, func(t *ftt.Test) {
+	t.Run("Not ready to finalize: fatal error not nil", func(t *testing.T) {
+		ctx, outputFlag, finalBuild := setup()
 		isReady := readyToFinalize(ctx, finalBuild, errors.New("Fatal Error Happened"), nil, outputFlag)
 		assert.Loosely(t, isReady, should.Equal(false))
 	})
@@ -54,28 +58,75 @@ func TestReadyToFinalize(t *testing.T) {
 
 func TestBackFillTaskInfo(t *testing.T) {
 	t.Parallel()
-	ftt.Run("backFillTaskInfo", t, func(t *ftt.Test) {
-		ctx := lucictx.SetSwarming(context.Background(), &lucictx.Swarming{
-			Task: &lucictx.Task{
-				BotDimensions: []string{
-					"cpu:x86",
-					"cpu:x86-64",
-					"id:bot_id",
-					"gcp:google.com:chromecompute",
-				},
-			},
-		})
 
-		t.Run("swarming", func(t *ftt.Test) {
+	ctx := lucictx.SetSwarming(context.Background(), &lucictx.Swarming{
+		Task: &lucictx.Task{
+			BotDimensions: []string{
+				"cpu:x86",
+				"cpu:x86-64",
+				"id:bot_id",
+				"gcp:google.com:chromecompute",
+			},
+		},
+	})
+
+	t.Run("swarming", func(t *testing.T) {
+		build := &bbpb.Build{
+			Infra: &bbpb.BuildInfra{
+				Swarming: &bbpb.BuildInfra_Swarming{},
+			},
+		}
+		input := clientInput{input: &bbpb.BBAgentArgs{Build: build}}
+
+		assert.Loosely(t, backFillTaskInfo(ctx, input), should.BeZero)
+		assert.Loosely(t, build.Infra.Swarming.BotDimensions, should.Match([]*bbpb.StringPair{
+			{
+				Key:   "cpu",
+				Value: "x86",
+			},
+			{
+				Key:   "cpu",
+				Value: "x86-64",
+			},
+			{
+				Key:   "id",
+				Value: "bot_id",
+			},
+			{
+				Key:   "gcp",
+				Value: "google.com:chromecompute",
+			},
+		}))
+	})
+
+	t.Run("backend", func(t *testing.T) {
+		setupBackend := func() (*bbpb.Build, clientInput) {
 			build := &bbpb.Build{
 				Infra: &bbpb.BuildInfra{
-					Swarming: &bbpb.BuildInfra_Swarming{},
+					Backend: &bbpb.BuildInfra_Backend{},
 				},
 			}
 			input := clientInput{input: &bbpb.BBAgentArgs{Build: build}}
+			return build, input
+		}
 
+		t.Run("fail", func(t *testing.T) {
+			_, input := setupBackend()
+			assert.Loosely(t, backFillTaskInfo(ctx, input), should.Equal(1))
+		})
+
+		t.Run("pass", func(t *testing.T) {
+			build, input := setupBackend()
+			build.Infra.Backend.Task = &bbpb.Task{
+				Id: &bbpb.TaskID{
+					Id:     "id",
+					Target: "swarming://target",
+				},
+			}
 			assert.Loosely(t, backFillTaskInfo(ctx, input), should.BeZero)
-			assert.Loosely(t, build.Infra.Swarming.BotDimensions, should.Match([]*bbpb.StringPair{
+			actual, err := protoutil.BotDimensionsFromBackend(build)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actual, should.Match([]*bbpb.StringPair{
 				{
 					Key:   "cpu",
 					Value: "x86",
@@ -85,56 +136,14 @@ func TestBackFillTaskInfo(t *testing.T) {
 					Value: "x86-64",
 				},
 				{
-					Key:   "id",
-					Value: "bot_id",
-				},
-				{
 					Key:   "gcp",
 					Value: "google.com:chromecompute",
 				},
-			}))
-		})
-
-		t.Run("backend", func(t *ftt.Test) {
-			build := &bbpb.Build{
-				Infra: &bbpb.BuildInfra{
-					Backend: &bbpb.BuildInfra_Backend{},
+				{
+					Key:   "id",
+					Value: "bot_id",
 				},
-			}
-			input := clientInput{input: &bbpb.BBAgentArgs{Build: build}}
-			t.Run("fail", func(t *ftt.Test) {
-				assert.Loosely(t, backFillTaskInfo(ctx, input), should.Equal(1))
-			})
-
-			t.Run("pass", func(t *ftt.Test) {
-				build.Infra.Backend.Task = &bbpb.Task{
-					Id: &bbpb.TaskID{
-						Id:     "id",
-						Target: "swarming://target",
-					},
-				}
-				assert.Loosely(t, backFillTaskInfo(ctx, input), should.BeZero)
-				actual, err := protoutil.BotDimensionsFromBackend(build)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actual, should.Match([]*bbpb.StringPair{
-					{
-						Key:   "cpu",
-						Value: "x86",
-					},
-					{
-						Key:   "cpu",
-						Value: "x86-64",
-					},
-					{
-						Key:   "gcp",
-						Value: "google.com:chromecompute",
-					},
-					{
-						Key:   "id",
-						Value: "bot_id",
-					},
-				}))
-			})
+			}))
 		})
 	})
 }
@@ -183,59 +192,60 @@ func TestDownloadInputs(t *testing.T) {
 		CancelTime: nil,
 	}
 
-	ftt.Run("downloadCipdPackages", t, func(c *ftt.Test) {
-		c.Run("success", func(c *ftt.Test) {
-			testCase = "success"
+	t.Run("success", func(t *testing.T) {
+		testCase = "success"
 
-			ctx := memory.Use(context.Background())
-			ctx = memlogger.Use(ctx)
-			execCommandContext = fakeExecCommand
-			defer func() { execCommandContext = exec.CommandContext }()
-			tempDir := t.TempDir()
+		ctx := memory.Use(context.Background())
+		ctx = memlogger.Use(ctx)
+		execCommandContext = fakeExecCommand
+		defer func() { execCommandContext = exec.CommandContext }()
+		tempDir := t.TempDir()
 
-			bbclient := &testBBClient{}
-			input := &bbpb.BBAgentArgs{Build: build}
-			rc := downloadInputs(ctx, tempDir, "cache", clientInput{bbclient: bbclient, input: input})
+		bbclient := &testBBClient{}
+		input := &bbpb.BBAgentArgs{Build: build}
+		rc := downloadInputs(ctx, tempDir, "cache", clientInput{bbclient: bbclient, input: input})
 
-			assert.Loosely(c, rc, should.BeZero)
-			assert.Loosely(c, len(bbclient.requests), should.Equal(2))
-			assert.Loosely(c, bbclient.requests[0].Build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_STARTED))
-			assert.Loosely(c, bbclient.requests[1].Build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_SUCCESS))
-		})
+		assert.Loosely(t, rc, should.BeZero)
+		assert.Loosely(t, len(bbclient.requests), should.Equal(2))
+		assert.Loosely(t, bbclient.requests[0].Build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_STARTED))
+		assert.Loosely(t, bbclient.requests[1].Build.Infra.Buildbucket.Agent.Output.Status, should.Equal(bbpb.Status_SUCCESS))
 	})
 }
 
 func TestStartBuild(t *testing.T) {
-	ftt.Run("startBuild", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		t.Run("pass", func(t *ftt.Test) {
-			bbclient := &testBBClient{}
-			res, err := startBuild(ctx, bbclient, 87654321, "pass")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.NotBeNil)
-		})
+	ctx := context.Background()
 
-		t.Run("duplicate", func(t *ftt.Test) {
-			bbclient := &testBBClient{}
-			res, err := startBuild(ctx, bbclient, 87654321, "duplicate")
-			assert.Loosely(t, res, should.BeNil)
-			assert.Loosely(t, buildbucket.DuplicateTask.In(err), should.BeTrue)
-		})
+	t.Run("pass", func(t *testing.T) {
+		bbclient := &testBBClient{}
+		res, err := startBuild(ctx, bbclient, 87654321, "pass")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.NotBeNil)
+	})
+
+	t.Run("duplicate", func(t *testing.T) {
+		bbclient := &testBBClient{}
+		res, err := startBuild(ctx, bbclient, 87654321, "duplicate")
+		assert.Loosely(t, res, should.BeNil)
+		assert.Loosely(t, buildbucket.DuplicateTask.In(err), should.BeTrue)
 	})
 }
 
 func TestChooseCacheDir(t *testing.T) {
-	input := &bbpb.BBAgentArgs{
-		Build:    &bbpb.Build{},
-		CacheDir: "inputCacheDir",
+	newInput := func() *bbpb.BBAgentArgs {
+		return &bbpb.BBAgentArgs{
+			Build:    &bbpb.Build{},
+			CacheDir: "inputCacheDir",
+		}
 	}
 
-	ftt.Run("use input.CacheDir no backend", t, func(t *ftt.Test) {
+	t.Run("use input.CacheDir no backend", func(t *testing.T) {
+		input := newInput()
 		cacheDir := chooseCacheDir(input, "")
 		assert.Loosely(t, cacheDir, should.Equal("inputCacheDir"))
 	})
 
-	ftt.Run("use input.CacheDir backend exists", t, func(t *ftt.Test) {
+	t.Run("use input.CacheDir backend exists", func(t *testing.T) {
+		input := newInput()
 		input.Build.Infra = &bbpb.BuildInfra{
 			Backend: &bbpb.BuildInfra_Backend{},
 		}
@@ -243,7 +253,8 @@ func TestChooseCacheDir(t *testing.T) {
 		assert.Loosely(t, cacheDir, should.Equal("inputCacheDir"))
 	})
 
-	ftt.Run("use cache-base flag backend exists", t, func(t *ftt.Test) {
+	t.Run("use cache-base flag backend exists", func(t *testing.T) {
+		input := newInput()
 		input.Build.Infra = &bbpb.BuildInfra{
 			Backend: &bbpb.BuildInfra_Backend{},
 		}
