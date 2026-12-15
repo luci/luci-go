@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -50,13 +49,13 @@ func TestValidateConfigs(t *testing.T) {
 		return srv.ValidateConfigs(context.Background(), req)
 	}
 
-	ftt.Run("No configs", t, func(t *ftt.Test) {
+	t.Run("No configs", func(t *testing.T) {
 		resp, err := call("swarming://target", nil)
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.ConfigErrors, should.HaveLength(0))
 	})
 
-	ftt.Run("No target", t, func(t *ftt.Test) {
+	t.Run("No target", func(t *testing.T) {
 		resp, err := call("", []map[string]any{nil})
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.ConfigErrors, should.HaveLength(1))
@@ -64,7 +63,7 @@ func TestValidateConfigs(t *testing.T) {
 		assert.Loosely(t, resp.ConfigErrors[0].Error, should.Equal(`target: required`))
 	})
 
-	ftt.Run("wrong target", t, func(t *ftt.Test) {
+	t.Run("wrong target", func(t *testing.T) {
 		cfgMap := map[string]any{
 			"random_field": 30,
 		}
@@ -76,7 +75,7 @@ func TestValidateConfigs(t *testing.T) {
 			`target: Expected "swarming://target", got "swarming://wrong-target"`))
 	})
 
-	ftt.Run("pass", t, func(t *ftt.Test) {
+	t.Run("pass", func(t *testing.T) {
 		cfgMap := map[string]any{
 			"priority":           30,
 			"bot_ping_tolerance": 300,
@@ -91,7 +90,7 @@ func TestValidateConfigs(t *testing.T) {
 		assert.Loosely(t, resp.ConfigErrors, should.HaveLength(0))
 	})
 
-	ftt.Run("one pass, one fail ingestion, one fail validation", t, func(t *ftt.Test) {
+	t.Run("one pass, one fail ingestion, one fail validation", func(t *testing.T) {
 		cfgMap1 := map[string]any{
 			"priority":           30,
 			"bot_ping_tolerance": 300,

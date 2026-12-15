@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -69,33 +68,33 @@ func TestTaskBackendFetchTasks(t *testing.T) {
 		return
 	}
 
-	ftt.Run("No task_ids", t, func(t *ftt.Test) {
+	t.Run("No task_ids", func(t *testing.T) {
 		resp, err := call(nil, "swarming://target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, resp.Responses, should.HaveLength(0))
 	})
 
-	ftt.Run("Limits task_ids", t, func(t *ftt.Test) {
+	t.Run("Limits task_ids", func(t *testing.T) {
 		_, err := call(make([]string, fetchTasksLimit+1), "swarming://target")
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("the allowed max is"))
 	})
 
-	ftt.Run("Checks task_ids are valid", t, func(t *ftt.Test) {
+	t.Run("Checks task_ids are valid", func(t *testing.T) {
 		resp, err := call([]string{tasks["running-0"], "zzz", tasks["pending-0"]}, "swarming://target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.InvalidArgument, codes.OK}))
 		assert.Loosely(t, resp.Responses[1].GetError().Message, should.ContainSubstring("bad task ID"))
 	})
 
-	ftt.Run("Checks target", t, func(t *ftt.Test) {
+	t.Run("Checks target", func(t *testing.T) {
 		resp, err := call([]string{tasks["running-0"], "zzz", tasks["pending-0"]}, "wrong target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, respCodes(resp), should.Match([]codes.Code{codes.InvalidArgument, codes.InvalidArgument, codes.InvalidArgument}))
 		assert.Loosely(t, resp.Responses[1].GetError().Message, should.ContainSubstring("wrong buildbucket target"))
 	})
 
-	ftt.Run("Success", t, func(t *ftt.Test) {
+	t.Run("Success", func(t *testing.T) {
 		expectedTask := func(name, payload string, status bbpb.Status, summary string) *bbpb.Task {
 			return &bbpb.Task{
 				Status:          status,
@@ -139,28 +138,28 @@ func TestTaskBackendFetchTasks(t *testing.T) {
 			))
 	})
 
-	ftt.Run("Missing task", t, func(t *ftt.Test) {
+	t.Run("Missing task", func(t *testing.T) {
 		resp, err := call([]string{tasks["running-0"], tasks["missing-0"], tasks["pending-0"]}, "swarming://target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
 		assert.Loosely(t, resp.Responses[1].GetError().Message, should.ContainSubstring("no such task"))
 	})
 
-	ftt.Run("Missing BuildTask", t, func(t *ftt.Test) {
+	t.Run("Missing BuildTask", func(t *testing.T) {
 		resp, err := call([]string{tasks["running-0"], tasks["dedup-0"], tasks["pending-0"]}, "swarming://target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
 		assert.Loosely(t, resp.Responses[1].GetError().Message, should.ContainSubstring("not a Buildbucket task"))
 	})
 
-	ftt.Run("No permission", t, func(t *ftt.Test) {
+	t.Run("No permission", func(t *testing.T) {
 		resp, err := call([]string{tasks["running-0"], tasks["success-1"], tasks["pending-0"]}, "swarming://target")
 		assert.NoErr(t, err)
 		assert.Loosely(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.PermissionDenied, codes.OK}))
 		assert.Loosely(t, resp.Responses[1].GetError().Message, should.ContainSubstring("doesn't have permission"))
 	})
 
-	ftt.Run("Many kinds of errors at once", t, func(t *ftt.Test) {
+	t.Run("Many kinds of errors at once", func(t *testing.T) {
 		resp, err := call([]string{
 			tasks["running-0"], // OK
 			"zzz",              // bad task ID

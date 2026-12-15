@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -41,17 +40,27 @@ import (
 func TestSwarmingServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		const (
-			adminID      identity.Identity = "user:admin@example.com"
-			unknownID    identity.Identity = "user:unknown@example.com"
-			authorizedID identity.Identity = "user:authorized@example.com"
-			submitterID  identity.Identity = "user:submitter@example.com"
+	const (
+		adminID      identity.Identity = "user:admin@example.com"
+		unknownID    identity.Identity = "user:unknown@example.com"
+		authorizedID identity.Identity = "user:authorized@example.com"
+		submitterID  identity.Identity = "user:submitter@example.com"
 
-			allowedTaskID   = "65aba3a3e6b99310"
-			forbiddenTaskID = "65aba3a3e6b99410"
-			unknownTaskID   = "65aba3a3e6b99510"
-		)
+		allowedTaskID   = "65aba3a3e6b99310"
+		forbiddenTaskID = "65aba3a3e6b99410"
+		unknownTaskID   = "65aba3a3e6b99510"
+	)
+
+	expectedVisiblePools := []string{
+		"visible-pool-1",
+		"visible-pool-2",
+	}
+
+	setup := func(t *testing.T) (
+		func(caller identity.Identity, botID, taskID string, tags []string) *apipb.ClientPermissions,
+		func(caller identity.Identity, botID, taskID string, tags []string) (*apipb.ClientPermissions, error),
+	) {
+		t.Helper()
 
 		configs := &cfgtest.MockedConfigs{
 			Settings: &configpb.SettingsCfg{
@@ -102,11 +111,6 @@ func TestSwarmingServer(t *testing.T) {
 			db.AddMocks(authtest.MockPermission(authorizedID, "project:visible-realm", perm))
 		}
 
-		expectedVisiblePools := []string{
-			"visible-pool-1",
-			"visible-pool-2",
-		}
-
 		ctx := memory.Use(context.Background())
 
 		createFakeTask(ctx, t, allowedTaskID, "project:task-realm", "visible-pool-1", submitterID)
@@ -128,108 +132,117 @@ func TestSwarmingServer(t *testing.T) {
 		}
 
 		call := func(caller identity.Identity, botID, taskID string, tags []string) *apipb.ClientPermissions {
+			t.Helper()
 			resp, err := callWithErr(caller, botID, taskID, tags)
 			assert.NoErr(t, err)
 			return resp
 		}
 
-		t.Run("Admin", func(t *ftt.Test) {
-			assert.Loosely(t, call(adminID, "", allowedTaskID, nil), should.Match(&apipb.ClientPermissions{
-				DeleteBot:         true,
-				DeleteBots:        true,
-				TerminateBot:      true,
-				GetConfigs:        false,
-				PutConfigs:        false,
-				CancelTask:        true,
-				GetBootstrapToken: true,
-				CancelTasks:       true,
-				ListBots: []string{
-					"hidden-pool-1",
-					"hidden-pool-2",
-					"visible-pool-1",
-					"visible-pool-2",
+		return call, callWithErr
+	}
+
+	t.Run("Admin", func(t *testing.T) {
+		call, _ := setup(t)
+		assert.Loosely(t, call(adminID, "", allowedTaskID, nil), should.Match(&apipb.ClientPermissions{
+			DeleteBot:         true,
+			DeleteBots:        true,
+			TerminateBot:      true,
+			GetConfigs:        false,
+			PutConfigs:        false,
+			CancelTask:        true,
+			GetBootstrapToken: true,
+			CancelTasks:       true,
+			ListBots: []string{
+				"hidden-pool-1",
+				"hidden-pool-2",
+				"visible-pool-1",
+				"visible-pool-2",
+			},
+			ListTasks: []string{
+				"hidden-pool-1",
+				"hidden-pool-2",
+				"visible-pool-1",
+				"visible-pool-2",
+			},
+		}))
+	})
+
+	t.Run("Unknown", func(t *testing.T) {
+		call, _ := setup(t)
+		assert.Loosely(t, call(unknownID, "", allowedTaskID, nil), should.Match(&apipb.ClientPermissions{
+			// All empty.
+		}))
+	})
+
+	t.Run("Authorized pools", func(t *testing.T) {
+		call, _ := setup(t)
+		assert.Loosely(t, call(authorizedID, "", "", []string{"pool:visible-pool-1"}),
+			should.Match(
+				&apipb.ClientPermissions{
+					CancelTask:  true,
+					CancelTasks: true,
+					DeleteBots:  true,
+					ListBots:    expectedVisiblePools,
+					ListTasks:   expectedVisiblePools,
 				},
-				ListTasks: []string{
-					"hidden-pool-1",
-					"hidden-pool-2",
-					"visible-pool-1",
-					"visible-pool-2",
+			))
+	})
+
+	t.Run("Hidden pools", func(t *testing.T) {
+		call, _ := setup(t)
+		assert.Loosely(t, call(authorizedID, "", "", []string{"pool:hidden-pool-1"}),
+			should.Match(
+				&apipb.ClientPermissions{
+					ListBots:  expectedVisiblePools,
+					ListTasks: expectedVisiblePools,
 				},
-			}))
-		})
+			))
+	})
 
-		t.Run("Unknown", func(t *ftt.Test) {
-			assert.Loosely(t, call(unknownID, "", allowedTaskID, nil), should.Match(&apipb.ClientPermissions{
-				// All empty.
-			}))
-		})
+	t.Run("Accessing task", func(t *testing.T) {
+		call, callWithErr := setup(t)
+		assert.Loosely(t, call(authorizedID, "", allowedTaskID, nil),
+			should.Match(
+				&apipb.ClientPermissions{
+					CancelTask: true,
+					ListBots:   expectedVisiblePools,
+					ListTasks:  expectedVisiblePools,
+				},
+			))
 
-		t.Run("Authorized pools", func(t *ftt.Test) {
-			assert.Loosely(t, call(authorizedID, "", "", []string{"pool:visible-pool-1"}),
-				should.Match(
-					&apipb.ClientPermissions{
-						CancelTask:  true,
-						CancelTasks: true,
-						DeleteBots:  true,
-						ListBots:    expectedVisiblePools,
-						ListTasks:   expectedVisiblePools,
-					},
-				))
-		})
+		assert.Loosely(t, call(authorizedID, "", forbiddenTaskID, nil),
+			should.Match(
+				&apipb.ClientPermissions{
+					ListBots:  expectedVisiblePools,
+					ListTasks: expectedVisiblePools,
+				},
+			))
 
-		t.Run("Hidden pools", func(t *ftt.Test) {
-			assert.Loosely(t, call(authorizedID, "", "", []string{"pool:hidden-pool-1"}),
-				should.Match(
-					&apipb.ClientPermissions{
-						ListBots:  expectedVisiblePools,
-						ListTasks: expectedVisiblePools,
-					},
-				))
-		})
+		// We allow leaking existence of a task ID for better error message. Task
+		// ID is mostly random and it doesn't have any private bits in it.
+		_, err := callWithErr(authorizedID, "", unknownTaskID, nil)
+		assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
+	})
 
-		t.Run("Accessing task", func(t *ftt.Test) {
-			assert.Loosely(t, call(authorizedID, "", allowedTaskID, nil),
-				should.Match(
-					&apipb.ClientPermissions{
-						CancelTask: true,
-						ListBots:   expectedVisiblePools,
-						ListTasks:  expectedVisiblePools,
-					},
-				))
+	t.Run("Accessing bot", func(t *testing.T) {
+		call, _ := setup(t)
+		assert.Loosely(t, call(authorizedID, "visible-bot", "", nil),
+			should.Match(
+				&apipb.ClientPermissions{
+					DeleteBot:    true,
+					TerminateBot: true,
+					ListBots:     expectedVisiblePools,
+					ListTasks:    expectedVisiblePools,
+				},
+			))
 
-			assert.Loosely(t, call(authorizedID, "", forbiddenTaskID, nil),
-				should.Match(
-					&apipb.ClientPermissions{
-						ListBots:  expectedVisiblePools,
-						ListTasks: expectedVisiblePools,
-					},
-				))
-
-			// We allow leaking existence of a task ID for better error message. Task
-			// ID is mostly random and it doesn't have any private bits in it.
-			_, err := callWithErr(authorizedID, "", unknownTaskID, nil)
-			assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))
-		})
-
-		t.Run("Accessing bot", func(t *ftt.Test) {
-			assert.Loosely(t, call(authorizedID, "visible-bot", "", nil),
-				should.Match(
-					&apipb.ClientPermissions{
-						DeleteBot:    true,
-						TerminateBot: true,
-						ListBots:     expectedVisiblePools,
-						ListTasks:    expectedVisiblePools,
-					},
-				))
-
-			assert.Loosely(t, call(authorizedID, "hidden-bot", "", nil),
-				should.Match(
-					&apipb.ClientPermissions{
-						ListBots:  expectedVisiblePools,
-						ListTasks: expectedVisiblePools,
-					},
-				))
-		})
+		assert.Loosely(t, call(authorizedID, "hidden-bot", "", nil),
+			should.Match(
+				&apipb.ClientPermissions{
+					ListBots:  expectedVisiblePools,
+					ListTasks: expectedVisiblePools,
+				},
+			))
 	})
 }
 

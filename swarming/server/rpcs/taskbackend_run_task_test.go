@@ -30,7 +30,6 @@ import (
 	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/cryptorand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -62,14 +61,14 @@ func TestTaskBackendRunTask(t *testing.T) {
 		},
 	}
 
-	ftt.Run("validate", t, func(t *ftt.Test) {
-		t.Run("no_id", func(t *ftt.Test) {
+	t.Run("validate", func(t *testing.T) {
+		t.Run("no_id", func(t *testing.T) {
 			_, err := srv.RunTask(ctx, &bbpb.RunTaskRequest{})
 			assert.That(t, err, should.ErrLike("build_id is required"))
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("no_pubsub_topic", func(t *ftt.Test) {
+		t.Run("no_pubsub_topic", func(t *testing.T) {
 			req := &bbpb.RunTaskRequest{
 				BuildId: "12345678",
 			}
@@ -77,7 +76,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 			assert.That(t, err, should.ErrLike("pubsub_topic is required"))
 		})
 
-		t.Run("no_target", func(t *ftt.Test) {
+		t.Run("no_target", func(t *testing.T) {
 			req := &bbpb.RunTaskRequest{
 				BuildId:     "12345678",
 				PubsubTopic: "pubsub_topic",
@@ -86,7 +85,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 			assert.That(t, err, should.ErrLike("target: required"))
 		})
 
-		t.Run("wrong_target", func(t *ftt.Test) {
+		t.Run("wrong_target", func(t *testing.T) {
 			req := &bbpb.RunTaskRequest{
 				BuildId:     "12345678",
 				PubsubTopic: "pubsub_topic",
@@ -96,7 +95,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 			assert.That(t, err, should.ErrLike(`Expected "swarming://target", got "wrong"`))
 		})
 
-		t.Run("past_start_deadline", func(t *ftt.Test) {
+		t.Run("past_start_deadline", func(t *testing.T) {
 			req := &bbpb.RunTaskRequest{
 				BuildId:       "12345678",
 				PubsubTopic:   "pubsub_topic",
@@ -107,7 +106,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 			assert.That(t, err, should.ErrLike("start_deadline must be in the future"))
 		})
 
-		t.Run("backend_config", func(t *ftt.Test) {
+		t.Run("backend_config", func(t *testing.T) {
 			call := func(cfgMap any) (*bbpb.RunTaskResponse, error) {
 				req := &bbpb.RunTaskRequest{
 					BuildId:       "12345678",
@@ -141,7 +140,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 			}
 
 			for _, c := range cases {
-				t.Run(c.name, func(t *ftt.Test) {
+				t.Run(c.name, func(t *testing.T) {
 					_, err := call(c.cfg)
 					for _, e := range c.errs {
 						assert.That(t, err, should.ErrLike(e))
@@ -151,7 +150,7 @@ func TestTaskBackendRunTask(t *testing.T) {
 		})
 	})
 
-	ftt.Run("failed_to_convert_request", t, func(t *ftt.Test) {
+	t.Run("failed_to_convert_request", func(t *testing.T) {
 		now := testclock.TestRecentTimeUTC
 		ctx, _ := testclock.UseTime(context.Background(), now)
 
@@ -166,8 +165,8 @@ func TestTaskBackendRunTask(t *testing.T) {
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 	})
 
-	ftt.Run("RunTask", t, func(t *ftt.Test) {
-		t.Run("fail_to_create_task", func(t *ftt.Test) {
+	t.Run("RunTask", func(t *testing.T) {
+		t.Run("fail_to_create_task", func(t *testing.T) {
 			req := validRequest(now)
 			req.Dimensions = append(req.Dimensions, &bbpb.RequestedDimension{
 				Key:   "pool",
@@ -178,14 +177,14 @@ func TestTaskBackendRunTask(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("OK", func(t *ftt.Test) {
+		t.Run("OK", func(t *testing.T) {
 			state := NewMockedRequestState()
 			state.Configs.MockPool("pool", "project:pool-realm")
 			state.MockPerm("project:pool-realm", acls.PermPoolsCreateTask)
 			state.MockPerm("project:bucket", acls.PermTasksCreateInRealm)
 			state.MockPermWithIdentity("project:bucket",
 				identity.Identity("user:sa@service-accounts.com"), acls.PermTasksActAs)
-			ctx = MockRequestState(ctx, state)
+			ctx := MockRequestState(ctx, state)
 			ctx = cryptorand.MockForTest(ctx, 0)
 
 			req := validRequest(now)

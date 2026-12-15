@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -38,7 +37,18 @@ import (
 func TestTaskBackendCancelTasks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	respCodes := func(resp *bbpb.CancelTasksResponse) (out []codes.Code) {
+		for _, r := range resp.Responses {
+			if err := r.GetError(); err != nil {
+				out = append(out, codes.Code(err.Code))
+			} else {
+				out = append(out, codes.OK)
+			}
+		}
+		return
+	}
+
+	setup := func() (context.Context, *tqtasks.TestingState, map[string]string, func(taskIDs []string, target string) (*bbpb.CancelTasksResponse, error)) {
 		ctx := memory.Use(context.Background())
 		datastore.GetTestable(ctx).AutoIndex(true)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -68,150 +78,153 @@ func TestTaskBackendCancelTasks(t *testing.T) {
 			})
 		}
 
-		respCodes := func(resp *bbpb.CancelTasksResponse) (out []codes.Code) {
-			for _, r := range resp.Responses {
-				if err := r.GetError(); err != nil {
-					out = append(out, codes.Code(err.Code))
-				} else {
-					out = append(out, codes.OK)
-				}
+		return ctx, tqt, taskEnts, call
+	}
+
+	t.Run("No task_ids", func(t *testing.T) {
+		_, _, _, call := setup()
+		resp, err := call(nil, "swarming://target")
+		assert.NoErr(t, err)
+		assert.Loosely(t, resp.Responses, should.HaveLength(0))
+	})
+
+	t.Run("Limits task_ids", func(t *testing.T) {
+		_, _, _, call := setup()
+		_, err := call(make([]string, cancelTasksLimit+1), "swarming://target")
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.That(t, err, should.ErrLike("the allowed max is"))
+	})
+
+	t.Run("Checks task_ids are valid", func(t *testing.T) {
+		_, _, taskEnts, call := setup()
+		resp, err := call([]string{taskEnts["running-0"], "zzz", taskEnts["pending-0"]}, "swarming://target")
+		assert.NoErr(t, err)
+		assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.InvalidArgument, codes.OK}))
+		assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("bad task ID"))
+	})
+
+	t.Run("Checks target", func(t *testing.T) {
+		_, _, taskEnts, call := setup()
+		resp, err := call([]string{taskEnts["running-0"], "zzz", taskEnts["pending-0"]}, "wrong target")
+		assert.NoErr(t, err)
+		assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.InvalidArgument, codes.InvalidArgument, codes.InvalidArgument}))
+		assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("wrong buildbucket target"))
+	})
+
+	t.Run("Cancel one task", func(t *testing.T) {
+		t.Run("pending", func(t *testing.T) {
+			ctx, tqt, taskEnts, call := setup()
+			taskID := taskEnts["pending-0"]
+			reqKey, _ := model.TaskIDToRequestKey(ctx, taskID)
+			trs := &model.TaskRunResult{
+				Key: model.TaskResultSummaryKey(ctx, reqKey),
 			}
-			return
+			_ = datastore.Get(ctx, trs)
+			resp, err := call([]string{taskEnts["pending-0"]}, "swarming://target")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Responses, should.HaveLength(1))
+			assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_CANCELED))
+			assert.That(t, tqt.Pending(tqt.CancelRBE), should.Match([]string{"/reservation"}))
+		})
+
+		t.Run("running", func(t *testing.T) {
+			ctx, tqt, taskEnts, call := setup()
+			taskID := taskEnts["running-0"]
+			resp, err := call([]string{taskID}, "swarming://target")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Responses, should.HaveLength(1))
+			assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_STARTED))
+			reqKey, _ := model.TaskIDToRequestKey(ctx, taskID)
+			trr := &model.TaskRunResult{
+				Key: model.TaskRunResultKey(ctx, reqKey),
+			}
+			assert.NoErr(t, datastore.Get(ctx, trr))
+			assert.That(t, trr.Killing, should.BeTrue)
+
+			assert.That(t, tqt.Pending(tqt.CancelChildren), should.Match([]string{taskID}))
+		})
+
+		t.Run("ended", func(t *testing.T) {
+			_, _, taskEnts, call := setup()
+			resp, err := call([]string{taskEnts["success-0"]}, "swarming://target")
+			assert.NoErr(t, err)
+			assert.Loosely(t, resp.Responses, should.HaveLength(1))
+			assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_SUCCESS))
+		})
+	})
+
+	t.Run("Cancel multiple tasks", func(t *testing.T) {
+		tqMsg := func(taskIDs []string) string {
+			sort.Strings(taskIDs)
+			return fmt.Sprintf("%q, purpose: TaskBackend.CancelTasks, retry # 0", taskIDs)
 		}
 
-		t.Run("No task_ids", func(t *ftt.Test) {
-			resp, err := call(nil, "swarming://target")
+		t.Run("success", func(t *testing.T) {
+			_, tqt, taskEnts, call := setup()
+			resp, err := call([]string{taskEnts["pending-0"], taskEnts["running-0"], taskEnts["failure-0"]}, "swarming://target")
 			assert.NoErr(t, err)
-			assert.Loosely(t, resp.Responses, should.HaveLength(0))
+			assert.Loosely(t, resp.Responses, should.HaveLength(3))
+			assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_SCHEDULED))
+			assert.That(t, resp.Responses[1].GetTask().GetStatus(), should.Equal(bbpb.Status_STARTED))
+			assert.That(t, resp.Responses[2].GetTask().GetStatus(), should.Equal(bbpb.Status_FAILURE))
+			assert.That(t, tqt.Pending(tqt.BatchCancel), should.Match([]string{
+				tqMsg([]string{taskEnts["pending-0"], taskEnts["running-0"]}),
+			}))
 		})
 
-		t.Run("Limits task_ids", func(t *ftt.Test) {
-			_, err := call(make([]string, cancelTasksLimit+1), "swarming://target")
-			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			assert.That(t, err, should.ErrLike("the allowed max is"))
-		})
-
-		t.Run("Checks task_ids are valid", func(t *ftt.Test) {
-			resp, err := call([]string{taskEnts["running-0"], "zzz", taskEnts["pending-0"]}, "swarming://target")
+		// Below tests are the same as the ones in TestTaskBackendFetchTasks.
+		t.Run("Missing task", func(t *testing.T) {
+			_, tqt, taskEnts, call := setup()
+			resp, err := call([]string{taskEnts["running-0"], taskEnts["missing-0"], taskEnts["pending-0"]}, "swarming://target")
 			assert.NoErr(t, err)
-			assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.InvalidArgument, codes.OK}))
-			assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("bad task ID"))
+			assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
+			assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("no such task"))
+			assert.That(t, tqt.Pending(tqt.BatchCancel), should.Match([]string{
+				tqMsg([]string{taskEnts["pending-0"], taskEnts["running-0"]}),
+			}))
 		})
 
-		t.Run("Checks target", func(t *ftt.Test) {
-			resp, err := call([]string{taskEnts["running-0"], "zzz", taskEnts["pending-0"]}, "wrong target")
+		t.Run("Missing BuildTask", func(t *testing.T) {
+			_, _, taskEnts, call := setup()
+			resp, err := call([]string{taskEnts["running-0"], taskEnts["dedup-0"], taskEnts["pending-0"]}, "swarming://target")
 			assert.NoErr(t, err)
-			assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.InvalidArgument, codes.InvalidArgument, codes.InvalidArgument}))
-			assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("wrong buildbucket target"))
+			assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
+			assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("not a Buildbucket task"))
 		})
 
-		t.Run("Cancel one task", func(t *ftt.Test) {
-			t.Run("pending", func(t *ftt.Test) {
-				taskID := taskEnts["pending-0"]
-				reqKey, _ := model.TaskIDToRequestKey(ctx, taskID)
-				trs := &model.TaskRunResult{
-					Key: model.TaskResultSummaryKey(ctx, reqKey),
-				}
-				_ = datastore.Get(ctx, trs)
-				resp, err := call([]string{taskEnts["pending-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Responses, should.HaveLength(1))
-				assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_CANCELED))
-				assert.That(t, tqt.Pending(tqt.CancelRBE), should.Match([]string{"/reservation"}))
-			})
-
-			t.Run("running", func(t *ftt.Test) {
-				taskID := taskEnts["running-0"]
-				resp, err := call([]string{taskID}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Responses, should.HaveLength(1))
-				assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_STARTED))
-				reqKey, _ := model.TaskIDToRequestKey(ctx, taskID)
-				trr := &model.TaskRunResult{
-					Key: model.TaskRunResultKey(ctx, reqKey),
-				}
-				assert.NoErr(t, datastore.Get(ctx, trr))
-				assert.That(t, trr.Killing, should.BeTrue)
-
-				assert.That(t, tqt.Pending(tqt.CancelChildren), should.Match([]string{taskID}))
-			})
-
-			t.Run("ended", func(t *ftt.Test) {
-				resp, err := call([]string{taskEnts["success-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Responses, should.HaveLength(1))
-				assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_SUCCESS))
-			})
+		t.Run("No permission", func(t *testing.T) {
+			_, _, taskEnts, call := setup()
+			resp, err := call([]string{taskEnts["running-0"], taskEnts["success-1"], taskEnts["pending-0"]}, "swarming://target")
+			assert.NoErr(t, err)
+			assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.PermissionDenied, codes.OK}))
+			assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("doesn't have permission"))
 		})
 
-		t.Run("Cancel multiple tasks", func(t *ftt.Test) {
-			tqMsg := func(taskIDs []string) string {
-				sort.Strings(taskIDs)
-				return fmt.Sprintf("%q, purpose: TaskBackend.CancelTasks, retry # 0", taskIDs)
-			}
-
-			t.Run("success", func(t *ftt.Test) {
-				resp, err := call([]string{taskEnts["pending-0"], taskEnts["running-0"], taskEnts["failure-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.Loosely(t, resp.Responses, should.HaveLength(3))
-				assert.That(t, resp.Responses[0].GetTask().GetStatus(), should.Equal(bbpb.Status_SCHEDULED))
-				assert.That(t, resp.Responses[1].GetTask().GetStatus(), should.Equal(bbpb.Status_STARTED))
-				assert.That(t, resp.Responses[2].GetTask().GetStatus(), should.Equal(bbpb.Status_FAILURE))
-				assert.That(t, tqt.Pending(tqt.BatchCancel), should.Match([]string{
-					tqMsg([]string{taskEnts["pending-0"], taskEnts["running-0"]}),
-				}))
-			})
-
-			// Below tests are the same as the ones in TestTaskBackendFetchTasks.
-			t.Run("Missing task", func(t *ftt.Test) {
-				resp, err := call([]string{taskEnts["running-0"], taskEnts["missing-0"], taskEnts["pending-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
-				assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("no such task"))
-				assert.That(t, tqt.Pending(tqt.BatchCancel), should.Match([]string{
-					tqMsg([]string{taskEnts["pending-0"], taskEnts["running-0"]}),
-				}))
-			})
-
-			t.Run("Missing BuildTask", func(t *ftt.Test) {
-				resp, err := call([]string{taskEnts["running-0"], taskEnts["dedup-0"], taskEnts["pending-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.NotFound, codes.OK}))
-				assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("not a Buildbucket task"))
-			})
-
-			t.Run("No permission", func(t *ftt.Test) {
-				resp, err := call([]string{taskEnts["running-0"], taskEnts["success-1"], taskEnts["pending-0"]}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.That(t, respCodes(resp), should.Match([]codes.Code{codes.OK, codes.PermissionDenied, codes.OK}))
-				assert.That(t, resp.Responses[1].GetError().Message, should.ContainSubstring("doesn't have permission"))
-			})
-
-			t.Run("Many kinds of errors at once", func(t *ftt.Test) {
-				resp, err := call([]string{
-					taskEnts["running-0"], // OK
-					"zzz",                 // bad task ID
-					taskEnts["success-0"], // OK
-					taskEnts["success-1"], // no access
-					taskEnts["pending-0"], // OK
-					taskEnts["missing-0"], // missing task
-					taskEnts["failure-0"], // OK
-					taskEnts["dedup-0"],   // missing BuildTask
-					taskEnts["expired-0"], // OK
-				}, "swarming://target")
-				assert.NoErr(t, err)
-				assert.That(t, respCodes(resp), should.Match([]codes.Code{
-					codes.OK,
-					codes.InvalidArgument,
-					codes.OK,
-					codes.PermissionDenied,
-					codes.OK,
-					codes.NotFound,
-					codes.OK,
-					codes.NotFound,
-					codes.OK,
-				}))
-			})
+		t.Run("Many kinds of errors at once", func(t *testing.T) {
+			_, _, taskEnts, call := setup()
+			resp, err := call([]string{
+				taskEnts["running-0"], // OK
+				"zzz",                 // bad task ID
+				taskEnts["success-0"], // OK
+				taskEnts["success-1"], // no access
+				taskEnts["pending-0"], // OK
+				taskEnts["missing-0"], // missing task
+				taskEnts["failure-0"], // OK
+				taskEnts["dedup-0"],   // missing BuildTask
+				taskEnts["expired-0"], // OK
+			}, "swarming://target")
+			assert.NoErr(t, err)
+			assert.That(t, respCodes(resp), should.Match([]codes.Code{
+				codes.OK,
+				codes.InvalidArgument,
+				codes.OK,
+				codes.PermissionDenied,
+				codes.OK,
+				codes.NotFound,
+				codes.OK,
+				codes.NotFound,
+				codes.OK,
+			}))
 		})
 	})
 }

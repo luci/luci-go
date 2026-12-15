@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -42,7 +41,7 @@ func TestGetDetails(t *testing.T) {
 
 	srv := SwarmingServer{ServerVersion: "server-version"}
 
-	ftt.Run("Authorized", t, func(t *ftt.Test) {
+	t.Run("Authorized", func(t *testing.T) {
 		state := state.SetCaller(AdminFakeCaller)
 		resp, err := srv.GetDetails(MockRequestState(ctx, state), nil)
 		assert.NoErr(t, err)
@@ -54,7 +53,7 @@ func TestGetDetails(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Not authorized", t, func(t *ftt.Test) {
+	t.Run("Not authorized", func(t *testing.T) {
 		_, err := srv.GetDetails(MockRequestState(ctx, state), nil)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.PermissionDenied))
 	})
