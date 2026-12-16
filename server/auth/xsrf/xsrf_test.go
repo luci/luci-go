@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,7 +35,7 @@ import (
 )
 
 func TestXsrf(t *testing.T) {
-	ftt.Run("Token + Check", t, func(t *ftt.Test) {
+	t.Run("Token + Check", func(t *testing.T) {
 		c := makeContext()
 		tok, err := Token(c)
 		assert.Loosely(t, err, should.BeNil)
@@ -44,14 +43,14 @@ func TestXsrf(t *testing.T) {
 		assert.Loosely(t, Check(c, tok+"abc"), should.ErrLike(base64.CorruptInputError(76)))
 	})
 
-	ftt.Run("TokenField works", t, func(t *ftt.Test) {
+	t.Run("TokenField works", func(t *testing.T) {
 		c := makeContext()
 		assert.Loosely(t, TokenField(c), should.Match(
 			template.HTML("<input type=\"hidden\" name=\"xsrf_token\" "+
 				"value=\"AXsiX2kiOiIxNDQyMjcwNTIwMDAwIn1ceiDv1yfNK9OHcdb209l3fM4p_gn-Uaembaa8gr3WXg\">")))
 	})
 
-	ftt.Run("Middleware works", t, func(t *ftt.Test) {
+	t.Run("Middleware works", func(t *testing.T) {
 		c := makeContext()
 		tok, _ := Token(c)
 

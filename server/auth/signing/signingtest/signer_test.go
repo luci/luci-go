@@ -19,28 +19,25 @@ import (
 	"crypto/x509"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestSigner(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		s := NewSigner(nil)
-		certs, err := s.Certificates(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, certs.Certificates, should.HaveLength(1))
+	s := NewSigner(nil)
+	certs, err := s.Certificates(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, certs.Certificates, should.HaveLength(1))
 
-		key, sig, err := s.SignBytes(ctx, []byte("some blob"))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, key, should.Equal(certs.Certificates[0].KeyName))
+	key, sig, err := s.SignBytes(ctx, []byte("some blob"))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, key, should.Equal(certs.Certificates[0].KeyName))
 
-		// The signature can be verified.
-		cert, err := certs.CertificateForKey(key)
-		assert.Loosely(t, err, should.BeNil)
-		err = cert.CheckSignature(x509.SHA256WithRSA, []byte("some blob"), sig)
-		assert.Loosely(t, err, should.BeNil)
-	})
+	// The signature can be verified.
+	cert, err := certs.CertificateForKey(key)
+	assert.Loosely(t, err, should.BeNil)
+	err = cert.CheckSignature(x509.SHA256WithRSA, []byte("some blob"), sig)
+	assert.Loosely(t, err, should.BeNil)
 }

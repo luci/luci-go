@@ -30,7 +30,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -41,214 +40,208 @@ import (
 )
 
 func TestPubSubWorkflow(t *testing.T) {
-	ftt.Run("PubSub pull workflow works", t, func(c *ftt.Test) {
-		ctx := caching.WithEmptyProcessCache(context.Background())
+	ctx := caching.WithEmptyProcessCache(context.Background())
 
-		fakeSigner := signingtest.NewSigner(nil)
-		certs, _ := fakeSigner.Certificates(ctx)
-		certsJSON, _ := json.Marshal(certs)
+	fakeSigner := signingtest.NewSigner(nil)
+	certs, _ := fakeSigner.Certificates(ctx)
+	certsJSON, _ := json.Marshal(certs)
 
-		// Expected calls.
-		calls := []struct {
-			Method   string
-			URL      string
-			Code     int
-			Response string
-		}{
-			// Probing for existing subscription -> tell it is not found.
-			{
-				"GET",
-				"/pubsub/projects/p1/subscriptions/sub",
-				404,
-				`{"error": {"code": 404}}`,
-			},
-			// Authorizing access to PubSub topic.
-			{
-				"POST",
-				"/auth_service/api/v1/authdb/subscription/authorization",
-				200,
-				`{"topic": "projects/p2/topics/topic"}`,
-			},
-			// Creating the subscription.
-			{
-				"PUT",
-				"/pubsub/projects/p1/subscriptions/sub",
-				200,
-				"",
-			},
-			// Probing for existing subscription again.
-			{
-				"GET",
-				"/pubsub/projects/p1/subscriptions/sub",
-				200,
-				`{"pushConfig": {"pushEndpoint": "http://blah"}}`,
-			},
-			// Changing push URL.
-			{
-				"POST",
-				"/pubsub/projects/p1/subscriptions/sub:modifyPushConfig",
-				200,
-				"",
-			},
-			// Pulling messages from it, all bad.
-			{
-				"POST",
-				"/pubsub/projects/p1/subscriptions/sub:pull",
-				200,
-				`{"receivedMessages": [
-					{
-						"ackId": "ack1",
-						"message": {"data": "broken"}
-					}
-				]}`,
-			},
-			// Fetching certificates from auth service to authenticate messages.
-			{
-				"GET",
-				"/auth/api/v1/server/certificates",
-				200,
-				string(certsJSON),
-			},
-			// Bad messages are removed from the queue by ack.
-			{
-				"POST",
-				"/pubsub/projects/p1/subscriptions/sub:acknowledge",
-				200,
-				"",
-			},
-			// Pulling messages from the subscription, again.
-			{
-				"POST",
-				"/pubsub/projects/p1/subscriptions/sub:pull",
-				200,
-				fmt.Sprintf(`{"receivedMessages": [
-					{
-						"ackId": "ack1",
-						"message": {"data": "broken"}
-					},
-					%s,
-					%s
-				]}`, fakePubSubMessage(ctx, "ack2", 122, fakeSigner), fakePubSubMessage(ctx, "ack2", 123, fakeSigner)),
-			},
-			// Acknowledging messages.
-			{
-				"POST",
-				"/pubsub/projects/p1/subscriptions/sub:acknowledge",
-				200,
-				"",
-			},
-			// Removing existing subscription.
-			{
-				"DELETE",
-				"/pubsub/projects/p1/subscriptions/sub",
-				200,
-				"{}",
-			},
-			// Removing already deleted subscription.
-			{
-				"DELETE",
-				"/pubsub/projects/p1/subscriptions/sub",
-				404,
-				`{"error": {"code": 404}}`,
-			},
+	// Expected calls.
+	calls := []struct {
+		Method   string
+		URL      string
+		Code     int
+		Response string
+	}{
+		// Probing for existing subscription -> tell it is not found.
+		{
+			"GET",
+			"/pubsub/projects/p1/subscriptions/sub",
+			404,
+			`{"error": {"code": 404}}`,
+		},
+		// Authorizing access to PubSub topic.
+		{
+			"POST",
+			"/auth_service/api/v1/authdb/subscription/authorization",
+			200,
+			`{"topic": "projects/p2/topics/topic"}`,
+		},
+		// Creating the subscription.
+		{
+			"PUT",
+			"/pubsub/projects/p1/subscriptions/sub",
+			200,
+			"",
+		},
+		// Probing for existing subscription again.
+		{
+			"GET",
+			"/pubsub/projects/p1/subscriptions/sub",
+			200,
+			`{"pushConfig": {"pushEndpoint": "http://blah"}}`,
+		},
+		// Changing push URL.
+		{
+			"POST",
+			"/pubsub/projects/p1/subscriptions/sub:modifyPushConfig",
+			200,
+			"",
+		},
+		// Pulling messages from it, all bad.
+		{
+			"POST",
+			"/pubsub/projects/p1/subscriptions/sub:pull",
+			200,
+			`{"receivedMessages": [
+				{
+					"ackId": "ack1",
+					"message": {"data": "broken"}
+				}
+			]}`,
+		},
+		// Fetching certificates from auth service to authenticate messages.
+		{
+			"GET",
+			"/auth/api/v1/server/certificates",
+			200,
+			string(certsJSON),
+		},
+		// Bad messages are removed from the queue by ack.
+		{
+			"POST",
+			"/pubsub/projects/p1/subscriptions/sub:acknowledge",
+			200,
+			"",
+		},
+		// Pulling messages from the subscription, again.
+		{
+			"POST",
+			"/pubsub/projects/p1/subscriptions/sub:pull",
+			200,
+			fmt.Sprintf(`{"receivedMessages": [
+				{
+					"ackId": "ack1",
+					"message": {"data": "broken"}
+				},
+				%s,
+				%s
+			]}`, fakePubSubMessage(ctx, "ack2", 122, fakeSigner), fakePubSubMessage(ctx, "ack2", 123, fakeSigner)),
+		},
+		// Acknowledging messages.
+		{
+			"POST",
+			"/pubsub/projects/p1/subscriptions/sub:acknowledge",
+			200,
+			"",
+		},
+		// Removing existing subscription.
+		{
+			"DELETE",
+			"/pubsub/projects/p1/subscriptions/sub",
+			200,
+			"{}",
+		},
+		// Removing already deleted subscription.
+		{
+			"DELETE",
+			"/pubsub/projects/p1/subscriptions/sub",
+			404,
+			`{"error": {"code": 404}}`,
+		},
+	}
+	counter := 0
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if counter >= len(calls) {
+			assert.Loosely(t, fmt.Sprintf("%s %s is unexpected", r.Method, r.URL.Path), should.BeNil)
 		}
-		counter := 0
-
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if counter >= len(calls) {
-				assert.Loosely(c, fmt.Sprintf("%s %s is unexpected", r.Method, r.URL.Path), should.BeNil)
-			}
-			call := &calls[counter]
-			assert.Loosely(c, r.Method, should.Equal(call.Method))
-			assert.Loosely(c, r.URL.Path, should.Equal(call.URL))
-			w.WriteHeader(call.Code)
-			if call.Response != "" {
-				w.Write([]byte(call.Response))
-			}
-			counter++
-		}))
-		defer ts.Close()
-
-		// Register.
-		srv := AuthService{
-			URL:           ts.URL,
-			pubSubURLRoot: ts.URL + "/pubsub/",
+		call := &calls[counter]
+		assert.Loosely(t, r.Method, should.Equal(call.Method))
+		assert.Loosely(t, r.URL.Path, should.Equal(call.URL))
+		w.WriteHeader(call.Code)
+		if call.Response != "" {
+			w.Write([]byte(call.Response))
 		}
-		assert.Loosely(c, srv.EnsureSubscription(ctx, "projects/p1/subscriptions/sub", "http://blah"), should.BeNil)
+		counter++
+	}))
+	defer ts.Close()
 
-		// Reregister with no push url. For code coverage.
-		assert.Loosely(c, srv.EnsureSubscription(ctx, "projects/p1/subscriptions/sub", ""), should.BeNil)
+	// Register.
+	srv := AuthService{
+		URL:           ts.URL,
+		pubSubURLRoot: ts.URL + "/pubsub/",
+	}
+	assert.Loosely(t, srv.EnsureSubscription(ctx, "projects/p1/subscriptions/sub", "http://blah"), should.BeNil)
 
-		// First pull. No valid messages.
-		notify, err := srv.PullPubSub(ctx, "projects/p1/subscriptions/sub")
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, notify, should.BeNil)
+	// Reregister with no push url. For code coverage.
+	assert.Loosely(t, srv.EnsureSubscription(ctx, "projects/p1/subscriptions/sub", ""), should.BeNil)
 
-		// Second pull. Have something.
-		notify, err = srv.PullPubSub(ctx, "projects/p1/subscriptions/sub")
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, notify, should.NotBeNil)
-		assert.Loosely(c, notify.Revision, should.Equal(123))
+	// First pull. No valid messages.
+	notify, err := srv.PullPubSub(ctx, "projects/p1/subscriptions/sub")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, notify, should.BeNil)
 
-		// Ack.
-		assert.Loosely(c, notify.Acknowledge(ctx), should.BeNil)
+	// Second pull. Have something.
+	notify, err = srv.PullPubSub(ctx, "projects/p1/subscriptions/sub")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, notify, should.NotBeNil)
+	assert.Loosely(t, notify.Revision, should.Equal(123))
 
-		// Code coverage.
-		notify, err = srv.ProcessPubSubPush(ctx, []byte(fakePubSubMessage(ctx, "", 456, fakeSigner)))
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, notify, should.NotBeNil)
-		assert.Loosely(c, notify.Revision, should.Equal(456))
+	// Ack.
+	assert.Loosely(t, notify.Acknowledge(ctx), should.BeNil)
 
-		// Killing existing subscription.
-		assert.Loosely(c, srv.DeleteSubscription(ctx, "projects/p1/subscriptions/sub"), should.BeNil)
-		// Killing already removed subscription.
-		assert.Loosely(c, srv.DeleteSubscription(ctx, "projects/p1/subscriptions/sub"), should.BeNil)
-	})
+	// Code coverage.
+	notify, err = srv.ProcessPubSubPush(ctx, []byte(fakePubSubMessage(ctx, "", 456, fakeSigner)))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, notify, should.NotBeNil)
+	assert.Loosely(t, notify.Revision, should.Equal(456))
+
+	// Killing existing subscription.
+	assert.Loosely(t, srv.DeleteSubscription(ctx, "projects/p1/subscriptions/sub"), should.BeNil)
+	// Killing already removed subscription.
+	assert.Loosely(t, srv.DeleteSubscription(ctx, "projects/p1/subscriptions/sub"), should.BeNil)
 }
 
 func TestGetSnapshot(t *testing.T) {
-	ftt.Run("GetSnapshot works", t, func(c *ftt.Test) {
-		ctx := context.Background()
+	ctx := context.Background()
 
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			assert.Loosely(c, r.URL.Path, should.Equal("/auth_service/api/v1/authdb/revisions/123"))
-			body, digest := generateSnapshot(123)
-			w.Write([]byte(fmt.Sprintf(`{"snapshot": {
-				"auth_db_rev": 123,
-				"sha256": "%s",
-				"created_ts": 1446599918304238,
-				"deflated_body": "%s"
-			}}`, digest, body)))
-		}))
-		defer ts.Close()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Loosely(t, r.URL.Path, should.Equal("/auth_service/api/v1/authdb/revisions/123"))
+		body, digest := generateSnapshot(123)
+		w.Write([]byte(fmt.Sprintf(`{"snapshot": {
+			"auth_db_rev": 123,
+			"sha256": "%s",
+			"created_ts": 1446599918304238,
+			"deflated_body": "%s"
+		}}`, digest, body)))
+	}))
+	defer ts.Close()
 
-		srv := AuthService{
-			URL: ts.URL,
-		}
-		snap, err := srv.GetSnapshot(ctx, 123)
-		assert.Loosely(c, err, should.BeNil)
+	srv := AuthService{
+		URL: ts.URL,
+	}
+	snap, err := srv.GetSnapshot(ctx, 123)
+	assert.Loosely(t, err, should.BeNil)
 
-		assert.Loosely(c, snap, should.Match(&Snapshot{
-			AuthDB:         &protocol.AuthDB{},
-			AuthServiceURL: ts.URL,
-			Rev:            123,
-			Created:        time.Unix(0, 1446599918304238000),
-		}))
-	})
+	assert.Loosely(t, snap, should.Match(&Snapshot{
+		AuthDB:         &protocol.AuthDB{},
+		AuthServiceURL: ts.URL,
+		Rev:            123,
+		Created:        time.Unix(0, 1446599918304238000),
+	}))
 }
 
 func TestDeflateInflate(t *testing.T) {
-	ftt.Run("Deflate then Inflate works", t, func(t *ftt.Test) {
-		initial := &protocol.AuthDB{
-			OauthClientId:     "abc",
-			OauthClientSecret: "def",
-		}
-		blob, err := DeflateAuthDB(initial)
-		assert.Loosely(t, err, should.BeNil)
-		inflated, err := InflateAuthDB(blob)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, inflated, should.Match(initial))
-	})
+	initial := &protocol.AuthDB{
+		OauthClientId:     "abc",
+		OauthClientSecret: "def",
+	}
+	blob, err := DeflateAuthDB(initial)
+	assert.Loosely(t, err, should.BeNil)
+	inflated, err := InflateAuthDB(blob)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, inflated, should.Match(initial))
 }
 
 ///

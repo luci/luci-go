@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -44,115 +43,110 @@ func TestFetchCertificates(t *testing.T) {
 
 	const testURL = "https://test.example.com"
 
-	ftt.Run("With empty cache", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		ctx := caching.WithEmptyProcessCache(context.Background())
-
-		t.Run("Works", func(t *ftt.Test) {
-			ctx := internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-				assert.Loosely(t, r.URL.String(), should.Equal(testURL))
-				return 200, fmt.Sprintf(`{
-				"service_account_name": "blah@blah.com",
-				"certificates": [{
-					"key_name": "abc",
-					"x509_certificate_pem": %q
-				}],
-				"timestamp": 1446166229439210
-			}`, certBlob)
-			})
-
-			certs, err := FetchCertificates(ctx, testURL)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, certs.ServiceAccountName, should.Equal("blah@blah.com"))
-			assert.Loosely(t, len(certs.Certificates), should.Equal(1))
+		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+			assert.Loosely(t, r.URL.String(), should.Equal(testURL))
+			return 200, fmt.Sprintf(`{
+			"service_account_name": "blah@blah.com",
+			"certificates": [{
+				"key_name": "abc",
+				"x509_certificate_pem": %q
+			}],
+			"timestamp": 1446166229439210
+		}`, certBlob)
 		})
 
-		t.Run("Errors", func(t *ftt.Test) {
-			ctx := internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-				return 401, "fail"
-			})
+		certs, err := FetchCertificates(ctx, testURL)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, certs.ServiceAccountName, should.Equal("blah@blah.com"))
+		assert.Loosely(t, len(certs.Certificates), should.Equal(1))
+	})
 
-			_, err := FetchCertificates(ctx, testURL)
-			assert.Loosely(t, err, should.NotBeNil)
+	t.Run("Errors", func(t *testing.T) {
+		ctx := caching.WithEmptyProcessCache(context.Background())
+		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+			return 401, "fail"
 		})
 
-		t.Run("Bad JSON", func(t *ftt.Test) {
-			ctx := internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-				return 200, fmt.Sprintf(`{
-				"certificates": [{
-					"key_name": "abc",
-					"x509_certificate_pem": %q
-				}],
-				"timestamp": "not an int"
-			}`, certBlob)
-			})
+		_, err := FetchCertificates(ctx, testURL)
+		assert.Loosely(t, err, should.NotBeNil)
+	})
 
-			_, err := FetchCertificates(ctx, testURL)
-			assert.Loosely(t, err, should.NotBeNil)
+	t.Run("Bad JSON", func(t *testing.T) {
+		ctx := caching.WithEmptyProcessCache(context.Background())
+		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+			return 200, fmt.Sprintf(`{
+			"certificates": [{
+				"key_name": "abc",
+				"x509_certificate_pem": %q
+			}],
+			"timestamp": "not an int"
+		}`, certBlob)
 		})
+
+		_, err := FetchCertificates(ctx, testURL)
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
 
 func TestFetchCertificatesForServiceAccount(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := caching.WithEmptyProcessCache(context.Background())
-		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-			assert.Loosely(t, r.URL.String(), should.Equal("https://www.googleapis.com/robot/v1/metadata/x509/robot%40robots.gserviceaccount.com"))
-			return 200, `{
-				"0392f9886770640357cbb29e57d3698291b1e805": "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
-				"f5db308971078d1496c262cc06b6e7f87652af55": "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n"
-			}`
-		})
-
-		certs, err := FetchCertificatesForServiceAccount(ctx, "robot@robots.gserviceaccount.com")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, certs.ServiceAccountName, should.Equal("robot@robots.gserviceaccount.com"))
-		assert.Loosely(t, certs.Certificates, should.Match([]Certificate{
-			{
-				KeyName:            "0392f9886770640357cbb29e57d3698291b1e805",
-				X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
-			},
-			{
-				KeyName:            "f5db308971078d1496c262cc06b6e7f87652af55",
-				X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n",
-			},
-		}))
+	ctx := caching.WithEmptyProcessCache(context.Background())
+	ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+		assert.Loosely(t, r.URL.String(), should.Equal("https://www.googleapis.com/robot/v1/metadata/x509/robot%40robots.gserviceaccount.com"))
+		return 200, `{
+			"0392f9886770640357cbb29e57d3698291b1e805": "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
+			"f5db308971078d1496c262cc06b6e7f87652af55": "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n"
+		}`
 	})
+
+	certs, err := FetchCertificatesForServiceAccount(ctx, "robot@robots.gserviceaccount.com")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, certs.ServiceAccountName, should.Equal("robot@robots.gserviceaccount.com"))
+	assert.Loosely(t, certs.Certificates, should.Match([]Certificate{
+		{
+			KeyName:            "0392f9886770640357cbb29e57d3698291b1e805",
+			X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
+		},
+		{
+			KeyName:            "f5db308971078d1496c262cc06b6e7f87652af55",
+			X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n",
+		},
+	}))
 }
 
 func TestFetchGoogleOAuth2Certificates(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := caching.WithEmptyProcessCache(context.Background())
-		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-			assert.Loosely(t, r.URL.String(), should.Equal("https://www.googleapis.com/oauth2/v1/certs"))
-			return 200, `{
-				"0392f9886770640357cbb29e57d3698291b1e805": "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
-				"f5db308971078d1496c262cc06b6e7f87652af55": "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n"
-			}`
-		})
-
-		certs, err := FetchGoogleOAuth2Certificates(ctx)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, certs.Certificates, should.Match([]Certificate{
-			{
-				KeyName:            "0392f9886770640357cbb29e57d3698291b1e805",
-				X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
-			},
-			{
-				KeyName:            "f5db308971078d1496c262cc06b6e7f87652af55",
-				X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n",
-			},
-		}))
+	ctx := caching.WithEmptyProcessCache(context.Background())
+	ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+		assert.Loosely(t, r.URL.String(), should.Equal("https://www.googleapis.com/oauth2/v1/certs"))
+		return 200, `{
+			"0392f9886770640357cbb29e57d3698291b1e805": "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
+			"f5db308971078d1496c262cc06b6e7f87652af55": "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n"
+		}`
 	})
+
+	certs, err := FetchGoogleOAuth2Certificates(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, certs.Certificates, should.Match([]Certificate{
+		{
+			KeyName:            "0392f9886770640357cbb29e57d3698291b1e805",
+			X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 1\n-----END CERTIFICATE-----\n",
+		},
+		{
+			KeyName:            "f5db308971078d1496c262cc06b6e7f87652af55",
+			X509CertificatePEM: "-----BEGIN CERTIFICATE-----\nblah 2\n-----END CERTIFICATE-----\n",
+		},
+	}))
 }
 
 func TestCertificateForKey(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		certs := PublicCertificates{
 			Certificates: []Certificate{
 				{
@@ -171,7 +165,7 @@ func TestCertificateForKey(t *testing.T) {
 		assert.Loosely(t, cert, should.NotBeNil)
 	})
 
-	ftt.Run("Bad PEM", t, func(t *ftt.Test) {
+	t.Run("Bad PEM", func(t *testing.T) {
 		certs := PublicCertificates{
 			Certificates: []Certificate{
 				{
@@ -185,7 +179,7 @@ func TestCertificateForKey(t *testing.T) {
 		assert.Loosely(t, cert, should.BeNil)
 	})
 
-	ftt.Run("Bad cert", t, func(t *ftt.Test) {
+	t.Run("Bad cert", func(t *testing.T) {
 		certs := PublicCertificates{
 			Certificates: []Certificate{
 				{
@@ -202,7 +196,7 @@ func TestCertificateForKey(t *testing.T) {
 		assert.Loosely(t, cert, should.BeNil)
 	})
 
-	ftt.Run("Missing key", t, func(t *ftt.Test) {
+	t.Run("Missing key", func(t *testing.T) {
 		certs := PublicCertificates{}
 		cert, err := certs.CertificateForKey("abc")
 		assert.Loosely(t, err, should.ErrLike("no such certificate"))
@@ -219,34 +213,32 @@ func TestCheckSignature(t *testing.T) {
 
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		certs := PublicCertificates{
-			Certificates: []Certificate{
-				{
-					KeyName:            "abc",
-					X509CertificatePEM: certBlob,
-				},
+	certs := PublicCertificates{
+		Certificates: []Certificate{
+			{
+				KeyName:            "abc",
+				X509CertificatePEM: certBlob,
 			},
-		}
+		},
+	}
 
-		blob := []byte("some blob")
+	blob := []byte("some blob")
 
-		signature := []byte{
-			0x66, 0x2d, 0xa6, 0xa0, 0x65, 0x63, 0x8b, 0x83, 0xc5, 0x45, 0xeb, 0xfd,
-			0x88, 0xec, 0x9, 0x41, 0x59, 0x92, 0xd0, 0x48, 0x78, 0x37, 0xc2, 0x45,
-			0x74, 0xfc, 0x8b, 0x13, 0xa, 0xca, 0x47, 0x7d, 0xd1, 0x24, 0x2c, 0x6c,
-			0xbe, 0x3a, 0xea, 0xc5, 0x12, 0x76, 0xb4, 0xe1, 0xa9, 0x4a, 0x40, 0x40,
-			0x24, 0xf7, 0x1e, 0x7c, 0x91, 0x91, 0xe3, 0x71, 0x4f, 0x21, 0xf4, 0xe4,
-			0xec, 0x65, 0x87, 0x1c,
-		}
+	signature := []byte{
+		0x66, 0x2d, 0xa6, 0xa0, 0x65, 0x63, 0x8b, 0x83, 0xc5, 0x45, 0xeb, 0xfd,
+		0x88, 0xec, 0x9, 0x41, 0x59, 0x92, 0xd0, 0x48, 0x78, 0x37, 0xc2, 0x45,
+		0x74, 0xfc, 0x8b, 0x13, 0xa, 0xca, 0x47, 0x7d, 0xd1, 0x24, 0x2c, 0x6c,
+		0xbe, 0x3a, 0xea, 0xc5, 0x12, 0x76, 0xb4, 0xe1, 0xa9, 0x4a, 0x40, 0x40,
+		0x24, 0xf7, 0x1e, 0x7c, 0x91, 0x91, 0xe3, 0x71, 0x4f, 0x21, 0xf4, 0xe4,
+		0xec, 0x65, 0x87, 0x1c,
+	}
 
-		err := certs.CheckSignature("abc", blob, signature)
-		assert.Loosely(t, err, should.BeNil)
+	err := certs.CheckSignature("abc", blob, signature)
+	assert.Loosely(t, err, should.BeNil)
 
-		err = certs.CheckSignature("abc", blob, []byte{1, 2, 3})
-		assert.Loosely(t, err, should.NotBeNil)
+	err = certs.CheckSignature("abc", blob, []byte{1, 2, 3})
+	assert.Loosely(t, err, should.NotBeNil)
 
-		err = certs.CheckSignature("no key", blob, signature)
-		assert.Loosely(t, err, should.NotBeNil)
-	})
+	err = certs.CheckSignature("no key", blob, signature)
+	assert.Loosely(t, err, should.NotBeNil)
 }
