@@ -1,0 +1,71 @@
+// Copyright 2026 The LUCI Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+option go_package = "go.chromium.org/luci/vpython/api/vpython";
+
+package vpython;
+
+// RuntimePins defines the default CPython, uv, and virtualenv CIPD pins
+// embedded in vpython3.
+message RuntimePins {
+  // Default CPython major.minor track for standard UV specs (e.g., "3.11").
+  string default_python_track = 1;
+
+  // Default CPython major.minor track for legacy .vpython3 specs without
+  // python_version and spec-less runs (e.g., "3.8").
+  string legacy_default_python_track = 2;
+
+  // Pinned prebuilt uv package ("infra/3pp/tools/uv/${platform}").
+  CIPDPlatformPin uv = 3;
+
+  // Declared CPython major.minor tracks supported by vpython3.
+  repeated PythonTrack python_tracks = 4;
+}
+
+// CIPDPlatformPin pins a per-platform CIPD package by human-readable version
+// tag and resolved per-platform SHA-256 instance IDs.
+message CIPDPlatformPin {
+  // Human-readable CIPD version tag (e.g., "version:3@3.11.9.chromium.41").
+  string tag = 1;
+
+  // Resolved CIPD SHA-256 instance IDs keyed by CIPD ${platform}
+  // (e.g., "linux-amd64").
+  map<string, string> instances = 2;
+}
+
+// CIPDPin pins a platform-independent CIPD package by human-readable version
+// tag and resolved SHA-256 instance ID.
+message CIPDPin {
+  // Human-readable CIPD version tag (e.g., "version:2@20.25.1.chromium.8").
+  string tag = 1;
+
+  // Resolved CIPD SHA-256 instance ID.
+  string instance = 2;
+}
+
+// PythonTrack defines a supported CPython major.minor track and its pinned
+// CIPD runtime packages.
+message PythonTrack {
+  // Major.minor track identifier (e.g., "3.8", "3.11", "3.14").
+  string version = 1;
+
+  // Pinned CPython package ("infra/3pp/tools/cpython3/${platform}").
+  CIPDPlatformPin cpython = 2;
+
+  // Optional pinned legacy virtualenv package ("infra/3pp/tools/virtualenv").
+  // Omitted on UV-only tracks (such as 3.14).
+  CIPDPin virtualenv = 3;
+}
