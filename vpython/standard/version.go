@@ -49,21 +49,36 @@ var pep440Regex = regexp.MustCompile(`^([1-9]\d*!)?(0|[1-9]\d*)(\.(0|[1-9]\d*))*
 // baseReleaseRegex extracts the leading major.minor.patch release digits blocks sequence.
 var baseReleaseRegex = regexp.MustCompile(`^v?(\d+(?:\.\d+){0,2})`)
 
+// defaultSupportedTracks lists the legacy default CPython major.minor tracks
+// accepted by ParseChromiumBuild when no RuntimePins config is supplied.
+var defaultSupportedTracks = []string{"3.8", "3.11", "3.14"}
+
 // chromiumBuildRegex matches an exact 3pp CPython build constraint or version
-// string for the supported major.minor tracks (3.8, 3.11, 3.14), such as
-// "3.14.8.chromium.1", "==3.14.8.chromium.1", or "2@3.11.8.chromium.35".
-var chromiumBuildRegex = regexp.MustCompile(`^\s*(?:===|==)?\s*v?(?:([1-9]\d*)[@!])?((3\.(?:8|11|14))\.\d+\.chromium\.\d+)\s*$`)
+// string such as "3.14.8.chromium.1", "==3.14.8.chromium.1", or
+// "2@3.11.8.chromium.35".
+var chromiumBuildRegex = regexp.MustCompile(`^\s*(?:===|==)?\s*v?(?:([1-9]\d*)[@!])?((\d+\.\d+)\.\d+\.chromium\.\d+)\s*$`)
 
 // ParseChromiumBuild extracts the major.minor track, normalized build version,
 // and CIPD version tag from an exact 3pp CPython build string or equality
 // constraint (e.g. "==3.14.8.chromium.1" or "3.11.9.chromium.35"). Only the
-// supported 3.8, 3.11, and 3.14 tracks are accepted.
+// default 3.8, 3.11, and 3.14 tracks are accepted; use
+// ParseChromiumBuildForTracks to validate against an arbitrary track list.
 func ParseChromiumBuild(s string) (track, build, cipdVersion string, ok bool) {
+	return ParseChromiumBuildForTracks(s, defaultSupportedTracks)
+}
+
+// ParseChromiumBuildForTracks extracts the major.minor track, normalized build
+// version, and CIPD version tag from an exact 3pp CPython build string or
+// equality constraint, accepting only tracks present in tracks.
+func ParseChromiumBuildForTracks(s string, tracks []string) (track, build, cipdVersion string, ok bool) {
 	m := chromiumBuildRegex.FindStringSubmatch(s)
 	if m == nil {
 		return "", "", "", false
 	}
 	epoch, rawBuild, track := m[1], m[2], m[3]
+	if !slices.Contains(tracks, track) {
+		return "", "", "", false
+	}
 	if epoch == "" {
 		epoch = "3"
 	}
@@ -311,7 +326,6 @@ func releaseTail(raw string) string {
 // It strictly selects the HIGHEST available version that satisfies the constraint list,
 // returning an error if no interpreters qualify.
 func MatchInterpreter(constraintStr string, available []string) (string, error) {
-	// If the list of available interpreters is empty, fail fast!
 	if len(available) == 0 {
 		return "", fmt.Errorf("no available python interpreters found")
 	}
@@ -328,11 +342,12 @@ func MatchInterpreter(constraintStr string, available []string) (string, error) 
 		if err != nil {
 			continue
 		}
-		if c.isSatisfied(v) {
-			if bestTarget == "" || bestVer.LessThan(v) {
-				bestTarget = av
-				bestVer = v
-			}
+		if !c.isSatisfied(v) {
+			continue
+		}
+		if bestTarget == "" || bestVer.LessThan(v) {
+			bestTarget = av
+			bestVer = v
 		}
 	}
 
@@ -343,24 +358,55 @@ func MatchInterpreter(constraintStr string, available []string) (string, error) 
 }
 
 // ResolveTargetVersion matches a constraint string against available Python
-// runtime versions, preferring defaultVer when it is present in available and
-// satisfies constraintStr, and falling back to MatchInterpreter otherwise.
+// runtime versions. When defaultVer is set, it prefers defaultVer if present
+// and satisfied, then the lowest matching version >= defaultVer, and otherwise
+// the highest matching version < defaultVer. When defaultVer is empty, it falls
+// back to the highest matching version.
 func ResolveTargetVersion(constraintStr, defaultVer string, available []string) (string, error) {
-	if track, build, _, ok := ParseChromiumBuild(constraintStr); ok && slices.Contains(available, track) {
+	if _, build, _, ok := ParseChromiumBuildForTracks(constraintStr, available); ok {
 		return build, nil
 	}
-	if defaultVer != "" && slices.Contains(available, defaultVer) {
-		c, err := parseConstraint(constraintStr)
-		if err != nil {
-			return "", fmt.Errorf("failed to parse constraint %q: %w", constraintStr, err)
+	if defaultVer == "" {
+		return MatchInterpreter(constraintStr, available)
+	}
+	if len(available) == 0 {
+		return "", fmt.Errorf("no available python interpreters found")
+	}
+	c, err := parseConstraint(constraintStr)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse constraint %q: %w", constraintStr, err)
+	}
+	defV, err := ParseVersion(defaultVer)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse default version %q: %w", defaultVer, err)
+	}
+	if slices.Contains(available, defaultVer) && c.isSatisfied(defV) {
+		return defaultVer, nil
+	}
+
+	var bestAbove, bestBelow string
+	var bestAboveVer, bestBelowVer Version
+	for _, av := range available {
+		v, err := ParseVersion(av)
+		if err != nil || !c.isSatisfied(v) {
+			continue
 		}
-		defV, err := ParseVersion(defaultVer)
-		if err != nil {
-			return "", fmt.Errorf("failed to parse default version %q: %w", defaultVer, err)
-		}
-		if c.isSatisfied(defV) {
-			return defaultVer, nil
+		if !v.LessThan(defV) {
+			if bestAbove == "" || v.LessThan(bestAboveVer) {
+				bestAbove = av
+				bestAboveVer = v
+			}
+		} else if bestBelow == "" || bestBelowVer.LessThan(v) {
+			bestBelow = av
+			bestBelowVer = v
 		}
 	}
-	return MatchInterpreter(constraintStr, available)
+
+	if bestAbove != "" {
+		return bestAbove, nil
+	}
+	if bestBelow != "" {
+		return bestBelow, nil
+	}
+	return "", fmt.Errorf("no available python interpreters satisfy constraint %q (available: %v)", constraintStr, available)
 }
