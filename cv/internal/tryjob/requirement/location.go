@@ -112,25 +112,25 @@ func compileLocationFilters(locationFilters []*cfgpb.Verifiers_Tryjob_Builder_Lo
 	for i, lf := range locationFilters {
 		var err error
 		if lf.GerritHostRegexp != "" {
-			ret[i].hostRE, err = regexp.Compile(fmt.Sprintf("^%s$", lf.GerritHostRegexp))
+			ret[i].hostRE, err = regexp.Compile(fmt.Sprintf("^(?:%s)$", lf.GerritHostRegexp))
 			if err != nil {
 				return nil, err
 			}
 		}
 		if lf.GerritProjectRegexp != "" {
-			ret[i].projectRE, err = regexp.Compile(fmt.Sprintf("^%s$", lf.GerritProjectRegexp))
+			ret[i].projectRE, err = regexp.Compile(fmt.Sprintf("^(?:%s)$", lf.GerritProjectRegexp))
 			if err != nil {
 				return nil, err
 			}
 		}
 		if lf.GerritRefRegexp != "" {
-			ret[i].refRE, err = regexp.Compile(fmt.Sprintf("^%s$", lf.GerritRefRegexp))
+			ret[i].refRE, err = regexp.Compile(fmt.Sprintf("^(?:%s)$", lf.GerritRefRegexp))
 			if err != nil {
 				return nil, err
 			}
 		}
 		if lf.PathRegexp != "" {
-			ret[i].pathRE, err = regexp.Compile(fmt.Sprintf("^%s$", lf.PathRegexp))
+			ret[i].pathRE, err = regexp.Compile(fmt.Sprintf("^(?:%s)$", lf.PathRegexp))
 			if err != nil {
 				return nil, err
 			}

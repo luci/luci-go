@@ -15,6 +15,7 @@
 package requirement
 
 import (
+	"context"
 	"testing"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
@@ -256,4 +257,191 @@ func TestLocationFilterMatch(t *testing.T) {
 			assert.Loosely(t, included, should.BeTrue)
 		})
 	})
+}
+
+func TestLocationFilterMatchAlternation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		defaultHost    = "x-review.googlesource.com"
+		defaultProject = "gp"
+		defaultRef     = "refs/heads/main"
+		defaultPath    = "foo.txt"
+	)
+
+	makeCL := func(host, project, ref string, paths []string) *run.RunCL {
+		return &run.RunCL{
+			ID: common.CLID(1234),
+			Detail: &changelist.Snapshot{
+				Kind: &changelist.Snapshot_Gerrit{
+					Gerrit: &changelist.Gerrit{
+						Info: &gerritpb.ChangeInfo{
+							Project:         project,
+							Ref:             ref,
+							CurrentRevision: "deadbeef",
+							Revisions: map[string]*gerritpb.RevisionInfo{
+								"deadbeef": {
+									Commit: &gerritpb.CommitInfo{
+										Parents: []*gerritpb.CommitInfo_Parent{
+											{Id: "parentSha"},
+										},
+									},
+								},
+							},
+						},
+						Host:  host,
+						Files: paths,
+					},
+				},
+			},
+		}
+	}
+
+	cases := []struct {
+		name    string
+		filter  *cfgpb.Verifiers_Tryjob_Builder_LocationFilter
+		host    string
+		project string
+		ref     string
+		path    string
+		want    bool
+	}{
+		{
+			name:   "path_regexp matches first branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "a",
+			want:   true,
+		},
+		{
+			name:   "path_regexp matches middle branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "b",
+			want:   true,
+		},
+		{
+			name:   "path_regexp matches last branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "c",
+			want:   true,
+		},
+		{
+			name:   "path_regexp anchors end of first branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "a/extra",
+			want:   false,
+		},
+		{
+			name:   "path_regexp anchors middle branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "dir/b/file",
+			want:   false,
+		},
+		{
+			name:   "path_regexp anchors start of last branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{PathRegexp: "a|b|c"},
+			path:   "extra/c",
+			want:   false,
+		},
+		{
+			name:   "gerrit_host_regexp matches branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritHostRegexp: "a.example.com|b.example.com|c.example.com"},
+			host:   "b.example.com",
+			want:   true,
+		},
+		{
+			name:   "gerrit_host_regexp anchors first branch end",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritHostRegexp: "a.example.com|b.example.com|c.example.com"},
+			host:   "a.example.com.evil.com",
+			want:   false,
+		},
+		{
+			name:   "gerrit_host_regexp anchors middle branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritHostRegexp: "a.example.com|b.example.com|c.example.com"},
+			host:   "sub.b.example.com.evil.com",
+			want:   false,
+		},
+		{
+			name:   "gerrit_host_regexp anchors last branch start",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritHostRegexp: "a.example.com|b.example.com|c.example.com"},
+			host:   "evil-c.example.com",
+			want:   false,
+		},
+		{
+			name:    "gerrit_project_regexp matches branch",
+			filter:  &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritProjectRegexp: "proj-a|proj-b|proj-c"},
+			project: "proj-b",
+			want:    true,
+		},
+		{
+			name:    "gerrit_project_regexp anchors first branch end",
+			filter:  &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritProjectRegexp: "proj-a|proj-b|proj-c"},
+			project: "proj-a-extra",
+			want:    false,
+		},
+		{
+			name:    "gerrit_project_regexp anchors middle branch",
+			filter:  &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritProjectRegexp: "proj-a|proj-b|proj-c"},
+			project: "x/proj-b/y",
+			want:    false,
+		},
+		{
+			name:    "gerrit_project_regexp anchors last branch start",
+			filter:  &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritProjectRegexp: "proj-a|proj-b|proj-c"},
+			project: "extra/proj-c",
+			want:    false,
+		},
+		{
+			name:   "gerrit_ref_regexp matches branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritRefRegexp: "refs/heads/a|refs/heads/b|refs/heads/c"},
+			ref:    "refs/heads/b",
+			want:   true,
+		},
+		{
+			name:   "gerrit_ref_regexp anchors first branch end",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritRefRegexp: "refs/heads/a|refs/heads/b|refs/heads/c"},
+			ref:    "refs/heads/a-extra",
+			want:   false,
+		},
+		{
+			name:   "gerrit_ref_regexp anchors middle branch",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritRefRegexp: "refs/heads/a|refs/heads/b|refs/heads/c"},
+			ref:    "x/refs/heads/b/y",
+			want:   false,
+		},
+		{
+			name:   "gerrit_ref_regexp anchors last branch start",
+			filter: &cfgpb.Verifiers_Tryjob_Builder_LocationFilter{GerritRefRegexp: "refs/heads/a|refs/heads/b|refs/heads/c"},
+			ref:    "extra/refs/heads/c",
+			want:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			host := tc.host
+			if host == "" {
+				host = defaultHost
+			}
+			project := tc.project
+			if project == "" {
+				project = defaultProject
+			}
+			ref := tc.ref
+			if ref == "" {
+				ref = defaultRef
+			}
+			path := tc.path
+			if path == "" {
+				path = defaultPath
+			}
+			included, err := locationFilterMatch(
+				context.Background(),
+				[]*cfgpb.Verifiers_Tryjob_Builder_LocationFilter{tc.filter},
+				[]*run.RunCL{makeCL(host, project, ref, []string{path})},
+			)
+			assert.NoErr(t, err)
+			assert.That(t, included, should.Equal(tc.want))
+		})
+	}
 }
