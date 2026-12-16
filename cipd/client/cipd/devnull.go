@@ -55,6 +55,6 @@ func (storageDevNull) upload(ctx context.Context, url string, data io.ReadSeeker
 	return mkDevNullErr("storage", "upload")
 }
 
-func (storageDevNull) download(ctx context.Context, url string, output io.WriteSeeker, h hash.Hash) error {
+func (storageDevNull) download(ctx context.Context, url string, output io.Writer, h hash.Hash) error {
 	return mkDevNullErr("storage", "download")
 }

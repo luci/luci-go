@@ -62,7 +62,7 @@ const (
 // Fetcher knows how to populate a file in the cache given its pin.
 //
 // It must check the hash of the downloaded package matches the pin.
-type Fetcher func(ctx context.Context, service string, pin common.Pin, f io.WriteSeeker) error
+type Fetcher func(ctx context.Context, service string, pin common.Pin, f io.Writer) error
 
 // ErrNoFetcher is the error returned when an InstanceCache is configured with
 // a nil Fetcher but is missing data.

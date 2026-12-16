@@ -75,14 +75,8 @@ func (s *mockedStorage) upload(ctx context.Context, url string, data io.ReadSeek
 	return err
 }
 
-func (s *mockedStorage) download(ctx context.Context, url string, output io.WriteSeeker, h hash.Hash) error {
+func (s *mockedStorage) download(ctx context.Context, url string, output io.Writer, h hash.Hash) error {
 	atomic.AddInt64(&s.downloadCount, 1)
-
-	// Mimic the real storage behavioral patterns.
-	h.Reset()
-	if _, err := output.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 
 	if s.err != nil {
 		return s.err

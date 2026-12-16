@@ -145,7 +145,7 @@ var (
 	// ClientPackage is a package with the CIPD client. Used during self-update.
 	ClientPackage = "infra/tools/cipd/${platform}"
 	// UserAgent is HTTP user agent string for CIPD client.
-	UserAgent = "cipd 2.10.5"
+	UserAgent = "cipd 2.10.6"
 )
 
 func init() {
@@ -315,7 +315,7 @@ type Client interface {
 	// It verifies that the package hash matches pin.InstanceID, but does it while
 	// writing to 'output', so expect to discard all data there if FetchInstanceTo
 	// returns an error.
-	FetchInstanceTo(ctx context.Context, pin common.Pin, output io.WriteSeeker) error
+	FetchInstanceTo(ctx context.Context, pin common.Pin, output io.Writer) error
 
 	// ListPackages returns a list packages and prefixes under the given prefix.
 	ListPackages(ctx context.Context, prefix string, recursive, includeHidden bool) ([]string, error)
@@ -2087,7 +2087,7 @@ func (c *clientImpl) FetchInstance(ctx context.Context, pin common.Pin) (src pkg
 	return res.Source, nil
 }
 
-func (c *clientImpl) FetchInstanceTo(ctx context.Context, pin common.Pin, output io.WriteSeeker) (err error) {
+func (c *clientImpl) FetchInstanceTo(ctx context.Context, pin common.Pin, output io.Writer) (err error) {
 	defer func() {
 		cipderr.AttachDetails(&err, cipderr.Details{
 			Package: pin.PackageName,
@@ -2131,7 +2131,7 @@ func (c *clientImpl) FetchInstanceTo(ctx context.Context, pin common.Pin, output
 
 // remoteFetchInstance fetches the package file into 'output' and verifies its
 // hash along the way. Assumes 'pin' is already validated.
-func (c *clientImpl) remoteFetchInstance(ctx context.Context, serviceURL string, pin common.Pin, output io.WriteSeeker) (err error) {
+func (c *clientImpl) remoteFetchInstance(ctx context.Context, serviceURL string, pin common.Pin, output io.Writer) (err error) {
 	if serviceURL != c.ServiceURL {
 		return errors.Fmt("invalid remoteFetchInstance: bad service url: %q != %q", serviceURL, c.ServiceURL)
 	}

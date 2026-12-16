@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/net/context/ctxhttp"
@@ -39,8 +40,12 @@ const (
 	uploadChunkSize int64 = 4 * 1024 * 1024
 	// uploadMaxErrors is the number of transient errors after which upload is aborted.
 	uploadMaxErrors = 20
-	// downloadMaxAttempts is how many times to retry a download on errors.
+	// downloadMaxAttempts is how many consecutive non-progress errors are
+	// tolerated before aborting a download.
 	downloadMaxAttempts = 10
+	// downloadMaxTotalAttempts caps total HTTP attempts across resumed chunks so
+	// trickle responses cannot loop indefinitely.
+	downloadMaxTotalAttempts = 100
 )
 
 func isTemporaryNetError(err error) bool {
@@ -69,7 +74,7 @@ func isTemporaryHTTPError(statusCode int) bool {
 
 type storage interface {
 	upload(ctx context.Context, url string, data io.ReadSeeker) error
-	download(ctx context.Context, url string, output io.WriteSeeker, h hash.Hash) error
+	download(ctx context.Context, url string, output io.Writer, h hash.Hash) error
 }
 
 // storageImpl implements 'storage' via Google Storage signed URLs.
@@ -233,21 +238,68 @@ func (s *storageImpl) getNextOffset(ctx context.Context, url string, length int6
 	return offset, err
 }
 
-// TODO(vadimsh): Use resumable download protocol.
+// writeErrWriter records the first write error from the underlying writer so
+// callers can distinguish output write failures from upstream read failures.
+type writeErrWriter struct {
+	w   io.Writer
+	err error
+}
 
-func (s *storageImpl) download(ctx context.Context, url string, output io.WriteSeeker, h hash.Hash) error {
-	// download is a separate function to be able to use deferred close.
-	download := func(out io.Writer, src io.ReadCloser, totalLen int64) error {
-		defer src.Close()
-		r, cancel := ui.MonitorReader(ctx, src, "Fetching", totalLen)
-		defer cancel()
-
-		_, err := io.Copy(out, r)
-		if err != nil {
-			return cipderr.IO.Apply(errors.Fmt("writing to the output instance file: %w", err))
-		}
-		return nil
+func (w *writeErrWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
 	}
+	return n, err
+}
+
+func (s *storageImpl) download(ctx context.Context, url string, output io.Writer, h hash.Hash) error {
+	ow := &writeErrWriter{w: output}
+	mw := io.MultiWriter(ow, h)
+
+	var out io.Writer
+	var cancel func()
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
+
+	// TODO(iannucci): Implement parallel downloads? In theory cipd should
+	// already achieve download parallelism during `ensure` operations which
+	// request multiple packages to be installed. However this can break down in
+	// practice:
+	//   * Environments which call cipd pkg-fetch or ensure/export with only one
+	//     package.
+	//   * Situations where one package is MUCH larger than the rest (so we end up
+	//     waiting, pulling down bytes through a single TCP stream).
+	//
+	// However, this would need to be implemented carefully because we still
+	// need to update the checksum state (and we wouldn't be able to do this
+	// without buffering). However, we could potentially implement something like
+	// an N-chunk 'leapfrog' system where we allow N downloaders which save the
+	// next N chunks into memory buffers - when those chunks complete, we flush
+	// them through the hash and writer (and this will then free up a slot for
+	// the next chunk).
+	//
+	// We should be able to do this by just *assuming* that we can fetch chunk
+	// sizes of e.g. 2MB. GCS should give us back a 206 if it has some or all of
+	// the chunk (and it's Content-Length header will tell us the TOTAL size).
+	// Then if there is more, we can issue additional chunk requests based off
+	// the original Content-Length response header.
+	//
+	// This would need to have a configurable chunk size, as well as maximum
+	// parallelism across all `download` calls (including 1 to indicate no
+	// parallelism). This means that storageImpl will need to have a semaphore of
+	// sorts for download calls to borrow chunks against this per-process limit
+	// (maybe we can pre-factor the process wide download parallelism limit into
+	// a safe semaphore we can share between both top-level download attempts as
+	// well as additional chunks-in-a-download. This would allow you to tightly
+	// control how much extra memory is used for buffering. These should be
+	// controllable at the CLI via envvars. Each chunk will need to do its own
+	// partial retries, which probably means the guts of this download function
+	// should be refactored. If any chunk runs out of retries, we should fail the
+	// whole download.
 
 	// reportTransientError logs the error and sleep few seconds.
 	reportTransientError := func(msg string, args ...any) {
@@ -258,32 +310,35 @@ func (s *storageImpl) download(ctx context.Context, url string, output io.WriteS
 		clock.Sleep(ctx, 2*time.Second)
 	}
 
+	var fetchedSoFar int64
+	totalSize := int64(-1)
+	noProgressErrs := 0
+
 	// Download the actual data (several attempts).
-	for range downloadMaxAttempts {
+	for range downloadMaxTotalAttempts {
+		if noProgressErrs >= downloadMaxAttempts {
+			break
+		}
+
 		// Context canceled?
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		// Rewind output to zero offset.
-		h.Reset()
-		_, err := output.Seek(0, io.SeekStart)
-		if err != nil {
-			return cipderr.IO.Apply(errors.Fmt("seeking output instance file: %w", err))
-		}
-
 		// Send the request.
 		logging.Infof(ctx, "Connecting...")
-		var req *http.Request
-		var resp *http.Response
-		req, err = http.NewRequest("GET", url, nil)
+		req, err := http.NewRequest("GET", url, nil)
 		if err != nil {
 			return cipderr.CAS.Apply(errors.Fmt("initializing GET request: %w", err))
 		}
 		req.Header.Set("User-Agent", s.userAgent)
-		resp, err = ctxhttp.Do(ctx, s.client, req)
+		if fetchedSoFar > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", fetchedSoFar))
+		}
+		resp, err := ctxhttp.Do(ctx, s.client, req)
 		if err != nil {
 			if isTemporaryNetError(err) {
+				noProgressErrs++
 				reportTransientError("Failed to connect: %s", err)
 				continue
 			}
@@ -293,8 +348,20 @@ func (s *storageImpl) download(ctx context.Context, url string, output io.WriteS
 		// Transient error, retry.
 		if isTemporaryHTTPError(resp.StatusCode) {
 			resp.Body.Close()
+			noProgressErrs++
 			reportTransientError("Transient HTTP error %d", resp.StatusCode)
 			continue
+		}
+
+		// Handle 416 if a previous attempt already received every byte before
+		// encountering a stream close error.
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && fetchedSoFar > 0 {
+			contentRange := resp.Header.Get("Content-Range")
+			_ = resp.Body.Close()
+			if (totalSize >= 0 && fetchedSoFar == totalSize) || contentRange == fmt.Sprintf("bytes */%d", fetchedSoFar) {
+				return nil
+			}
+			return cipderr.CAS.Apply(errors.Fmt("storage server replied with HTTP code %d", resp.StatusCode))
 		}
 
 		// Fatal error, abort.
@@ -303,9 +370,44 @@ func (s *storageImpl) download(ctx context.Context, url string, output io.WriteS
 			return cipderr.CAS.Apply(errors.Fmt("storage server replied with HTTP code %d", resp.StatusCode))
 		}
 
+		// Validate status and Content-Range so we never append out-of-sync bytes.
+		if fetchedSoFar == 0 {
+			if resp.StatusCode != http.StatusOK {
+				_ = resp.Body.Close()
+				return cipderr.CAS.Apply(errors.Fmt("unexpected HTTP status %d on initial download", resp.StatusCode))
+			}
+			if resp.ContentLength >= 0 {
+				totalSize = resp.ContentLength
+			}
+		} else {
+			if resp.StatusCode != http.StatusPartialContent {
+				_ = resp.Body.Close()
+				return cipderr.CAS.Apply(errors.Fmt("unexpected HTTP status %d when resuming download at offset %d", resp.StatusCode, fetchedSoFar))
+			}
+			crHeader := resp.Header.Get("Content-Range")
+			if !strings.HasPrefix(crHeader, fmt.Sprintf("bytes %d-", fetchedSoFar)) {
+				_ = resp.Body.Close()
+				return cipderr.CAS.Apply(errors.Fmt("unexpected Content-Range %q when resuming download at offset %d", crHeader, fetchedSoFar))
+			}
+		}
+
+		if out == nil {
+			out, _, cancel = ui.MonitorWriter(ctx, mw, "Fetching", totalSize)
+		}
+
 		// Try to fetch (will close resp.Body when done).
-		err = download(io.MultiWriter(output, h), resp.Body, resp.ContentLength)
+		written, err := io.Copy(out, resp.Body)
+		resp.Body.Close()
+		if ow.err != nil {
+			return cipderr.IO.Apply(errors.Fmt("writing to the output instance file: %w", ow.err))
+		}
+		fetchedSoFar += written
 		if err != nil {
+			if written > 0 {
+				noProgressErrs = 0
+			} else {
+				noProgressErrs++
+			}
 			reportTransientError("Transient error: %s", err)
 			continue
 		}

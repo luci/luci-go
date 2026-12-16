@@ -597,9 +597,9 @@ func IsCorruptionError(err error) bool {
 
 // calculateHash reads the entire file, passing it through the digester.
 func calculateHash(ctx context.Context, src pkg.Source, h hash.Hash) error {
-	r, cancel := ui.MonitorReader(ctx, io.NewSectionReader(src, 0, src.Size()), "Hashing", src.Size())
+	w, _, cancel := ui.MonitorWriter(ctx, h, "Hashing", src.Size())
 	defer cancel()
-	_, err := io.Copy(h, r)
+	_, err := io.Copy(w, io.NewSectionReader(src, 0, src.Size()))
 	if err != nil {
 		return cipderr.IO.Apply(errors.Fmt("calculating instance file hash: %w", err))
 	}

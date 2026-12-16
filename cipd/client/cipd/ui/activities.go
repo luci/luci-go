@@ -164,45 +164,62 @@ func CurrentActivity(ctx context.Context) Activity {
 	return &primitiveActivity{logger: logging.GetFactory(ctx)}
 }
 
-// MonitorReader returns an io.Reader wrapping `reader` which tracks progress
+// MonitorWriter returns an io.Writer wrapping `writer` which tracks progress
 // at a constant rate of 120fps.
+//
+// This also provides a function you can use to reset the `total` for the
+// progress monitor, in case you need to set this after the monitor starts.
 //
 // The caller must call `cancel` when they are done with the monitor to avoid
 // leaking threads.
-func MonitorReader(ctx context.Context, reader io.Reader, title string, total int64) (io.Reader, func()) {
+func MonitorWriter(ctx context.Context, writer io.Writer, title string, total int64) (io.Writer, func(newTotal int64), func()) {
+	if total < 0 {
+		total = 0
+	}
 	act := CurrentActivity(ctx)
 	act.Progress(ctx, title, UnitBytes, 0, total)
 
-	ctx, innerCancel := context.WithCancel(ctx)
+	innerCtx, innerCancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 
-	prog := &progressReader{reader: reader}
+	prog := &progressWriter{writer: writer}
+
+	realTotal := atomic.Int64{}
+	realTotal.Store(total)
 
 	go func() {
 		defer close(done)
 
 		lim := rate.NewLimiter(rate.Every(time.Second/120), 1)
-		totalptr := &prog.total
-		for lim.Wait(ctx) == nil {
-			act.Progress(ctx, title, UnitBytes, totalptr.Load(), total)
+		curptr := &prog.total
+		for lim.Wait(innerCtx) == nil {
+			act.Progress(ctx, title, UnitBytes, curptr.Load(), realTotal.Load())
 		}
 	}()
 
-	return prog, func() {
+	setTotal := func(newTotal int64) {
+		if newTotal < 0 {
+			newTotal = 0
+		}
+		realTotal.Store(newTotal)
+	}
+
+	return prog, setTotal, func() {
 		innerCancel()
 		<-done
+		act.Progress(ctx, title, UnitBytes, prog.total.Load(), realTotal.Load())
 	}
 }
 
-type progressReader struct {
-	reader io.Reader
+type progressWriter struct {
+	writer io.Writer
 	total  atomic.Int64
 }
 
-var _ io.Reader = (*progressReader)(nil)
+var _ io.Writer = (*progressWriter)(nil)
 
-func (r *progressReader) Read(p []byte) (n int, err error) {
-	amt, err := r.reader.Read(p)
+func (r *progressWriter) Write(p []byte) (n int, err error) {
+	amt, err := r.writer.Write(p)
 	r.total.Add(int64(amt))
 	return amt, err
 }

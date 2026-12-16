@@ -52,7 +52,7 @@ type trackingFetcher struct {
 }
 
 // fetch can be used as InstanceCache.Fetcher.
-func (f *trackingFetcher) fetch(ctx context.Context, service string, pin common.Pin, w io.WriteSeeker) error {
+func (f *trackingFetcher) fetch(ctx context.Context, service string, pin common.Pin, w io.Writer) error {
 	fetchID := f.calls.Add(1)
 	if f.errFn != nil {
 		if err := f.errFn(fetchID); err != nil {

@@ -149,7 +149,7 @@ func (c *clientPool) close(ctx context.Context) {
 
 // fetchInstanceTo forwards to [Client.FetchInstanceTo] for the correct client
 // based on `serviceURL`.
-func (c *clientPool) fetchInstanceTo(ctx context.Context, serviceURL string, pin common.Pin, f io.WriteSeeker) error {
+func (c *clientPool) fetchInstanceTo(ctx context.Context, serviceURL string, pin common.Pin, f io.Writer) error {
 	cli, err := c.client(ctx, serviceURL)
 	if err != nil {
 		return err
