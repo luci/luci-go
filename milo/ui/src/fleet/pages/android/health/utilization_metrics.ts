@@ -305,6 +305,59 @@ const maxOpt = (
   return next > prev ? next : prev;
 };
 
+const EMPTY_PEAKS: AndroidHealthSnapshot['peaks'] = {
+  healthPct: undefined,
+  testingPct: undefined,
+  idlePct: undefined,
+  fleetTaskPct: undefined,
+  brokenPct: undefined,
+  inServiceTestingPct: undefined,
+  operationalPct: undefined,
+};
+
+/**
+ * Builds an `AndroidHealthSnapshot` from a single normalized breakdown and
+ * optional 72h hourly peak ratios. Shared by full 72h series summaries and
+ * single-hour chart hover tooltips.
+ */
+export const buildAndroidHealthSnapshot = (
+  breakdown: NumericBreakdown,
+  peaks: AndroidHealthSnapshot['peaks'] = EMPTY_PEAKS,
+  latestTimestampMs?: number,
+): AndroidHealthSnapshot => {
+  const testing = Math.round(breakdown.testing);
+  const idle = Math.round(breakdown.idle);
+  const fleetTask = Math.round(breakdown.fleetTask);
+  const broken = Math.round(breakdown.broken);
+  const healthy = testing + idle + fleetTask;
+  const total = healthy + broken;
+
+  return {
+    hasData: breakdown.total > 0,
+    latestTimestampMs,
+    current: breakdown,
+    deviceCounts: {
+      testing,
+      idle,
+      fleetTask,
+      broken,
+      healthy,
+      total,
+    },
+    healthPct: computeDerivedMetric(breakdown, 'health_pct'),
+    testingPct: computeDerivedMetric(breakdown, 'testing_pct'),
+    idlePct: computeDerivedMetric(breakdown, 'idle_pct'),
+    fleetTaskPct: computeDerivedMetric(breakdown, 'fleet_task_pct'),
+    brokenPct: computeDerivedMetric(breakdown, 'broken_pct'),
+    inServiceTestingPct: computeDerivedMetric(
+      breakdown,
+      'in_service_testing_pct',
+    ),
+    operationalPct: computeDerivedMetric(breakdown, 'operational_pct'),
+    peaks,
+  };
+};
+
 /**
  * Summarizes the freshest hourly bucket (current % and raw device counts) and
  * 72h hourly peak percentages across all valid buckets in `points`.
@@ -360,36 +413,9 @@ export const summarizeAndroidHealthSnapshot = (
     }
   }
 
-  const testing = Math.round(latestBreakdown.testing);
-  const idle = Math.round(latestBreakdown.idle);
-  const fleetTask = Math.round(latestBreakdown.fleetTask);
-  const broken = Math.round(latestBreakdown.broken);
-  const healthy = testing + idle + fleetTask;
-  const total = healthy + broken;
-
-  return {
-    hasData: latestBreakdown.total > 0,
-    latestTimestampMs: latestTsMs,
-    current: latestBreakdown,
-    deviceCounts: {
-      testing,
-      idle,
-      fleetTask,
-      broken,
-      healthy,
-      total,
-    },
-    healthPct: computeDerivedMetric(latestBreakdown, 'health_pct'),
-    testingPct: computeDerivedMetric(latestBreakdown, 'testing_pct'),
-    idlePct: computeDerivedMetric(latestBreakdown, 'idle_pct'),
-    fleetTaskPct: computeDerivedMetric(latestBreakdown, 'fleet_task_pct'),
-    brokenPct: computeDerivedMetric(latestBreakdown, 'broken_pct'),
-    inServiceTestingPct: computeDerivedMetric(
-      latestBreakdown,
-      'in_service_testing_pct',
-    ),
-    operationalPct: computeDerivedMetric(latestBreakdown, 'operational_pct'),
-    peaks: {
+  return buildAndroidHealthSnapshot(
+    latestBreakdown,
+    {
       healthPct: peakHealth,
       testingPct: peakTesting,
       idlePct: peakIdle,
@@ -398,7 +424,8 @@ export const summarizeAndroidHealthSnapshot = (
       inServiceTestingPct: peakInService,
       operationalPct: peakOperational,
     },
-  };
+    latestTsMs,
+  );
 };
 
 export interface Utilization24hDelta {
