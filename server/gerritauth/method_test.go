@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -35,29 +34,37 @@ import (
 func TestAuthMethod(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		const expectedHeader = "X-Gerrit-Auth"
-		const expectedAudience = "good-audience"
+	const expectedHeader = "X-Gerrit-Auth"
+	const expectedAudience = "good-audience"
 
-		assertedUser := AssertedUser{
-			AccountID:      12345,
-			Emails:         []string{"xyz@example.com", "abc@example.com"},
-			PreferredEmail: "abc@example.com",
-		}
-		assertedChange := AssertedChange{
-			Host:         "some-host",
-			Repository:   "some/repo",
-			ChangeNumber: 99999,
-		}
+	assertedUser := AssertedUser{
+		AccountID:      12345,
+		Emails:         []string{"xyz@example.com", "abc@example.com"},
+		PreferredEmail: "abc@example.com",
+	}
+	assertedChange := AssertedChange{
+		Host:         "some-host",
+		Repository:   "some/repo",
+		ChangeNumber: 99999,
+	}
 
-		now := time.Unix(1500000000, 0).UTC()
+	now := time.Unix(1500000000, 0).UTC()
+
+	type fixture struct {
+		method     *AuthMethod
+		prepareJWT func(tok gerritJWT) string
+		call       func(tok string) (*auth.User, error)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx, _ := testclock.UseTime(context.Background(), now)
 
 		signer := signingtest.NewSigner(nil)
 		certs, _ := signer.Certificates(ctx)
 		goodKeyID := signer.KeyNameForTest()
 
-		method := AuthMethod{
+		method := &AuthMethod{
 			Header:         expectedHeader,
 			SignerAccounts: []string{"trusted-issuer"},
 			Audience:       expectedAudience,
@@ -65,6 +72,7 @@ func TestAuthMethod(t *testing.T) {
 		}
 
 		prepareJWT := func(tok gerritJWT) string {
+			t.Helper()
 			bodyBlob, err := json.Marshal(&tok)
 			assert.Loosely(t, err, should.BeNil)
 			b64hdr := base64.RawURLEncoding.EncodeToString([]byte(
@@ -83,128 +91,144 @@ func TestAuthMethod(t *testing.T) {
 			return user, err
 		}
 
-		t.Run("Success", func(t *ftt.Test) {
-			token := prepareJWT(gerritJWT{
-				Iss:            "trusted-issuer",
-				Aud:            expectedAudience,
-				Exp:            now.Add(5 * time.Minute).Unix(),
-				AssertedUser:   assertedUser,
-				AssertedChange: assertedChange,
-			})
-			user, err := call(token)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, user, should.Match(&auth.User{
-				Identity: "user:abc@example.com",
-				Email:    "abc@example.com",
-				Extra: &AssertedInfo{
-					JWT:    token,
-					User:   assertedUser,
-					Change: assertedChange,
-				},
-			}))
-		})
+		return &fixture{
+			method:     method,
+			prepareJWT: prepareJWT,
+			call:       call,
+		}
+	}
 
-		t.Run("Success, but no preferred email", func(t *ftt.Test) {
-			token := prepareJWT(gerritJWT{
-				Iss: "trusted-issuer",
-				Aud: expectedAudience,
-				Exp: now.Add(5 * time.Minute).Unix(),
-				AssertedUser: AssertedUser{
+	t.Run("Success", func(t *testing.T) {
+		f := setup(t)
+		token := f.prepareJWT(gerritJWT{
+			Iss:            "trusted-issuer",
+			Aud:            expectedAudience,
+			Exp:            now.Add(5 * time.Minute).Unix(),
+			AssertedUser:   assertedUser,
+			AssertedChange: assertedChange,
+		})
+		user, err := f.call(token)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, user, should.Match(&auth.User{
+			Identity: "user:abc@example.com",
+			Email:    "abc@example.com",
+			Extra: &AssertedInfo{
+				JWT:    token,
+				User:   assertedUser,
+				Change: assertedChange,
+			},
+		}))
+	})
+
+	t.Run("Success, but no preferred email", func(t *testing.T) {
+		f := setup(t)
+		token := f.prepareJWT(gerritJWT{
+			Iss: "trusted-issuer",
+			Aud: expectedAudience,
+			Exp: now.Add(5 * time.Minute).Unix(),
+			AssertedUser: AssertedUser{
+				Emails: []string{"xyz@example.com", "abc@example.com"},
+			},
+			AssertedChange: assertedChange,
+		})
+		user, err := f.call(token)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, user, should.Match(&auth.User{
+			Identity: "user:xyz@example.com",
+			Email:    "xyz@example.com",
+			Extra: &AssertedInfo{
+				JWT: token,
+				User: AssertedUser{
 					Emails: []string{"xyz@example.com", "abc@example.com"},
 				},
-				AssertedChange: assertedChange,
-			})
-			user, err := call(token)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, user, should.Match(&auth.User{
-				Identity: "user:xyz@example.com",
-				Email:    "xyz@example.com",
-				Extra: &AssertedInfo{
-					JWT: token,
-					User: AssertedUser{
-						Emails: []string{"xyz@example.com", "abc@example.com"},
-					},
-					Change: assertedChange,
+				Change: assertedChange,
+			},
+		}))
+	})
+
+	t.Run("Unconfigured", func(t *testing.T) {
+		f := setup(t)
+		f.method.SignerAccounts = nil
+		user, err := f.call("ignored")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, user, should.BeNil)
+	})
+
+	t.Run("Missing header", func(t *testing.T) {
+		f := setup(t)
+		f.method.Header = "Something-Else"
+		user, err := f.call("ignored")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, user, should.BeNil)
+	})
+
+	t.Run("Bad token", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call("blah.blah.blah")
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT"))
+	})
+
+	t.Run("Unrecognized issuer", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.prepareJWT(gerritJWT{
+			Iss:            "unknown-issuer",
+			Aud:            expectedAudience,
+			Exp:            now.Add(5 * time.Minute).Unix(),
+			AssertedUser:   assertedUser,
+			AssertedChange: assertedChange,
+		}))
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT"))
+	})
+
+	t.Run("Bad audience", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.prepareJWT(gerritJWT{
+			Iss:            "trusted-issuer",
+			Aud:            "wrong-audience",
+			Exp:            now.Add(5 * time.Minute).Unix(),
+			AssertedUser:   assertedUser,
+			AssertedChange: assertedChange,
+		}))
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: wrong audience"))
+	})
+
+	t.Run("Expired token", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.prepareJWT(gerritJWT{
+			Iss:            "trusted-issuer",
+			Aud:            expectedAudience,
+			Exp:            now.Add(-5 * time.Minute).Unix(),
+			AssertedUser:   assertedUser,
+			AssertedChange: assertedChange,
+		}))
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: expired"))
+	})
+
+	t.Run("No emails", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.prepareJWT(gerritJWT{
+			Iss:            "trusted-issuer",
+			Aud:            expectedAudience,
+			Exp:            now.Add(5 * time.Minute).Unix(),
+			AssertedChange: assertedChange,
+		}))
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: asserted_user.preferred_email and asserted_user.emails are empty"))
+	})
+
+	t.Run("Invalid email", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(f.prepareJWT(gerritJWT{
+			Iss: "trusted-issuer",
+			Aud: expectedAudience,
+			Exp: now.Add(5 * time.Minute).Unix(),
+			AssertedUser: AssertedUser{
+				PreferredEmail: "this-is-not-an-email",
+				Emails: []string{
+					"unused@example.com",
 				},
-			}))
-		})
-
-		t.Run("Unconfigured", func(t *ftt.Test) {
-			method.SignerAccounts = nil
-			user, err := call("ignored")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, user, should.BeNil)
-		})
-
-		t.Run("Missing header", func(t *ftt.Test) {
-			method.Header = "Something-Else"
-			user, err := call("ignored")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, user, should.BeNil)
-		})
-
-		t.Run("Bad token", func(t *ftt.Test) {
-			_, err := call("blah.blah.blah")
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT"))
-		})
-
-		t.Run("Unrecognized issuer", func(t *ftt.Test) {
-			_, err := call(prepareJWT(gerritJWT{
-				Iss:            "unknown-issuer",
-				Aud:            expectedAudience,
-				Exp:            now.Add(5 * time.Minute).Unix(),
-				AssertedUser:   assertedUser,
-				AssertedChange: assertedChange,
-			}))
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT"))
-		})
-
-		t.Run("Bad audience", func(t *ftt.Test) {
-			_, err := call(prepareJWT(gerritJWT{
-				Iss:            "trusted-issuer",
-				Aud:            "wrong-audience",
-				Exp:            now.Add(5 * time.Minute).Unix(),
-				AssertedUser:   assertedUser,
-				AssertedChange: assertedChange,
-			}))
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: wrong audience"))
-		})
-
-		t.Run("Expired token", func(t *ftt.Test) {
-			_, err := call(prepareJWT(gerritJWT{
-				Iss:            "trusted-issuer",
-				Aud:            expectedAudience,
-				Exp:            now.Add(-5 * time.Minute).Unix(),
-				AssertedUser:   assertedUser,
-				AssertedChange: assertedChange,
-			}))
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: expired"))
-		})
-
-		t.Run("No emails", func(t *ftt.Test) {
-			_, err := call(prepareJWT(gerritJWT{
-				Iss:            "trusted-issuer",
-				Aud:            expectedAudience,
-				Exp:            now.Add(5 * time.Minute).Unix(),
-				AssertedChange: assertedChange,
-			}))
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: asserted_user.preferred_email and asserted_user.emails are empty"))
-		})
-
-		t.Run("Invalid email", func(t *ftt.Test) {
-			_, err := call(prepareJWT(gerritJWT{
-				Iss: "trusted-issuer",
-				Aud: expectedAudience,
-				Exp: now.Add(5 * time.Minute).Unix(),
-				AssertedUser: AssertedUser{
-					PreferredEmail: "this-is-not-an-email",
-					Emails: []string{
-						"unused@example.com",
-					},
-				},
-				AssertedChange: assertedChange,
-			}))
-			assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: unrecognized email format"))
-		})
+			},
+			AssertedChange: assertedChange,
+		}))
+		assert.Loosely(t, err, should.ErrLike("bad Gerrit JWT: unrecognized email format"))
 	})
 }

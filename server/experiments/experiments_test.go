@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -31,37 +30,35 @@ var (
 func TestExperiments(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		e1, ok := GetByName("exp1")
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, e1, should.Resemble(exp1))
-		assert.Loosely(t, e1.Valid(), should.BeTrue)
+	e1, ok := GetByName("exp1")
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, e1, should.Resemble(exp1))
+	assert.Loosely(t, e1.Valid(), should.BeTrue)
 
-		bad, ok := GetByName("bad")
-		assert.Loosely(t, ok, should.BeFalse)
-		assert.Loosely(t, bad.Valid(), should.BeFalse)
+	bad, ok := GetByName("bad")
+	assert.Loosely(t, ok, should.BeFalse)
+	assert.Loosely(t, bad.Valid(), should.BeFalse)
 
-		ctx := context.Background()
-		assert.Loosely(t, exp1.Enabled(ctx), should.BeFalse)
-		assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
+	ctx := context.Background()
+	assert.Loosely(t, exp1.Enabled(ctx), should.BeFalse)
+	assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
 
-		ctx = Enable(ctx) // noop
-		assert.Loosely(t, exp1.Enabled(ctx), should.BeFalse)
-		assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
+	ctx = Enable(ctx) // noop
+	assert.Loosely(t, exp1.Enabled(ctx), should.BeFalse)
+	assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
 
-		ctx = Enable(ctx, exp1)
-		assert.Loosely(t, exp1.Enabled(ctx), should.BeTrue)
-		assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
+	ctx = Enable(ctx, exp1)
+	assert.Loosely(t, exp1.Enabled(ctx), should.BeTrue)
+	assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
 
-		ctx = Enable(ctx, exp1) // noop
-		assert.Loosely(t, exp1.Enabled(ctx), should.BeTrue)
-		assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
+	ctx = Enable(ctx, exp1) // noop
+	assert.Loosely(t, exp1.Enabled(ctx), should.BeTrue)
+	assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
 
-		ctx2 := Enable(ctx, exp2)
-		assert.Loosely(t, exp1.Enabled(ctx2), should.BeTrue)
-		assert.Loosely(t, exp2.Enabled(ctx2), should.BeTrue)
+	ctx2 := Enable(ctx, exp2)
+	assert.Loosely(t, exp1.Enabled(ctx2), should.BeTrue)
+	assert.Loosely(t, exp2.Enabled(ctx2), should.BeTrue)
 
-		// Hasn't touched the existing context.
-		assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
-	})
+	// Hasn't touched the existing context.
+	assert.Loosely(t, exp2.Enabled(ctx), should.BeFalse)
 }

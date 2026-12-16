@@ -25,7 +25,6 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gomodule/redigo/redis"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/dscache"
@@ -44,98 +43,96 @@ func TestRedisCacheSmoke(t *testing.T) {
 	// TODO(crbug.com/1416970): This test is flaky.
 	t.Skip()
 
-	ftt.Run("Smoke test", t, func(c *ftt.Test) {
-		ctx := context.Background()
-		ctx = memory.Use(ctx)
+	ctx := context.Background()
+	ctx = memory.Use(ctx)
 
-		s, err := miniredis.Run()
-		assert.Loosely(c, err, should.BeNil)
-		defer func() {
-			t.Logf("Total connections: %d", s.TotalConnectionCount())
-			t.Logf("Current connections: %d", s.CurrentConnectionCount())
-			s.Close()
-		}()
+	s, err := miniredis.Run()
+	assert.Loosely(t, err, should.BeNil)
+	defer func() {
+		t.Logf("Total connections: %d", s.TotalConnectionCount())
+		t.Logf("Current connections: %d", s.CurrentConnectionCount())
+		s.Close()
+	}()
 
-		pool := &redis.Pool{
-			MaxIdle:   64,
-			MaxActive: 512,
-			Wait:      true, // if all connections are busy, wait for an available one
-			Dial: func() (redis.Conn, error) {
-				return redis.Dial("tcp", s.Addr(),
-					redis.DialConnectTimeout(time.Minute),
-					redis.DialReadTimeout(time.Minute),
-					redis.DialWriteTimeout(time.Minute),
-				)
-			},
+	pool := &redis.Pool{
+		MaxIdle:   64,
+		MaxActive: 512,
+		Wait:      true, // if all connections are busy, wait for an available one
+		Dial: func() (redis.Conn, error) {
+			return redis.Dial("tcp", s.Addr(),
+				redis.DialConnectTimeout(time.Minute),
+				redis.DialReadTimeout(time.Minute),
+				redis.DialWriteTimeout(time.Minute),
+			)
+		},
+	}
+	defer pool.Close()
+
+	ctx = dscache.FilterRDS(ctx, &redisCache{pool: pool})
+
+	wg := sync.WaitGroup{}
+	defer wg.Wait()
+
+	const entitiesCount = 3
+
+	entities := func() []testEntity {
+		ents := make([]testEntity, entitiesCount)
+		for i := range entitiesCount {
+			ents[i].ID = i + 1
 		}
-		defer pool.Close()
+		return ents
+	}
+	assert.Loosely(t, datastore.Put(ctx, entities()), should.BeNil)
 
-		ctx = dscache.FilterRDS(ctx, &redisCache{pool: pool})
+	type state struct {
+		last [entitiesCount]int
+	}
 
-		wg := sync.WaitGroup{}
-		defer wg.Wait()
+	runManyParallel := func(cb func(*state)) {
+		for range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s := &state{}
+				for range 200 {
+					cb(s)
+				}
+			}()
+		}
+	}
 
-		const entitiesCount = 3
-
-		entities := func() []testEntity {
-			ents := make([]testEntity, entitiesCount)
-			for i := range entitiesCount {
-				ents[i].ID = i + 1
+	// Reading entities in a loop and observing their value increase
+	// monotonically.
+	runManyParallel(func(s *state) {
+		ents := entities()
+		if err := datastore.Get(ctx, ents); err != nil {
+			panic(err)
+		}
+		for i := range entitiesCount {
+			if ents[i].Val < s.last[i] {
+				panic(fmt.Sprintf("%d: %d < %d", i, ents[i].Val, s.last[i]))
 			}
-			return ents
+			s.last[i] = ents[i].Val
 		}
-		assert.Loosely(c, datastore.Put(ctx, entities()), should.BeNil)
+		randomSleep(3 * time.Millisecond)
+	})
 
-		type state struct {
-			last [entitiesCount]int
-		}
-
-		runManyParallel := func(cb func(*state)) {
-			for range 10 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					s := &state{}
-					for range 200 {
-						cb(s)
-					}
-				}()
-			}
-		}
-
-		// Reading entities in a loop and observing their value increase
-		// monotonically.
-		runManyParallel(func(s *state) {
+	// Monotonically increasing entities in a transaction.
+	runManyParallel(func(*state) {
+		err := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
 			ents := entities()
 			if err := datastore.Get(ctx, ents); err != nil {
-				panic(err)
+				return err
 			}
 			for i := range entitiesCount {
-				if ents[i].Val < s.last[i] {
-					panic(fmt.Sprintf("%d: %d < %d", i, ents[i].Val, s.last[i]))
-				}
-				s.last[i] = ents[i].Val
+				ents[i].Val++
 			}
-			randomSleep(3 * time.Millisecond)
-		})
-
-		// Monotonically increasing entities in a transaction.
-		runManyParallel(func(*state) {
-			err := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-				ents := entities()
-				if err := datastore.Get(ctx, ents); err != nil {
-					return err
-				}
-				for i := range entitiesCount {
-					ents[i].Val++
-				}
-				randomSleep(2 * time.Millisecond)
-				return datastore.Put(ctx, ents)
-			}, nil)
-			if err != nil && err != datastore.ErrConcurrentTransaction {
-				panic(err)
-			}
-		})
+			randomSleep(2 * time.Millisecond)
+			return datastore.Put(ctx, ents)
+		}, nil)
+		if err != nil && err != datastore.ErrConcurrentTransaction {
+			panic(err)
+		}
 	})
 }
 

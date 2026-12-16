@@ -17,18 +17,15 @@ package analytics
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestValidateMeasurementID(t *testing.T) {
-	ftt.Run("Validate measurement ID", t, func(t *ftt.Test) {
-		assert.Loosely(t, rGA4Allowed.MatchString("G-YP2P6PXQDT"), should.BeTrue)
-		assert.Loosely(t, rGA4Allowed.MatchString("UA-55762617-26"), should.BeFalse)
-		assert.Loosely(t, rGA4Allowed.MatchString(""), should.BeFalse)
-		assert.Loosely(t, rGA4Allowed.MatchString("G-"), should.BeFalse)
-		assert.Loosely(t, rGA4Allowed.MatchString("G-yp2p6pxqdt"), should.BeFalse)
-		assert.Loosely(t, rGA4Allowed.MatchString(" G-YP2P6PXQDT "), should.BeFalse)
-	})
+	assert.Loosely(t, rGA4Allowed.MatchString("G-YP2P6PXQDT"), should.BeTrue)
+	assert.Loosely(t, rGA4Allowed.MatchString("UA-55762617-26"), should.BeFalse)
+	assert.Loosely(t, rGA4Allowed.MatchString(""), should.BeFalse)
+	assert.Loosely(t, rGA4Allowed.MatchString("G-"), should.BeFalse)
+	assert.Loosely(t, rGA4Allowed.MatchString("G-yp2p6pxqdt"), should.BeFalse)
+	assert.Loosely(t, rGA4Allowed.MatchString(" G-YP2P6PXQDT "), should.BeFalse)
 }

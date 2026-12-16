@@ -27,7 +27,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -45,7 +44,16 @@ func init() {
 func TestBundler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With bundler", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx     context.Context
+		counter func(m types.Metric, fieldVals ...any) int64
+		wrote   map[string]int
+		writer  *FakeBigQueryWriter
+		b       *Bundler
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx := context.Background()
 		ctx, _, _ = tsmon.WithFakes(ctx)
 		tsmon.GetState(ctx).SetStore(store.NewInMemory(&target.Task{}))
@@ -67,7 +75,7 @@ func TestBundler(t *testing.T) {
 			},
 		}
 
-		b := Bundler{
+		b := &Bundler{
 			CloudProject: "project",
 			Dataset:      "dataset",
 		}
@@ -80,76 +88,88 @@ func TestBundler(t *testing.T) {
 			Table:     "timestamps",
 		})
 
-		t.Run("Start+drain empty", func(t *ftt.Test) {
-			b.Start(ctx, writer)
-			b.Shutdown(ctx)
-			assert.Loosely(t, wrote, should.HaveLength(0))
-		})
+		return &fixture{
+			ctx:     ctx,
+			counter: counter,
+			wrote:   wrote,
+			writer:  writer,
+			b:       b,
+		}
+	}
 
-		t.Run("Start+send+drain OK", func(t *ftt.Test) {
-			b.Start(ctx, writer)
-			b.Log(ctx, &durationpb.Duration{Seconds: 1})
-			b.Log(ctx, &durationpb.Duration{Seconds: 2})
-			b.Log(ctx, &timestamppb.Timestamp{Seconds: 1})
-			b.Log(ctx, &timestamppb.Timestamp{Seconds: 2})
-			b.Log(ctx, &timestamppb.Timestamp{Seconds: 3})
-			b.Shutdown(ctx)
+	t.Run("Start+drain empty", func(t *testing.T) {
+		f := setup(t)
+		f.b.Start(f.ctx, f.writer)
+		f.b.Shutdown(f.ctx)
+		assert.Loosely(t, f.wrote, should.HaveLength(0))
+	})
 
-			assert.Loosely(t, wrote, should.Match(map[string]int{
-				"projects/project/datasets/dataset/tables/durations/_default":  2,
-				"projects/project/datasets/dataset/tables/timestamps/_default": 3,
-			}))
+	t.Run("Start+send+drain OK", func(t *testing.T) {
+		f := setup(t)
+		f.b.Start(f.ctx, f.writer)
+		f.b.Log(f.ctx, &durationpb.Duration{Seconds: 1})
+		f.b.Log(f.ctx, &durationpb.Duration{Seconds: 2})
+		f.b.Log(f.ctx, &timestamppb.Timestamp{Seconds: 1})
+		f.b.Log(f.ctx, &timestamppb.Timestamp{Seconds: 2})
+		f.b.Log(f.ctx, &timestamppb.Timestamp{Seconds: 3})
+		f.b.Shutdown(f.ctx)
 
-			assert.Loosely(t, counter(metricSentCounter, "project.dataset.durations"), should.Equal(2))
-			assert.Loosely(t, counter(metricSentCounter, "project.dataset.timestamps"), should.Equal(3))
-		})
+		assert.Loosely(t, f.wrote, should.Match(map[string]int{
+			"projects/project/datasets/dataset/tables/durations/_default":  2,
+			"projects/project/datasets/dataset/tables/timestamps/_default": 3,
+		}))
 
-		t.Run("Drops rows on fatal errors", func(t *ftt.Test) {
-			writer.Recv = func() (*storagepb.AppendRowsResponse, error) {
-				return nil, status.Errorf(codes.InvalidArgument, "Bad")
+		assert.Loosely(t, f.counter(metricSentCounter, "project.dataset.durations"), should.Equal(2))
+		assert.Loosely(t, f.counter(metricSentCounter, "project.dataset.timestamps"), should.Equal(3))
+	})
+
+	t.Run("Drops rows on fatal errors", func(t *testing.T) {
+		f := setup(t)
+		f.writer.Recv = func() (*storagepb.AppendRowsResponse, error) {
+			return nil, status.Errorf(codes.InvalidArgument, "Bad")
+		}
+
+		f.b.Start(f.ctx, f.writer)
+		f.b.Log(f.ctx, &durationpb.Duration{Seconds: 1})
+		f.b.Log(f.ctx, &timestamppb.Timestamp{Seconds: 1})
+		f.b.Shutdown(f.ctx)
+
+		assert.Loosely(t, f.counter(metricSentCounter, "project.dataset.durations"), should.BeZero)
+		assert.Loosely(t, f.counter(metricSentCounter, "project.dataset.timestamps"), should.BeZero)
+		assert.Loosely(t, f.counter(metricDroppedCounter, "project.dataset.durations", "DISPATCHER"), should.Equal(1))
+		assert.Loosely(t, f.counter(metricDroppedCounter, "project.dataset.timestamps", "DISPATCHER"), should.Equal(1))
+		assert.Loosely(t, f.counter(metricErrorsCounter, "project.dataset.durations", "INVALID_ARGUMENT"), should.Equal(1))
+		assert.Loosely(t, f.counter(metricErrorsCounter, "project.dataset.timestamps", "INVALID_ARGUMENT"), should.Equal(1))
+	})
+
+	t.Run("Batching and dropping excesses", func(t *testing.T) {
+		f := setup(t)
+		countdown := int64(2)
+		batchLen := make(chan int)
+
+		f.writer.Send = func(r *storagepb.AppendRowsRequest) error {
+			if atomic.AddInt64(&countdown, -1) >= 0 {
+				batchLen <- len(r.GetProtoRows().Rows.SerializedRows)
+				return nil
 			}
+			return status.Errorf(codes.Internal, "Closed")
+		}
 
-			b.Start(ctx, writer)
-			b.Log(ctx, &durationpb.Duration{Seconds: 1})
-			b.Log(ctx, &timestamppb.Timestamp{Seconds: 1})
-			b.Shutdown(ctx)
+		f.b.Start(f.ctx, f.writer)
+		for i := range 1000 {
+			f.b.Log(f.ctx, &durationpb.Duration{Seconds: int64(i)})
+		}
 
-			assert.Loosely(t, counter(metricSentCounter, "project.dataset.durations"), should.BeZero)
-			assert.Loosely(t, counter(metricSentCounter, "project.dataset.timestamps"), should.BeZero)
-			assert.Loosely(t, counter(metricDroppedCounter, "project.dataset.durations", "DISPATCHER"), should.Equal(1))
-			assert.Loosely(t, counter(metricDroppedCounter, "project.dataset.timestamps", "DISPATCHER"), should.Equal(1))
-			assert.Loosely(t, counter(metricErrorsCounter, "project.dataset.durations", "INVALID_ARGUMENT"), should.Equal(1))
-			assert.Loosely(t, counter(metricErrorsCounter, "project.dataset.timestamps", "INVALID_ARGUMENT"), should.Equal(1))
-		})
+		// Make sure we get small batches.
+		assert.Loosely(t, <-batchLen, should.Equal(25))
+		assert.Loosely(t, <-batchLen, should.Equal(16))
 
-		t.Run("Batching and dropping excesses", func(t *ftt.Test) {
-			countdown := int64(2)
-			batchLen := make(chan int)
+		// Quickly drop the rest by shutting down without waiting.
+		ctx, cancel := context.WithCancel(f.ctx)
+		cancel()
+		f.b.Shutdown(ctx)
 
-			writer.Send = func(r *storagepb.AppendRowsRequest) error {
-				if atomic.AddInt64(&countdown, -1) >= 0 {
-					batchLen <- len(r.GetProtoRows().Rows.SerializedRows)
-					return nil
-				}
-				return status.Errorf(codes.Internal, "Closed")
-			}
-
-			b.Start(ctx, writer)
-			for i := range 1000 {
-				b.Log(ctx, &durationpb.Duration{Seconds: int64(i)})
-			}
-
-			// Make sure we get small batches.
-			assert.Loosely(t, <-batchLen, should.Equal(25))
-			assert.Loosely(t, <-batchLen, should.Equal(16))
-
-			// Quickly drop the rest by shutting down without waiting.
-			ctx, cancel := context.WithCancel(ctx)
-			cancel()
-			b.Shutdown(ctx)
-
-			assert.Loosely(t, counter(metricSentCounter, "project.dataset.durations"), should.Equal(25+16))
-			assert.Loosely(t, counter(metricDroppedCounter, "project.dataset.durations", "DISPATCHER"), should.BeGreaterThan(0))
-		})
+		assert.Loosely(t, f.counter(metricSentCounter, "project.dataset.durations"), should.Equal(25+16))
+		assert.Loosely(t, f.counter(metricDroppedCounter, "project.dataset.durations", "DISPATCHER"), should.BeGreaterThan(0))
 	})
 }

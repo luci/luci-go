@@ -50,7 +50,6 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/sdlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -93,353 +92,366 @@ const (
 func TestServer(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (*testServer, testclock.TestClock) {
+		t.Helper()
 		ctx, tc := testclock.UseTime(context.Background(), testclock.TestRecentTimeUTC)
 
 		srv, err := newTestServer(ctx, nil)
 		assert.Loosely(t, err, should.BeNil)
-		defer srv.cleanup()
+		t.Cleanup(srv.cleanup)
+		return srv, tc
+	}
 
-		t.Run("VirtualHost", func(t *ftt.Test) {
-			srv.Routes.GET("/test", nil, func(c *router.Context) {
-				c.Writer.Write([]byte("default-router"))
-			})
-			srv.VirtualHost("test-host.example.com").GET("/test", nil, func(c *router.Context) {
-				c.Writer.Write([]byte("test-host-router"))
-			})
-
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
-
-			// Requests with unknown Host header go to the default router.
-			resp, err := srv.GetMain("/test", map[string]string{
-				"Host": "unknown.example.com",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("default-router"))
-
-			// Requests with NO Host header go to the default router as well.
-			resp, err = srv.GetMain("/test", map[string]string{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("default-router"))
-
-			// Requests that match a registered virtual host go to its router.
-			resp, err = srv.GetMain("/test", map[string]string{
-				"Host": "test-host.example.com",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("test-host-router"))
+	t.Run("VirtualHost", func(t *testing.T) {
+		srv, _ := setup(t)
+		srv.Routes.GET("/test", nil, func(c *router.Context) {
+			c.Writer.Write([]byte("default-router"))
+		})
+		srv.VirtualHost("test-host.example.com").GET("/test", nil, func(c *router.Context) {
+			c.Writer.Write([]byte("test-host-router"))
 		})
 
-		t.Run("Logging", func(t *ftt.Test) {
-			srv.Routes.GET("/test", nil, func(c *router.Context) {
-				logging.Infof(c.Request.Context(), "Info log")
-				tc.Add(time.Second)
-				logging.Warningf(c.Request.Context(), "Warn log")
-				c.Writer.WriteHeader(201)
-				c.Writer.Write([]byte("Hello, world"))
-			})
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
+		// Requests with unknown Host header go to the default router.
+		resp, err := srv.GetMain("/test", map[string]string{
+			"Host": "unknown.example.com",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("default-router"))
 
-			resp, err := srv.GetMain("/test", map[string]string{
-				"User-Agent":      "Test-user-agent",
-				"X-Forwarded-For": "1.1.1.1,2.2.2.2,3.3.3.3",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("Hello, world"))
+		// Requests with NO Host header go to the default router as well.
+		resp, err = srv.GetMain("/test", map[string]string{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("default-router"))
 
-			// Stderr log captures details about the request.
-			const traceID = "projects/cloud-project-id/traces/680b4e7c8b763a1b1d49d4955c848621"
-			assert.Loosely(t, srv.stderr.Last(1), should.Match([]sdlogger.LogEntry{
-				{
-					Severity:  sdlogger.WarningSeverity,
-					Timestamp: sdlogger.Timestamp{Seconds: 1454472307, Nanos: 7},
-					TraceID:   traceID,
-					RequestInfo: &sdlogger.RequestInfo{
-						Method:       "GET",
-						URL:          "http://" + srv.mainAddr + "/test",
-						Status:       201,
-						RequestSize:  "0",
-						ResponseSize: "12", // len("Hello, world")
-						UserAgent:    "Test-user-agent",
-						RemoteIP:     "2.2.2.2",
-						Latency:      "1.000000s",
-					},
-				},
-			}))
-			// Stdout log captures individual log lines.
-			assert.Loosely(t, srv.stdout.Last(2), should.Match([]sdlogger.LogEntry{
-				{
-					Severity:  sdlogger.InfoSeverity,
-					Message:   "Info log",
-					Timestamp: sdlogger.Timestamp{Seconds: 1454472306, Nanos: 7},
-					TraceID:   traceID,
-					Operation: &sdlogger.Operation{
-						ID: "6325253fec738dd7a9e28bf921119c16",
-					},
-				},
-				{
-					Severity:  sdlogger.WarningSeverity,
-					Message:   "Warn log",
-					Timestamp: sdlogger.Timestamp{Seconds: 1454472307, Nanos: 7},
-					TraceID:   traceID,
-					Operation: &sdlogger.Operation{
-						ID: "6325253fec738dd7a9e28bf921119c16",
-					},
-				},
-			}))
+		// Requests that match a registered virtual host go to its router.
+		resp, err = srv.GetMain("/test", map[string]string{
+			"Host": "test-host.example.com",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("test-host-router"))
+	})
+
+	t.Run("Logging", func(t *testing.T) {
+		srv, tc := setup(t)
+		srv.Routes.GET("/test", nil, func(c *router.Context) {
+			logging.Infof(c.Request.Context(), "Info log")
+			tc.Add(time.Second)
+			logging.Warningf(c.Request.Context(), "Warn log")
+			c.Writer.WriteHeader(201)
+			c.Writer.Write([]byte("Hello, world"))
 		})
 
-		t.Run("Context features", func(t *ftt.Test) {
-			assert.Loosely(t, testContextFeatures(srv.Context, false), should.BeNil)
-			srv.Routes.GET("/request", nil, func(c *router.Context) {
-				if err := testContextFeatures(c.Request.Context(), true); err != nil {
-					http.Error(c.Writer, err.Error(), 500)
-				}
-			})
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
+		resp, err := srv.GetMain("/test", map[string]string{
+			"User-Agent":      "Test-user-agent",
+			"X-Forwarded-For": "1.1.1.1,2.2.2.2,3.3.3.3",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("Hello, world"))
 
-			_, err := srv.GetMain("/request", nil)
-			assert.Loosely(t, err, should.BeNil)
+		// Stderr log captures details about the request.
+		const traceID = "projects/cloud-project-id/traces/680b4e7c8b763a1b1d49d4955c848621"
+		assert.Loosely(t, srv.stderr.Last(1), should.Match([]sdlogger.LogEntry{
+			{
+				Severity:  sdlogger.WarningSeverity,
+				Timestamp: sdlogger.Timestamp{Seconds: 1454472307, Nanos: 7},
+				TraceID:   traceID,
+				RequestInfo: &sdlogger.RequestInfo{
+					Method:       "GET",
+					URL:          "http://" + srv.mainAddr + "/test",
+					Status:       201,
+					RequestSize:  "0",
+					ResponseSize: "12", // len("Hello, world")
+					UserAgent:    "Test-user-agent",
+					RemoteIP:     "2.2.2.2",
+					Latency:      "1.000000s",
+				},
+			},
+		}))
+		// Stdout log captures individual log lines.
+		assert.Loosely(t, srv.stdout.Last(2), should.Match([]sdlogger.LogEntry{
+			{
+				Severity:  sdlogger.InfoSeverity,
+				Message:   "Info log",
+				Timestamp: sdlogger.Timestamp{Seconds: 1454472306, Nanos: 7},
+				TraceID:   traceID,
+				Operation: &sdlogger.Operation{
+					ID: "6325253fec738dd7a9e28bf921119c16",
+				},
+			},
+			{
+				Severity:  sdlogger.WarningSeverity,
+				Message:   "Warn log",
+				Timestamp: sdlogger.Timestamp{Seconds: 1454472307, Nanos: 7},
+				TraceID:   traceID,
+				Operation: &sdlogger.Operation{
+					ID: "6325253fec738dd7a9e28bf921119c16",
+				},
+			},
+		}))
+	})
+
+	t.Run("Context features", func(t *testing.T) {
+		srv, _ := setup(t)
+		assert.Loosely(t, testContextFeatures(srv.Context, false), should.BeNil)
+		srv.Routes.GET("/request", nil, func(c *router.Context) {
+			if err := testContextFeatures(c.Request.Context(), true); err != nil {
+				http.Error(c.Writer, err.Error(), 500)
+			}
 		})
 
-		t.Run("Context cancellation on client timeout", func(t *ftt.Test) {
-			cancelled := make(chan struct{})
-			srv.Routes.GET("/request", nil, func(c *router.Context) {
-				select {
-				case <-c.Request.Context().Done():
-					close(cancelled)
-				case <-time.After(time.Minute):
-				}
-				http.Error(c.Writer, "This should basically be ignored", 500)
-			})
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
+		_, err := srv.GetMain("/request", nil)
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-			_, err := srv.GetMainWithTimeout("/request", nil, time.Second)
-			assert.Loosely(t, err, should.NotBeNil)
-
-			wasCancelled := false
+	t.Run("Context cancellation on client timeout", func(t *testing.T) {
+		srv, _ := setup(t)
+		cancelled := make(chan struct{})
+		srv.Routes.GET("/request", nil, func(c *router.Context) {
 			select {
-			case <-cancelled:
-				wasCancelled = true
+			case <-c.Request.Context().Done():
+				close(cancelled)
 			case <-time.After(time.Minute):
 			}
-			assert.Loosely(t, wasCancelled, should.BeTrue)
+			http.Error(c.Writer, "This should basically be ignored", 500)
 		})
 
-		t.Run("Warmup and cleanup callbacks", func(t *ftt.Test) {
-			var warmups []string
-			var cleanups []string
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			srv.RegisterWarmup(func(ctx context.Context) {
-				if err := testContextFeatures(ctx, false); err != nil {
-					panic(err)
-				}
-				warmups = append(warmups, "a")
-			})
-			srv.RegisterWarmup(func(ctx context.Context) {
-				warmups = append(warmups, "b")
-			})
+		_, err := srv.GetMainWithTimeout("/request", nil, time.Second)
+		assert.Loosely(t, err, should.NotBeNil)
 
-			srv.RegisterCleanup(func(ctx context.Context) {
-				if err := testContextFeatures(ctx, false); err != nil {
-					panic(err)
-				}
-				cleanups = append(cleanups, "a")
-			})
-			srv.RegisterCleanup(func(ctx context.Context) {
-				cleanups = append(cleanups, "b")
-			})
+		wasCancelled := false
+		select {
+		case <-cancelled:
+			wasCancelled = true
+		case <-time.After(time.Minute):
+		}
+		assert.Loosely(t, wasCancelled, should.BeTrue)
+	})
 
-			srv.ServeInBackground()
+	t.Run("Warmup and cleanup callbacks", func(t *testing.T) {
+		srv, _ := setup(t)
+		var warmups []string
+		var cleanups []string
 
-			assert.Loosely(t, warmups, should.Match([]string{"a", "b"}))
-			assert.Loosely(t, cleanups, should.BeNil)
-
-			srv.StopBackgroundServing()
-
-			assert.Loosely(t, warmups, should.Match([]string{"a", "b"}))
-			assert.Loosely(t, cleanups, should.Match([]string{"b", "a"}))
-		})
-
-		t.Run("RunInBackground", func(t *ftt.Test) {
-			// Queue one activity before starting the serving loop to verify this code
-			// path works.
-			type nameErrPair struct {
-				name string
-				err  error
+		srv.RegisterWarmup(func(ctx context.Context) {
+			if err := testContextFeatures(ctx, false); err != nil {
+				panic(err)
 			}
-			activities := make(chan nameErrPair, 2)
-			srv.RunInBackground("background 1", func(ctx context.Context) {
-				activities <- nameErrPair{"background 1", testContextFeatures(ctx, false)}
-			})
-
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
-
-			// Run one more activity after starting the serving loop.
-			srv.RunInBackground("background 2", func(ctx context.Context) {
-				activities <- nameErrPair{"background 2", testContextFeatures(ctx, false)}
-			})
-
-			wait := func() {
-				select {
-				case pair := <-activities:
-					if pair.err != nil {
-						t.Errorf("Activity %q:\n%s", pair.name, errors.RenderStack(pair.err))
-					}
-				case <-time.After(10 * time.Second):
-					panic("timeout")
-				}
-			}
-
-			// Verify both activities have successfully ran.
-			wait()
-			wait()
+			warmups = append(warmups, "a")
+		})
+		srv.RegisterWarmup(func(ctx context.Context) {
+			warmups = append(warmups, "b")
 		})
 
-		t.Run("Client auth", func(t *ftt.Test) {
-			srv.Routes.GET("/client-auth", nil, func(c *router.Context) {
-				scopes := strings.Split(c.Request.Header.Get("Ask-Scope"), " ")
-				ts, err := auth.GetTokenSource(c.Request.Context(), auth.AsSelf, auth.WithScopes(scopes...))
-				if err != nil {
-					http.Error(c.Writer, err.Error(), 500)
-					return
-				}
-				tok, err := ts.Token()
-				if err != nil {
-					http.Error(c.Writer, err.Error(), 500)
-				} else {
-					c.Writer.Write([]byte(tok.AccessToken))
-				}
-			})
-
-			call := func(scope string) string {
-				resp, err := srv.GetMain("/client-auth", map[string]string{"Ask-Scope": scope})
-				assert.Loosely(t, err, should.BeNil)
-				// If something is really-really broken, the test can theoretically
-				// pick up *real* LUCI_CONTEXT auth and somehow see real tokens. This
-				// is unlikely (if anything, scopes like "A" are not valid). But if
-				// this happens, make sure not to log such tokens.
-				if !strings.HasPrefix(resp, "fake_token_") {
-					t.Fatalf("Not a fake token! Refusing to log it and exiting.")
-				}
-				return resp
+		srv.RegisterCleanup(func(ctx context.Context) {
+			if err := testContextFeatures(ctx, false); err != nil {
+				panic(err)
 			}
-
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
-
-			assert.Loosely(t, call("A B"), should.Equal("fake_token_1"))
-			assert.Loosely(t, call("B C"), should.Equal("fake_token_2"))
-			assert.Loosely(t, call("A B"), should.Equal("fake_token_1")) // reused the cached token
-
-			// 0-th token is generated during startup in initAuth() to test creds.
-			assert.Loosely(t, srv.tokens.TokenScopes("fake_token_0"), should.Match(scopes.CloudScopeSet()))
-			// Tokens generated via calls above.
-			assert.Loosely(t, srv.tokens.TokenScopes("fake_token_1"), should.Match([]string{"A", "B"}))
-			assert.Loosely(t, srv.tokens.TokenScopes("fake_token_2"), should.Match([]string{"B", "C"}))
+			cleanups = append(cleanups, "a")
+		})
+		srv.RegisterCleanup(func(ctx context.Context) {
+			cleanups = append(cleanups, "b")
 		})
 
-		t.Run("Auth state", func(t *ftt.Test) {
-			authn := auth.Authenticator{
-				Methods: []auth.Method{
-					authtest.FakeAuth{User: fakeUser},
-				},
-			}
-			mw := router.NewMiddlewareChain(authn.GetMiddleware())
-			srv.Routes.GET("/auth-state", mw, func(rc *router.Context) {
-				state := auth.GetState(rc.Request.Context())
-				assert.Loosely(t, state.DB(), should.Equal(fakeAuthDB))
-				assert.Loosely(t, state.PeerIdentity(), should.Equal(fakeUser.Identity))
-				assert.Loosely(t, state.PeerIP().String(), should.Equal("2.2.2.2"))
-				assert.Loosely(t, auth.CurrentUser(rc.Request.Context()), should.Equal(fakeUser))
-				assert.Loosely(t, auth.CurrentIdentity(rc.Request.Context()), should.Equal(fakeUser.Identity))
-				yes, err := auth.IsMember(rc.Request.Context(), "group-1")
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, yes, should.BeTrue)
-			})
+		srv.ServeInBackground()
 
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
+		assert.Loosely(t, warmups, should.Match([]string{"a", "b"}))
+		assert.Loosely(t, cleanups, should.BeNil)
 
-			_, err := srv.GetMain("/auth-state", map[string]string{
-				"X-Forwarded-For": "1.1.1.1,2.2.2.2,3.3.3.3",
-			})
-			assert.Loosely(t, err, should.BeNil)
+		srv.StopBackgroundServing()
+
+		assert.Loosely(t, warmups, should.Match([]string{"a", "b"}))
+		assert.Loosely(t, cleanups, should.Match([]string{"b", "a"}))
+	})
+
+	t.Run("RunInBackground", func(t *testing.T) {
+		srv, _ := setup(t)
+		// Queue one activity before starting the serving loop to verify this code
+		// path works.
+		type nameErrPair struct {
+			name string
+			err  error
+		}
+		activities := make(chan nameErrPair, 2)
+		srv.RunInBackground("background 1", func(ctx context.Context) {
+			activities <- nameErrPair{"background 1", testContextFeatures(ctx, false)}
 		})
 
-		t.Run("Egress", func(t *ftt.Test) {
-			request := make(chan *http.Request, 1)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				request <- r.Clone(context.Background())
-			}))
-			defer ts.Close()
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			srv.Routes.GET("/test-egress", nil, func(rc *router.Context) {
-				req, _ := http.NewRequest("GET", ts.URL, nil)
-				req.Header.Add("User-Agent", "zzz")
+		// Run one more activity after starting the serving loop.
+		srv.RunInBackground("background 2", func(ctx context.Context) {
+			activities <- nameErrPair{"background 2", testContextFeatures(ctx, false)}
+		})
 
-				resp, err := srvhttp.DefaultClient(rc.Request.Context()).Do(req)
-				assert.Loosely(t, err, should.BeNil)
-				io.ReadAll(resp.Body)
-				resp.Body.Close()
-			})
-
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
-
-			_, err := srv.GetMain("/test-egress", nil)
-			assert.Loosely(t, err, should.BeNil)
-
-			var req *http.Request
+		wait := func() {
 			select {
-			case req = <-request:
-			default:
+			case pair := <-activities:
+				if pair.err != nil {
+					t.Errorf("Activity %q:\n%s", pair.name, errors.RenderStack(pair.err))
+				}
+			case <-time.After(10 * time.Second):
+				panic("timeout")
 			}
-			assert.Loosely(t, req, should.NotBeNil)
-			assert.Loosely(t, req.UserAgent(), should.Equal(
-				fmt.Sprintf("LUCI-Server (service: service-name; job: namespace/job; ver: %s); zzz", testImageVersion)))
+		}
+
+		// Verify both activities have successfully ran.
+		wait()
+		wait()
+	})
+
+	t.Run("Client auth", func(t *testing.T) {
+		srv, _ := setup(t)
+		srv.Routes.GET("/client-auth", nil, func(c *router.Context) {
+			scopes := strings.Split(c.Request.Header.Get("Ask-Scope"), " ")
+			ts, err := auth.GetTokenSource(c.Request.Context(), auth.AsSelf, auth.WithScopes(scopes...))
+			if err != nil {
+				http.Error(c.Writer, err.Error(), 500)
+				return
+			}
+			tok, err := ts.Token()
+			if err != nil {
+				http.Error(c.Writer, err.Error(), 500)
+			} else {
+				c.Writer.Write([]byte(tok.AccessToken))
+			}
 		})
 
-		t.Run("/auth/api/v1/server/* handlers", func(t *ftt.Test) {
-			srv.ServeInBackground()
-			defer srv.StopBackgroundServing()
-
-			resp, err := srv.GetMain("/auth/api/v1/server/info", nil)
+		call := func(scope string) string {
+			resp, err := srv.GetMain("/client-auth", map[string]string{"Ask-Scope": scope})
 			assert.Loosely(t, err, should.BeNil)
+			// If something is really-really broken, the test can theoretically
+			// pick up *real* LUCI_CONTEXT auth and somehow see real tokens. This
+			// is unlikely (if anything, scopes like "A" are not valid). But if
+			// this happens, make sure not to log such tokens.
+			if !strings.HasPrefix(resp, "fake_token_") {
+				t.Fatalf("Not a fake token! Refusing to log it and exiting.")
+			}
+			return resp
+		}
 
-			info := signing.ServiceInfo{}
-			assert.Loosely(t, json.Unmarshal([]byte(resp), &info), should.BeNil)
-			assert.Loosely(t, info, should.Match(signing.ServiceInfo{
-				AppID:              testCloudProjectID,
-				AppRuntime:         "go",
-				AppRuntimeVersion:  runtime.Version(),
-				AppVersion:         testImageVersion,
-				ServiceAccountName: testServerAccountEmail,
-			}))
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
 
-			// TODO(vadimsh): Add a test for /.../certificates once implemented.
-			// TODO(vadimsh): Add a test for /.../client_id once implemented.
+		assert.Loosely(t, call("A B"), should.Equal("fake_token_1"))
+		assert.Loosely(t, call("B C"), should.Equal("fake_token_2"))
+		assert.Loosely(t, call("A B"), should.Equal("fake_token_1")) // reused the cached token
+
+		// 0-th token is generated during startup in initAuth() to test creds.
+		assert.Loosely(t, srv.tokens.TokenScopes("fake_token_0"), should.Match(scopes.CloudScopeSet()))
+		// Tokens generated via calls above.
+		assert.Loosely(t, srv.tokens.TokenScopes("fake_token_1"), should.Match([]string{"A", "B"}))
+		assert.Loosely(t, srv.tokens.TokenScopes("fake_token_2"), should.Match([]string{"B", "C"}))
+	})
+
+	t.Run("Auth state", func(t *testing.T) {
+		srv, _ := setup(t)
+		authn := auth.Authenticator{
+			Methods: []auth.Method{
+				authtest.FakeAuth{User: fakeUser},
+			},
+		}
+		mw := router.NewMiddlewareChain(authn.GetMiddleware())
+		srv.Routes.GET("/auth-state", mw, func(rc *router.Context) {
+			state := auth.GetState(rc.Request.Context())
+			assert.Loosely(t, state.DB(), should.Equal(fakeAuthDB))
+			assert.Loosely(t, state.PeerIdentity(), should.Equal(fakeUser.Identity))
+			assert.Loosely(t, state.PeerIP().String(), should.Equal("2.2.2.2"))
+			assert.Loosely(t, auth.CurrentUser(rc.Request.Context()), should.Equal(fakeUser))
+			assert.Loosely(t, auth.CurrentIdentity(rc.Request.Context()), should.Equal(fakeUser.Identity))
+			yes, err := auth.IsMember(rc.Request.Context(), "group-1")
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, yes, should.BeTrue)
 		})
+
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
+
+		_, err := srv.GetMain("/auth-state", map[string]string{
+			"X-Forwarded-For": "1.1.1.1,2.2.2.2,3.3.3.3",
+		})
+		assert.Loosely(t, err, should.BeNil)
+	})
+
+	t.Run("Egress", func(t *testing.T) {
+		srv, _ := setup(t)
+		request := make(chan *http.Request, 1)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			request <- r.Clone(context.Background())
+		}))
+		defer ts.Close()
+
+		srv.Routes.GET("/test-egress", nil, func(rc *router.Context) {
+			req, _ := http.NewRequest("GET", ts.URL, nil)
+			req.Header.Add("User-Agent", "zzz")
+
+			resp, err := srvhttp.DefaultClient(rc.Request.Context()).Do(req)
+			assert.Loosely(t, err, should.BeNil)
+			io.ReadAll(resp.Body)
+			resp.Body.Close()
+		})
+
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
+
+		_, err := srv.GetMain("/test-egress", nil)
+		assert.Loosely(t, err, should.BeNil)
+
+		var req *http.Request
+		select {
+		case req = <-request:
+		default:
+		}
+		assert.Loosely(t, req, should.NotBeNil)
+		assert.Loosely(t, req.UserAgent(), should.Equal(
+			fmt.Sprintf("LUCI-Server (service: service-name; job: namespace/job; ver: %s); zzz", testImageVersion)))
+	})
+
+	t.Run("/auth/api/v1/server/* handlers", func(t *testing.T) {
+		srv, _ := setup(t)
+		srv.ServeInBackground()
+		defer srv.StopBackgroundServing()
+
+		resp, err := srv.GetMain("/auth/api/v1/server/info", nil)
+		assert.Loosely(t, err, should.BeNil)
+
+		info := signing.ServiceInfo{}
+		assert.Loosely(t, json.Unmarshal([]byte(resp), &info), should.BeNil)
+		assert.Loosely(t, info, should.Match(signing.ServiceInfo{
+			AppID:              testCloudProjectID,
+			AppRuntime:         "go",
+			AppRuntimeVersion:  runtime.Version(),
+			AppVersion:         testImageVersion,
+			ServiceAccountName: testServerAccountEmail,
+		}))
+
+		// TODO(vadimsh): Add a test for /.../certificates once implemented.
+		// TODO(vadimsh): Add a test for /.../client_id once implemented.
 	})
 }
 
 func TestH2C(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) *testServer {
+		t.Helper()
 		ctx := context.Background()
 
 		srv, err := newTestServer(ctx, &Options{AllowH2C: true})
 		assert.Loosely(t, err, should.BeNil)
-		defer srv.cleanup()
+		t.Cleanup(srv.cleanup)
 
 		srv.Routes.GET("/test", nil, func(c *router.Context) {
 			if err := testContextFeatures(c.Request.Context(), true); err != nil {
@@ -451,32 +463,35 @@ func TestH2C(t *testing.T) {
 		})
 
 		srv.ServeInBackground()
-		defer srv.StopBackgroundServing()
+		t.Cleanup(srv.StopBackgroundServing)
+		return srv
+	}
 
-		t.Run("HTTP/1", func(t *ftt.Test) {
-			srv.client = http.DefaultClient
-			resp, err := srv.GetMain("/test", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("Hello, world"))
-		})
+	t.Run("HTTP/1", func(t *testing.T) {
+		srv := setup(t)
+		srv.client = http.DefaultClient
+		resp, err := srv.GetMain("/test", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("Hello, world"))
+	})
 
-		t.Run("HTTP/2 Cleartext", func(t *ftt.Test) {
-			// See https://medium.com/@thrawn01/http-2-cleartext-h2c-client-example-in-go-8167c7a4181e
-			srv.client = &http.Client{
-				Transport: &http2.Transport{
-					// So http2.Transport doesn't complain the URL scheme isn't 'https'
-					AllowHTTP: true,
-					// Pretend we are dialing a TLS endpoint.
-					// Note, we ignore the passed tls.Config
-					DialTLS: func(network, addr string, cfg *tls.Config) (net.Conn, error) {
-						return net.Dial(network, addr)
-					},
+	t.Run("HTTP/2 Cleartext", func(t *testing.T) {
+		srv := setup(t)
+		// See https://medium.com/@thrawn01/http-2-cleartext-h2c-client-example-in-go-8167c7a4181e
+		srv.client = &http.Client{
+			Transport: &http2.Transport{
+				// So http2.Transport doesn't complain the URL scheme isn't 'https'
+				AllowHTTP: true,
+				// Pretend we are dialing a TLS endpoint.
+				// Note, we ignore the passed tls.Config
+				DialTLS: func(network, addr string, cfg *tls.Config) (net.Conn, error) {
+					return net.Dial(network, addr)
 				},
-			}
-			resp, err := srv.GetMain("/test", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.Equal("Hello, world"))
-		})
+			},
+		}
+		resp, err := srv.GetMain("/test", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.Equal("Hello, world"))
 	})
 }
 
@@ -500,216 +515,219 @@ func TestRPCServers(t *testing.T) {
 		}
 	}
 
-	ftt.Run("With server", t, func(t *ftt.Test) {
+	setup := func(t *testing.T, protocol string) (*testServer, *testRPCServer, testpb.TestClient) {
+		t.Helper()
 		ctx := context.Background()
 
 		srv, err := newTestServer(ctx, nil)
 		assert.Loosely(t, err, should.BeNil)
-		defer srv.cleanup()
+		t.Cleanup(srv.cleanup)
 
 		rpcSvc := &testRPCServer{}
 		testpb.RegisterTestServer(srv, rpcSvc)
 
-		conn := srv.GrpcClientConn()
-		defer func() { _ = conn.Close() }()
-
-		clients := []struct {
-			protocol string
-			impl     testpb.TestClient
-		}{
-			{
-				"prpc", testpb.NewTestClient(&prpc.Client{
-					Host:    srv.mainAddr,
-					Options: &prpc.Options{Insecure: true},
-				}),
-			},
-			{
-				"grpc", testpb.NewTestClient(conn),
-			},
+		var rpcClient testpb.TestClient
+		switch protocol {
+		case "prpc":
+			rpcClient = testpb.NewTestClient(&prpc.Client{
+				Host:    srv.mainAddr,
+				Options: &prpc.Options{Insecure: true},
+			})
+		case "grpc":
+			conn := srv.GrpcClientConn()
+			t.Cleanup(func() { _ = conn.Close() })
+			rpcClient = testpb.NewTestClient(conn)
+		default:
+			t.Fatalf("unknown protocol %q", protocol)
 		}
+		return srv, rpcSvc, rpcClient
+	}
 
-		for _, cl := range clients {
-			protocol := cl.protocol
-			rpcClient := cl.impl
-
-			t.Run(protocol+" client", func(t *ftt.Test) {
-				t.Run("Context features", func(t *ftt.Test) {
-					rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
-						if err := testContextFeatures(ctx, true); err != nil {
-							return nil, err
-						}
-						return &testpb.Response{}, nil
+	for _, protocol := range []string{"prpc", "grpc"} {
+		t.Run(protocol+" client", func(t *testing.T) {
+			t.Run("Context features", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
+					if err := testContextFeatures(ctx, true); err != nil {
+						return nil, err
 					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
-					assert.Loosely(t, err, should.BeNil)
-				})
-
-				t.Run("Non-nil OK errors", func(t *ftt.Test) {
-					// See https://github.com/grpc/grpc-go/pull/6374.
-					rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
-						return nil, malformedGrpcError{}
-					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Unknown))
-				})
-
-				t.Run("Panic catcher is installed", func(t *ftt.Test) {
-					rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
-						panic("BOOM")
-					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-
-					// Logged the panic.
-					assert.That(t, srv.stdout.Last(2)[0].Message, should.MatchRegexp(`BOOM`))
-				})
-
-				t.Run("Unary interceptors", func(t *ftt.Test) {
-					srv.RegisterStreamServerInterceptors(
-						addingIntr("ignore").Stream(),
-					)
-					srv.RegisterUnaryServerInterceptors(
-						addingIntr("1").Unary(),
-						addingIntr("2").Unary(),
-					)
-					srv.RegisterUnifiedServerInterceptors(
-						addingIntr("3"),
-						addingIntr("4"),
-					)
-
-					rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
-						return &testpb.Response{Text: getFromCtx(ctx)}, nil
-					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					resp, err := rpcClient.Unary(context.Background(), &testpb.Request{})
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, resp.Text, should.Equal("root:1:2:3:4"))
-				})
-
-				if protocol == "prpc" {
-					return // streaming is not support by prpc
+					return &testpb.Response{}, nil
 				}
 
-				t.Run("Context features in stream RPCs", func(t *ftt.Test) {
-					rpcSvc.clientServerStream = func(ss testpb.Test_ClientServerStreamServer) error {
-						if err := testContextFeatures(ss.Context(), true); err != nil {
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
+				assert.Loosely(t, err, should.BeNil)
+			})
+
+			t.Run("Non-nil OK errors", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				// See https://github.com/grpc/grpc-go/pull/6374.
+				rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
+					return nil, malformedGrpcError{}
+				}
+
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Unknown))
+			})
+
+			t.Run("Panic catcher is installed", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
+					panic("BOOM")
+				}
+
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				_, err := rpcClient.Unary(context.Background(), &testpb.Request{})
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+
+				// Logged the panic.
+				assert.That(t, srv.stdout.Last(2)[0].Message, should.MatchRegexp(`BOOM`))
+			})
+
+			t.Run("Unary interceptors", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				srv.RegisterStreamServerInterceptors(
+					addingIntr("ignore").Stream(),
+				)
+				srv.RegisterUnaryServerInterceptors(
+					addingIntr("1").Unary(),
+					addingIntr("2").Unary(),
+				)
+				srv.RegisterUnifiedServerInterceptors(
+					addingIntr("3"),
+					addingIntr("4"),
+				)
+
+				rpcSvc.unary = func(ctx context.Context, _ *testpb.Request) (*testpb.Response, error) {
+					return &testpb.Response{Text: getFromCtx(ctx)}, nil
+				}
+
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				resp, err := rpcClient.Unary(context.Background(), &testpb.Request{})
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, resp.Text, should.Equal("root:1:2:3:4"))
+			})
+
+			if protocol == "prpc" {
+				return // streaming is not support by prpc
+			}
+
+			t.Run("Context features in stream RPCs", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				rpcSvc.clientServerStream = func(ss testpb.Test_ClientServerStreamServer) error {
+					if err := testContextFeatures(ss.Context(), true); err != nil {
+						return err
+					}
+					for {
+						req, err := ss.Recv()
+						if err == io.EOF {
+							return nil
+						}
+						if err != nil {
 							return err
 						}
-						for {
-							req, err := ss.Recv()
-							if err == io.EOF {
-								return nil
-							}
-							if err != nil {
-								return err
-							}
-							if err := ss.Send(&testpb.Response{Text: req.Text + ":pong"}); err != nil {
-								return err
-							}
+						if err := ss.Send(&testpb.Response{Text: req.Text + ":pong"}); err != nil {
+							return err
 						}
 					}
+				}
 
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
 
-					cs, err := rpcClient.ClientServerStream(context.Background())
+				cs, err := rpcClient.ClientServerStream(context.Background())
+				assert.Loosely(t, err, should.BeNil)
+
+				for i := range 5 {
+					ping := fmt.Sprintf("ping-%d", i)
+					assert.Loosely(t, cs.Send(&testpb.Request{Text: ping}), should.BeNil)
+					res, err := cs.Recv()
 					assert.Loosely(t, err, should.BeNil)
+					assert.Loosely(t, res.Text, should.Equal(ping+":pong"))
+				}
+				assert.Loosely(t, cs.CloseSend(), should.BeNil)
 
-					for i := range 5 {
-						ping := fmt.Sprintf("ping-%d", i)
-						assert.Loosely(t, cs.Send(&testpb.Request{Text: ping}), should.BeNil)
-						res, err := cs.Recv()
-						assert.Loosely(t, err, should.BeNil)
-						assert.Loosely(t, res.Text, should.Equal(ping+":pong"))
-					}
-					assert.Loosely(t, cs.CloseSend(), should.BeNil)
-
-					_, err = cs.Recv()
-					assert.Loosely(t, err, should.Equal(io.EOF))
-				})
-
-				t.Run("Panic catcher in stream RPCs", func(t *ftt.Test) {
-					rpcSvc.serverStream = func(req *testpb.Request, ss testpb.Test_ServerStreamServer) error {
-						_ = ss.Send(&testpb.Response{Text: req.Text + ":pong"})
-						panic("BOOM")
-					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					ss, err := rpcClient.ServerStream(context.Background(), &testpb.Request{Text: "ping"})
-					assert.Loosely(t, err, should.BeNil)
-
-					resp, err := ss.Recv()
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, resp.Text, should.Equal("ping:pong"))
-
-					_, err = ss.Recv()
-					assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
-
-					// Logged the panic.
-					assert.That(t, srv.stdout.Last(2)[0].Message, should.MatchRegexp(`BOOM`))
-				})
-
-				t.Run("Stream interceptors", func(t *ftt.Test) {
-					srv.RegisterUnaryServerInterceptors(
-						addingIntr("ignore").Unary(),
-					)
-					srv.RegisterStreamServerInterceptors(
-						addingIntr("1").Stream(),
-						addingIntr("2").Stream(),
-					)
-					srv.RegisterUnifiedServerInterceptors(
-						addingIntr("3"),
-						addingIntr("4"),
-					)
-
-					rpcSvc.clientStream = func(ss testpb.Test_ClientStreamServer) error {
-						var all []string
-						for {
-							switch req, err := ss.Recv(); {
-							case err == io.EOF:
-								all = append(all, getFromCtx(ss.Context()))
-								return ss.SendAndClose(&testpb.Response{Text: strings.Join(all, ":")})
-							case err != nil:
-								return nil
-							default:
-								all = append(all, req.Text)
-							}
-						}
-					}
-
-					srv.ServeInBackground()
-					defer srv.StopBackgroundServing()
-
-					cs, err := rpcClient.ClientStream(context.Background())
-					assert.Loosely(t, err, should.BeNil)
-
-					assert.Loosely(t, cs.Send(&testpb.Request{Text: "a"}), should.BeNil)
-					assert.Loosely(t, cs.Send(&testpb.Request{Text: "b"}), should.BeNil)
-
-					resp, err := cs.CloseAndRecv()
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, resp.Text, should.Equal("a:b:root:1:2:3:4"))
-				})
+				_, err = cs.Recv()
+				assert.Loosely(t, err, should.Equal(io.EOF))
 			})
-		}
-	})
+
+			t.Run("Panic catcher in stream RPCs", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				rpcSvc.serverStream = func(req *testpb.Request, ss testpb.Test_ServerStreamServer) error {
+					_ = ss.Send(&testpb.Response{Text: req.Text + ":pong"})
+					panic("BOOM")
+				}
+
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				ss, err := rpcClient.ServerStream(context.Background(), &testpb.Request{Text: "ping"})
+				assert.Loosely(t, err, should.BeNil)
+
+				resp, err := ss.Recv()
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, resp.Text, should.Equal("ping:pong"))
+
+				_, err = ss.Recv()
+				assert.Loosely(t, err, grpccode.ShouldBe(codes.Internal))
+
+				// Logged the panic.
+				assert.That(t, srv.stdout.Last(2)[0].Message, should.MatchRegexp(`BOOM`))
+			})
+
+			t.Run("Stream interceptors", func(t *testing.T) {
+				srv, rpcSvc, rpcClient := setup(t, protocol)
+				srv.RegisterUnaryServerInterceptors(
+					addingIntr("ignore").Unary(),
+				)
+				srv.RegisterStreamServerInterceptors(
+					addingIntr("1").Stream(),
+					addingIntr("2").Stream(),
+				)
+				srv.RegisterUnifiedServerInterceptors(
+					addingIntr("3"),
+					addingIntr("4"),
+				)
+
+				rpcSvc.clientStream = func(ss testpb.Test_ClientStreamServer) error {
+					var all []string
+					for {
+						switch req, err := ss.Recv(); {
+						case err == io.EOF:
+							all = append(all, getFromCtx(ss.Context()))
+							return ss.SendAndClose(&testpb.Response{Text: strings.Join(all, ":")})
+						case err != nil:
+							return nil
+						default:
+							all = append(all, req.Text)
+						}
+					}
+				}
+
+				srv.ServeInBackground()
+				defer srv.StopBackgroundServing()
+
+				cs, err := rpcClient.ClientStream(context.Background())
+				assert.Loosely(t, err, should.BeNil)
+
+				assert.Loosely(t, cs.Send(&testpb.Request{Text: "a"}), should.BeNil)
+				assert.Loosely(t, cs.Send(&testpb.Request{Text: "b"}), should.BeNil)
+
+				resp, err := cs.CloseAndRecv()
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, resp.Text, should.Equal("a:b:root:1:2:3:4"))
+			})
+		})
+	}
 }
 
 func TestDefaultPRPCClient(t *testing.T) {
@@ -806,49 +824,42 @@ func testContextFeatures(ctx context.Context, hasTraceID bool) (err error) {
 func TestOptions(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With temp dir", t, func(t *ftt.Test) {
-		tmpDir, err := os.MkdirTemp("", "luci-server-test")
-		assert.Loosely(t, err, should.BeNil)
-		t.Cleanup(func() { os.RemoveAll(tmpDir) })
+	t.Run("AuthDBPath works", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		body := `groups {
+			name: "group"
+			members: "user:a@example.com"
+		}`
 
-		t.Run("AuthDBPath works", func(t *ftt.Test) {
-			body := `groups {
-				name: "group"
-				members: "user:a@example.com"
-			}`
+		opts := Options{AuthDBPath: filepath.Join(tmpDir, "authdb.textpb")}
+		assert.Loosely(t, os.WriteFile(opts.AuthDBPath, []byte(body), 0600), should.BeNil)
 
-			opts := Options{AuthDBPath: filepath.Join(tmpDir, "authdb.textpb")}
-			assert.Loosely(t, os.WriteFile(opts.AuthDBPath, []byte(body), 0600), should.BeNil)
-
-			testRequestHandler(t, &opts, func(rc *router.Context) {
-				db := auth.GetState(rc.Request.Context()).DB()
-				yes, err := db.IsMember(rc.Request.Context(), "user:a@example.com", []string{"group"})
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, yes, should.BeTrue)
-			})
-		})
-
-		t.Run("AuthRestrictToHosts flag works", func(t *ftt.Test) {
-			var fs flag.FlagSet
-			opts := Options{}
-			opts.Register(&fs)
-
-			err := fs.Parse([]string{
-				"-auth-restrict-to-host", "a.example.com",
-				"-auth-restrict-to-host", "b.example.com",
-			})
+		testRequestHandler(t, &opts, func(rc *router.Context) {
+			db := auth.GetState(rc.Request.Context()).DB()
+			yes, err := db.IsMember(rc.Request.Context(), "user:a@example.com", []string{"group"})
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, opts.AuthRestrictToHosts, should.Match([]string{"a.example.com", "b.example.com"}))
+			assert.Loosely(t, yes, should.BeTrue)
 		})
+	})
+
+	t.Run("AuthRestrictToHosts flag works", func(t *testing.T) {
+		var fs flag.FlagSet
+		opts := Options{}
+		opts.Register(&fs)
+
+		err := fs.Parse([]string{
+			"-auth-restrict-to-host", "a.example.com",
+			"-auth-restrict-to-host", "b.example.com",
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, opts.AuthRestrictToHosts, should.Match([]string{"a.example.com", "b.example.com"}))
 	})
 }
 
 func TestUniqueServerlessHostname(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.Loosely(t, uniqueServerlessHostname("a", "b", "cccc"), should.Equal("a-b-b6fbd675f98e2abd"))
-	})
+	assert.Loosely(t, uniqueServerlessHostname("a", "b", "cccc"), should.Equal("a-b-b6fbd675f98e2abd"))
 }
 
 var (
@@ -880,7 +891,7 @@ func TestResolveDependencies(t *testing.T) {
 		return names, nil
 	}
 
-	ftt.Run("Works at all", t, func(t *ftt.Test) {
+	t.Run("Works at all", func(t *testing.T) {
 		names, err := resolve(
 			mod(a, module.RequiredDependency(c), module.RequiredDependency(b)),
 			mod(b, module.RequiredDependency(c)),
@@ -890,13 +901,13 @@ func TestResolveDependencies(t *testing.T) {
 		assert.Loosely(t, names, should.Match([]string{"c", "b", "a"}))
 	})
 
-	ftt.Run("Preserves original order if no deps", t, func(t *ftt.Test) {
+	t.Run("Preserves original order if no deps", func(t *testing.T) {
 		names, err := resolve(mod(a), mod(b), mod(c))
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, names, should.Match([]string{"a", "b", "c"}))
 	})
 
-	ftt.Run("Two disjoint trees", t, func(t *ftt.Test) {
+	t.Run("Two disjoint trees", func(t *testing.T) {
 		names, err := resolve(
 			mod(a, module.RequiredDependency(b)), mod(b),
 			mod(c, module.RequiredDependency(d)), mod(d),
@@ -905,7 +916,7 @@ func TestResolveDependencies(t *testing.T) {
 		assert.Loosely(t, names, should.Match([]string{"b", "a", "d", "c"}))
 	})
 
-	ftt.Run("Dup dependency is fine", t, func(t *ftt.Test) {
+	t.Run("Dup dependency is fine", func(t *testing.T) {
 		names, err := resolve(
 			mod(a, module.RequiredDependency(c), module.RequiredDependency(c)),
 			mod(b, module.RequiredDependency(c), module.RequiredDependency(c)),
@@ -915,7 +926,7 @@ func TestResolveDependencies(t *testing.T) {
 		assert.Loosely(t, names, should.Match([]string{"c", "a", "b"}))
 	})
 
-	ftt.Run("Cycle", t, func(t *ftt.Test) {
+	t.Run("Cycle", func(t *testing.T) {
 		names, err := resolve(
 			mod(a, module.RequiredDependency(b)),
 			mod(b, module.RequiredDependency(c)),
@@ -925,7 +936,7 @@ func TestResolveDependencies(t *testing.T) {
 		assert.Loosely(t, names, should.Match([]string{"c", "b", "a"}))
 	})
 
-	ftt.Run("Skips optional missing deps", t, func(t *ftt.Test) {
+	t.Run("Skips optional missing deps", func(t *testing.T) {
 		names, err := resolve(
 			mod(a, module.OptionalDependency(c), module.RequiredDependency(b)),
 			mod(b, module.OptionalDependency(c)),
@@ -934,12 +945,12 @@ func TestResolveDependencies(t *testing.T) {
 		assert.Loosely(t, names, should.Match([]string{"b", "a"}))
 	})
 
-	ftt.Run("Detects dups", t, func(t *ftt.Test) {
+	t.Run("Detects dups", func(t *testing.T) {
 		_, err := resolve(mod(a), mod(b), mod(a))
 		assert.Loosely(t, err, should.ErrLike("duplicate module"))
 	})
 
-	ftt.Run("Checks required deps", t, func(t *ftt.Test) {
+	t.Run("Checks required deps", func(t *testing.T) {
 		_, err := resolve(
 			mod(a, module.RequiredDependency(b), module.RequiredDependency(c)),
 			mod(b, module.RequiredDependency(c)),
