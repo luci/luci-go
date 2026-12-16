@@ -19,7 +19,6 @@ import (
 	"compress/zlib"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/service/datastore"
@@ -30,32 +29,32 @@ import (
 func TestToJSONProperty(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With a value", t, func(t *ftt.Test) {
+	t.Run("With a value", func(t *testing.T) {
 		p, err := ToJSONProperty(map[string]string{"a": "b"})
 		assert.NoErr(t, err)
 		assert.Loosely(t, p.Type(), should.Equal(datastore.PTString))
 		assert.Loosely(t, p.Value().(string), should.Equal(`{"a":"b"}`))
 	})
 
-	ftt.Run("With empty map", t, func(t *ftt.Test) {
+	t.Run("With empty map", func(t *testing.T) {
 		p, err := ToJSONProperty(map[string]string{})
 		assert.NoErr(t, err)
 		assert.Loosely(t, p.Type(), should.Equal(datastore.PTNull))
 	})
 
-	ftt.Run("With empty list", t, func(t *ftt.Test) {
+	t.Run("With empty list", func(t *testing.T) {
 		p, err := ToJSONProperty([]string{})
 		assert.NoErr(t, err)
 		assert.Loosely(t, p.Type(), should.Equal(datastore.PTNull))
 	})
 
-	ftt.Run("With nil", t, func(t *ftt.Test) {
+	t.Run("With nil", func(t *testing.T) {
 		p, err := ToJSONProperty(nil)
 		assert.NoErr(t, err)
 		assert.Loosely(t, p.Type(), should.Equal(datastore.PTNull))
 	})
 
-	ftt.Run("With typed nil", t, func(t *ftt.Test) {
+	t.Run("With typed nil", func(t *testing.T) {
 		var m map[string]string
 		p, err := ToJSONProperty(m)
 		assert.NoErr(t, err)
@@ -66,37 +65,37 @@ func TestToJSONProperty(t *testing.T) {
 func TestFromJSONProperty(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Null", t, func(t *ftt.Test) {
+	t.Run("Null", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty(nil), &v))
 		assert.Loosely(t, v, should.Match(map[string]string(nil)))
 	})
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty(""), &v))
 		assert.Loosely(t, v, should.Match(map[string]string(nil)))
 	})
 
-	ftt.Run("Null", t, func(t *ftt.Test) {
+	t.Run("Null", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty("null"), &v))
 		assert.Loosely(t, v, should.Match(map[string]string(nil)))
 	})
 
-	ftt.Run("Bytes", t, func(t *ftt.Test) {
+	t.Run("Bytes", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty([]byte(`{"a":"b"}`)), &v))
 		assert.Loosely(t, v, should.Match(map[string]string{"a": "b"}))
 	})
 
-	ftt.Run("String", t, func(t *ftt.Test) {
+	t.Run("String", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty(`{"a":"b"}`), &v))
 		assert.Loosely(t, v, should.Match(map[string]string{"a": "b"}))
 	})
 
-	ftt.Run("Compressed", t, func(t *ftt.Test) {
+	t.Run("Compressed", func(t *testing.T) {
 		var v map[string]string
 		assert.NoErr(t, FromJSONProperty(datastore.MkProperty(deflate([]byte(`{"a":"b"}`))), &v))
 		assert.Loosely(t, v, should.Match(map[string]string{"a": "b"}))
@@ -162,17 +161,15 @@ func TestDimensionsFlatToPb(t *testing.T) {
 		},
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		for _, cs := range cases {
-			assert.Loosely(t, DimensionsFlatToPb(cs.flat), should.Match(cs.list))
-		}
-	})
+	for _, cs := range cases {
+		assert.Loosely(t, DimensionsFlatToPb(cs.flat), should.Match(cs.list))
+	}
 }
 
 func TestMapToStringListPair(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ok", t, func(t *ftt.Test) {
+	t.Run("ok", func(t *testing.T) {
 		m := map[string][]string{
 			"key2": {"val3", "val4"},
 			"key1": {"val1", "val2"},
@@ -182,7 +179,7 @@ func TestMapToStringListPair(t *testing.T) {
 		// assert that all the items are in the []*apipb.StringListPair and that
 		// the lengths match. If we compared tp an apipb.StringListPair type directly,
 		// the test would be flakey.
-		t.Run("unsorted", func(t *ftt.Test) {
+		t.Run("unsorted", func(t *testing.T) {
 			spl := MapToStringListPair(m, false)
 			assert.Loosely(t, len(spl), should.Equal(len(m)))
 			assert.Loosely(t, &apipb.StringListPair{
@@ -199,7 +196,7 @@ func TestMapToStringListPair(t *testing.T) {
 			}, should.MatchIn(spl))
 		})
 
-		t.Run("sorted", func(t *ftt.Test) {
+		t.Run("sorted", func(t *testing.T) {
 			assert.Loosely(t, MapToStringListPair(m, true), should.Match([]*apipb.StringListPair{
 				{Key: "key1", Value: []string{"val1", "val2"}},
 				{Key: "key2", Value: []string{"val3", "val4"}},
@@ -208,11 +205,11 @@ func TestMapToStringListPair(t *testing.T) {
 		})
 	})
 
-	ftt.Run("empty", t, func(t *ftt.Test) {
+	t.Run("empty", func(t *testing.T) {
 		m := map[string][]string{}
 		assert.Loosely(t, MapToStringListPair(m, false), should.BeNil)
 	})
-	ftt.Run("nil", t, func(t *ftt.Test) {
+	t.Run("nil", func(t *testing.T) {
 		assert.Loosely(t, MapToStringListPair(nil, false), should.BeNil)
 	})
 }
