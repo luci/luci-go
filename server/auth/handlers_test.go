@@ -21,7 +21,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -63,18 +62,18 @@ func TestCertificatesHandler(t *testing.T) {
 		return signing.FetchCertificates(ctx, ts.URL+"/auth/api/v1/server/certificates")
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		certs, err := call(&phonySigner{})
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, len(certs.Certificates), should.Equal(1))
 	})
 
-	ftt.Run("No signer", t, func(t *ftt.Test) {
+	t.Run("No signer", func(t *testing.T) {
 		_, err := call(nil)
 		assert.Loosely(t, err, should.ErrLike("HTTP code (404)"))
 	})
 
-	ftt.Run("Error getting certs", t, func(t *ftt.Test) {
+	t.Run("Error getting certs", func(t *testing.T) {
 		_, err := call(&phonySigner{errors.New("fail")})
 		assert.Loosely(t, err, should.ErrLike("HTTP code (500)"))
 	})
@@ -83,65 +82,61 @@ func TestCertificatesHandler(t *testing.T) {
 func TestServiceInfoHandler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		r := router.New()
-		signer := &phonySigner{}
-		InstallHandlers(r, withSigner(signer))
+	r := router.New()
+	signer := &phonySigner{}
+	InstallHandlers(r, withSigner(signer))
 
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/auth/api/v1/server/info", nil)
-		r.ServeHTTP(w, req)
-		assert.Loosely(t, w.Code, should.Equal(200))
-		assert.Loosely(t, w.Body.String(), should.Match(
-			`{"app_id":"phony-app","app_runtime":"go",`+
-				`"app_runtime_version":"go1.5.1",`+
-				`"app_version":"1234-abcdef","service_account_name":`+
-				`"phony-app-account@example.com"}`+"\n"))
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/auth/api/v1/server/info", nil)
+	r.ServeHTTP(w, req)
+	assert.Loosely(t, w.Code, should.Equal(200))
+	assert.Loosely(t, w.Body.String(), should.Match(
+		`{"app_id":"phony-app","app_runtime":"go",`+
+			`"app_runtime_version":"go1.5.1",`+
+			`"app_version":"1234-abcdef","service_account_name":`+
+			`"phony-app-account@example.com"}`+"\n"))
 
-		signer.err = errors.New("fail")
+	signer.err = errors.New("fail")
 
-		w = httptest.NewRecorder()
-		req, _ = http.NewRequest("GET", "/auth/api/v1/server/info", nil)
-		r.ServeHTTP(w, req)
-		assert.Loosely(t, w.Code, should.Equal(500))
-		assert.Loosely(t, w.Body.String(), should.Match("{\"error\":\"Can't grab service info - fail\"}\n"))
-	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/auth/api/v1/server/info", nil)
+	r.ServeHTTP(w, req)
+	assert.Loosely(t, w.Code, should.Equal(500))
+	assert.Loosely(t, w.Body.String(), should.Match("{\"error\":\"Can't grab service info - fail\"}\n"))
 }
 
 func TestClientIDHandler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		var clientIDErr error
-		modConfig := router.NewMiddlewareChain(
-			func(c *router.Context, next router.Handler) {
-				c.Request = c.Request.WithContext(ModifyConfig(c.Request.Context(), func(cfg Config) Config {
-					cfg.FrontendClientID = func(context.Context) (string, error) {
-						return "fake-client-id", clientIDErr
-					}
-					return cfg
-				}))
-				next(c)
-			},
-		)
+	var clientIDErr error
+	modConfig := router.NewMiddlewareChain(
+		func(c *router.Context, next router.Handler) {
+			c.Request = c.Request.WithContext(ModifyConfig(c.Request.Context(), func(cfg Config) Config {
+				cfg.FrontendClientID = func(context.Context) (string, error) {
+					return "fake-client-id", clientIDErr
+				}
+				return cfg
+			}))
+			next(c)
+		},
+	)
 
-		r := router.New()
-		InstallHandlers(r, modConfig)
+	r := router.New()
+	InstallHandlers(r, modConfig)
 
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/auth/api/v1/server/client_id", nil)
-		r.ServeHTTP(w, req)
-		assert.Loosely(t, w.Code, should.Equal(200))
-		assert.Loosely(t, w.Body.String(), should.Match(`{"client_id":"fake-client-id"}`+"\n"))
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/auth/api/v1/server/client_id", nil)
+	r.ServeHTTP(w, req)
+	assert.Loosely(t, w.Code, should.Equal(200))
+	assert.Loosely(t, w.Body.String(), should.Match(`{"client_id":"fake-client-id"}`+"\n"))
 
-		clientIDErr = errors.New("fail")
+	clientIDErr = errors.New("fail")
 
-		w = httptest.NewRecorder()
-		req, _ = http.NewRequest("GET", "/auth/api/v1/server/client_id", nil)
-		r.ServeHTTP(w, req)
-		assert.Loosely(t, w.Code, should.Equal(500))
-		assert.Loosely(t, w.Body.String(), should.Match("{\"error\":\"Can't grab the client ID - fail\"}\n"))
-	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/auth/api/v1/server/client_id", nil)
+	r.ServeHTTP(w, req)
+	assert.Loosely(t, w.Code, should.Equal(500))
+	assert.Loosely(t, w.Body.String(), should.Match("{\"error\":\"Can't grab the client ID - fail\"}\n"))
 }
 
 ///

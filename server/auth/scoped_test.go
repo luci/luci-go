@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/tokenserver/api/minter/v1"
@@ -51,7 +50,7 @@ func (m *scopedTokenMinterMock) MintProjectToken(ctx context.Context, in *minter
 func TestMintServiceOAuthToken(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("MintProjectToken works", t, func(t *ftt.Test) {
+	setup := func() (context.Context, testclock.TestClock, *scopedTokenMinterMock) {
 		ctx := context.Background()
 		ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 		ctx = caching.WithEmptyProcessCache(ctx)
@@ -70,111 +69,117 @@ func TestMintServiceOAuthToken(t *testing.T) {
 			db:   &fakeDB{tokenServiceURL: "https://tokens.example.com"},
 		})
 
-		t.Run("Works (including caching)", func(t *ftt.Test) {
-			tok, err := MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      10 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok, should.Match(&Token{
-				Token:  "tok",
-				Expiry: testclock.TestRecentTimeUTC.Add(MaxScopedTokenTTL).Truncate(time.Second),
-			}))
-			assert.Loosely(t, mockedClient.request, should.Match(minter.MintProjectTokenRequest{
-				LuciProject:         "infra",
-				OauthScope:          defaultOAuthScopes,
-				MinValidityDuration: 900,
-			}))
+		return ctx, tc, mockedClient
+	}
 
-			// Cached now.
-			assert.Loosely(t, scopedTokenCache.lc.CachedLocally(ctx), should.Equal(1))
+	t.Run("Works (including caching)", func(t *testing.T) {
+		ctx, _, mockedClient := setup()
 
-			// On subsequence request the cached token is used.
-			mockedClient.response.AccessToken = "another token"
-			tok, err = MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      10 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok.Token, should.Match("tok")) // old one
+		tok, err := MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      10 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok, should.Match(&Token{
+			Token:  "tok",
+			Expiry: testclock.TestRecentTimeUTC.Add(MaxScopedTokenTTL).Truncate(time.Second),
+		}))
+		assert.Loosely(t, mockedClient.request, should.Match(minter.MintProjectTokenRequest{
+			LuciProject:         "infra",
+			OauthScope:          defaultOAuthScopes,
+			MinValidityDuration: 900,
+		}))
 
-			// Unless it expires sooner than requested TTL.
-			rollTimeForward := MaxDelegationTokenTTL - 30*time.Minute
-			clock.Get(ctx).(testclock.TestClock).Add(rollTimeForward)
-			mockedClient.response.Expiry = timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL))
+		// Cached now.
+		assert.Loosely(t, scopedTokenCache.lc.CachedLocally(ctx), should.Equal(1))
 
-			tok, err = MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      10 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok.Token, should.Match("another token")) // new one
+		// On subsequence request the cached token is used.
+		mockedClient.response.AccessToken = "another token"
+		tok, err = MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      10 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok.Token, should.Match("tok")) // old one
+
+		// Unless it expires sooner than requested TTL.
+		rollTimeForward := MaxDelegationTokenTTL - 30*time.Minute
+		clock.Get(ctx).(testclock.TestClock).Add(rollTimeForward)
+		mockedClient.response.Expiry = timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL))
+
+		tok, err = MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      10 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok.Token, should.Match("another token")) // new one
+	})
+
+	t.Run("Project scoped fallback works (including caching)", func(t *testing.T) {
+		ctx, tc, _ := setup()
+
+		mockedClient := &scopedTokenMinterMock{
+			response: minter.MintProjectTokenResponse{},
+			err:      status.Errorf(codes.NotFound, "unable to find project identity for project"),
+		}
+
+		tok, err := MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      4 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok, should.BeNil)
+
+		// On subsequence request the cached token is used.
+		mockedClient.response = minter.MintProjectTokenResponse{
+			ServiceAccountEmail: "foobarserviceaccount",
+			AccessToken:         "tok",
+			Expiry:              timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL)),
+		}
+		mockedClient.err = nil
+		tok, err = MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      4 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
+		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok, should.BeNil)
+
+		// However requesting for another project produces a different result
+		mockedClient.response = minter.MintProjectTokenResponse{
+			ServiceAccountEmail: "foobarserviceaccount",
+			AccessToken:         "tok",
+			Expiry:              timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL)),
+		}
+		mockedClient.err = nil
+		tok, err = MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      4 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra-experimental",
+			OAuthScopes: defaultOAuthScopes,
 		})
 
-		t.Run("Project scoped fallback works (including caching)", func(t *ftt.Test) {
-			mockedClient = &scopedTokenMinterMock{
-				response: minter.MintProjectTokenResponse{},
-				err:      status.Errorf(codes.NotFound, "unable to find project identity for project"),
-			}
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok, should.NotBeNil)
 
-			tok, err := MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      4 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok, should.BeNil)
-
-			// On subsequence request the cached token is used.
-			mockedClient.response = minter.MintProjectTokenResponse{
-				ServiceAccountEmail: "foobarserviceaccount",
-				AccessToken:         "tok",
-				Expiry:              timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL)),
-			}
-			mockedClient.err = nil
-			tok, err = MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      4 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok, should.BeNil)
-
-			// However requesting for another project produces a different result
-			mockedClient.response = minter.MintProjectTokenResponse{
-				ServiceAccountEmail: "foobarserviceaccount",
-				AccessToken:         "tok",
-				Expiry:              timestamppb.New(clock.Now(ctx).Add(MaxScopedTokenTTL)),
-			}
-			mockedClient.err = nil
-			tok, err = MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      4 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra-experimental",
-				OAuthScopes: defaultOAuthScopes,
-			})
-
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok, should.NotBeNil)
-
-			// Simulate cache expiry, check that a new token attempt is sent out
-			tc.Add(5 * time.Minute)
-			tok, err = MintProjectToken(ctx, ProjectTokenParams{
-				MinTTL:      4 * time.Minute,
-				rpcClient:   mockedClient,
-				LuciProject: "infra",
-				OAuthScopes: defaultOAuthScopes,
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, tok.Token, should.Match("tok"))
+		// Simulate cache expiry, check that a new token attempt is sent out
+		tc.Add(5 * time.Minute)
+		tok, err = MintProjectToken(ctx, ProjectTokenParams{
+			MinTTL:      4 * time.Minute,
+			rpcClient:   mockedClient,
+			LuciProject: "infra",
+			OAuthScopes: defaultOAuthScopes,
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, tok.Token, should.Match("tok"))
 	})
 }

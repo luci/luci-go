@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,7 +32,7 @@ import (
 func TestState(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Check empty ctx", t, func(t *ftt.Test) {
+	t.Run("Check empty ctx", func(t *testing.T) {
 		ctx := context.Background()
 		assert.Loosely(t, GetState(ctx), should.BeNil)
 		assert.Loosely(t, CurrentUser(ctx).Identity, should.Equal(identity.AnonymousIdentity))
@@ -48,7 +47,7 @@ func TestState(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrNotConfigured))
 	})
 
-	ftt.Run("Check non-empty ctx", t, func(t *ftt.Test) {
+	t.Run("Check non-empty ctx", func(t *testing.T) {
 		s := state{
 			db: &fakeDB{
 				groups: map[string][]identity.Identity{
@@ -76,7 +75,7 @@ func TestState(t *testing.T) {
 		assert.Loosely(t, res, should.BeTrue) // fakeDB contains the list "bots" with member "1.2.3.4"
 	})
 
-	ftt.Run("Check background ctx", t, func(t *ftt.Test) {
+	t.Run("Check background ctx", func(t *testing.T) {
 		ctx := injectTestDB(context.Background(), &fakeDB{
 			authServiceURL: "https://example.com/auth_service",
 		})
@@ -85,7 +84,7 @@ func TestState(t *testing.T) {
 		assert.Loosely(t, url, should.Equal("https://example.com/auth_service"))
 	})
 
-	ftt.Run("GetRealmData", t, func(t *ftt.Test) {
+	t.Run("GetRealmData", func(t *testing.T) {
 		ctx := injectTestDB(context.Background(), &fakeDB{
 			realmData: map[string]*protocol.RealmData{
 				"proj:@root": {BillingCloudProjectId: 123},
@@ -101,7 +100,7 @@ func TestState(t *testing.T) {
 		assert.Loosely(t, got, should.BeNil)
 	})
 
-	ftt.Run("ShouldEnforceRealmACL", t, func(t *ftt.Test) {
+	t.Run("ShouldEnforceRealmACL", func(t *testing.T) {
 		ctx := ModifyConfig(context.Background(), func(cfg Config) Config {
 			cfg.Signer = signingtest.NewSigner(&signing.ServiceInfo{
 				AppID: "my-app-id",

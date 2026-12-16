@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -48,7 +47,26 @@ type tokenInfo struct {
 func TestGoogleOAuth2Method(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("with mock backend", t, func(c *ftt.Test) {
+	goodUser := &User{
+		Identity: "user:abc@example.com",
+		Email:    "abc@example.com",
+		ClientID: "client_id",
+		Extra: &GoogleOAuth2Info{
+			Scopes: []string{testScope, "other", "stuff"},
+		},
+	}
+
+	type testEnv struct {
+		ctx    context.Context
+		tc     testclock.TestClock
+		checks int
+		info   tokenInfo
+		status int
+		call   func(header string) (*User, error)
+	}
+
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := caching.WithEmptyProcessCache(context.Background())
 		ctx = cachingtest.WithGlobalCache(ctx, map[string]caching.BlobCache{
 			oauthValidationCache.Parameters().GlobalNamespace: cachingtest.NewBlobCache(),
@@ -61,202 +79,214 @@ func TestGoogleOAuth2Method(t *testing.T) {
 			}
 		})
 
-		goodUser := &User{
-			Identity: "user:abc@example.com",
-			Email:    "abc@example.com",
-			ClientID: "client_id",
-			Extra: &GoogleOAuth2Info{
-				Scopes: []string{testScope, "other", "stuff"},
+		env := &testEnv{
+			ctx: ctx,
+			tc:  tc,
+			info: tokenInfo{
+				Audience:      "client_id",
+				Email:         "abc@example.com",
+				EmailVerified: "true",
+				ExpiresIn:     "3600",
+				Scope:         testScope + " other stuff",
 			},
+			status: http.StatusOK,
 		}
 
-		checks := 0
-		info := tokenInfo{
-			Audience:      "client_id",
-			Email:         "abc@example.com",
-			EmailVerified: "true",
-			ExpiresIn:     "3600",
-			Scope:         testScope + " other stuff",
-		}
-		status := http.StatusOK
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			checks++
-			w.WriteHeader(status)
-			assert.Loosely(c, json.NewEncoder(w).Encode(&info), should.BeNil)
+			env.checks++
+			w.WriteHeader(env.status)
+			assert.Loosely(t, json.NewEncoder(w).Encode(&env.info), should.BeNil)
 		}))
-		defer ts.Close()
+		t.Cleanup(ts.Close)
 
-		ctx = ModifyConfig(ctx, func(cfg Config) Config {
+		env.ctx = ModifyConfig(env.ctx, func(cfg Config) Config {
 			cfg.AnonymousTransport = func(context.Context) http.RoundTripper {
 				return http.DefaultTransport
 			}
 			return cfg
 		})
 
-		call := func(header string) (*User, error) {
+		env.call = func(header string) (*User, error) {
 			m := GoogleOAuth2Method{
 				Scopes:            []string{testScope},
 				tokenInfoEndpoint: ts.URL,
 			}
 			req := makeRequest()
 			req.FakeHeader.Set("Authorization", header)
-			u, _, err := m.Authenticate(ctx, req)
+			u, _, err := m.Authenticate(env.ctx, req)
 			return u, err
 		}
 
-		c.Run("Works with end users", func(c *ftt.Test) {
-			u, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, u, should.Resemble(goodUser))
-		})
+		return env
+	}
 
-		c.Run("Works with service accounts", func(c *ftt.Test) {
-			info.Email = "something@example.gserviceaccount.com"
-			info.Audience = "ignored"
-			u, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, u, should.Resemble(&User{
-				Identity: "user:something@example.gserviceaccount.com",
-				Email:    "something@example.gserviceaccount.com",
-				Extra: &GoogleOAuth2Info{
-					Scopes: []string{testScope, "other", "stuff"},
-				},
-			}))
-		})
+	t.Run("Works with end users", func(t *testing.T) {
+		env := setup(t)
+		u, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, u, should.Resemble(goodUser))
+	})
 
-		c.Run("Valid tokens are cached", func(c *ftt.Test) {
-			u, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, u, should.Resemble(goodUser))
-			assert.Loosely(c, checks, should.Equal(1))
+	t.Run("Works with service accounts", func(t *testing.T) {
+		env := setup(t)
+		env.info.Email = "something@example.gserviceaccount.com"
+		env.info.Audience = "ignored"
+		u, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, u, should.Resemble(&User{
+			Identity: "user:something@example.gserviceaccount.com",
+			Email:    "something@example.gserviceaccount.com",
+			Extra: &GoogleOAuth2Info{
+				Scopes: []string{testScope, "other", "stuff"},
+			},
+		}))
+	})
 
-			// Hit the process cache.
-			u, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, u, should.Resemble(goodUser))
+	t.Run("Valid tokens are cached", func(t *testing.T) {
+		env := setup(t)
+		u, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, u, should.Resemble(goodUser))
+		assert.Loosely(t, env.checks, should.Equal(1))
 
-			// Hit the global cache by clearing the local one.
-			ctx = caching.WithEmptyProcessCache(ctx)
-			u, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.BeNil)
-			assert.Loosely(c, u, should.Resemble(goodUser))
+		// Hit the process cache.
+		u, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, u, should.Resemble(goodUser))
 
-			// No new calls to the token endpoints.
-			assert.Loosely(c, checks, should.Equal(1))
+		// Hit the global cache by clearing the local one.
+		env.ctx = caching.WithEmptyProcessCache(env.ctx)
+		u, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, u, should.Resemble(goodUser))
 
-			// Advance time until the token expires, but the validation outcome is
-			// still cached.
-			tc.Add(time.Hour + time.Second)
-			status = http.StatusBadRequest
+		// No new calls to the token endpoints.
+		assert.Loosely(t, env.checks, should.Equal(1))
 
-			// Correctly identified as expired, no new calls to the token endpoint.
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-			assert.Loosely(c, checks, should.Equal(1))
+		// Advance time until the token expires, but the validation outcome is
+		// still cached.
+		env.tc.Add(time.Hour + time.Second)
+		env.status = http.StatusBadRequest
 
-			// Advance time a bit more until the token is evicted from the cache.
-			tc.Add(15 * time.Minute)
+		// Correctly identified as expired, no new calls to the token endpoint.
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+		assert.Loosely(t, env.checks, should.Equal(1))
 
-			// Correctly identified as expired, via a call to the token endpoint.
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-			assert.Loosely(c, checks, should.Equal(2))
-		})
+		// Advance time a bit more until the token is evicted from the cache.
+		env.tc.Add(15 * time.Minute)
 
-		c.Run("Bad tokens are cached", func(c *ftt.Test) {
-			status = http.StatusBadRequest
+		// Correctly identified as expired, via a call to the token endpoint.
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+		assert.Loosely(t, env.checks, should.Equal(2))
+	})
 
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-			assert.Loosely(c, checks, should.Equal(1))
+	t.Run("Bad tokens are cached", func(t *testing.T) {
+		env := setup(t)
+		env.status = http.StatusBadRequest
 
-			// Hit the process cache.
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+		assert.Loosely(t, env.checks, should.Equal(1))
 
-			// Hit the global cache by clearing the local one.
-			ctx = caching.WithEmptyProcessCache(ctx)
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
+		// Hit the process cache.
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
 
-			// Advance time a little bit, the outcome is still cached.
-			tc.Add(5 * time.Minute)
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-			assert.Loosely(c, checks, should.Equal(1))
+		// Hit the global cache by clearing the local one.
+		env.ctx = caching.WithEmptyProcessCache(env.ctx)
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
 
-			// Advance time until the cache entry expire, the token is rechecked.
-			tc.Add(15 * time.Minute)
-			_, err = call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-			assert.Loosely(c, checks, should.Equal(2))
-		})
+		// Advance time a little bit, the outcome is still cached.
+		env.tc.Add(5 * time.Minute)
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+		assert.Loosely(t, env.checks, should.Equal(1))
 
-		c.Run("Bad header", func(c *ftt.Test) {
-			_, err := call("broken")
-			assert.Loosely(c, err, should.ErrLike("oauth: bad Authorization header"))
-		})
+		// Advance time until the cache entry expire, the token is rechecked.
+		env.tc.Add(15 * time.Minute)
+		_, err = env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+		assert.Loosely(t, env.checks, should.Equal(2))
+	})
 
-		c.Run("HTTP 500", func(c *ftt.Test) {
-			status = http.StatusInternalServerError
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.ErrLike("transient error"))
-		})
+	t.Run("Bad header", func(t *testing.T) {
+		env := setup(t)
+		_, err := env.call("broken")
+		assert.Loosely(t, err, should.ErrLike("oauth: bad Authorization header"))
+	})
 
-		c.Run("Error response", func(c *ftt.Test) {
-			status = http.StatusBadRequest
-			info.Error = "OMG, error"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("HTTP 500", func(t *testing.T) {
+		env := setup(t)
+		env.status = http.StatusInternalServerError
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.ErrLike("transient error"))
+	})
 
-		c.Run("No email", func(c *ftt.Test) {
-			info.Email = ""
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("Error response", func(t *testing.T) {
+		env := setup(t)
+		env.status = http.StatusBadRequest
+		env.info.Error = "OMG, error"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("Email not verified", func(c *ftt.Test) {
-			info.EmailVerified = "false"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("No email", func(t *testing.T) {
+		env := setup(t)
+		env.info.Email = ""
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("Bad expires_in", func(c *ftt.Test) {
-			info.ExpiresIn = "not a number"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.ErrLike("transient error")) // see the comment in GetTokenInfo
-		})
+	t.Run("Email not verified", func(t *testing.T) {
+		env := setup(t)
+		env.info.EmailVerified = "false"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("Zero expires_in", func(c *ftt.Test) {
-			info.ExpiresIn = "0"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("Bad expires_in", func(t *testing.T) {
+		env := setup(t)
+		env.info.ExpiresIn = "not a number"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.ErrLike("transient error")) // see the comment in GetTokenInfo
+	})
 
-		c.Run("No audience", func(c *ftt.Test) {
-			info.Audience = ""
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("Zero expires_in", func(t *testing.T) {
+		env := setup(t)
+		env.info.ExpiresIn = "0"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("No scope", func(c *ftt.Test) {
-			info.Scope = ""
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("No audience", func(t *testing.T) {
+		env := setup(t)
+		env.info.Audience = ""
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("Bad email", func(c *ftt.Test) {
-			info.Email = "@@@@"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("No scope", func(t *testing.T) {
+		env := setup(t)
+		env.info.Scope = ""
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
 
-		c.Run("Missing required scope", func(c *ftt.Test) {
-			info.Scope = "some other scopes"
-			_, err := call("Bearer access_token")
-			assert.Loosely(c, err, should.Equal(ErrBadOAuthToken))
-		})
+	t.Run("Bad email", func(t *testing.T) {
+		env := setup(t)
+		env.info.Email = "@@@@"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
+	})
+
+	t.Run("Missing required scope", func(t *testing.T) {
+		env := setup(t)
+		env.info.Scope = "some other scopes"
+		_, err := env.call("Bearer access_token")
+		assert.Loosely(t, err, should.Equal(ErrBadOAuthToken))
 	})
 }
 
@@ -272,7 +302,7 @@ func TestGetUserCredentials(t *testing.T) {
 		return m.GetUserCredentials(ctx, req)
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		tok, err := call("Bearer abc.def")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
@@ -281,7 +311,7 @@ func TestGetUserCredentials(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Normalizes header", t, func(t *ftt.Test) {
+	t.Run("Normalizes header", func(t *testing.T) {
 		tok, err := call("  bearer    abc.def")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, tok, should.Resemble(&oauth2.Token{
@@ -290,7 +320,7 @@ func TestGetUserCredentials(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Bad headers", t, func(t *ftt.Test) {
+	t.Run("Bad headers", func(t *testing.T) {
 		_, err := call("")
 		assert.Loosely(t, err, should.Equal(ErrBadAuthorizationHeader))
 		_, err = call("abc.def")
