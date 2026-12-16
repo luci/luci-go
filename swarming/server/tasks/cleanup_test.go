@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -41,7 +40,18 @@ func TestTasksCleanup(t *testing.T) {
 	var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
 	const testMaxAge = time.Hour
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx             context.Context
+		fb              featureBreaker.FeatureBreaker
+		sched           *tqtesting.Scheduler
+		tc              *tasksCleaner
+		createGroup     func(age time.Duration)
+		remainingGroups func() []string
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := gologger.StdConfig.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, testTime)
 		ctx = memory.Use(ctx)
@@ -96,57 +106,68 @@ func TestTasksCleanup(t *testing.T) {
 			return names
 		}
 
-		t.Run("Happy path", func(t *ftt.Test) {
-			// Create a mix of old and new entity groups.
-			for m := -5 * time.Minute; m < 5*time.Minute; m += time.Minute {
-				createGroup(testMaxAge + m)
-			}
+		return &fixture{
+			ctx:             ctx,
+			fb:              fb,
+			sched:           sched,
+			tc:              tc,
+			createGroup:     createGroup,
+			remainingGroups: remainingGroups,
+		}
+	}
 
-			// All initial entity groups.
-			assert.Loosely(t, remainingGroups(), should.Match([]string{
-				"55m0s",
-				"56m0s",
-				"57m0s",
-				"58m0s",
-				"59m0s",
-				"1h0m0s", // this one and below are "old"
-				"1h1m0s",
-				"1h2m0s",
-				"1h3m0s",
-				"1h4m0s",
-			}))
+	t.Run("Happy path", func(t *testing.T) {
+		f := setup(t)
+		// Create a mix of old and new entity groups.
+		for m := -5 * time.Minute; m < 5*time.Minute; m += time.Minute {
+			f.createGroup(testMaxAge + m)
+		}
 
-			err := tc.triggerCleanupTasks(ctx)
-			assert.NoErr(t, err)
-			assert.Loosely(t, sched.Tasks(), should.HaveLength(2))
-			sched.Run(ctx, tqtesting.StopWhenDrained())
+		// All initial entity groups.
+		assert.Loosely(t, f.remainingGroups(), should.Match([]string{
+			"55m0s",
+			"56m0s",
+			"57m0s",
+			"58m0s",
+			"59m0s",
+			"1h0m0s", // this one and below are "old"
+			"1h1m0s",
+			"1h2m0s",
+			"1h3m0s",
+			"1h4m0s",
+		}))
 
-			// Only "new" ones remained.
-			assert.Loosely(t, remainingGroups(), should.Match([]string{
-				"55m0s",
-				"56m0s",
-				"57m0s",
-				"58m0s",
-				"59m0s",
-			}))
+		err := f.tc.triggerCleanupTasks(f.ctx)
+		assert.NoErr(t, err)
+		assert.Loosely(t, f.sched.Tasks(), should.HaveLength(2))
+		f.sched.Run(f.ctx, tqtesting.StopWhenDrained())
+
+		// Only "new" ones remained.
+		assert.Loosely(t, f.remainingGroups(), should.Match([]string{
+			"55m0s",
+			"56m0s",
+			"57m0s",
+			"58m0s",
+			"59m0s",
+		}))
+	})
+
+	t.Run("Makes progress in presence of errors", func(t *testing.T) {
+		f := setup(t)
+		// Create a whole bunch of "old" entity groups.
+		for m := time.Minute; m < 100*time.Minute; m += time.Minute {
+			f.createGroup(testMaxAge + m)
+		}
+
+		// Submits a bunch of cleanup tasks.
+		err := f.tc.triggerCleanupTasks(f.ctx)
+		assert.NoErr(t, err)
+
+		// All cleanup tasks eventually succeed and delete everything.
+		withBrokenDS(f.fb, func() {
+			f.sched.Run(f.ctx, tqtesting.StopWhenDrained())
 		})
-
-		t.Run("Makes progress in presence of errors", func(t *ftt.Test) {
-			// Create a whole bunch of "old" entity groups.
-			for m := time.Minute; m < 100*time.Minute; m += time.Minute {
-				createGroup(testMaxAge + m)
-			}
-
-			// Submits a bunch of cleanup tasks.
-			err := tc.triggerCleanupTasks(ctx)
-			assert.NoErr(t, err)
-
-			// All cleanup tasks eventually succeed and delete everything.
-			withBrokenDS(fb, func() {
-				sched.Run(ctx, tqtesting.StopWhenDrained())
-			})
-			assert.Loosely(t, remainingGroups(), should.HaveLength(0))
-		})
+		assert.Loosely(t, f.remainingGroups(), should.HaveLength(0))
 	})
 }
 
@@ -155,7 +176,16 @@ func TestCleanupEntityGroup(t *testing.T) {
 
 	var testTime = time.Date(2024, time.March, 3, 4, 5, 6, 0, time.UTC)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx            context.Context
+		fb             featureBreaker.FeatureBreaker
+		newEntityGroup func(ts time.Time) *datastore.Key
+		fetchGroup     func(key *datastore.Key) []*datastore.Key
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx, fb := featureBreaker.FilterRDS(ctx, nil)
 		datastore.GetTestable(ctx).Consistent(true)
@@ -188,28 +218,37 @@ func TestCleanupEntityGroup(t *testing.T) {
 			return keys
 		}
 
-		t.Run("Works", func(t *ftt.Test) {
-			key1 := newEntityGroup(testTime)
-			key2 := newEntityGroup(testTime.Add(time.Second))
+		return &fixture{
+			ctx:            ctx,
+			fb:             fb,
+			newEntityGroup: newEntityGroup,
+			fetchGroup:     fetchGroup,
+		}
+	}
 
-			assert.That(t, cleanupEntityGroup(ctx, key1, 4), should.BeTrue)
+	t.Run("Works", func(t *testing.T) {
+		f := setup(t)
+		key1 := f.newEntityGroup(testTime)
+		key2 := f.newEntityGroup(testTime.Add(time.Second))
 
-			assert.Loosely(t, fetchGroup(key1), should.HaveLength(0))
-			assert.Loosely(t, fetchGroup(key2), should.HaveLength(7))
+		assert.That(t, cleanupEntityGroup(f.ctx, key1, 4), should.BeTrue)
+
+		assert.Loosely(t, f.fetchGroup(key1), should.HaveLength(0))
+		assert.Loosely(t, f.fetchGroup(key2), should.HaveLength(7))
+	})
+
+	t.Run("Handles errors", func(t *testing.T) {
+		f := setup(t)
+		key := f.newEntityGroup(testTime)
+
+		withBrokenDS(f.fb, func() {
+			assert.That(t, cleanupEntityGroup(f.ctx, key, 4), should.BeFalse)
 		})
 
-		t.Run("Handles errors", func(t *ftt.Test) {
-			key := newEntityGroup(testTime)
-
-			withBrokenDS(fb, func() {
-				assert.That(t, cleanupEntityGroup(ctx, key, 4), should.BeFalse)
-			})
-
-			// Some entities remained, and TaskRequest is among them.
-			remained := fetchGroup(key)
-			assert.Loosely(t, remained, should.HaveLength(5))
-			assert.That(t, key.Equal(remained[0]), should.BeTrue)
-		})
+		// Some entities remained, and TaskRequest is among them.
+		remained := f.fetchGroup(key)
+		assert.Loosely(t, remained, should.HaveLength(5))
+		assert.That(t, key.Equal(remained[0]), should.BeTrue)
 	})
 }
 

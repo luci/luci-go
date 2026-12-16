@@ -22,7 +22,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -58,7 +57,21 @@ func TestClaimOp(t *testing.T) {
 		createTime = testTime.Add(-20 * time.Minute)
 	)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx       context.Context
+		tqt       *tqtasks.TestingState
+		taskID    string
+		reqKey    *datastore.Key
+		dims      model.TaskDimensions
+		trs       *model.TaskResultSummary
+		claimOp   *ClaimOp
+		createTTR func(claimID *string, claimedAt time.Time) *datastore.Key
+		run       func(ttrKey *datastore.Key) *ClaimOpOutcome
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, testTime)
 		ctx, tqt := tqtasks.TestingContext(ctx)
@@ -107,6 +120,7 @@ func TestClaimOp(t *testing.T) {
 		assert.NoErr(t, datastore.Put(ctx, req, trs))
 
 		createTTR := func(claimID *string, claimedAt time.Time) *datastore.Key {
+			t.Helper()
 			var exp datastore.Optional[time.Time, datastore.Unindexed]
 			var clID datastore.Optional[string, datastore.Unindexed]
 			var clAt datastore.Optional[time.Time, datastore.Unindexed]
@@ -143,6 +157,7 @@ func TestClaimOp(t *testing.T) {
 		}
 
 		run := func(ttrKey *datastore.Key) *ClaimOpOutcome {
+			t.Helper()
 			var outcome *ClaimOpOutcome
 			err := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
 				op := *claimOp
@@ -155,117 +170,134 @@ func TestClaimOp(t *testing.T) {
 			return outcome
 		}
 
-		t.Run("Success", func(t *ftt.Test) {
-			ttrKey := createTTR(nil, time.Time{})
-			outcome := run(ttrKey)
-			assert.That(t, outcome.Claimed, should.BeTrue)
-			assert.That(t, outcome.ClaimedAt, should.Match(testTime))
-			assert.That(t, tqt.Pending(tqt.PubSubNotify), should.Match([]string{taskID}))
-			assert.That(t, tqt.Pending(tqt.BuildbucketNotify), should.Match([]string{taskID}))
+		return &fixture{
+			ctx:       ctx,
+			tqt:       tqt,
+			taskID:    taskID,
+			reqKey:    reqKey,
+			dims:      dims,
+			trs:       trs,
+			claimOp:   claimOp,
+			createTTR: createTTR,
+			run:       run,
+		}
+	}
 
-			trr := &model.TaskRunResult{Key: model.TaskRunResultKey(ctx, reqKey)}
-			assert.NoErr(t, datastore.Get(ctx, trr))
-			assert.That(t, trr, should.Match(&model.TaskRunResult{
-				Key:            trr.Key,
-				RequestCreated: createTime,
-				RequestTags:    []string{"k1:v1", "k2:v2"},
-				RequestName:    "task-name",
-				RequestUser:    "some-user",
-				BotID:          "bot-id",
-				DeadAfter:      datastore.NewUnindexedOptional(testTime.Add(120 * time.Second)),
-				TaskResultCommon: model.TaskResultCommon{
-					State:               apipb.TaskState_RUNNING,
-					Modified:            testTime,
-					BotVersion:          claimOp.BotVersion,
-					BotDimensions:       claimOp.BotDimensions,
-					BotIdleSince:        datastore.NewUnindexedOptional(claimOp.BotIdleSince),
-					BotLogsCloudProject: claimOp.BotLogsCloudProject,
-					BotOwners:           []string{"owner-1", "owner-2"},
-					ServerVersions:      []string{"cur-version"},
-					CurrentTaskSlice:    1,
-					Started:             datastore.NewIndexedNullable(testTime),
-					ResultDBInfo: model.ResultDBInfo{
-						Hostname:   "hostname",
-						Invocation: "inv",
-					},
+	t.Run("Success", func(t *testing.T) {
+		f := setup(t)
+		ttrKey := f.createTTR(nil, time.Time{})
+		outcome := f.run(ttrKey)
+		assert.That(t, outcome.Claimed, should.BeTrue)
+		assert.That(t, outcome.ClaimedAt, should.Match(testTime))
+		assert.That(t, f.tqt.Pending(f.tqt.PubSubNotify), should.Match([]string{f.taskID}))
+		assert.That(t, f.tqt.Pending(f.tqt.BuildbucketNotify), should.Match([]string{f.taskID}))
+
+		trr := &model.TaskRunResult{Key: model.TaskRunResultKey(f.ctx, f.reqKey)}
+		assert.NoErr(t, datastore.Get(f.ctx, trr))
+		assert.That(t, trr, should.Match(&model.TaskRunResult{
+			Key:            trr.Key,
+			RequestCreated: createTime,
+			RequestTags:    []string{"k1:v1", "k2:v2"},
+			RequestName:    "task-name",
+			RequestUser:    "some-user",
+			BotID:          "bot-id",
+			DeadAfter:      datastore.NewUnindexedOptional(testTime.Add(120 * time.Second)),
+			TaskResultCommon: model.TaskResultCommon{
+				State:               apipb.TaskState_RUNNING,
+				Modified:            testTime,
+				BotVersion:          f.claimOp.BotVersion,
+				BotDimensions:       f.claimOp.BotDimensions,
+				BotIdleSince:        datastore.NewUnindexedOptional(f.claimOp.BotIdleSince),
+				BotLogsCloudProject: f.claimOp.BotLogsCloudProject,
+				BotOwners:           []string{"owner-1", "owner-2"},
+				ServerVersions:      []string{"cur-version"},
+				CurrentTaskSlice:    1,
+				Started:             datastore.NewIndexedNullable(testTime),
+				ResultDBInfo: model.ResultDBInfo{
+					Hostname:   "hostname",
+					Invocation: "inv",
 				},
-			}))
+			},
+		}))
 
-			updatedTRS := &model.TaskResultSummary{Key: trs.Key}
-			assert.NoErr(t, datastore.Get(ctx, updatedTRS))
-			assert.That(t, updatedTRS, should.Match(&model.TaskResultSummary{
-				Key:       updatedTRS.Key,
-				Created:   trs.Created,
-				Tags:      trs.Tags,
-				BotID:     datastore.NewUnindexedOptional("bot-id"),
-				TryNumber: datastore.NewIndexedNullable(int64(1)),
-				TaskResultCommon: model.TaskResultCommon{
-					State:               apipb.TaskState_RUNNING,
-					Modified:            testTime,
-					BotVersion:          claimOp.BotVersion,
-					BotDimensions:       claimOp.BotDimensions,
-					BotIdleSince:        datastore.NewUnindexedOptional(claimOp.BotIdleSince),
-					BotLogsCloudProject: claimOp.BotLogsCloudProject,
-					BotOwners:           []string{"owner-1", "owner-2"},
-					ServerVersions:      []string{"cur-version", "prev-version"},
-					CurrentTaskSlice:    1,
-					Started:             datastore.NewIndexedNullable(testTime),
-					ResultDBInfo: model.ResultDBInfo{
-						Hostname:   "hostname",
-						Invocation: "inv",
-					},
+		updatedTRS := &model.TaskResultSummary{Key: f.trs.Key}
+		assert.NoErr(t, datastore.Get(f.ctx, updatedTRS))
+		assert.That(t, updatedTRS, should.Match(&model.TaskResultSummary{
+			Key:       updatedTRS.Key,
+			Created:   f.trs.Created,
+			Tags:      f.trs.Tags,
+			BotID:     datastore.NewUnindexedOptional("bot-id"),
+			TryNumber: datastore.NewIndexedNullable(int64(1)),
+			TaskResultCommon: model.TaskResultCommon{
+				State:               apipb.TaskState_RUNNING,
+				Modified:            testTime,
+				BotVersion:          f.claimOp.BotVersion,
+				BotDimensions:       f.claimOp.BotDimensions,
+				BotIdleSince:        datastore.NewUnindexedOptional(f.claimOp.BotIdleSince),
+				BotLogsCloudProject: f.claimOp.BotLogsCloudProject,
+				BotOwners:           []string{"owner-1", "owner-2"},
+				ServerVersions:      []string{"cur-version", "prev-version"},
+				CurrentTaskSlice:    1,
+				Started:             datastore.NewIndexedNullable(testTime),
+				ResultDBInfo: model.ResultDBInfo{
+					Hostname:   "hostname",
+					Invocation: "inv",
 				},
-			}))
+			},
+		}))
 
-			updatedTTR := &model.TaskToRun{Key: ttrKey}
-			assert.NoErr(t, datastore.Get(ctx, updatedTTR))
-			assert.That(t, updatedTTR, should.Match(&model.TaskToRun{
-				Key:        ttrKey,
-				Created:    createTime,
-				Dimensions: dims,
-				ClaimID:    datastore.NewUnindexedOptional("bot:claim-id"),
-				ClaimedAt:  datastore.NewUnindexedOptional(testTime),
-			}))
-		})
+		updatedTTR := &model.TaskToRun{Key: ttrKey}
+		assert.NoErr(t, datastore.Get(f.ctx, updatedTTR))
+		assert.That(t, updatedTTR, should.Match(&model.TaskToRun{
+			Key:        ttrKey,
+			Created:    createTime,
+			Dimensions: f.dims,
+			ClaimID:    datastore.NewUnindexedOptional("bot:claim-id"),
+			ClaimedAt:  datastore.NewUnindexedOptional(testTime),
+		}))
+	})
 
-		t.Run("Missing task", func(t *ftt.Test) {
-			// Note: skip calling createTTR, we want it missing.
-			outcome := run(model.TaskToRunKey(ctx, reqKey, 1, model.TaskToRunID(1)))
-			assert.That(t, outcome.Claimed, should.BeFalse)
-			assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
-			assert.That(t, outcome.Unavailable, should.Equal("No such task"))
-			assert.That(t, tqt.Pending(tqt.PubSubNotify), should.Match([]string(nil)))
-			assert.That(t, tqt.Pending(tqt.BuildbucketNotify), should.Match([]string(nil)))
-		})
+	t.Run("Missing task", func(t *testing.T) {
+		f := setup(t)
+		// Note: skip calling createTTR, we want it missing.
+		outcome := f.run(model.TaskToRunKey(f.ctx, f.reqKey, 1, model.TaskToRunID(1)))
+		assert.That(t, outcome.Claimed, should.BeFalse)
+		assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
+		assert.That(t, outcome.Unavailable, should.Equal("No such task"))
+		assert.That(t, f.tqt.Pending(f.tqt.PubSubNotify), should.Match([]string(nil)))
+		assert.That(t, f.tqt.Pending(f.tqt.BuildbucketNotify), should.Match([]string(nil)))
+	})
 
-		t.Run("Expired TTR", func(t *ftt.Test) {
-			emptyClaimID := ""
-			outcome := run(createTTR(&emptyClaimID, beforeTime))
-			assert.That(t, outcome.Claimed, should.BeFalse)
-			assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
-			assert.That(t, outcome.Unavailable, should.Equal("The task slice has expired or was cancelled"))
-			assert.That(t, tqt.Pending(tqt.PubSubNotify), should.Match([]string(nil)))
-			assert.That(t, tqt.Pending(tqt.BuildbucketNotify), should.Match([]string(nil)))
-		})
+	t.Run("Expired TTR", func(t *testing.T) {
+		f := setup(t)
+		emptyClaimID := ""
+		outcome := f.run(f.createTTR(&emptyClaimID, beforeTime))
+		assert.That(t, outcome.Claimed, should.BeFalse)
+		assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
+		assert.That(t, outcome.Unavailable, should.Equal("The task slice has expired or was cancelled"))
+		assert.That(t, f.tqt.Pending(f.tqt.PubSubNotify), should.Match([]string(nil)))
+		assert.That(t, f.tqt.Pending(f.tqt.BuildbucketNotify), should.Match([]string(nil)))
+	})
 
-		t.Run("Already claimed by us", func(t *ftt.Test) {
-			existingClaimID := "bot:claim-id"
-			outcome := run(createTTR(&existingClaimID, beforeTime))
-			assert.That(t, outcome.Claimed, should.BeFalse)
-			assert.That(t, outcome.ClaimedAt, should.Match(beforeTime))
-			assert.That(t, outcome.Unavailable, should.Equal(""))
-			assert.That(t, tqt.Pending(tqt.PubSubNotify), should.Match([]string(nil)))
-			assert.That(t, tqt.Pending(tqt.BuildbucketNotify), should.Match([]string(nil)))
-		})
+	t.Run("Already claimed by us", func(t *testing.T) {
+		f := setup(t)
+		existingClaimID := "bot:claim-id"
+		outcome := f.run(f.createTTR(&existingClaimID, beforeTime))
+		assert.That(t, outcome.Claimed, should.BeFalse)
+		assert.That(t, outcome.ClaimedAt, should.Match(beforeTime))
+		assert.That(t, outcome.Unavailable, should.Equal(""))
+		assert.That(t, f.tqt.Pending(f.tqt.PubSubNotify), should.Match([]string(nil)))
+		assert.That(t, f.tqt.Pending(f.tqt.BuildbucketNotify), should.Match([]string(nil)))
+	})
 
-		t.Run("Already claimed by someone else", func(t *ftt.Test) {
-			existingClaimID := "bot:another-claim-id"
-			outcome := run(createTTR(&existingClaimID, beforeTime))
-			assert.That(t, outcome.Claimed, should.BeFalse)
-			assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
-			assert.That(t, outcome.Unavailable, should.Equal(`Already claimed by "bot:another-claim-id"`))
-			assert.That(t, tqt.Pending(tqt.PubSubNotify), should.Match([]string(nil)))
-			assert.That(t, tqt.Pending(tqt.BuildbucketNotify), should.Match([]string(nil)))
-		})
+	t.Run("Already claimed by someone else", func(t *testing.T) {
+		f := setup(t)
+		existingClaimID := "bot:another-claim-id"
+		outcome := f.run(f.createTTR(&existingClaimID, beforeTime))
+		assert.That(t, outcome.Claimed, should.BeFalse)
+		assert.That(t, outcome.ClaimedAt, should.Match(time.Time{}))
+		assert.That(t, outcome.Unavailable, should.Equal(`Already claimed by "bot:another-claim-id"`))
+		assert.That(t, f.tqt.Pending(f.tqt.PubSubNotify), should.Match([]string(nil)))
+		assert.That(t, f.tqt.Pending(f.tqt.BuildbucketNotify), should.Match([]string(nil)))
 	})
 }
