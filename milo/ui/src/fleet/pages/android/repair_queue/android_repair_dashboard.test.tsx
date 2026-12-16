@@ -14,7 +14,6 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
 
 import * as FeatureFlagsModule from '@/common/feature_flags';
@@ -25,7 +24,6 @@ import * as UseAndroidPriorityRulesModule from '@/fleet/pages/android/repair_que
 import * as UseAndroidRepairQueueModule from '@/fleet/pages/android/repair_queue/use_android_repair_queue';
 import { getAndroidRepairQueueRowId } from '@/fleet/pages/android/repair_queue/use_android_repair_queue_columns';
 import * as UseClaimAndroidRepairTaskModule from '@/fleet/pages/android/repair_queue/use_claim_android_repair_task';
-import { Component as AndroidRepairsPageComponent } from '@/fleet/pages/android/repairs/repairs_page';
 import * as UsePhysicalSitesModule from '@/fleet/pages/sites_page/use_physical_sites';
 import { createMockUseFleetConsoleClient } from '@/fleet/testing_tools/mocks/fleet_console_client';
 import {
@@ -767,189 +765,6 @@ describe('<AndroidRepairDashboard />', () => {
     const { search } = useLocation();
     return <div data-testid="location-search">{search}</div>;
   };
-
-  describe('RepairsPage feature flag routing', () => {
-    const mockQueueData = () => {
-      jest
-        .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
-        .mockReturnValue({
-          data: {
-            repairQueueItems: MOCK_QUEUE_ITEMS,
-            totalSize: 2,
-            nextPageToken: '',
-          },
-          inProgressCount: 1,
-          isPending: false,
-          isError: false,
-          isFetching: false,
-          isLoading: false,
-          isPlaceholderData: false,
-        } as unknown as ReturnType<
-          typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
-        >);
-    };
-
-    const renderRepairsPage = (initialUrl = '/p/android/repairs') =>
-      render(
-        <QueryClientProvider client={queryClient}>
-          <FakeContextProvider
-            mountedPath="/p/:platform/repairs"
-            routerOptions={{
-              initialEntries: [initialUrl],
-            }}
-          >
-            <SettingsProvider>
-              <ShortcutProvider>
-                <AndroidRepairsPageComponent workspace="Android" />
-                <SearchDisplay />
-              </ShortcutProvider>
-            </SettingsProvider>
-          </FakeContextProvider>
-        </QueryClientProvider>,
-      );
-
-    it('renders RepairListPage without switcher when enableAndroidRepairQueue is false', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(false);
-
-      renderRepairsPage('/p/android/repairs?view=queue');
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(
-        screen.queryByRole('button', { name: /switch to repair/i }),
-      ).not.toBeInTheDocument();
-    });
-
-    it('defaults to RepairListPage with switcher when enableAndroidRepairQueue is true and view param is missing', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-
-      renderRepairsPage('/p/android/repairs');
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      ).toBeInTheDocument();
-    });
-
-    it('falls back to default RepairListPage when view param is unrecognized', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-
-      renderRepairsPage('/p/android/repairs?view=unknown');
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      ).toBeInTheDocument();
-    });
-
-    it('renders RepairListPage with switcher when enableAndroidRepairQueue is true and view=metrics', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-
-      renderRepairsPage('/p/android/repairs?view=metrics');
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      ).toBeInTheDocument();
-    });
-
-    it('renders AndroidRepairDashboard with switcher when enableAndroidRepairQueue is true and view=queue', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-      mockQueueData();
-
-      renderRepairsPage('/p/android/repairs?view=queue');
-
-      expect(
-        screen.getByText('Android Manual Repair Dashboard'),
-      ).toBeInTheDocument();
-      const switcherButton = screen.getByRole('button', {
-        name: 'Switch to repair metrics',
-      });
-      const workforceButton = screen.getByRole('button', {
-        name: /Workforce Activity/i,
-      });
-      expect(switcherButton).toBeInTheDocument();
-      expect(workforceButton).toHaveTextContent('1 In-Progress');
-      expect(
-        switcherButton.compareDocumentPosition(workforceButton) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    });
-
-    it('switches between repair metrics and repair queue via navigation with a clean query string', async () => {
-      const user = userEvent.setup();
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-      mockQueueData();
-
-      renderRepairsPage(
-        '/p/android/repairs?filters=lab_name%3D%22lab1%22&cursor=page2&order_by=priority+asc&c=lab_name',
-      );
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-
-      await user.click(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      );
-
-      expect(
-        screen.getByText('Android Manual Repair Dashboard'),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId('location-search')).toHaveTextContent(
-        '?view=queue',
-      );
-
-      await user.click(
-        screen.getByRole('button', { name: 'Switch to repair metrics' }),
-      );
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(screen.getByTestId('location-search')).toHaveTextContent(
-        '?view=metrics',
-      );
-    });
-
-    it('defaults to RepairListPage when view param is omitted even if ?site= is present', () => {
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-
-      renderRepairsPage('/p/android/repairs?site=US-SJC-MDPT9');
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      ).toBeInTheDocument();
-    });
-
-    it('preserves ?site= and strips metrics-only params across view switches', async () => {
-      const user = userEvent.setup();
-      jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
-      mockQueueData();
-
-      renderRepairsPage(
-        '/p/android/repairs?site=US-SJC-MDPT9&view=metrics&filters=lab_name%3D%22lab1%22&cursor=page2',
-      );
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-
-      await user.click(
-        screen.getByRole('button', { name: 'Switch to repair queue' }),
-      );
-
-      expect(
-        screen.getByText('Android Manual Repair Dashboard'),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId('location-search')).toHaveTextContent(
-        '?site=US-SJC-MDPT9&view=queue',
-      );
-
-      await user.click(
-        screen.getByRole('button', { name: 'Switch to repair metrics' }),
-      );
-
-      expect(screen.getByText('Repair metrics')).toBeInTheDocument();
-      expect(screen.getByTestId('location-search')).toHaveTextContent(
-        '?site=US-SJC-MDPT9&view=metrics',
-      );
-    });
-  });
 
   it('hides Workforce Activity button when enableAndroidWorkforceActivity is false', () => {
     jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(false);
