@@ -12,25 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { TrendingDown, TrendingFlat, TrendingUp } from '@mui/icons-material';
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  Divider,
-  FormControl,
-  List,
-  ListItem,
-  MenuItem,
-  Select,
-  Skeleton,
-  Tab,
-  Tabs,
-  Typography,
-} from '@mui/material';
+import { Box, Button, ListItem, Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
 
 import {
@@ -39,15 +21,19 @@ import {
 } from '@/fleet/constants/paths';
 import { getFilterKey } from '@/fleet/pages/device_list_page/chromeos/chromeos_fields';
 import { subMetricRowSx } from '@/fleet/theme/recipes';
-import { elevations, fleetColors } from '@/fleet/theme/tokens';
 import {
   combineAipFiltersWithParentheses,
   getFilterQueryString,
 } from '@/fleet/utils/search_param';
 import { TrendlineGrouping } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import {
+  CohortRankingCard,
+  RankingDeltaBadge,
+  RankingSortSelectOption,
+  RankingTabOption,
+} from './cohort_ranking_card';
 import { getHealthStatus } from './health_status_utils';
-import { HealthTooltip } from './health_tooltip';
 import {
   calculate24hDelta,
   DeltaCalculationResult,
@@ -78,6 +64,16 @@ export interface RankedCohortItem extends DeltaCalculationResult {
   readonly name: string;
   readonly stateBreakdown?: DeviceStateBreakdown;
 }
+
+const ENTITY_TABS: readonly RankingTabOption<RankingEntityTab>[] = [
+  { value: 'models', label: 'Models' },
+  { value: 'pools', label: 'Pools' },
+];
+
+const SORT_OPTIONS: readonly RankingSortSelectOption<RankingSortOption>[] = [
+  { value: 'availability', label: 'Availability' },
+  { value: 'drop', label: 'Health Drop' },
+];
 
 export const PerformanceRankingCard = ({
   filter = '',
@@ -142,395 +138,167 @@ export const PerformanceRankingCard = ({
   const onSelectItem = entityTab === 'models' ? onSelectModel : onSelectPool;
 
   return (
-    <Card
-      variant="outlined"
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        flexGrow: 1,
-        height: '100%',
-        minHeight: { xs: 560, lg: 0 },
-        maxHeight: { xs: 560, lg: 'none' },
-        boxSizing: 'border-box',
-        borderRadius: 2,
-        bgcolor: fleetColors.surface,
-        boxShadow: elevations.card,
-      }}
+    <CohortRankingCard
+      tabs={ENTITY_TABS}
+      activeTab={entityTab}
+      onTabChange={setEntityTab}
+      tabsAriaLabel="Performance ranking tabs"
+      sortOptions={SORT_OPTIONS}
+      sortBy={sortBy}
+      onSortChange={setSortBy}
+      sortAriaLabel="Sort by"
+      isLoading={isLoading}
+      isError={isError}
+      errorMessage="Failed to load hardware performance ranking."
+      isEmpty={rankedItems.length === 0}
+      emptyMessage={
+        entityTab === 'models'
+          ? 'No models found matching current filters.'
+          : 'No pools found matching current filters.'
+      }
     >
-      <CardHeader
-        title={
-          <Box
+      {rankedItems.map((item) => {
+        const badgeTestId =
+          item.trend === 'down'
+            ? `drop-badge-${item.name}`
+            : item.trend === 'up'
+              ? `gain-badge-${item.name}`
+              : `flat-badge-${item.name}`;
+        const badgeLabel =
+          item.trend === 'down'
+            ? `-${item.healthDrop.toFixed(1)}%`
+            : item.trend === 'up'
+              ? `+${item.healthGain.toFixed(1)}%`
+              : undefined;
+        const rowFilter = combineAipFiltersWithParentheses(
+          filter,
+          entityTab === 'models'
+            ? `model = "${item.name}"`
+            : `pool = "${item.name}"`,
+        );
+
+        return (
+          <ListItem
+            key={item.name}
+            data-testid={`ranking-row-${item.name}`}
+            onClick={() => onSelectItem?.(item.name)}
             sx={{
+              py: 1.5,
+              px: 2.5,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              '&:last-child': { borderBottom: 'none' },
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              width: '100%',
+              flexDirection: 'column',
+              alignItems: 'stretch',
               gap: 1,
-              flexWrap: 'wrap',
+              cursor: onSelectItem ? 'pointer' : 'default',
+              '&:hover': onSelectItem ? { bgcolor: 'action.hover' } : undefined,
             }}
           >
-            <Tabs
-              value={entityTab}
-              onChange={(_, val: RankingEntityTab | null) => {
-                if (val !== null) setEntityTab(val);
+            <Box
+              sx={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
               }}
-              aria-label="Performance ranking tabs"
-              sx={{ minHeight: 36 }}
             >
-              <Tab
-                value="models"
-                label="Models"
-                sx={{
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  minWidth: 0,
-                  minHeight: 36,
-                  px: 1.25,
-                  py: 0.5,
-                }}
-              />
-              <Tab
-                value="pools"
-                label="Pools"
-                sx={{
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  minWidth: 0,
-                  minHeight: 36,
-                  px: 1.25,
-                  py: 0.5,
-                }}
-              />
-            </Tabs>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{
-                  fontWeight: 600,
-                  fontSize: '0.8125rem',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                Sort by:
+              <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
+                {item.name}
               </Typography>
-              <FormControl size="small" sx={{ minWidth: 110 }}>
-                <Select
-                  inputProps={{ 'aria-label': 'Sort by' }}
-                  size="small"
-                  value={sortBy}
-                  onChange={(e) =>
-                    setSortBy(e.target.value as RankingSortOption)
-                  }
-                  sx={{
-                    height: 28,
-                    fontSize: '0.8125rem',
-                    bgcolor: fleetColors.surface,
-                    '& .MuiSelect-select': {
-                      py: '2px !important',
-                      pl: 1.25,
-                      pr: '28px !important',
-                      fontSize: '0.8125rem',
-                      lineHeight: '24px',
-                      display: 'flex',
-                      alignItems: 'center',
+              <Button
+                size="small"
+                variant="outlined"
+                color="primary"
+                component="a"
+                href={
+                  generateDeviceListURL(CHROMEOS_PLATFORM) +
+                  getFilterQueryString(
+                    {
+                      [getFilterKey(
+                        entityTab === 'models' ? 'label-model' : 'label-pool',
+                      )]: [item.name],
                     },
-                    '& .MuiOutlinedInput-notchedOutline': {
-                      borderColor: 'divider',
-                    },
-                    '& .MuiSvgIcon-root': {
-                      fontSize: '1.1rem',
-                    },
-                  }}
-                >
-                  <MenuItem
-                    value="availability"
-                    sx={{ fontSize: '0.8125rem', py: 0.5, minHeight: 30 }}
-                  >
-                    Availability
-                  </MenuItem>
-                  <MenuItem
-                    value="drop"
-                    sx={{ fontSize: '0.8125rem', py: 0.5, minHeight: 30 }}
-                  >
-                    Health Drop
-                  </MenuItem>
-                </Select>
-              </FormControl>
-            </Box>
-          </Box>
-        }
-        sx={{ py: 1, px: 2 }}
-      />
-      <Divider />
-      <CardContent
-        sx={{
-          p: 0,
-          overflowY: 'auto',
-          flexGrow: 1,
-          minHeight: 0,
-          scrollbarWidth: 'thin',
-          '&::-webkit-scrollbar': { width: '6px' },
-          '&::-webkit-scrollbar-thumb': {
-            backgroundColor: 'divider',
-            borderRadius: '4px',
-          },
-          '&:last-child': { pb: 0 },
-        }}
-      >
-        {isLoading && (
-          <Box sx={{ p: 2 }}>
-            <Skeleton variant="text" height={36} />
-            <Skeleton
-              variant="rectangular"
-              height={8}
-              sx={{ mb: 2, borderRadius: 1 }}
-            />
-            <Skeleton variant="text" height={36} />
-            <Skeleton
-              variant="rectangular"
-              height={8}
-              sx={{ mb: 2, borderRadius: 1 }}
-            />
-            <Skeleton variant="text" height={36} />
-            <Skeleton
-              variant="rectangular"
-              height={8}
-              sx={{ borderRadius: 1 }}
-            />
-          </Box>
-        )}
-
-        {isError && (
-          <Alert severity="error" sx={{ m: 2 }}>
-            Failed to load hardware performance ranking.
-          </Alert>
-        )}
-
-        {!isLoading && !isError && rankedItems.length === 0 && (
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="body2" color="text.secondary">
-              {entityTab === 'models'
-                ? 'No models found matching current filters.'
-                : 'No pools found matching current filters.'}
-            </Typography>
-          </Box>
-        )}
-
-        {!isLoading && !isError && rankedItems.length > 0 && (
-          <List dense disablePadding>
-            {rankedItems.map((item) => (
-              <ListItem
-                key={item.name}
-                data-testid={`ranking-row-${item.name}`}
-                onClick={() => onSelectItem?.(item.name)}
+                    undefined,
+                  )
+                }
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
                 sx={{
-                  py: 1.5,
-                  px: 2.5,
-                  borderBottom: '1px solid',
-                  borderColor: 'divider',
-                  '&:last-child': { borderBottom: 'none' },
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'stretch',
-                  gap: 1,
-                  cursor: onSelectItem ? 'pointer' : 'default',
-                  '&:hover': onSelectItem
-                    ? { bgcolor: 'action.hover' }
-                    : undefined,
+                  textTransform: 'none',
+                  fontSize: 10,
+                  py: 0.1,
+                  px: 0.8,
+                  height: 20,
+                  borderRadius: 1,
                 }}
               >
-                <Box
-                  sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
+                View devices
+              </Button>
+            </Box>
+            <Box sx={{ width: '100%', mt: 0.25 }}>
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  mb: 0.5,
+                }}
+              >
+                <HealthStatePopover
+                  title={item.name}
+                  breakdown={item.stateBreakdown}
+                  availabilityPct={
+                    entityTab === 'models' ? item.availabilityPct : undefined
+                  }
+                  healthPct={
+                    entityTab === 'pools' ? item.availabilityPct : undefined
+                  }
+                  baseFilter={rowFilter}
                 >
-                  <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                    {item.name}
+                  <Typography
+                    variant="caption"
+                    data-testid={`availability-label-${item.name}`}
+                    tabIndex={0}
+                    sx={{
+                      ...subMetricRowSx,
+                      fontWeight: 'bold',
+                      color: `${getHealthStatus(item.availabilityPct).color}.main`,
+                      fontSize: '0.72rem',
+                      cursor: 'pointer',
+                      px: 0.5,
+                      py: 0.25,
+                    }}
+                  >
+                    {item.availabilityPct.toFixed(1)}%{' '}
+                    {entityTab === 'models' ? 'Available' : 'Healthy'}
                   </Typography>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="primary"
-                    component="a"
-                    href={
-                      generateDeviceListURL(CHROMEOS_PLATFORM) +
-                      getFilterQueryString(
-                        {
-                          [getFilterKey(
-                            entityTab === 'models'
-                              ? 'label-model'
-                              : 'label-pool',
-                          )]: [item.name],
-                        },
-                        undefined,
-                      )
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    sx={{
-                      textTransform: 'none',
-                      fontSize: 10,
-                      py: 0.1,
-                      px: 0.8,
-                      height: 20,
-                      borderRadius: 1,
-                    }}
-                  >
-                    View devices
-                  </Button>
-                </Box>
-                <Box sx={{ width: '100%', mt: 0.25 }}>
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 0.75,
-                      mb: 0.5,
-                    }}
-                  >
-                    <HealthStatePopover
-                      title={item.name}
-                      breakdown={item.stateBreakdown}
-                      availabilityPct={
-                        entityTab === 'models'
-                          ? item.availabilityPct
-                          : undefined
-                      }
-                      healthPct={
-                        entityTab === 'pools' ? item.availabilityPct : undefined
-                      }
-                      baseFilter={combineAipFiltersWithParentheses(
-                        filter,
-                        entityTab === 'models'
-                          ? `model = "${item.name}"`
-                          : `pool = "${item.name}"`,
-                      )}
-                    >
-                      <Typography
-                        variant="caption"
-                        data-testid={`availability-label-${item.name}`}
-                        tabIndex={0}
-                        sx={{
-                          ...subMetricRowSx,
-                          fontWeight: 'bold',
-                          color: `${getHealthStatus(item.availabilityPct).color}.main`,
-                          fontSize: '0.72rem',
-                          cursor: 'pointer',
-                          px: 0.5,
-                          py: 0.25,
-                        }}
-                      >
-                        {item.availabilityPct.toFixed(1)}%{' '}
-                        {entityTab === 'models' ? 'Available' : 'Healthy'}
-                      </Typography>
-                    </HealthStatePopover>
-                    {item.trend === 'down' && (
-                      <HealthTooltip title={HEALTH_COMPARISON_TOOLTIP}>
-                        <Box
-                          tabIndex={0}
-                          data-testid={`drop-badge-${item.name}`}
-                          sx={{
-                            ...subMetricRowSx,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 0.25,
-                            cursor: 'pointer',
-                            px: 0.5,
-                            py: 0.25,
-                          }}
-                        >
-                          <TrendingDown color="error" sx={{ fontSize: 16 }} />
-                          <Typography
-                            variant="caption"
-                            sx={{
-                              color: 'error.main',
-                              fontWeight: 'bold',
-                              fontSize: '0.75rem',
-                            }}
-                          >
-                            -{item.healthDrop.toFixed(1)}%
-                          </Typography>
-                        </Box>
-                      </HealthTooltip>
-                    )}
-                    {item.trend === 'up' && (
-                      <HealthTooltip title={HEALTH_COMPARISON_TOOLTIP}>
-                        <Box
-                          component="span"
-                          tabIndex={0}
-                          data-testid={`gain-badge-${item.name}`}
-                          sx={{
-                            ...subMetricRowSx,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 0.25,
-                            cursor: 'pointer',
-                            px: 0.5,
-                            py: 0.25,
-                          }}
-                        >
-                          <TrendingUp color="success" sx={{ fontSize: 16 }} />
-                          <Typography
-                            variant="caption"
-                            sx={{
-                              color: 'success.main',
-                              fontWeight: 'bold',
-                              fontSize: '0.75rem',
-                            }}
-                          >
-                            +{item.healthGain.toFixed(1)}%
-                          </Typography>
-                        </Box>
-                      </HealthTooltip>
-                    )}
-                    {item.trend === 'flat' && (
-                      <HealthTooltip title={HEALTH_COMPARISON_TOOLTIP}>
-                        <Box
-                          component="span"
-                          tabIndex={0}
-                          data-testid={`flat-badge-${item.name}`}
-                          sx={{
-                            ...subMetricRowSx,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            cursor: 'pointer',
-                            px: 0.5,
-                            py: 0.25,
-                          }}
-                        >
-                          <TrendingFlat color="action" sx={{ fontSize: 16 }} />
-                        </Box>
-                      </HealthTooltip>
-                    )}
-                  </Box>
-                  <SegmentedHealthBar
-                    title={item.name}
-                    breakdown={item.stateBreakdown}
-                    height={4}
-                    availabilityPct={
-                      entityTab === 'models' ? item.availabilityPct : undefined
-                    }
-                    healthPct={
-                      entityTab === 'pools' ? item.availabilityPct : undefined
-                    }
-                    baseFilter={combineAipFiltersWithParentheses(
-                      filter,
-                      entityTab === 'models'
-                        ? `model = "${item.name}"`
-                        : `pool = "${item.name}"`,
-                    )}
-                    testId={`progress-bar-${item.name}`}
-                  />
-                </Box>
-              </ListItem>
-            ))}
-          </List>
-        )}
-      </CardContent>
-    </Card>
+                </HealthStatePopover>
+                <RankingDeltaBadge
+                  trend={item.trend}
+                  label={badgeLabel}
+                  tooltip={HEALTH_COMPARISON_TOOLTIP}
+                  testId={badgeTestId}
+                />
+              </Box>
+              <SegmentedHealthBar
+                title={item.name}
+                breakdown={item.stateBreakdown}
+                height={4}
+                availabilityPct={
+                  entityTab === 'models' ? item.availabilityPct : undefined
+                }
+                healthPct={
+                  entityTab === 'pools' ? item.availabilityPct : undefined
+                }
+                baseFilter={rowFilter}
+                testId={`progress-bar-${item.name}`}
+              />
+            </Box>
+          </ListItem>
+        );
+      })}
+    </CohortRankingCard>
   );
 };
