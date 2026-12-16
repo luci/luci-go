@@ -25,6 +25,8 @@ import (
 
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
+
+	"go.chromium.org/luci/cipd/common/cipderr"
 )
 
 func TestScanFileSystem(t *testing.T) {
@@ -209,6 +211,56 @@ func TestScanFileSystem(t *testing.T) {
 			assert.Loosely(t, len(files), should.Equal(1))
 			assert.Loosely(t, files[0].Name(), should.Equal("file"))
 		})
+
+		t.Run("Symlink escaping via symlinked .cipd causes error", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd", outside)
+			writeSymlink(tempDir, ".a", ".cipd/secret")
+
+			_, err := ScanFileSystem(tempDir, tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
+
+		t.Run("Symlink escaping via relative symlinked .cipd causes error", func(t *testing.T) {
+			parent := t.TempDir()
+			pkgRoot := filepath.Join(parent, "a", "b")
+			mkDir(parent, "a/b")
+			writeFile(parent, "secret", "top-secret", 0666)
+			writeSymlink(pkgRoot, "d", ".")
+			writeSymlink(pkgRoot, ".cipd", "d/d/../..")
+			writeSymlink(pkgRoot, ".a", ".cipd/secret")
+
+			_, err := ScanFileSystem(pkgRoot, pkgRoot, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
+
+		t.Run("Symlink escaping via symlink inside real .cipd causes error", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd/escape", filepath.Join(outside, "secret"))
+			writeSymlink(tempDir, ".a", ".cipd/escape")
+
+			_, err := ScanFileSystem(tempDir, tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
+
+		t.Run("Symlink escaping via directory symlink inside real .cipd causes error", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd/sub", outside)
+			writeSymlink(tempDir, ".a", ".cipd/sub/secret")
+
+			_, err := ScanFileSystem(tempDir, tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
 	}
 }
 
@@ -286,6 +338,63 @@ func TestWrapFile(t *testing.T) {
 			}
 			assert.Loosely(t, out.Symlink(), should.BeFalse)
 			assert.That(t, out.Size(), should.Equal[uint64](17))
+		})
+
+		t.Run("WrapFile .cipd symlink under symlinked root", func(t *testing.T) {
+			tempDir := t.TempDir()
+			realRoot := filepath.Join(tempDir, "real")
+			writeFile(realRoot, ".cipd/pkgs/0/deadbeef/some_file", "hello", 0666)
+			writeSymlink(realRoot, ".cipd/pkgs/0/current", "deadbeef")
+			writeSymlink(realRoot, "some_file", ".cipd/pkgs/0/current/some_file")
+			writeSymlink(tempDir, "link_root", realRoot)
+
+			linkRoot := filepath.Join(tempDir, "link_root")
+			out, err := WrapFile(filepath.Join(linkRoot, "some_file"), linkRoot, nil, ScanOptions{})
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, out.Symlink(), should.BeFalse)
+			assert.That(t, out.Size(), should.Equal[uint64](5))
+			rc, err := out.Open()
+			assert.Loosely(t, err, should.BeNil)
+			defer rc.Close()
+			data, err := io.ReadAll(rc)
+			assert.Loosely(t, err, should.BeNil)
+			assert.That(t, string(data), should.Equal("hello"))
+		})
+
+		t.Run("WrapFile .cipd symlink escaping root", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd", outside)
+			writeSymlink(tempDir, ".a", ".cipd/secret")
+
+			_, err := WrapFile(filepath.Join(tempDir, ".a"), tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
+
+		t.Run("WrapFile abs symlink into escaping .cipd", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd", outside)
+			writeSymlink(tempDir, ".a", filepath.Join(tempDir, ".cipd", "secret"))
+
+			_, err := WrapFile(filepath.Join(tempDir, ".a"), tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
+		})
+
+		t.Run("WrapFile symlink inside real .cipd escaping root", func(t *testing.T) {
+			tempDir := t.TempDir()
+			outside := t.TempDir()
+			writeFile(outside, "secret", "top-secret", 0666)
+			writeSymlink(tempDir, ".cipd/escape", filepath.Join(outside, "secret"))
+			writeSymlink(tempDir, ".a", ".cipd/escape")
+
+			_, err := WrapFile(filepath.Join(tempDir, ".a"), tempDir, nil, ScanOptions{})
+			assert.That(t, err, should.ErrLike("path escapes from parent"))
+			assert.That(t, cipderr.ToCode(err), should.Equal(cipderr.IO))
 		})
 
 		t.Run("WrapFile rel symlink outside root", func(t *testing.T) {

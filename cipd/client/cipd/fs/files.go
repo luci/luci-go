@@ -387,11 +387,20 @@ func WrapFile(abs string, root string, fileInfo *os.FileInfo, scanOpts ScanOptio
 
 		// Symlinks with targets within SiteServiceDir get resolved as normal files.
 		if IsSubpath(targetAbs, filepath.Join(root, SiteServiceDir)) {
-			abs = targetAbs
-			info, err = os.Stat(abs)
+			rootDir, err := os.OpenRoot(root)
+			if err != nil {
+				return nil, cipderr.IO.Apply(errors.Fmt("opening package root: %w", err))
+			}
+			defer rootDir.Close()
+			relTarget, err := filepath.Rel(root, targetAbs)
+			if err != nil {
+				return nil, cipderr.IO.Apply(errors.Fmt("getting symlink target relative to root: %w", err))
+			}
+			info, err = rootDir.Stat(relTarget)
 			if err != nil {
 				return nil, cipderr.IO.Apply(errors.Fmt("checking symlink target: %w", err))
 			}
+			abs = filepath.Join(root, relTarget)
 		} else {
 			return &fileSystemFile{
 				absPath:       abs,
