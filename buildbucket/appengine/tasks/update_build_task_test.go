@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/txndefer"
@@ -37,6 +36,7 @@ import (
 	"go.chromium.org/luci/server/caching"
 	"go.chromium.org/luci/server/caching/cachingtest"
 	"go.chromium.org/luci/server/tq"
+	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/buildbucket/appengine/internal/config"
 	"go.chromium.org/luci/buildbucket/appengine/internal/metrics"
@@ -47,7 +47,8 @@ import (
 func TestValidateBuildTask(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateBuildTask", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *datastore.Key, *model.BuildInfra) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		t0 := testclock.TestRecentTimeUTC
@@ -70,324 +71,333 @@ func TestValidateBuildTask(t *testing.T) {
 			Proto: &pb.BuildInfra{},
 		}
 		assert.Loosely(t, datastore.Put(ctx, build, infra), should.BeNil)
-		t.Run("backend not in build infra", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
+		return ctx, bk, infra
+	}
+
+	t.Run("backend not in build infra", func(t *testing.T) {
+		_, _, infra := setup(t)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("build 1 does not support task backend"))
-		})
-		t.Run("task not in build infra", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{},
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("build 1 does not support task backend"))
+	})
+	t.Run("task not in build infra", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "2",
+					Target: "other",
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "2",
-						Target: "other",
-					},
-				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("no task is associated with the build"))
-		})
-		t.Run("task ID target mismatch", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Id:     "2",
-								Target: "other",
-							},
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("no task is associated with the build"))
+	})
+	t.Run("task ID target mismatch", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Id:     "2",
+							Target: "other",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "other",
-					},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "other",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("does not match TaskID associated with build"))
-		})
-		t.Run("Run task did not return yet", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Id: &pb.TaskID{
-								Target: "swarming",
-							},
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("does not match TaskID associated with build"))
+	})
+	t.Run("Run task did not return yet", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Id: &pb.TaskID{
+							Target: "swarming",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
-					Status: pb.Status_CANCELED,
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("no task is associated with the build"))
-		})
-		t.Run("task is complete and success", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Status: pb.Status_SUCCESS,
-							Id: &pb.TaskID{
-								Id:     "1",
-								Target: "swarming",
-							},
+				Status: pb.Status_CANCELED,
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("no task is associated with the build"))
+	})
+	t.Run("task is complete and success", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Status: pb.Status_SUCCESS,
+						Id: &pb.TaskID{
+							Id:     "1",
+							Target: "swarming",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("cannot update an ended task"))
-		})
-		t.Run("task is cancelled", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Status: pb.Status_CANCELED,
-							Id: &pb.TaskID{
-								Id:     "1",
-								Target: "swarming",
-							},
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("cannot update an ended task"))
+	})
+	t.Run("task is cancelled", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Status: pb.Status_CANCELED,
+						Id: &pb.TaskID{
+							Id:     "1",
+							Target: "swarming",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.ErrLike("cannot update an ended task"))
-		})
-		t.Run("task is running", func(t *ftt.Test) {
-			infra := &model.BuildInfra{
-				Build: bk,
-				Proto: &pb.BuildInfra{
-					Backend: &pb.BuildInfra_Backend{
-						Task: &pb.Task{
-							Status: pb.Status_STARTED,
-							Id: &pb.TaskID{
-								Id:     "1",
-								Target: "swarming",
-							},
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.ErrLike("cannot update an ended task"))
+	})
+	t.Run("task is running", func(t *testing.T) {
+		ctx, bk, _ := setup(t)
+		infra := &model.BuildInfra{
+			Build: bk,
+			Proto: &pb.BuildInfra{
+				Backend: &pb.BuildInfra_Backend{
+					Task: &pb.Task{
+						Status: pb.Status_STARTED,
+						Id: &pb.TaskID{
+							Id:     "1",
+							Target: "swarming",
 						},
 					},
 				},
-			}
-			assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
+			},
+		}
+		assert.Loosely(t, datastore.Put(ctx, infra), should.BeNil)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTask(req, infra)
-			assert.Loosely(t, err, should.BeNil)
-		})
+			},
+		}
+		err := validateBuildTask(req, infra)
+		assert.Loosely(t, err, should.BeNil)
 	})
 }
 
 func TestValidateTaskUpdate(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ValidateTaskUpdate", t, func(t *ftt.Test) {
-		t.Run("is valid task", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
-					UpdateId: 1,
+	t.Run("is valid task", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			assert.Loosely(t, validateBuildTaskUpdate(req), should.BeNil)
-		})
-		t.Run("is missing task", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("task.id: required"))
-		})
-		t.Run("is missing build ID", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
+				UpdateId: 1,
+			},
+		}
+		assert.Loosely(t, validateBuildTaskUpdate(req), should.BeNil)
+	})
+	t.Run("is missing task", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("task.id: required"))
+	})
+	t.Run("is missing build ID", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("build_id required"))
-		})
-		t.Run("is missing task ID", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("build_id required"))
+	})
+	t.Run("is missing task ID", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("task.id: required"))
+	})
+	t.Run("is missing update ID", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("task.id: required"))
-		})
-		t.Run("is missing update ID", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("task.UpdateId: required"))
+	})
+	t.Run("is invalid task status: SCHEDULED", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_SCHEDULED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("task.UpdateId: required"))
-		})
-		t.Run("is invalid task status: SCHEDULED", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_SCHEDULED,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
-					UpdateId: 1,
+				UpdateId: 1,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status SCHEDULED"))
+	})
+	t.Run("is invalid task status: ENDED_MASK", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_ENDED_MASK,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status SCHEDULED"))
-		})
-		t.Run("is invalid task status: ENDED_MASK", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_ENDED_MASK,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
-					UpdateId: 1,
+				UpdateId: 1,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status ENDED_MASK"))
+	})
+	t.Run("is invalid task status: STATUS_UNSPECIFIED", func(t *testing.T) {
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STATUS_UNSPECIFIED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status ENDED_MASK"))
-		})
-		t.Run("is invalid task status: STATUS_UNSPECIFIED", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STATUS_UNSPECIFIED,
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
-					UpdateId: 1,
+				UpdateId: 1,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status STATUS_UNSPECIFIED"))
+	})
+	t.Run("is invalid task detail", func(t *testing.T) {
+		details := make(map[string]*structpb.Value)
+		for i := range 10000 {
+			v, _ := structpb.NewValue("my really long detail, but it's not that long.")
+			details[strconv.Itoa(i)] = v
+		}
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Details: &structpb.Struct{
+					Fields: details,
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("invalid status STATUS_UNSPECIFIED"))
-		})
-		t.Run("is invalid task detail", func(t *ftt.Test) {
-			details := make(map[string]*structpb.Value)
-			for i := range 10000 {
-				v, _ := structpb.NewValue("my really long detail, but it's not that long.")
-				details[strconv.Itoa(i)] = v
-			}
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Details: &structpb.Struct{
-						Fields: details,
-					},
-					Id: &pb.TaskID{
-						Id:     "one",
-						Target: "swarming",
-					},
-					UpdateId: 1,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "swarming",
 				},
-			}
-			err := validateBuildTaskUpdate(req)
-			assert.Loosely(t, err, should.NotBeNil)
-			assert.Loosely(t, err.Error(), should.ContainSubstring("task.details is greater than 50 kb"))
-		})
+				UpdateId: 1,
+			},
+		}
+		err := validateBuildTaskUpdate(req)
+		assert.Loosely(t, err, should.NotBeNil)
+		assert.Loosely(t, err.Error(), should.ContainSubstring("task.details is greater than 50 kb"))
 	})
 }
 
 func TestUpdateTaskEntity(t *testing.T) {
 	t.Parallel()
-	ftt.Run("UpdateTaskEntity", t, func(t *ftt.Test) {
+
+	setup := func(t *testing.T) (context.Context, *tqtesting.Scheduler, *model.Build, *datastore.Key, *model.BuildInfra) {
+		t.Helper()
 		ctx, sch := tq.TestingContext(memory.Use(context.Background()), nil)
 		ctx = txndefer.FilterRDS(ctx)
 		ctx = metrics.WithServiceInfo(ctx, "svc", "job", "ins")
@@ -437,44 +447,32 @@ func TestUpdateTaskEntity(t *testing.T) {
 			},
 		}
 		assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bldr), should.BeNil)
-		t.Run("normal task save", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
-					UpdateId: 100,
-				},
-			}
-			err := updateTaskEntity(ctx, req, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-			bk := datastore.KeyForObj(ctx, &model.Build{ID: 1})
-			resultInfraModel := &model.BuildInfra{
-				Build: bk,
-			}
-			result := datastore.Get(ctx, resultInfraModel)
-			assert.Loosely(t, result, should.BeNil)
-			assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
-				Backend: &pb.BuildInfra_Backend{
-					Task: &pb.Task{
-						Status: pb.Status_STARTED,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						Link:     "a link",
-						UpdateId: 100,
-					},
-				},
-			}))
-		})
+		return ctx, sch, buildModel, bk, infraModel
+	}
 
-		t.Run("old update_id", func(t *ftt.Test) {
-			req := &pb.BuildTaskUpdate{
-				BuildId: "1",
+	t.Run("normal task save", func(t *testing.T) {
+		ctx, _, _, _, _ := setup(t)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
+				},
+				UpdateId: 100,
+			},
+		}
+		err := updateTaskEntity(ctx, req, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+		bk := datastore.KeyForObj(ctx, &model.Build{ID: 1})
+		resultInfraModel := &model.BuildInfra{
+			Build: bk,
+		}
+		result := datastore.Get(ctx, resultInfraModel)
+		assert.Loosely(t, result, should.BeNil)
+		assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
+			Backend: &pb.BuildInfra_Backend{
 				Task: &pb.Task{
 					Status: pb.Status_STARTED,
 					Id: &pb.TaskID{
@@ -482,36 +480,72 @@ func TestUpdateTaskEntity(t *testing.T) {
 						Target: "swarming",
 					},
 					Link:     "a link",
-					UpdateId: 2,
+					UpdateId: 100,
 				},
-			}
-			err := updateTaskEntity(ctx, req, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-		})
+			},
+		}))
+	})
 
-		t.Run("end a task", func(t *ftt.Test) {
-			bs := &model.BuildStatus{
-				Build:  bk,
+	t.Run("old update_id", func(t *testing.T) {
+		ctx, _, _, _, _ := setup(t)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
 				Status: pb.Status_STARTED,
-			}
-			b, err := proto.Marshal(&pb.Build{
-				Steps: []*pb.Step{
-					{
-						Name: "step",
-					},
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			})
-			assert.Loosely(t, err, should.BeNil)
-			steps := &model.BuildSteps{
-				ID:       1,
-				Build:    bk,
-				IsZipped: false,
-				Bytes:    b,
-			}
-			assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs, steps), should.BeNil)
+				Link:     "a link",
+				UpdateId: 2,
+			},
+		}
+		err := updateTaskEntity(ctx, req, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+	})
 
-			endReq := &pb.BuildTaskUpdate{
-				BuildId: "1",
+	t.Run("end a task", func(t *testing.T) {
+		ctx, sch, buildModel, bk, infraModel := setup(t)
+		bs := &model.BuildStatus{
+			Build:  bk,
+			Status: pb.Status_STARTED,
+		}
+		b, err := proto.Marshal(&pb.Build{
+			Steps: []*pb.Step{
+				{
+					Name: "step",
+				},
+			},
+		})
+		assert.Loosely(t, err, should.BeNil)
+		steps := &model.BuildSteps{
+			ID:       1,
+			Build:    bk,
+			IsZipped: false,
+			Bytes:    b,
+		}
+		assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs, steps), should.BeNil)
+
+		endReq := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_INFRA_FAILURE,
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
+				},
+				UpdateId: 200,
+			},
+		}
+		err = updateTaskEntity(ctx, endReq, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+		resultInfraModel := &model.BuildInfra{
+			Build: bk,
+		}
+		result := datastore.Get(ctx, resultInfraModel, bs, buildModel, steps)
+		assert.Loosely(t, result, should.BeNil)
+		assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
+			Backend: &pb.BuildInfra_Backend{
 				Task: &pb.Task{
 					Status: pb.Status_INFRA_FAILURE,
 					Id: &pb.TaskID{
@@ -519,50 +553,52 @@ func TestUpdateTaskEntity(t *testing.T) {
 						Target: "swarming",
 					},
 					UpdateId: 200,
+					Link:     "a link",
 				},
-			}
-			err = updateTaskEntity(ctx, endReq, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-			resultInfraModel := &model.BuildInfra{
-				Build: bk,
-			}
-			result := datastore.Get(ctx, resultInfraModel, bs, buildModel, steps)
-			assert.Loosely(t, result, should.BeNil)
-			assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
-				Backend: &pb.BuildInfra_Backend{
-					Task: &pb.Task{
-						Status: pb.Status_INFRA_FAILURE,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						UpdateId: 200,
-						Link:     "a link",
-					},
+			},
+		}))
+
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(3))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		stp, err := steps.ToProto(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		for _, s := range stp {
+			assert.Loosely(t, s.Status, should.Equal(pb.Status_CANCELED))
+		}
+	})
+	t.Run("expire a task", func(t *testing.T) {
+		ctx, sch, buildModel, bk, infraModel := setup(t)
+		bs := &model.BuildStatus{
+			Build:  bk,
+			Status: pb.Status_SCHEDULED,
+		}
+		assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
+
+		statusDetails := &pb.StatusDetails{
+			Timeout: &pb.StatusDetails_Timeout{},
+		}
+		endReq := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status:        pb.Status_INFRA_FAILURE,
+				StatusDetails: statusDetails,
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
 				},
-			}))
-
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(3))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			stp, err := steps.ToProto(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			for _, s := range stp {
-				assert.Loosely(t, s.Status, should.Equal(pb.Status_CANCELED))
-			}
-		})
-		t.Run("expire a task", func(t *ftt.Test) {
-			bs := &model.BuildStatus{
-				Build:  bk,
-				Status: pb.Status_SCHEDULED,
-			}
-			assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
-
-			statusDetails := &pb.StatusDetails{
-				Timeout: &pb.StatusDetails_Timeout{},
-			}
-			endReq := &pb.BuildTaskUpdate{
-				BuildId: "1",
+				UpdateId: 200,
+			},
+		}
+		err := updateTaskEntity(ctx, endReq, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+		resultInfraModel := &model.BuildInfra{
+			Build: bk,
+		}
+		result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
+		assert.Loosely(t, result, should.BeNil)
+		assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
+			Backend: &pb.BuildInfra_Backend{
 				Task: &pb.Task{
 					Status:        pb.Status_INFRA_FAILURE,
 					StatusDetails: statusDetails,
@@ -571,184 +607,174 @@ func TestUpdateTaskEntity(t *testing.T) {
 						Target: "swarming",
 					},
 					UpdateId: 200,
+					Link:     "a link",
 				},
-			}
-			err := updateTaskEntity(ctx, endReq, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-			resultInfraModel := &model.BuildInfra{
-				Build: bk,
-			}
-			result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
-			assert.Loosely(t, result, should.BeNil)
-			assert.Loosely(t, resultInfraModel.Proto, should.Match(&pb.BuildInfra{
-				Backend: &pb.BuildInfra_Backend{
-					Task: &pb.Task{
-						Status:        pb.Status_INFRA_FAILURE,
-						StatusDetails: statusDetails,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						UpdateId: 200,
-						Link:     "a link",
-					},
-				},
-			}))
+			},
+		}))
 
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(3))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
-			assert.Loosely(t, buildModel.Proto.StatusDetails, should.Match(statusDetails))
-		})
-		t.Run("start a task", func(t *ftt.Test) {
-			buildModel.Proto.Status = pb.Status_SCHEDULED
-			infraModel.Proto.Backend.Task.Status = pb.Status_SCHEDULED
-			bs := &model.BuildStatus{
-				Build:  bk,
-				Status: pb.Status_SCHEDULED,
-			}
-			assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(3))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_INFRA_FAILURE))
+		assert.Loosely(t, buildModel.Proto.StatusDetails, should.Match(statusDetails))
+	})
+	t.Run("start a task", func(t *testing.T) {
+		ctx, sch, buildModel, bk, infraModel := setup(t)
+		buildModel.Proto.Status = pb.Status_SCHEDULED
+		infraModel.Proto.Backend.Task.Status = pb.Status_SCHEDULED
+		bs := &model.BuildStatus{
+			Build:  bk,
+			Status: pb.Status_SCHEDULED,
+		}
+		assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
 
-			endReq := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
-					UpdateId: 200,
-				},
-			}
-			err := updateTaskEntity(ctx, endReq, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-			resultInfraModel := &model.BuildInfra{
-				Build: bk,
-			}
-			result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
-			assert.Loosely(t, result, should.BeNil)
-			assert.Loosely(t, resultInfraModel.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
-
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
-			assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_SCHEDULED))
-		})
-
-		t.Run("RunTask did not return but UpdateBuildTask called", func(t *ftt.Test) {
-			buildModel.Proto.Status = pb.Status_SCHEDULED
-			infraModel.Proto.Backend.Task.Id.Id = ""
-			infraModel.Proto.Backend.Task.UpdateId = 0
-			infraModel.Proto.Backend.Task.Link = ""
-			bs := &model.BuildStatus{
-				Build:  bk,
-				Status: pb.Status_SCHEDULED,
-			}
-			assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
-
-			endReq := &pb.BuildTaskUpdate{
-				BuildId: "1",
-				Task: &pb.Task{
-					Status: pb.Status_STARTED,
-					Id: &pb.TaskID{
-						Id:     "1",
-						Target: "swarming",
-					},
-					UpdateId: 200,
-				},
-			}
-			err := updateTaskEntity(ctx, endReq, 1, false)
-			assert.Loosely(t, err, should.BeNil)
-			resultInfraModel := &model.BuildInfra{
-				Build: bk,
-			}
-			result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
-			assert.Loosely(t, result, should.BeNil)
-			assert.Loosely(t, resultInfraModel.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
-
-			assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
-			assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
-			assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_SCHEDULED))
-
-			postInfra := &model.BuildInfra{Build: bk}
-			assert.Loosely(t, datastore.Get(ctx, postInfra), should.BeNil)
-			assert.Loosely(t, postInfra.Proto.Backend.Task, should.Match(&pb.Task{
+		endReq := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
 				Status: pb.Status_STARTED,
 				Id: &pb.TaskID{
 					Id:     "1",
 					Target: "swarming",
 				},
 				UpdateId: 200,
-			}))
-		})
+			},
+		}
+		err := updateTaskEntity(ctx, endReq, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+		resultInfraModel := &model.BuildInfra{
+			Build: bk,
+		}
+		result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
+		assert.Loosely(t, result, should.BeNil)
+		assert.Loosely(t, resultInfraModel.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
 
-		t.Run("Backfill task for a canceled build", func(t *ftt.Test) {
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
+		assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_SCHEDULED))
+	})
+
+	t.Run("RunTask did not return but UpdateBuildTask called", func(t *testing.T) {
+		ctx, sch, buildModel, bk, infraModel := setup(t)
+		buildModel.Proto.Status = pb.Status_SCHEDULED
+		infraModel.Proto.Backend.Task.Id.Id = ""
+		infraModel.Proto.Backend.Task.UpdateId = 0
+		infraModel.Proto.Backend.Task.Link = ""
+		bs := &model.BuildStatus{
+			Build:  bk,
+			Status: pb.Status_SCHEDULED,
+		}
+		assert.Loosely(t, datastore.Put(ctx, buildModel, infraModel, bs), should.BeNil)
+
+		endReq := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "1",
+					Target: "swarming",
+				},
+				UpdateId: 200,
+			},
+		}
+		err := updateTaskEntity(ctx, endReq, 1, false)
+		assert.Loosely(t, err, should.BeNil)
+		resultInfraModel := &model.BuildInfra{
+			Build: bk,
+		}
+		result := datastore.Get(ctx, resultInfraModel, bs, buildModel)
+		assert.Loosely(t, result, should.BeNil)
+		assert.Loosely(t, resultInfraModel.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
+
+		assert.Loosely(t, sch.Tasks(), should.HaveLength(0))
+		assert.Loosely(t, bs.Status, should.Equal(pb.Status_SCHEDULED))
+		assert.Loosely(t, buildModel.Proto.Status, should.Equal(pb.Status_SCHEDULED))
+
+		postInfra := &model.BuildInfra{Build: bk}
+		assert.Loosely(t, datastore.Get(ctx, postInfra), should.BeNil)
+		assert.Loosely(t, postInfra.Proto.Backend.Task, should.Match(&pb.Task{
+			Status: pb.Status_STARTED,
+			Id: &pb.TaskID{
+				Id:     "1",
+				Target: "swarming",
+			},
+			UpdateId: 200,
+		}))
+	})
+
+	t.Run("Backfill task for a canceled build", func(t *testing.T) {
+		setupCanceled := func(t *testing.T) (context.Context, *datastore.Key, *model.BuildInfra) {
+			t.Helper()
+			ctx, _, buildModel, bk, infraModel := setup(t)
 			buildModel.Proto.Status = pb.Status_CANCELED
 			assert.Loosely(t, datastore.Put(ctx, buildModel), should.BeNil)
-			t.Run("bypassing if task has ended", func(t *ftt.Test) {
-				infraModel.Proto.Backend.Task.Status = pb.Status_CANCELED
-				assert.Loosely(t, datastore.Put(ctx, infraModel), should.BeNil)
-				endReq := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_CANCELED,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						UpdateId: 200,
+			return ctx, bk, infraModel
+		}
+		t.Run("bypassing if task has ended", func(t *testing.T) {
+			ctx, bk, infraModel := setupCanceled(t)
+			infraModel.Proto.Backend.Task.Status = pb.Status_CANCELED
+			assert.Loosely(t, datastore.Put(ctx, infraModel), should.BeNil)
+			endReq := &pb.BuildTaskUpdate{
+				BuildId: "1",
+				Task: &pb.Task{
+					Status: pb.Status_CANCELED,
+					Id: &pb.TaskID{
+						Id:     "1",
+						Target: "swarming",
 					},
-				}
-				err := updateTaskEntity(ctx, endReq, 1, false)
-				assert.Loosely(t, err, should.BeNil)
-				result := &model.BuildInfra{
-					Build: bk,
-				}
-				assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
-				// No update made.
-				assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(50))
-			})
-			t.Run("bypassing intermediate update", func(t *ftt.Test) {
-				endReq := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_STARTED,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						UpdateId: 200,
+					UpdateId: 200,
+				},
+			}
+			err := updateTaskEntity(ctx, endReq, 1, false)
+			assert.Loosely(t, err, should.BeNil)
+			result := &model.BuildInfra{
+				Build: bk,
+			}
+			assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
+			// No update made.
+			assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(50))
+		})
+		t.Run("bypassing intermediate update", func(t *testing.T) {
+			ctx, bk, _ := setupCanceled(t)
+			endReq := &pb.BuildTaskUpdate{
+				BuildId: "1",
+				Task: &pb.Task{
+					Status: pb.Status_STARTED,
+					Id: &pb.TaskID{
+						Id:     "1",
+						Target: "swarming",
 					},
-				}
-				err := updateTaskEntity(ctx, endReq, 1, false)
-				assert.Loosely(t, err, should.BeNil)
-				result := &model.BuildInfra{
-					Build: bk,
-				}
-				assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
-				// No update made.
-				assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(50))
-			})
-			t.Run("backfilled", func(t *ftt.Test) {
-				endReq := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_CANCELED,
-						Id: &pb.TaskID{
-							Id:     "1",
-							Target: "swarming",
-						},
-						UpdateId: 200,
+					UpdateId: 200,
+				},
+			}
+			err := updateTaskEntity(ctx, endReq, 1, false)
+			assert.Loosely(t, err, should.BeNil)
+			result := &model.BuildInfra{
+				Build: bk,
+			}
+			assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
+			// No update made.
+			assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(50))
+		})
+		t.Run("backfilled", func(t *testing.T) {
+			ctx, bk, _ := setupCanceled(t)
+			endReq := &pb.BuildTaskUpdate{
+				BuildId: "1",
+				Task: &pb.Task{
+					Status: pb.Status_CANCELED,
+					Id: &pb.TaskID{
+						Id:     "1",
+						Target: "swarming",
 					},
-				}
-				err := updateTaskEntity(ctx, endReq, 1, false)
-				assert.Loosely(t, err, should.BeNil)
-				result := &model.BuildInfra{
-					Build: bk,
-				}
-				assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
-				assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(200))
-				assert.Loosely(t, result.Proto.Backend.Task.Status, should.Equal(pb.Status_CANCELED))
-			})
+					UpdateId: 200,
+				},
+			}
+			err := updateTaskEntity(ctx, endReq, 1, false)
+			assert.Loosely(t, err, should.BeNil)
+			result := &model.BuildInfra{
+				Build: bk,
+			}
+			assert.Loosely(t, datastore.Get(ctx, result), should.BeNil)
+			assert.Loosely(t, result.Proto.Backend.Task.UpdateId, should.Equal(200))
+			assert.Loosely(t, result.Proto.Backend.Task.Status, should.Equal(pb.Status_CANCELED))
 		})
 	})
 }
@@ -756,7 +782,8 @@ func TestUpdateTaskEntity(t *testing.T) {
 func TestUpdateBuildTask(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("pubsub handler", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, *model.Build, *model.BuildInfra) {
+		t.Helper()
 		ctx := memory.UseWithAppID(context.Background(), "dev~app-id")
 		ctx = cachingtest.WithGlobalCache(ctx, map[string]caching.BlobCache{
 			"update-build-task-pubsub-msg-id": cachingtest.NewBlobCache(),
@@ -818,85 +845,91 @@ func TestUpdateBuildTask(t *testing.T) {
 				},
 			},
 		}
-		t.Run("full mode", func(t *ftt.Test) {
-			t.Run("ok", func(t *ftt.Test) {
-				// Update the backend task as if RunTask had responded.
-				infra.Proto.Backend.Task.Id.Id = "one"
-				infra.Proto.Backend.Task.UpdateId = 1
-				infra.Proto.Backend.Task.Status = pb.Status_SCHEDULED
-				assert.Loosely(t, datastore.Put(ctx, build, infra), should.BeNil)
-				req := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_STARTED,
-						Id: &pb.TaskID{
-							Id:     "one",
-							Target: "swarming://chromium-swarm",
-						},
-						UpdateId:        2,
-						SummaryMarkdown: "imo, html is ugly to read",
-					},
-				}
-				body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend")
-				assert.Loosely(t, UpdateBuildTask(ctx, body), should.BeNil)
+		return ctx, build, infra
+	}
 
-				expectedBuildInfra := &model.BuildInfra{Build: datastore.KeyForObj(ctx, &model.Build{ID: 1})}
-				assert.Loosely(t, datastore.Get(ctx, expectedBuildInfra), should.BeNil)
-				assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
-				assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.UpdateId, should.Equal(2))
-				assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.SummaryMarkdown, should.Equal("imo, html is ugly to read"))
-			})
-
-			t.Run("task is not registered", func(t *ftt.Test) {
-				assert.Loosely(t, datastore.Put(ctx, build, infra), should.BeNil)
-				req := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_STARTED,
-						Id: &pb.TaskID{
-							Id:     "one",
-							Target: "swarming://chromium-swarm",
-						},
-						UpdateId:        2,
-						SummaryMarkdown: "imo, html is ugly to read",
-					},
-				}
-				body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend")
-				assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("no task is associated with the build"))
-			})
-
-			t.Run("subscription id mismatch", func(t *ftt.Test) {
-				req := &pb.BuildTaskUpdate{
-					BuildId: "1",
-					Task: &pb.Task{
-						Status: pb.Status_STARTED,
-						Id: &pb.TaskID{
-							Id:     "one",
-							Target: "swarming://chromium-swarm",
-						},
-						UpdateId:        2,
-						SummaryMarkdown: "imo, html is ugly to read",
-					},
-				}
-				body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend-v2")
-				assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("pubsub subscription: projects/app-id/subscriptions/chromium-swarm-backend-v2 did not match the one configured for target swarming://chromium-swarm"))
-			})
-		})
-		t.Run("lite mode", func(t *ftt.Test) {
+	t.Run("full mode", func(t *testing.T) {
+		t.Run("ok", func(t *testing.T) {
+			ctx, build, infra := setup(t)
+			// Update the backend task as if RunTask had responded.
+			infra.Proto.Backend.Task.Id.Id = "one"
+			infra.Proto.Backend.Task.UpdateId = 1
+			infra.Proto.Backend.Task.Status = pb.Status_SCHEDULED
+			assert.Loosely(t, datastore.Put(ctx, build, infra), should.BeNil)
 			req := &pb.BuildTaskUpdate{
 				BuildId: "1",
 				Task: &pb.Task{
 					Status: pb.Status_STARTED,
 					Id: &pb.TaskID{
 						Id:     "one",
-						Target: "foo://foo-backend",
+						Target: "swarming://chromium-swarm",
 					},
-					UpdateId: 2,
+					UpdateId:        2,
+					SummaryMarkdown: "imo, html is ugly to read",
 				},
 			}
-			body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "foo")
-			assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("backend target foo://foo-backend is in lite mode. The task update isn't supported"))
+			body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend")
+			assert.Loosely(t, UpdateBuildTask(ctx, body), should.BeNil)
+
+			expectedBuildInfra := &model.BuildInfra{Build: datastore.KeyForObj(ctx, &model.Build{ID: 1})}
+			assert.Loosely(t, datastore.Get(ctx, expectedBuildInfra), should.BeNil)
+			assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.Status, should.Equal(pb.Status_STARTED))
+			assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.UpdateId, should.Equal(2))
+			assert.Loosely(t, expectedBuildInfra.Proto.Backend.Task.SummaryMarkdown, should.Equal("imo, html is ugly to read"))
 		})
+
+		t.Run("task is not registered", func(t *testing.T) {
+			ctx, build, infra := setup(t)
+			assert.Loosely(t, datastore.Put(ctx, build, infra), should.BeNil)
+			req := &pb.BuildTaskUpdate{
+				BuildId: "1",
+				Task: &pb.Task{
+					Status: pb.Status_STARTED,
+					Id: &pb.TaskID{
+						Id:     "one",
+						Target: "swarming://chromium-swarm",
+					},
+					UpdateId:        2,
+					SummaryMarkdown: "imo, html is ugly to read",
+				},
+			}
+			body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend")
+			assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("no task is associated with the build"))
+		})
+
+		t.Run("subscription id mismatch", func(t *testing.T) {
+			ctx, _, _ := setup(t)
+			req := &pb.BuildTaskUpdate{
+				BuildId: "1",
+				Task: &pb.Task{
+					Status: pb.Status_STARTED,
+					Id: &pb.TaskID{
+						Id:     "one",
+						Target: "swarming://chromium-swarm",
+					},
+					UpdateId:        2,
+					SummaryMarkdown: "imo, html is ugly to read",
+				},
+			}
+			body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "chromium-swarm-backend-v2")
+			assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("pubsub subscription: projects/app-id/subscriptions/chromium-swarm-backend-v2 did not match the one configured for target swarming://chromium-swarm"))
+		})
+	})
+	t.Run("lite mode", func(t *testing.T) {
+		ctx, _, _ := setup(t)
+		req := &pb.BuildTaskUpdate{
+			BuildId: "1",
+			Task: &pb.Task{
+				Status: pb.Status_STARTED,
+				Id: &pb.TaskID{
+					Id:     "one",
+					Target: "foo://foo-backend",
+				},
+				UpdateId: 2,
+			},
+		}
+		body := makeUpdateBuildTaskPubsubMsg(req, "msg_id_1", "foo")
+		assert.Loosely(t, UpdateBuildTask(ctx, body), should.ErrLike("backend target foo://foo-backend is in lite mode. The task update isn't supported"))
 	})
 }
 
