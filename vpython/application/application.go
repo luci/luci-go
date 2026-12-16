@@ -42,6 +42,7 @@ import (
 	"go.chromium.org/luci/vpython/common"
 	"go.chromium.org/luci/vpython/python"
 	"go.chromium.org/luci/vpython/spec"
+	"go.chromium.org/luci/vpython/standard"
 )
 
 const (
@@ -152,6 +153,11 @@ type Application struct {
 	VpythonSpec       *vpythonAPI.Spec
 	PythonCommandLine *python.CommandLine
 	PythonExecutable  string
+
+	// RuntimePins configures the default CPython, uv, and virtualenv CIPD pins
+	// used by Application.SyncLockfile and Application.UpgradeSpecs. If nil,
+	// legacy hardcoded defaults in standard and application are used.
+	RuntimePins *standard.RuntimePins
 
 	// Testing mock functions.
 	// os.UserCacheDir

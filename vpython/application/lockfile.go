@@ -34,7 +34,20 @@ import (
 
 // SyncLockfile ensures the attached <specPath>.uv.lock file is synchronized
 // with the spec source and exports the frozen dependencies to the runtime.
+//
+// Deprecated: Prefer (*Application).SyncLockfile with Application.RuntimePins.
 func SyncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot bool, spec *standard.ProjectSpec) error {
+	return syncLockfile(ctx, specPath, uvBin, pythonBin, isBot, spec, nil, loadDefaultVpythonRoot())
+}
+
+// SyncLockfile ensures the attached <specPath>.uv.lock file is synchronized
+// with the spec source using a.RuntimePins and exports the frozen dependencies
+// to the runtime.
+func (a *Application) SyncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot bool, spec *standard.ProjectSpec) error {
+	return syncLockfile(ctx, specPath, uvBin, pythonBin, isBot, spec, a.RuntimePins, a.VpythonRoot)
+}
+
+func syncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot bool, spec *standard.ProjectSpec, pins *standard.RuntimePins, vpythonRoot string) error {
 	lockPath := specPath + ".uv.lock"
 
 	_, err := os.Stat(specPath)
@@ -76,7 +89,7 @@ func SyncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot 
 		}
 
 		var err error
-		lockData, err = updateLockfile(ctx, specPath, lockPath, uvBin, pythonBin, spec, reason)
+		lockData, err = updateLockfile(ctx, specPath, lockPath, uvBin, pythonBin, spec, reason, pins, vpythonRoot)
 		if err != nil {
 			return err
 		}
@@ -107,21 +120,27 @@ var DefaultSupportedPythonVersions = []string{"3.8", "3.11", "3.14"}
 // compileLockfile invokes `uv pip compile` to resolve universal dependencies
 // bounded to the target Python version from spec.RequiresPython, and writes
 // the resulting lockfile to lockPath.
-func compileLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin string, spec *standard.ProjectSpec) ([]byte, error) {
-	targetVer, err := standard.ResolveTargetVersion(spec.RequiresPython, standard.DefaultPythonVersion, DefaultSupportedPythonVersions)
+func compileLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin string, spec *standard.ProjectSpec, pins *standard.RuntimePins, vpythonRoot string) ([]byte, error) {
+	defaultVer := standard.DefaultPythonVersion
+	tracks := DefaultSupportedPythonVersions
+	if pins != nil {
+		defaultVer = pins.DefaultPythonTrack()
+		tracks = pins.SupportedPythonTracks()
+	}
+	targetVer, err := standard.ResolveTargetVersion(spec.RequiresPython, defaultVer, tracks)
 	if err != nil {
 		return nil, errors.Fmt("failed to resolve compatible Python interpreter for constraint %q: %w", spec.RequiresPython, err)
 	}
-	if track, _, _, ok := standard.ParseChromiumBuild(targetVer); ok {
+	if track, _, _, ok := standard.ParseChromiumBuildForTracks(targetVer, tracks); ok {
 		targetVer = track
 	}
 	if uvBin == "" {
-		if uvBin, err = resolveUpgradeUVBin(ctx); err != nil {
+		if uvBin, err = resolveUpgradeUVBin(ctx, pins, vpythonRoot); err != nil {
 			return nil, err
 		}
 	}
 	if pythonBin == "" {
-		pythonBin = resolveUpgradePythonBin(ctx, targetVer)
+		pythonBin = resolveUpgradePythonBin(ctx, targetVer, pins, vpythonRoot)
 	}
 
 	// Create an isolated temporary project with [tool.uv] environments bounded to
@@ -200,11 +219,11 @@ func compileLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin s
 	return stdout.Bytes(), nil
 }
 
-func updateLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin string, spec *standard.ProjectSpec, reason string) ([]byte, error) {
+func updateLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin string, spec *standard.ProjectSpec, reason string, pins *standard.RuntimePins, vpythonRoot string) ([]byte, error) {
 	// Developer mode: synchronize the attached lockfile locally via stdin.
 	logging.Infof(ctx, "%s is missing or out-of-sync (%s). Synchronizing via uv pip compile...", filepath.Base(lockPath), reason)
 
-	lockData, err := compileLockfile(ctx, specPath, lockPath, uvBin, pythonBin, spec)
+	lockData, err := compileLockfile(ctx, specPath, lockPath, uvBin, pythonBin, spec, pins, vpythonRoot)
 	if err != nil {
 		return nil, err
 	}

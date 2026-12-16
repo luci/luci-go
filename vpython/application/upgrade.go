@@ -29,6 +29,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"go.chromium.org/luci/cipd/client/cipd/platform"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/system/filesystem"
@@ -41,9 +42,31 @@ import (
 	"go.chromium.org/luci/vpython/standard/legacy"
 )
 
+type specUpgrader struct {
+	pins        *standard.RuntimePins
+	vpythonRoot string
+}
+
 // UpgradeSpecs converts legacy specs in target path to standard formats,
 // or force-regenerates lockfiles for standard specs.
+//
+// Deprecated: Prefer (*Application).UpgradeSpecs with Application.RuntimePins.
 func UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allMode bool) error {
+	return (&specUpgrader{
+		vpythonRoot: loadDefaultVpythonRoot(),
+	}).upgradeSpecs(ctx, path, keepLegacy, legacyMode, allMode)
+}
+
+// UpgradeSpecs converts legacy specs in target path to standard formats,
+// or force-regenerates lockfiles for standard specs, using a.RuntimePins.
+func (a *Application) UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allMode bool) error {
+	return (&specUpgrader{
+		pins:        a.RuntimePins,
+		vpythonRoot: a.VpythonRoot,
+	}).upgradeSpecs(ctx, path, keepLegacy, legacyMode, allMode)
+}
+
+func (u *specUpgrader) upgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allMode bool) error {
 	absPath := path
 	if err := filesystem.AbsPath(&absPath); err != nil {
 		return errors.Fmt("failed to get absolute target path of %q: %w", path, err)
@@ -57,14 +80,14 @@ func UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allM
 	if legacyMode || allMode {
 		if st.IsDir() {
 			if legacyMode {
-				return upgradeDir(ctx, absPath, keepLegacy)
+				return u.upgradeDir(ctx, absPath, keepLegacy)
 			}
-			return forceRegenerateDir(ctx, absPath)
+			return u.forceRegenerateDir(ctx, absPath)
 		}
 		if legacyMode {
-			return upgradeFile(ctx, absPath, keepLegacy, true)
+			return u.upgradeFile(ctx, absPath, keepLegacy, true)
 		}
-		return forceRegenerateFile(ctx, absPath, true)
+		return u.forceRegenerateFile(ctx, absPath, true)
 	}
 
 	// Git-based modified files detection (default mode)
@@ -81,11 +104,11 @@ func UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allM
 		var errs errors.MultiError
 		for _, file := range modifiedFiles {
 			if legacyMode {
-				if errFile := upgradeFile(ctx, file, keepLegacy, false); errFile != nil {
+				if errFile := u.upgradeFile(ctx, file, keepLegacy, false); errFile != nil {
 					errs = append(errs, errFile)
 				}
 			} else {
-				if errFile := forceRegenerateFile(ctx, file, false); errFile != nil {
+				if errFile := u.forceRegenerateFile(ctx, file, false); errFile != nil {
 					errs = append(errs, errFile)
 				}
 			}
@@ -95,12 +118,12 @@ func UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allM
 
 	// Direct single file target
 	if legacyMode {
-		return upgradeFile(ctx, absPath, keepLegacy, true)
+		return u.upgradeFile(ctx, absPath, keepLegacy, true)
 	}
-	return forceRegenerateFile(ctx, absPath, true)
+	return u.forceRegenerateFile(ctx, absPath, true)
 }
 
-func upgradeDir(ctx context.Context, dirPath string, keepLegacy bool) error {
+func (u *specUpgrader) upgradeDir(ctx context.Context, dirPath string, keepLegacy bool) error {
 	var errs errors.MultiError
 	errWalk := filepath.WalkDir(dirPath, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -118,7 +141,7 @@ func upgradeDir(ctx context.Context, dirPath string, keepLegacy bool) error {
 			}
 			return nil
 		}
-		if errFile := upgradeFile(ctx, path, keepLegacy, false); errFile != nil {
+		if errFile := u.upgradeFile(ctx, path, keepLegacy, false); errFile != nil {
 			errs = append(errs, errFile)
 		}
 		return nil
@@ -131,7 +154,7 @@ func upgradeDir(ctx context.Context, dirPath string, keepLegacy bool) error {
 	return errs.AsError()
 }
 
-func upgradeFile(ctx context.Context, filePath string, keepLegacy bool, isDirectTarget bool) error {
+func (u *specUpgrader) upgradeFile(ctx context.Context, filePath string, keepLegacy bool, isDirectTarget bool) error {
 	if isSymlink(filePath) {
 		warnSkipped(ctx, "Skipped symlink %s. Upgrade the file it points to instead.", filePath)
 		return nil
@@ -139,7 +162,7 @@ func upgradeFile(ctx context.Context, filePath string, keepLegacy bool, isDirect
 
 	ext := strings.ToLower(filepath.Ext(filePath))
 	if ext == ".vpython" || ext == ".vpython3" {
-		return convertStandaloneSpec(ctx, filePath, keepLegacy)
+		return u.convertStandaloneSpec(ctx, filePath, keepLegacy)
 	}
 
 	isPy, err := isPythonScript(filePath)
@@ -151,7 +174,7 @@ func upgradeFile(ctx context.Context, filePath string, keepLegacy bool, isDirect
 	}
 
 	if isPy {
-		return convertInlineSpec(ctx, filePath)
+		return u.convertInlineSpec(ctx, filePath)
 	}
 
 	if isDirectTarget {
@@ -192,7 +215,7 @@ func marshalScriptMetadataSpec(spec *standard.ProjectSpec) (string, error) {
 	return buf.String(), nil
 }
 
-func convertStandaloneSpec(ctx context.Context, srcPath string, keepLegacy bool) error {
+func (u *specUpgrader) convertStandaloneSpec(ctx context.Context, srcPath string, keepLegacy bool) error {
 	if link := symlinkOwningSpec(srcPath); link != "" {
 		warnSkipped(ctx, "Skipped %s: it is the companion spec of symlink %s, which standard specs cannot express.", srcPath, link)
 		return nil
@@ -254,7 +277,7 @@ func convertStandaloneSpec(ctx context.Context, srcPath string, keepLegacy bool)
 			return nil
 		}
 		// Merge companion spec inline.
-		return mergeSpecIntoScript(ctx, scriptPath, srcPath, keepLegacy)
+		return u.mergeSpecIntoScript(ctx, scriptPath, srcPath, keepLegacy)
 	}
 
 	var destPath string
@@ -295,7 +318,7 @@ func convertStandaloneSpec(ctx context.Context, srcPath string, keepLegacy bool)
 	}
 
 	// Best-effort proactive lockfile generation.
-	generateProactiveLockfile(ctx, destPath, projectSpec)
+	u.generateProactiveLockfile(ctx, destPath, projectSpec)
 	if !keepLegacy {
 		if err := os.Remove(srcPath); err != nil {
 			return errors.Fmt("failed to delete legacy spec file %q after migration: %w", srcPath, err)
@@ -309,7 +332,7 @@ func convertStandaloneSpec(ctx context.Context, srcPath string, keepLegacy bool)
 	return nil
 }
 
-func mergeSpecIntoScript(ctx context.Context, scriptPath, specPath string, keepLegacy bool) error {
+func (u *specUpgrader) mergeSpecIntoScript(ctx context.Context, scriptPath, specPath string, keepLegacy bool) error {
 	var sp vpython.Spec
 	if err := spec.Load(specPath, &sp); err != nil {
 		return errors.Fmt("failed to load legacy spec file %q: %w", specPath, err)
@@ -416,11 +439,11 @@ func mergeSpecIntoScript(ctx context.Context, scriptPath, specPath string, keepL
 		logging.Infof(ctx, "Successfully merged companion spec: %s -> injected inline inside script %s (kept original spec file)", specPath, scriptPath)
 	}
 	// Best-effort proactive lockfile generation.
-	generateProactiveLockfile(ctx, scriptPath, projectSpec)
+	u.generateProactiveLockfile(ctx, scriptPath, projectSpec)
 	return nil
 }
 
-func convertInlineSpec(ctx context.Context, scriptPath string) error {
+func (u *specUpgrader) convertInlineSpec(ctx context.Context, scriptPath string) error {
 	// If a higher-precedence companion spec file exists in the same directory,
 	// we strictly skip converting the lower-precedence inline spec block!
 	// The companion spec migration will process next and cleanly overwrite this block.
@@ -573,7 +596,7 @@ func convertInlineSpec(ctx context.Context, scriptPath string) error {
 	fmt.Printf("Successfully migrated inline legacy spec -> PEP 723 shebang in script %q\n", scriptPath)
 	logging.Infof(ctx, "Successfully migrated inline legacy spec -> PEP 723 shebang in script %q", scriptPath)
 	// Best-effort proactive lockfile generation.
-	generateProactiveLockfile(ctx, scriptPath, projectSpec)
+	u.generateProactiveLockfile(ctx, scriptPath, projectSpec)
 	return nil
 }
 
@@ -693,12 +716,19 @@ func isStandardSpecTOML(base string) bool {
 	return base == "vpython.toml" || strings.HasSuffix(base, ".vpython.toml")
 }
 
+func loadDefaultVpythonRoot() string {
+	if root, ok := defaultVpythonRoot.Load().(string); ok {
+		return root
+	}
+	return ""
+}
+
 // resolveUpgradeUVBin locates the uv executable for lockfile compilation and
 // spec upgrades. It checks VPYTHON_UV_BIN first, then probes for a bundled uv
 // binary relative to the running vpython3 executable, materializes the pinned
-// uv CIPD package into defaultVpythonRoot's store when unbundled, and finally
-// falls back to looking up "uv" on PATH.
-func resolveUpgradeUVBin(ctx context.Context) (string, error) {
+// uv CIPD package into the active vpython root store when unbundled, and
+// finally falls back to looking up "uv" on PATH.
+func resolveUpgradeUVBin(ctx context.Context, pins *standard.RuntimePins, vpythonRoot string) (string, error) {
 	if uvBin := os.Getenv("VPYTHON_UV_BIN"); uvBin != "" {
 		return uvBin, nil
 	}
@@ -713,15 +743,21 @@ func resolveUpgradeUVBin(ctx context.Context) (string, error) {
 		}
 	}
 	var cipdErr error
-	if root, ok := defaultVpythonRoot.Load().(string); ok && root != "" {
-		pkg, _, err := buildPackage(ctx, root, nil, nil, python.UVFromCIPD(standard.DefaultUVVersion))
-		if err == nil {
-			candidate := filepath.Join(pkg.Handler.OutputDirectory(), uvExe)
-			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-				return candidate, nil
+	if vpythonRoot != "" {
+		uvVer := standard.DefaultUVVersion
+		if pins != nil {
+			uvVer, cipdErr = pins.ResolveUV(platform.CurrentPlatform())
+		}
+		if cipdErr == nil {
+			pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.UVFromCIPD(uvVer))
+			if err == nil {
+				candidate := filepath.Join(pkg.Handler.OutputDirectory(), uvExe)
+				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+					return candidate, nil
+				}
+			} else {
+				cipdErr = err
 			}
-		} else {
-			cipdErr = err
 		}
 	}
 	if uvBin, err := exec.LookPath("uv"); err == nil {
@@ -736,30 +772,43 @@ func resolveUpgradeUVBin(ctx context.Context) (string, error) {
 // resolveUpgradePythonBin locates a CPython interpreter binary to pass via
 // --python to `uv pip compile`, ensuring lockfile compilation succeeds
 // hermetically even on hosts without a system Python installed on PATH. It
-// probes for a bundled CPython matching targetVer (or DefaultPythonVersion)
+// probes for a bundled CPython matching targetVer (or the default track)
 // first, and otherwise materializes the default CPython CIPD package for
-// targetVer into defaultVpythonRoot's store.
-func resolveUpgradePythonBin(ctx context.Context, targetVer string) string {
+// targetVer into the active vpython root store.
+func resolveUpgradePythonBin(ctx context.Context, targetVer string, pins *standard.RuntimePins, vpythonRoot string) string {
+	defaultTrack := standard.DefaultPythonVersion
+	if pins != nil {
+		defaultTrack = pins.DefaultPythonTrack()
+	}
 	if execDir, err := python.FindExecutableDir(); err == nil {
-		for _, ver := range []string{targetVer, standard.DefaultPythonVersion} {
+		for _, ver := range []string{targetVer, defaultTrack} {
 			cand := common.Python(filepath.Join(execDir, common.DefaultBundleDir(ver)), "python3")
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				return cand
 			}
 		}
 	}
-	root, ok := defaultVpythonRoot.Load().(string)
-	if !ok || root == "" {
+	if vpythonRoot == "" {
 		return ""
 	}
-	cipdVer := standard.DefaultCPython311Version
-	switch targetVer {
-	case "3.8":
-		cipdVer = standard.DefaultCPython38Version
-	case "3.14":
-		cipdVer = standard.DefaultCPython314Version
+	var cipdVer string
+	if pins != nil {
+		rt, err := pins.ResolvePythonRuntime(targetVer, platform.CurrentPlatform())
+		if err != nil {
+			logging.Debugf(ctx, "Failed to resolve CIPD CPython for %s: %v", targetVer, err)
+			return ""
+		}
+		cipdVer = rt.CIPDVersion
+	} else {
+		cipdVer = standard.DefaultCPython311Version
+		switch targetVer {
+		case "3.8":
+			cipdVer = standard.DefaultCPython38Version
+		case "3.14":
+			cipdVer = standard.DefaultCPython314Version
+		}
 	}
-	pkg, _, err := buildPackage(ctx, root, nil, nil, python.CPython3FromCIPD(cipdVer))
+	pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.CPython3FromCIPD(cipdVer))
 	if err != nil {
 		logging.Debugf(ctx, "Failed to materialize CIPD CPython for %s (%s): %v", targetVer, cipdVer, err)
 		return ""
@@ -771,11 +820,11 @@ func resolveUpgradePythonBin(ctx context.Context, targetVer string) string {
 	return ""
 }
 
-func generateProactiveLockfile(ctx context.Context, specPath string, projectSpec *standard.ProjectSpec) {
+func (u *specUpgrader) generateProactiveLockfile(ctx context.Context, specPath string, projectSpec *standard.ProjectSpec) {
 	if projectSpec == nil || len(projectSpec.Dependencies) == 0 {
 		return
 	}
-	uvBin, err := resolveUpgradeUVBin(ctx)
+	uvBin, err := resolveUpgradeUVBin(ctx, u.pins, u.vpythonRoot)
 	if err != nil {
 		logging.Infof(ctx, "Proactive lockfile skipped: %v", err)
 		return
@@ -786,7 +835,7 @@ func generateProactiveLockfile(ctx context.Context, specPath string, projectSpec
 	fmt.Println(msg)
 	logging.Infof(ctx, "%s", msg)
 
-	if _, err := compileLockfile(ctx, specPath, lockPath, uvBin, "", projectSpec); err != nil {
+	if _, err := compileLockfile(ctx, specPath, lockPath, uvBin, "", projectSpec, u.pins, u.vpythonRoot); err != nil {
 		errMsg := fmt.Sprintf("Warning: %v", err)
 		fmt.Fprintln(os.Stderr, errMsg)
 		logging.Warningf(ctx, "%s", errMsg)
@@ -884,7 +933,7 @@ func detectGitModifiedFiles(ctx context.Context, targetDir string) ([]string, er
 	return modifiedFiles, nil
 }
 
-func forceRegenerateLockfile(ctx context.Context, specPath string) error {
+func (u *specUpgrader) forceRegenerateLockfile(ctx context.Context, specPath string) error {
 	var spec *standard.ProjectSpec
 	var err error
 	base := filepath.Base(specPath)
@@ -917,12 +966,12 @@ func forceRegenerateLockfile(ctx context.Context, specPath string) error {
 	fmt.Println(msg)
 	logging.Infof(ctx, "%s", msg)
 
-	uvBin, err := resolveUpgradeUVBin(ctx)
+	uvBin, err := resolveUpgradeUVBin(ctx, u.pins, u.vpythonRoot)
 	if err != nil {
 		return err
 	}
 
-	if _, err := compileLockfile(ctx, specPath, lockPath, uvBin, "", spec); err != nil {
+	if _, err := compileLockfile(ctx, specPath, lockPath, uvBin, "", spec, u.pins, u.vpythonRoot); err != nil {
 		return err
 	}
 
@@ -931,7 +980,7 @@ func forceRegenerateLockfile(ctx context.Context, specPath string) error {
 	return nil
 }
 
-func forceRegenerateFile(ctx context.Context, filePath string, isDirectTarget bool) error {
+func (u *specUpgrader) forceRegenerateFile(ctx context.Context, filePath string, isDirectTarget bool) error {
 	if isSymlink(filePath) {
 		warnSkipped(ctx, "Skipped symlink %s. Regenerate the lockfile of the file it points to instead.", filePath)
 		return nil
@@ -940,7 +989,7 @@ func forceRegenerateFile(ctx context.Context, filePath string, isDirectTarget bo
 	base := filepath.Base(filePath)
 
 	if isStandardSpecTOML(base) {
-		return forceRegenerateLockfile(ctx, filePath)
+		return u.forceRegenerateLockfile(ctx, filePath)
 	}
 
 	isPy, err := isPythonScript(filePath)
@@ -952,7 +1001,7 @@ func forceRegenerateFile(ctx context.Context, filePath string, isDirectTarget bo
 	}
 
 	if isPy {
-		return forceRegenerateLockfile(ctx, filePath)
+		return u.forceRegenerateLockfile(ctx, filePath)
 	}
 
 	if isDirectTarget {
@@ -961,7 +1010,7 @@ func forceRegenerateFile(ctx context.Context, filePath string, isDirectTarget bo
 	return nil
 }
 
-func forceRegenerateDir(ctx context.Context, dirPath string) error {
+func (u *specUpgrader) forceRegenerateDir(ctx context.Context, dirPath string) error {
 	var errs errors.MultiError
 	errWalk := filepath.WalkDir(dirPath, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -977,7 +1026,7 @@ func forceRegenerateDir(ctx context.Context, dirPath string) error {
 			}
 			return nil
 		}
-		if errFile := forceRegenerateFile(ctx, path, false); errFile != nil {
+		if errFile := u.forceRegenerateFile(ctx, path, false); errFile != nil {
 			errs = append(errs, errFile)
 		}
 		return nil

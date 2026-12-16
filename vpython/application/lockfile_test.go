@@ -19,12 +19,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	"go.chromium.org/luci/cipd/client/cipd"
+	cipdcommon "go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
+	vpythonAPI "go.chromium.org/luci/vpython/api/vpython"
 	"go.chromium.org/luci/vpython/standard"
 )
 
@@ -178,6 +182,137 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 		assert.NoErr(t, err)
 		assert.That(t, string(envData), should.ContainSubstring("UV_PYTHON=/opt/cipd/bin/python3\n"))
 	})
+
+	t.Run("uses_injected_runtime_pins", func(t *testing.T) {
+		pins, err := standard.NewRuntimePins(&vpythonAPI.RuntimePins{
+			DefaultPythonTrack:       "3.11",
+			LegacyDefaultPythonTrack: "3.8",
+			Uv: &vpythonAPI.CIPDPlatformPin{
+				Tag:       "version:3@0.10.9.prebuilt",
+				Instances: map[string]string{"linux-amd64": testAppSHA256IID("a")},
+			},
+			PythonTracks: []*vpythonAPI.PythonTrack{
+				{
+					Version: "3.8",
+					Cpython: &vpythonAPI.CIPDPlatformPin{
+						Tag:       "version:3@3.8.10.chromium.37",
+						Instances: map[string]string{"linux-amd64": testAppSHA256IID("b")},
+					},
+					Virtualenv: &vpythonAPI.CIPDPin{
+						Tag:      "version:2@16.7.12.chromium.7",
+						Instance: testAppSHA256IID("c"),
+					},
+				},
+				{
+					Version: "3.11",
+					Cpython: &vpythonAPI.CIPDPlatformPin{
+						Tag:       "version:3@3.11.9.chromium.41",
+						Instances: map[string]string{"linux-amd64": testAppSHA256IID("d")},
+					},
+					Virtualenv: &vpythonAPI.CIPDPin{
+						Tag:      "version:2@20.25.1.chromium.8",
+						Instance: testAppSHA256IID("e"),
+					},
+				},
+				{
+					Version: "3.14",
+					Cpython: &vpythonAPI.CIPDPlatformPin{
+						Tag:       "version:3@3.14.11.chromium.7",
+						Instances: map[string]string{"linux-amd64": testAppSHA256IID("f")},
+					},
+				},
+				{
+					Version: "3.15",
+					Cpython: &vpythonAPI.CIPDPlatformPin{
+						Tag:       "version:3@3.15.0.chromium.1",
+						Instances: map[string]string{"linux-amd64": testAppSHA256IID("1")},
+					},
+				},
+			},
+		})
+		assert.NoErr(t, err)
+
+		app := &Application{RuntimePins: pins}
+
+		// SyncLockfile resolves a custom declared 3.15 track via RuntimePins.
+		tempDir, mockUV, argsLog, _, pyprojectLog := setupMockUV(t)
+		specPath := filepath.Join(tempDir, "py315.vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '==3.15.0.chromium.1'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+		spec := &standard.ProjectSpec{
+			RequiresPython: "==3.15.0.chromium.1",
+			Dependencies:   []string{"ruff==0.15.4"},
+		}
+		assert.NoErr(t, app.SyncLockfile(t.Context(), specPath, mockUV, "", false, spec))
+
+		argsData, err := os.ReadFile(argsLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(argsData), should.ContainSubstring("--python-version\n3.15"))
+		pyprojectData, err := os.ReadFile(pyprojectLog)
+		assert.NoErr(t, err)
+		assert.That(t, string(pyprojectData), should.ContainSubstring(`environments = ["python_version == '3.15'"]`))
+
+		// UpgradeSpecs keeps >=3.14 on 3.14 (lowest match >= default) even with 3.15 declared.
+		tempDir2, mockUV2, argsLog2, _, pyprojectLog2 := setupMockUV(t)
+		specPath2 := filepath.Join(tempDir2, "py314.vpython.toml")
+		assert.NoErr(t, os.WriteFile(specPath2, []byte("requires-python = '>=3.14'\ndependencies = ['ruff==0.15.4']\n"), 0644))
+		t.Setenv("VPYTHON_UV_BIN", mockUV2)
+		assert.NoErr(t, app.UpgradeSpecs(t.Context(), specPath2, false, false, true))
+
+		argsData2, err := os.ReadFile(argsLog2)
+		assert.NoErr(t, err)
+		assert.That(t, string(argsData2), should.ContainSubstring("--python-version\n3.14"))
+		pyprojectData2, err := os.ReadFile(pyprojectLog2)
+		assert.NoErr(t, err)
+		assert.That(t, string(pyprojectData2), should.ContainSubstring(`environments = ["python_version == '3.14'"]`))
+	})
+}
+
+func testAppSHA256IID(hexChar string) string {
+	return cipdcommon.ObjectRefToInstanceID(&caspb.ObjectRef{
+		HashAlgo:  caspb.HashAlgo_SHA256,
+		HexDigest: strings.Repeat(hexChar, 64),
+	})
+}
+
+func TestResolveUpgradeBinsWithRuntimePins(t *testing.T) {
+	unpinnedPins, err := standard.NewRuntimePins(&vpythonAPI.RuntimePins{
+		DefaultPythonTrack:       "3.11",
+		LegacyDefaultPythonTrack: "3.8",
+		Uv: &vpythonAPI.CIPDPlatformPin{
+			Tag:       "version:3@0.10.9.prebuilt",
+			Instances: map[string]string{"fake-arch": testAppSHA256IID("a")},
+		},
+		PythonTracks: []*vpythonAPI.PythonTrack{
+			{
+				Version: "3.8",
+				Cpython: &vpythonAPI.CIPDPlatformPin{
+					Tag:       "version:3@3.8.10.chromium.37",
+					Instances: map[string]string{"fake-arch": testAppSHA256IID("b")},
+				},
+				Virtualenv: &vpythonAPI.CIPDPin{
+					Tag:      "version:2@16.7.12.chromium.7",
+					Instance: testAppSHA256IID("c"),
+				},
+			},
+			{
+				Version: "3.11",
+				Cpython: &vpythonAPI.CIPDPlatformPin{
+					Tag:       "version:3@3.11.9.chromium.41",
+					Instances: map[string]string{"fake-arch": testAppSHA256IID("d")},
+				},
+			},
+		},
+	})
+	assert.NoErr(t, err)
+
+	// Unpinned platform errors surface when uv is not bundled or on PATH.
+	t.Setenv("VPYTHON_UV_BIN", "")
+	t.Setenv("PATH", t.TempDir())
+	_, err = resolveUpgradeUVBin(t.Context(), unpinnedPins, t.TempDir())
+	assert.ErrIsLike(t, err, "no pinned uv runtime for platform")
+
+	// Unpinned platform CPython resolution returns empty without calling CIPD.
+	assert.That(t, resolveUpgradePythonBin(t.Context(), "3.11", unpinnedPins, t.TempDir()), should.Equal(""))
 }
 
 func TestSyncLockfile_PEP508AndPEP503Normalization(t *testing.T) {
