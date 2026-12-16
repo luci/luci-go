@@ -643,10 +643,10 @@ export interface RankedCohortRow {
   readonly delta: Utilization24hDelta;
 }
 
-export const sortRankedCohortRows = (
-  rows: readonly RankedCohortRow[],
+export const sortRankedCohortRows = <T extends RankedCohortRow>(
+  rows: readonly T[],
   sortBy: RankingSortOption,
-): readonly RankedCohortRow[] => {
+): readonly T[] => {
   const numOrNegInf = (v: number | undefined): number =>
     v === undefined || !Number.isFinite(v) ? Number.NEGATIVE_INFINITY : v;
   const numOrPosInf = (v: number | undefined): number =>
