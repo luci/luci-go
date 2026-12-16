@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/tq"
@@ -37,34 +36,32 @@ func TestScheduleGroupChangepoints(t *testing.T) {
 	now := time.Date(2024, time.September, 16, 4, 4, 4, 4, time.UTC)
 	ctx, _ = testclock.UseTime(ctx, now)
 
-	ftt.Run("e2e", t, func(t *ftt.Test) {
-		err := scheduleGroupingTasks(ctx)
-		assert.NoErr(t, err)
-		tasks := taskScheduler.Tasks().Payloads()
-		assert.That(t, len(tasks), should.Equal(8))
-		assert.That(t, tasks[0].(*taskspb.GroupChangepoints), should.Match(
-			&taskspb.GroupChangepoints{
-				Week:         timestamppb.New(time.Date(2024, time.September, 15, 0, 0, 0, 0, time.UTC)),
-				ScheduleTime: timestamppb.New(now),
-			},
-		))
-		assert.That(t, tasks[1].(*taskspb.GroupChangepoints), should.Match(
-			&taskspb.GroupChangepoints{
-				Week:         timestamppb.New(time.Date(2024, time.September, 8, 0, 0, 0, 0, time.UTC)),
-				ScheduleTime: timestamppb.New(now),
-			},
-		))
-		assert.That(t, tasks[2].(*taskspb.GroupChangepoints), should.Match(
-			&taskspb.GroupChangepoints{
-				Week:         timestamppb.New(time.Date(2024, time.September, 1, 0, 0, 0, 0, time.UTC)),
-				ScheduleTime: timestamppb.New(now),
-			},
-		))
-		assert.That(t, tasks[3].(*taskspb.GroupChangepoints), should.Match(
-			&taskspb.GroupChangepoints{
-				Week:         timestamppb.New(time.Date(2024, time.August, 25, 0, 0, 0, 0, time.UTC)),
-				ScheduleTime: timestamppb.New(now),
-			},
-		))
-	})
+	err := scheduleGroupingTasks(ctx)
+	assert.NoErr(t, err)
+	tasks := taskScheduler.Tasks().Payloads()
+	assert.That(t, len(tasks), should.Equal(8))
+	assert.That(t, tasks[0].(*taskspb.GroupChangepoints), should.Match(
+		&taskspb.GroupChangepoints{
+			Week:         timestamppb.New(time.Date(2024, time.September, 15, 0, 0, 0, 0, time.UTC)),
+			ScheduleTime: timestamppb.New(now),
+		},
+	))
+	assert.That(t, tasks[1].(*taskspb.GroupChangepoints), should.Match(
+		&taskspb.GroupChangepoints{
+			Week:         timestamppb.New(time.Date(2024, time.September, 8, 0, 0, 0, 0, time.UTC)),
+			ScheduleTime: timestamppb.New(now),
+		},
+	))
+	assert.That(t, tasks[2].(*taskspb.GroupChangepoints), should.Match(
+		&taskspb.GroupChangepoints{
+			Week:         timestamppb.New(time.Date(2024, time.September, 1, 0, 0, 0, 0, time.UTC)),
+			ScheduleTime: timestamppb.New(now),
+		},
+	))
+	assert.That(t, tasks[3].(*taskspb.GroupChangepoints), should.Match(
+		&taskspb.GroupChangepoints{
+			Week:         timestamppb.New(time.Date(2024, time.August, 25, 0, 0, 0, 0, time.UTC)),
+			ScheduleTime: timestamppb.New(now),
+		},
+	))
 }

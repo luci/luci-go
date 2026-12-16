@@ -18,25 +18,24 @@ import (
 	"math"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestSequenceLikelihood(t *testing.T) {
-	ftt.Run("Uniform prior", t, func(t *ftt.Test) {
+	t.Run("Uniform prior", func(t *testing.T) {
 		prior := BetaDistribution{
 			Alpha: 1.0,
 			Beta:  1.0,
 		}
 		sl := NewSequenceLikelihood(prior)
 
-		t.Run("Empty sequence", func(t *ftt.Test) {
+		t.Run("Empty sequence", func(t *testing.T) {
 			// The probability of observing the empty sequence
 			// knowing the sequence length is 0 is 1.0.
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 0)), should.AlmostEqual(1.0))
 		})
-		t.Run("Sequence of length one", func(t *ftt.Test) {
+		t.Run("Sequence of length one", func(t *testing.T) {
 			// If the sequence is of length one, and the prior
 			// is not biased one way or the other, the probability
 			// of observing a pass or a fail should be the same
@@ -44,7 +43,7 @@ func TestSequenceLikelihood(t *testing.T) {
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 1)), should.AlmostEqual(0.5))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(1, 1)), should.AlmostEqual(0.5))
 		})
-		t.Run("Sequence of length two", func(t *ftt.Test) {
+		t.Run("Sequence of length two", func(t *testing.T) {
 			// The following identities are harder to explain as
 			// the sequence likelihoods are obtained by integrating
 			// over all possible test failure rates.
@@ -56,14 +55,14 @@ func TestSequenceLikelihood(t *testing.T) {
 			assert.Loosely(t, 2*math.Exp(sl.LogLikelihood(1, 2)), should.AlmostEqual(0.3333333333333333))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(2, 2)), should.AlmostEqual(0.3333333333333333))
 		})
-		t.Run("Sequence of length three", func(t *ftt.Test) {
+		t.Run("Sequence of length three", func(t *testing.T) {
 			// Coefficients (1, 3, 3, 1) from Pascal's triangle.
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 3)), should.AlmostEqual(0.25))
 			assert.Loosely(t, 3*math.Exp(sl.LogLikelihood(1, 3)), should.AlmostEqual(0.25))
 			assert.Loosely(t, 3*math.Exp(sl.LogLikelihood(2, 3)), should.AlmostEqual(0.25))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(3, 3)), should.AlmostEqual(0.25))
 		})
-		t.Run("Sequence of length four", func(t *ftt.Test) {
+		t.Run("Sequence of length four", func(t *testing.T) {
 			// Coefficients (1, 4, 6, 4, 1) from Pascal's triangle.
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 4)), should.AlmostEqual(0.20))
 			assert.Loosely(t, 4*math.Exp(sl.LogLikelihood(1, 4)), should.AlmostEqual(0.20))
@@ -72,7 +71,7 @@ func TestSequenceLikelihood(t *testing.T) {
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(4, 4)), should.AlmostEqual(0.20))
 		})
 	})
-	ftt.Run("Non-uniform prior", t, func(t *ftt.Test) {
+	t.Run("Non-uniform prior", func(t *testing.T) {
 		// This prior is biased towards the test either
 		// passing or failing consistently, with the
 		// passing consistently case more likely.
@@ -82,18 +81,18 @@ func TestSequenceLikelihood(t *testing.T) {
 		}
 		sl := NewSequenceLikelihood(prior)
 
-		t.Run("Empty sequence", func(t *ftt.Test) {
+		t.Run("Empty sequence", func(t *testing.T) {
 			// The probability of observing the empty sequence
 			// knowing the sequence length is 0 is 1.0.
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 0)), should.AlmostEqual(1.0))
 		})
-		t.Run("Sequence of length one", func(t *ftt.Test) {
+		t.Run("Sequence of length one", func(t *testing.T) {
 			// Verify sequences with fewer failures are more likely
 			// and the probabilities add up to 1.0.
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(0, 1)), should.AlmostEqual(0.625))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(1, 1)), should.AlmostEqual(0.375))
 		})
-		t.Run("Sequence of length two", func(t *ftt.Test) {
+		t.Run("Sequence of length two", func(t *testing.T) {
 			// The following results were not verified with respect to ground
 			// truth, but we did verify the probabilities added up to 1.0
 			// and shape is expected.
@@ -104,7 +103,7 @@ func TestSequenceLikelihood(t *testing.T) {
 			assert.Loosely(t, 2*math.Exp(sl.LogLikelihood(1, 2)), should.AlmostEqual(0.2083333333333334))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(2, 2)), should.AlmostEqual(0.2708333333333333))
 		})
-		t.Run("Sequence of length three", func(t *ftt.Test) {
+		t.Run("Sequence of length three", func(t *testing.T) {
 			// The following results were not verified with respect to ground
 			// truth, but we did verify the probabilities added up to 1.0
 			// and shape is expected.
@@ -115,7 +114,7 @@ func TestSequenceLikelihood(t *testing.T) {
 			assert.Loosely(t, 3*math.Exp(sl.LogLikelihood(2, 3)), should.AlmostEqual(0.14508928571428578))
 			assert.Loosely(t, math.Exp(sl.LogLikelihood(3, 3)), should.AlmostEqual(0.2224702380952381))
 		})
-		t.Run("Sequence of length four", func(t *ftt.Test) {
+		t.Run("Sequence of length four", func(t *testing.T) {
 			// The following results were not verified with respect to ground
 			// truth, but we did verify the probabilities added up to 1.0
 			// and shape is expected.
@@ -131,21 +130,19 @@ func TestSequenceLikelihood(t *testing.T) {
 }
 
 func TestAddLogLikelihood(t *testing.T) {
-	ftt.Run("AddLogLikelihood", t, func(t *ftt.Test) {
-		t.Run("One element", func(t *ftt.Test) {
-			assert.Loosely(t, addLogLikelihoods([]float64{math.Log(0.1)}), should.Equal(math.Log(0.1)))
-		})
+	t.Run("One element", func(t *testing.T) {
+		assert.Loosely(t, addLogLikelihoods([]float64{math.Log(0.1)}), should.Equal(math.Log(0.1)))
+	})
 
-		t.Run("Many elements", func(t *ftt.Test) {
-			assert.Loosely(t, addLogLikelihoods([]float64{math.Log(0.1), math.Log(0.2), math.Log(0.3)}), should.AlmostEqual(math.Log(0.6)))
-		})
+	t.Run("Many elements", func(t *testing.T) {
+		assert.Loosely(t, addLogLikelihoods([]float64{math.Log(0.1), math.Log(0.2), math.Log(0.3)}), should.AlmostEqual(math.Log(0.6)))
+	})
 
-		t.Run("Many small elements", func(t *ftt.Test) {
-			var eles = make([]float64, 10)
-			for i := range 10 {
-				eles[i] = math.Log(0.0000001)
-			}
-			assert.Loosely(t, addLogLikelihoods(eles), should.AlmostEqual(math.Log(0.000001)))
-		})
+	t.Run("Many small elements", func(t *testing.T) {
+		var eles = make([]float64, 10)
+		for i := range 10 {
+			eles[i] = math.Log(0.0000001)
+		}
+		assert.Loosely(t, addLogLikelihoods(eles), should.AlmostEqual(math.Log(0.000001)))
 	})
 }

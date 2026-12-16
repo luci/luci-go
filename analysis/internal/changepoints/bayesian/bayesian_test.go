@@ -17,7 +17,6 @@ package bayesian
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,7 +35,7 @@ func TestBayesianAnalysis(t *testing.T) {
 			Beta:  0.5,
 		},
 	}
-	ftt.Run("Pass to fail transition 1", t, func(t *ftt.Test) {
+	t.Run("Pass to fail transition 1", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6}
 			total         = []int{2, 2, 1, 1, 2, 2}
@@ -47,7 +46,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:3])}))
 	})
 
-	ftt.Run("Pass to fail transition 2", t, func(t *ftt.Test) {
+	t.Run("Pass to fail transition 2", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6}
 			total         = []int{2, 2, 1, 1, 2, 2}
@@ -58,7 +57,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:2])}))
 	})
 
-	ftt.Run("Pass to flake transition", t, func(t *ftt.Test) {
+	t.Run("Pass to flake transition", func(t *testing.T) {
 		var (
 			positions     = []int{1, 1, 2, 2, 2, 2}
 			total         = []int{3, 3, 1, 2, 3, 3}
@@ -69,7 +68,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:2])}))
 	})
 
-	ftt.Run("Pass to fail to pass transition", t, func(t *ftt.Test) {
+	t.Run("Pass to fail to pass transition", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
 			total         = []int{2, 2, 3, 2, 3, 1, 1, 2, 2, 3, 2, 3, 2, 2}
@@ -80,7 +79,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:5]), sum(total[:12])}))
 	})
 
-	ftt.Run("Pass to flake transition", t, func(t *ftt.Test) {
+	t.Run("Pass to flake transition", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 			total         = []int{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}
@@ -91,7 +90,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:6])}))
 	})
 
-	ftt.Run("Flake to fail transition", t, func(t *ftt.Test) {
+	t.Run("Flake to fail transition", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 			total         = []int{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}
@@ -102,7 +101,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:6])}))
 	})
 
-	ftt.Run("Pass consistently", t, func(t *ftt.Test) {
+	t.Run("Pass consistently", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8}
 			total         = []int{2, 2, 2, 2, 2, 2, 2, 2}
@@ -113,7 +112,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, len(changePoints), should.BeZero)
 	})
 
-	ftt.Run("Fail consistently", t, func(t *ftt.Test) {
+	t.Run("Fail consistently", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8}
 			total         = []int{2, 2, 2, 2, 2, 2, 2, 2}
@@ -124,7 +123,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, len(changePoints), should.BeZero)
 	})
 
-	ftt.Run("Flake", t, func(t *ftt.Test) {
+	t.Run("Flake", func(t *testing.T) {
 		var (
 			positions     = []int{1, 2, 3, 4, 5, 6, 7, 8}
 			total         = []int{2, 2, 2, 2, 2, 2, 2, 2}
@@ -135,7 +134,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, len(changePoints), should.BeZero)
 	})
 
-	ftt.Run("(Fail, Pass after retry) to (Fail, Fail after retry)", t, func(t *ftt.Test) {
+	t.Run("(Fail, Pass after retry) to (Fail, Fail after retry)", func(t *testing.T) {
 		var (
 			positions            = []int{1, 2, 3, 4, 5, 6, 7, 8}
 			total                = []int{2, 2, 2, 2, 2, 2, 2, 2}
@@ -148,7 +147,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, changePoints, should.Match([]int{sum(total[:4])}))
 	})
 
-	ftt.Run("(Fail, Fail after retry) consistently", t, func(t *ftt.Test) {
+	t.Run("(Fail, Fail after retry) consistently", func(t *testing.T) {
 		var (
 			positions            = []int{1, 2, 3, 4, 5, 6, 7, 8}
 			total                = []int{2, 2, 2, 2, 2, 2, 2, 2}
@@ -161,7 +160,7 @@ func TestBayesianAnalysis(t *testing.T) {
 		assert.Loosely(t, len(changePoints), should.BeZero)
 	})
 
-	ftt.Run("(Fail, Fail after retry) to (Fail, Flaky on retry)", t, func(t *ftt.Test) {
+	t.Run("(Fail, Fail after retry) to (Fail, Flaky on retry)", func(t *testing.T) {
 		var (
 			// The change point should be detected between commit positions 3 and 5.
 			positions            = []int{1, 2, 3, 5, 5, 5, 7, 7}
