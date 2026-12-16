@@ -98,6 +98,7 @@ func (opts *clientOptions) registerFlags(f *flag.FlagSet, params Parameters, roo
 	opts.authFlags.Register(f, params.DefaultAuthOptions)
 	opts.authFlags.RegisterCredentialHelperFlags(f)
 	opts.authFlags.RegisterADCFlags(f)
+	opts.authFlags.RegisterAllowHostFlags(f)
 }
 
 func (opts *clientOptions) toCIPDClientOpts(ctx context.Context, ensureFileURL string, versions ensure.VersionsFile) (cipd.ClientOptions, error) {

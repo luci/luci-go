@@ -33,6 +33,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
@@ -1797,6 +1798,33 @@ func TestNewClientFromEnv(t *testing.T) {
 
 ////////////////////////////////////////////////////////////////////////////////
 // Network disablement.
+
+func TestModifyAuthOpts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Populates KnownServiceHosts", func(t *testing.T) {
+		in := auth.Options{}
+		out := ModifyAuthOpts(in)
+		assert.That(t, out.RestrictToHosts, should.Match([]string{
+			"chrome-infra-packages-dev.appspot.com",
+			"chrome-infra-packages.appspot.com",
+		}))
+		assert.That(t, in.RestrictToHosts, should.Match([]string(nil)))
+	})
+
+	t.Run("Preserves existing RestrictToHosts", func(t *testing.T) {
+		in := auth.Options{
+			RestrictToHosts: []string{"custom.example.com"},
+		}
+		out := ModifyAuthOpts(in)
+		assert.That(t, out.RestrictToHosts, should.Match([]string{
+			"chrome-infra-packages-dev.appspot.com",
+			"chrome-infra-packages.appspot.com",
+			"custom.example.com",
+		}))
+		assert.That(t, KnownServiceHosts.Has("custom.example.com"), should.BeFalse)
+	})
+}
 
 func TestDisableNetwork(t *testing.T) {
 	t.Parallel()

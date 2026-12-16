@@ -27,12 +27,13 @@ import (
 
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 
+	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/client/cli"
 )
 
 func main() {
 	params := cli.Parameters{
-		DefaultAuthOptions: chromeinfra.DefaultAuthOptions(),
+		DefaultAuthOptions: cipd.ModifyAuthOpts(chromeinfra.DefaultAuthOptions()),
 		ServiceURL:         chromeinfra.CIPDServiceURL,
 	}
 	os.Exit(cli.Main(params, os.Args[1:]))

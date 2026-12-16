@@ -67,6 +67,7 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
+	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/retry"
@@ -154,6 +155,25 @@ func init() {
 		return
 	}
 	UserAgent += fmt.Sprintf(" (%s@%s)", ver.PackageName, ver.InstanceID)
+}
+
+var (
+	// KnownServiceHosts is the set of hostnames which the client is willing to
+	// authenticate to by default.
+	KnownServiceHosts = stringset.NewFromSlice(
+		"chrome-infra-packages.appspot.com",
+		"chrome-infra-packages-dev.appspot.com",
+	)
+)
+
+// ModifyAuthOpts returns a copy of authOpts with CIPD client defaults applied,
+// restricting authentication (over HTTPS) to [KnownServiceHosts] plus any hosts
+// already present in authOpts.RestrictToHosts.
+func ModifyAuthOpts(authOpts auth.Options) auth.Options {
+	hosts := KnownServiceHosts.Dup()
+	hosts.AddAll(authOpts.RestrictToHosts)
+	authOpts.RestrictToHosts = hosts.ToSortedSlice()
+	return authOpts
 }
 
 // UploadSession describes open CAS upload session.
@@ -408,7 +428,10 @@ type ClientOptions struct {
 
 	// AuthenticatedClient is http.Client that attaches authentication headers.
 	//
-	// Will be used when talking to the backend.
+	// Will be used when talking to the backend. Callers that populate this field
+	// directly are responsible for configuring host restrictions (e.g. via
+	// [auth.Options.RestrictToHosts] or [ModifyAuthOpts]) if ServiceURL may come
+	// from untrusted input such as an ensure file.
 	//
 	// Default is same as AnonymousClient (it will probably not work for most
 	// packages, since the backend won't authorize an anonymous access).
@@ -741,7 +764,8 @@ func NewClientFromEnv(ctx context.Context, opts ClientOptions) (Client, error) {
 		if opts.ProxyURL != "" {
 			logging.Debugf(ctx, "Detected %q, skipping authentication", EnvCIPDProxyURL)
 		} else {
-			client, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, chromeinfra.DefaultAuthOptions()).Client()
+			authOpts := ModifyAuthOpts(chromeinfra.DefaultAuthOptions())
+			client, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, authOpts).Client()
 			if err != nil {
 				return nil, cipderr.Auth.Apply(errors.Fmt("initializing auth client: %w", err))
 			}

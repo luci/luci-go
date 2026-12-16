@@ -452,6 +452,7 @@ func cmdInstall(params Parameters) *subcommands.Command {
 			c := &installRun{defaultServiceURL: params.ServiceURL}
 			c.registerBaseFlags()
 			c.authFlags.Register(&c.Flags, params.DefaultAuthOptions)
+			c.authFlags.RegisterAllowHostFlags(&c.Flags)
 			c.siteRootOptions.registerFlags(&c.Flags)
 			c.Flags.BoolVar(&c.force, "force", false, "Check all package files and present and reinstall them if missing.")
 			return c

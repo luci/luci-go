@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 	"go.chromium.org/luci/common/system/environ"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -109,4 +110,22 @@ func TestCmdProxy_DisableNetwork(t *testing.T) {
 			assert.That(t, err, should.ErrLike("missing proxy policy file"))
 		}
 	})
+}
+
+func TestCmdProxy_AuthAllowHost(t *testing.T) {
+	t.Parallel()
+
+	c := cmdProxy(Parameters{
+		DefaultAuthOptions: cipd.ModifyAuthOpts(auth.Options{}),
+	}).CommandRun().(*proxyRun)
+
+	assert.NoErr(t, c.Flags.Parse([]string{"-auth-allow-host", "custom.example.com"}))
+	authOpts, err := c.authFlags.Options()
+	assert.NoErr(t, err)
+
+	assert.That(t, authOpts.RestrictToHosts, should.Match([]string{
+		"chrome-infra-packages-dev.appspot.com",
+		"chrome-infra-packages.appspot.com",
+		"custom.example.com",
+	}))
 }
