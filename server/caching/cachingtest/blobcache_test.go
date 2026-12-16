@@ -19,7 +19,6 @@ import (
 	"errors"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,7 +28,7 @@ import (
 func TestWorks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		c := context.Background()
 		b := NewBlobCache()
 
@@ -44,7 +43,7 @@ func TestWorks(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("Errors", t, func(t *ftt.Test) {
+	t.Run("Errors", func(t *testing.T) {
 		fail := errors.New("fail")
 
 		c := context.Background()

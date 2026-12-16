@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -26,7 +25,7 @@ import (
 func TestParseStatsdMetric(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		roundTrip := func(line string) bool {
 			m := &StatsdMetric{}
 			read, err := ParseStatsdMetric([]byte(line), m)
@@ -66,7 +65,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		assert.Loosely(t, roundTrip("a:123|g"), should.BeTrue)
 	})
 
-	ftt.Run("Parses one line only", t, func(t *ftt.Test) {
+	t.Run("Parses one line only", func(t *testing.T) {
 		buf := []byte("a:123|g\nstuff")
 		m := &StatsdMetric{}
 		read, err := ParseStatsdMetric(buf, m)
@@ -80,7 +79,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Skips junk", t, func(t *ftt.Test) {
+	t.Run("Skips junk", func(t *testing.T) {
 		buf := []byte("a:123|g|skipped junk\nstuff")
 		m := &StatsdMetric{}
 		read, err := ParseStatsdMetric(buf, m)
@@ -94,7 +93,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("ErrMalformedStatsdLine", t, func(t *ftt.Test) {
+	t.Run("ErrMalformedStatsdLine", func(t *testing.T) {
 		buf := []byte("a:b:c\nstuff")
 		m := &StatsdMetric{}
 		read, err := ParseStatsdMetric(buf, m)
@@ -102,7 +101,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		assert.Loosely(t, buf[read:], should.Match([]byte("stuff")))
 	})
 
-	ftt.Run("ErrMalformedStatsdLine on empty line", t, func(t *ftt.Test) {
+	t.Run("ErrMalformedStatsdLine on empty line", func(t *testing.T) {
 		buf := []byte("\nstuff")
 		m := &StatsdMetric{}
 		read, err := ParseStatsdMetric(buf, m)
@@ -110,7 +109,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		assert.Loosely(t, buf[read:], should.Match([]byte("stuff")))
 	})
 
-	ftt.Run("ErrMalformedStatsdLine on empty name component", t, func(t *ftt.Test) {
+	t.Run("ErrMalformedStatsdLine on empty name component", func(t *testing.T) {
 		call := func(pat string) error {
 			buf := []byte(pat + "\nother stuff")
 			read, err := ParseStatsdMetric(buf, &StatsdMetric{})
@@ -125,7 +124,7 @@ func TestParseStatsdMetric(t *testing.T) {
 		assert.Loosely(t, call(":|g"), should.Equal(ErrMalformedStatsdLine))
 	})
 
-	ftt.Run("ErrUnsupportedType", t, func(t *ftt.Test) {
+	t.Run("ErrUnsupportedType", func(t *testing.T) {
 		buf := []byte("a:123|h\nstuff")
 		m := &StatsdMetric{}
 		read, err := ParseStatsdMetric(buf, m)

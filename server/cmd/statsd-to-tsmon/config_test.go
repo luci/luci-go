@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon/field"
@@ -31,7 +30,7 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		cfg, err := loadConfig(&config.Config{
 			Metrics: []*config.Metric{
 				{
@@ -87,13 +86,13 @@ func TestConfig(t *testing.T) {
 		assert.Loosely(t, rule(""), should.BeEmpty)
 	})
 
-	ftt.Run("Errors", t, func(t *ftt.Test) {
+	t.Run("Errors", func(t *testing.T) {
 		call := func(cfg *config.Config) error {
 			_, err := loadConfig(cfg)
 			return err
 		}
 
-		t.Run("Bad pattern", func(t *ftt.Test) {
+		t.Run("Bad pattern", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -107,7 +106,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`bad pattern`))
 		})
 
-		t.Run("Not enough fields", func(t *ftt.Test) {
+		t.Run("Not enough fields", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -122,7 +121,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`value of field "f2" is not provided`))
 		})
 
-		t.Run("Extra field", func(t *ftt.Test) {
+		t.Run("Extra field", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -136,7 +135,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`has too many fields`))
 		})
 
-		t.Run("Bad field value", func(t *ftt.Test) {
+		t.Run("Bad field value", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -151,7 +150,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`field "f1" has bad value`))
 		})
 
-		t.Run("Unknown var ref", func(t *ftt.Test) {
+		t.Run("Unknown var ref", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -166,7 +165,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`field "f1" references undefined var "bar"`))
 		})
 
-		t.Run("Not a static suffix", func(t *ftt.Test) {
+		t.Run("Not a static suffix", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -180,7 +179,7 @@ func TestConfig(t *testing.T) {
 			}), should.ErrLike(`must end with a static suffix`))
 		})
 
-		t.Run("Dup suffix", func(t *ftt.Test) {
+		t.Run("Dup suffix", func(t *testing.T) {
 			assert.Loosely(t, call(&config.Config{
 				Metrics: []*config.Metric{
 					{
@@ -206,59 +205,57 @@ func TestConfig(t *testing.T) {
 func TestLoadMetrics(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		m, err := loadMetrics([]*config.Metric{
-			{
-				Metric: "gauge",
-				Kind:   config.Kind_GAUGE,
-				Units:  config.Unit_MILLISECONDS,
-				Fields: []string{"f1", "f2"},
-			},
-			{
-				Metric: "counter",
-				Kind:   config.Kind_COUNTER,
-				Units:  config.Unit_BYTES,
-				Fields: []string{"f3", "f4"},
-			},
-			{
-				Metric: "distribution",
-				Kind:   config.Kind_CUMULATIVE_DISTRIBUTION,
-				Fields: []string{"f5", "f6"},
-			},
-		})
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, m, should.HaveLength(3))
-
-		g, ok := m["gauge"].(metric.Int)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, g.Metadata().Units, should.Equal(types.Milliseconds))
-		assert.Loosely(t, g.Info().Fields, should.Resemble([]field.Field{
-			{Name: "f1", Type: field.StringType},
-			{Name: "f2", Type: field.StringType},
-		}))
-
-		c, ok := m["counter"].(metric.Counter)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, c.Metadata().Units, should.Equal(types.Bytes))
-		assert.Loosely(t, c.Info().Fields, should.Resemble([]field.Field{
-			{Name: "f3", Type: field.StringType},
-			{Name: "f4", Type: field.StringType},
-		}))
-
-		d, ok := m["distribution"].(metric.CumulativeDistribution)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, d.Metadata().Units, should.Equal(types.Milliseconds))
-		assert.Loosely(t, d.Info().Fields, should.Resemble([]field.Field{
-			{Name: "f5", Type: field.StringType},
-			{Name: "f6", Type: field.StringType},
-		}))
+	m, err := loadMetrics([]*config.Metric{
+		{
+			Metric: "gauge",
+			Kind:   config.Kind_GAUGE,
+			Units:  config.Unit_MILLISECONDS,
+			Fields: []string{"f1", "f2"},
+		},
+		{
+			Metric: "counter",
+			Kind:   config.Kind_COUNTER,
+			Units:  config.Unit_BYTES,
+			Fields: []string{"f3", "f4"},
+		},
+		{
+			Metric: "distribution",
+			Kind:   config.Kind_CUMULATIVE_DISTRIBUTION,
+			Fields: []string{"f5", "f6"},
+		},
 	})
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, m, should.HaveLength(3))
+
+	g, ok := m["gauge"].(metric.Int)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, g.Metadata().Units, should.Equal(types.Milliseconds))
+	assert.Loosely(t, g.Info().Fields, should.Resemble([]field.Field{
+		{Name: "f1", Type: field.StringType},
+		{Name: "f2", Type: field.StringType},
+	}))
+
+	c, ok := m["counter"].(metric.Counter)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, c.Metadata().Units, should.Equal(types.Bytes))
+	assert.Loosely(t, c.Info().Fields, should.Resemble([]field.Field{
+		{Name: "f3", Type: field.StringType},
+		{Name: "f4", Type: field.StringType},
+	}))
+
+	d, ok := m["distribution"].(metric.CumulativeDistribution)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, d.Metadata().Units, should.Equal(types.Milliseconds))
+	assert.Loosely(t, d.Info().Fields, should.Resemble([]field.Field{
+		{Name: "f5", Type: field.StringType},
+		{Name: "f6", Type: field.StringType},
+	}))
 }
 
 func TestPattern(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Parse success", t, func(t *ftt.Test) {
+	t.Run("Parse success", func(t *testing.T) {
 		p, err := parsePattern("abc.${foo}.*.${bar}.zzz")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, p, should.Resemble(&pattern{
@@ -276,7 +273,7 @@ func TestPattern(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("All static", t, func(t *ftt.Test) {
+	t.Run("All static", func(t *testing.T) {
 		p, err := parsePattern("abc.def")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, p, should.Resemble(&pattern{
@@ -290,12 +287,12 @@ func TestPattern(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Empty component", t, func(t *ftt.Test) {
+	t.Run("Empty component", func(t *testing.T) {
 		_, err := parsePattern("abc..zzz")
 		assert.Loosely(t, err, should.ErrLike("empty name component"))
 	})
 
-	ftt.Run("Bad var", t, func(t *ftt.Test) {
+	t.Run("Bad var", func(t *testing.T) {
 		_, err := parsePattern("${}")
 		assert.Loosely(t, err, should.ErrLike("var name is required"))
 
@@ -303,17 +300,17 @@ func TestPattern(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("is not allowed"))
 	})
 
-	ftt.Run("Dup var", t, func(t *ftt.Test) {
+	t.Run("Dup var", func(t *testing.T) {
 		_, err := parsePattern("${abc}.${abc}")
 		assert.Loosely(t, err, should.ErrLike("duplicate var"))
 	})
 
-	ftt.Run("Var suffix", t, func(t *ftt.Test) {
+	t.Run("Var suffix", func(t *testing.T) {
 		_, err := parsePattern("${abc}.${def}")
 		assert.Loosely(t, err, should.ErrLike("must end with a static suffix"))
 	})
 
-	ftt.Run("Star suffix", t, func(t *ftt.Test) {
+	t.Run("Star suffix", func(t *testing.T) {
 		_, err := parsePattern("abc.*")
 		assert.Loosely(t, err, should.ErrLike("must end with a static suffix"))
 	})
