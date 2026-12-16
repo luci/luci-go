@@ -35,9 +35,9 @@ const DefaultUVVersion = "version:3@0.10.9.prebuilt"
 // ("infra/3pp/tools/cpython3/${platform}") when unbundled from vpython3.
 // Built from https://chromium.googlesource.com/infra/infra/+/HEAD/3pp/cpython3/3pp.pb.
 const (
-	DefaultCPython38Version  = "version:3@3.8.10.chromium.35"
-	DefaultCPython311Version = "version:3@3.11.9.chromium.39"
-	DefaultCPython314Version = "version:3@3.14.10.chromium.5"
+	DefaultCPython38Version  = "version:3@3.8.10.chromium.37"
+	DefaultCPython311Version = "version:3@3.11.9.chromium.41"
+	DefaultCPython314Version = "version:3@3.14.11.chromium.7"
 )
 
 // pep440Regex is a prefix-only PEP 440 regular expression.
