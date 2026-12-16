@@ -28,7 +28,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/packedintset"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -43,12 +42,12 @@ import (
 func TestResultDBInfo(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ToProto", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("ToProto", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			r := ResultDBInfo{}
 			assert.Loosely(t, r.ToProto(), should.BeNil)
 		})
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
 			r := ResultDBInfo{Hostname: "abc.com", Invocation: "1234acb"}
 			assert.Loosely(t, r.ToProto(), should.Resemble(&apipb.ResultDBInfo{
 				Hostname:   "abc.com",
@@ -62,92 +61,98 @@ func TestTaskResultSummary(t *testing.T) {
 	t.Parallel()
 	var testTime = time.Date(2023, time.January, 1, 2, 3, 4, 0, time.UTC)
 
-	ftt.Run("With Datastore", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
+	t.Run("With Datastore", func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, *datastore.Key, TaskResultSummary) {
+			t.Helper()
+			ctx := memory.Use(context.Background())
 
-		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
-		assert.NoErr(t, err)
+			reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
+			assert.NoErr(t, err)
 
-		fullyPopulated := TaskResultSummary{
-			TaskResultCommon: TaskResultCommon{
-				State:               apipb.TaskState_COMPLETED,
-				Modified:            testTime,
-				BotVersion:          "bot_version_123",
-				BotDimensions:       BotDimensions{"os": []string{"linux"}, "cpu": []string{"x86_64"}},
-				BotIdleSince:        datastore.NewUnindexedOptional(testTime.Add(-30 * time.Minute)),
-				BotLogsCloudProject: "example-cloud-project",
-				ServerVersions:      []string{"v1.0"},
-				CurrentTaskSlice:    1,
-				Started:             datastore.NewIndexedNullable(testTime.Add(-1 * time.Hour)),
-				Completed:           datastore.NewIndexedNullable(testTime),
-				DurationSecs:        datastore.NewUnindexedOptional(3600.0),
-				ExitCode:            datastore.NewUnindexedOptional(int64(0)),
-				Failure:             false,
-				InternalFailure:     false,
-				StdoutChunks:        10,
-				CASOutputRoot: CASReference{
-					CASInstance: "cas-instance",
-					Digest: CASDigest{
-						Hash:      "cas-hash",
-						SizeBytes: 1024,
-					},
-				},
-				CIPDPins: CIPDInput{
-					Server: "https://example.cipd.server",
-					ClientPackage: CIPDPackage{
-						PackageName: "client_pkg",
-						Version:     "1.0.0",
-						Path:        "client",
-					},
-				},
-				ResultDBInfo: ResultDBInfo{
-					Hostname:   "results.api.example.dev",
-					Invocation: "inv123",
-				},
-				MissingCIPD: []CIPDPackage{
-					{
-						PackageName: "package",
-						Version:     "version",
-						Path:        "path",
-					},
-				},
-				MissingCAS: []CASReference{
-					{
-						CASInstance: "cas-instance2",
+			fullyPopulated := TaskResultSummary{
+				TaskResultCommon: TaskResultCommon{
+					State:               apipb.TaskState_COMPLETED,
+					Modified:            testTime,
+					BotVersion:          "bot_version_123",
+					BotDimensions:       BotDimensions{"os": []string{"linux"}, "cpu": []string{"x86_64"}},
+					BotIdleSince:        datastore.NewUnindexedOptional(testTime.Add(-30 * time.Minute)),
+					BotLogsCloudProject: "example-cloud-project",
+					ServerVersions:      []string{"v1.0"},
+					CurrentTaskSlice:    1,
+					Started:             datastore.NewIndexedNullable(testTime.Add(-1 * time.Hour)),
+					Completed:           datastore.NewIndexedNullable(testTime),
+					DurationSecs:        datastore.NewUnindexedOptional(3600.0),
+					ExitCode:            datastore.NewUnindexedOptional(int64(0)),
+					Failure:             false,
+					InternalFailure:     false,
+					StdoutChunks:        10,
+					CASOutputRoot: CASReference{
+						CASInstance: "cas-instance",
 						Digest: CASDigest{
-							Hash:      "hash",
-							SizeBytes: int64(100),
+							Hash:      "cas-hash",
+							SizeBytes: 1024,
+						},
+					},
+					CIPDPins: CIPDInput{
+						Server: "https://example.cipd.server",
+						ClientPackage: CIPDPackage{
+							PackageName: "client_pkg",
+							Version:     "1.0.0",
+							Path:        "client",
+						},
+					},
+					ResultDBInfo: ResultDBInfo{
+						Hostname:   "results.api.example.dev",
+						Invocation: "inv123",
+					},
+					MissingCIPD: []CIPDPackage{
+						{
+							PackageName: "package",
+							Version:     "version",
+							Path:        "path",
+						},
+					},
+					MissingCAS: []CASReference{
+						{
+							CASInstance: "cas-instance2",
+							Digest: CASDigest{
+								Hash:      "hash",
+								SizeBytes: int64(100),
+							},
 						},
 					},
 				},
-			},
-			Key:                  TaskResultSummaryKey(ctx, reqKey),
-			BotID:                datastore.NewUnindexedOptional("bot123"),
-			Created:              testTime.Add(-2 * time.Hour),
-			Tags:                 []string{"tag1", "tag2"},
-			RequestName:          "example-request",
-			RequestUser:          "user@example.com",
-			RequestPriority:      50,
-			RequestAuthenticated: "authenticated-user@example.com",
-			RequestRealm:         "example-realm",
-			RequestPool:          "example-pool",
-			RequestBotID:         "bot123",
-			PropertiesHash:       datastore.NewIndexedOptional([]byte("prop-hash")),
-			TryNumber:            datastore.NewIndexedNullable(int64(1)),
-			CostUSD:              0.05,
-			CostSavedUSD:         0.00,
-			DedupedFrom:          "",
-			ExpirationDelay:      datastore.NewUnindexedOptional(0.0),
+				Key:                  TaskResultSummaryKey(ctx, reqKey),
+				BotID:                datastore.NewUnindexedOptional("bot123"),
+				Created:              testTime.Add(-2 * time.Hour),
+				Tags:                 []string{"tag1", "tag2"},
+				RequestName:          "example-request",
+				RequestUser:          "user@example.com",
+				RequestPriority:      50,
+				RequestAuthenticated: "authenticated-user@example.com",
+				RequestRealm:         "example-realm",
+				RequestPool:          "example-pool",
+				RequestBotID:         "bot123",
+				PropertiesHash:       datastore.NewIndexedOptional([]byte("prop-hash")),
+				TryNumber:            datastore.NewIndexedNullable(int64(1)),
+				CostUSD:              0.05,
+				CostSavedUSD:         0.00,
+				DedupedFrom:          "",
+				ExpirationDelay:      datastore.NewUnindexedOptional(0.0),
+			}
+			return ctx, reqKey, fullyPopulated
 		}
 
-		t.Run("Can round trip", func(t *ftt.Test) {
+		t.Run("Can round trip", func(t *testing.T) {
+			ctx, _, fullyPopulated := setup(t)
 			assert.NoErr(t, datastore.Put(ctx, &fullyPopulated))
 			loaded := TaskResultSummary{Key: fullyPopulated.Key}
 			assert.NoErr(t, datastore.Get(ctx, &loaded))
 			assert.Loosely(t, loaded, should.Resemble(fullyPopulated))
 		})
 
-		t.Run("ToProto", func(t *ftt.Test) {
+		t.Run("ToProto", func(t *testing.T) {
+			_, _, fullyPopulated := setup(t)
 			assert.Loosely(t, fullyPopulated.ToProto(), should.Resemble(&apipb.TaskResultResponse{
 				BotDimensions: []*apipb.StringListPair{
 					{Key: "cpu", Value: []string{"x86_64"}},
@@ -208,7 +213,8 @@ func TestTaskResultSummary(t *testing.T) {
 			}))
 		})
 
-		t.Run("ToProto: mostly empty", func(t *ftt.Test) {
+		t.Run("ToProto: mostly empty", func(t *testing.T) {
+			ctx, reqKey, _ := setup(t)
 			trs := TaskResultSummary{
 				TaskResultCommon: TaskResultCommon{
 					Modified: testTime,
@@ -224,7 +230,7 @@ func TestTaskResultSummary(t *testing.T) {
 		})
 	})
 
-	ftt.Run("TaskToRun association", t, func(t *ftt.Test) {
+	t.Run("TaskToRun association", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
@@ -255,24 +261,24 @@ func TestTaskResultSummary(t *testing.T) {
 		assert.That(t, trs.SliceExpiration.Get(), should.Match(testTime.Add(time.Hour)))
 	})
 
-	ftt.Run("CostsUSD", t, func(t *ftt.Test) {
-		t.Run("ok", func(t *ftt.Test) {
+	t.Run("CostsUSD", func(t *testing.T) {
+		t.Run("ok", func(t *testing.T) {
 			trs := TaskResultSummary{CostUSD: 100.00}
 			assert.Loosely(t, trs.CostsUSD(), should.Match([]float32{float32(100)}))
 		})
 
-		t.Run("nil", func(t *ftt.Test) {
+		t.Run("nil", func(t *testing.T) {
 			trs := TaskResultSummary{}
 			assert.Loosely(t, trs.CostsUSD(), should.BeNil)
 		})
 	})
 
-	ftt.Run("PerformanceStats", t, func(t *ftt.Test) {
+	t.Run("PerformanceStats", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
 			trs := TaskResultSummary{
 				Key: TaskResultSummaryKey(ctx, reqKey),
 				TaskResultCommon: TaskResultCommon{
@@ -312,12 +318,12 @@ func TestTaskResultSummary(t *testing.T) {
 		})
 	})
 
-	ftt.Run("TaskAuthInfo", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
-		assert.NoErr(t, err)
+	t.Run("TaskAuthInfo", func(t *testing.T) {
+		t.Run("Fresh enough entity", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
+			reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
+			assert.NoErr(t, err)
 
-		t.Run("Fresh enough entity", func(t *ftt.Test) {
 			trs := TaskResultSummary{
 				Key:                  TaskResultSummaryKey(ctx, reqKey),
 				RequestAuthenticated: "authenticated-user@example.com",
@@ -337,7 +343,11 @@ func TestTaskResultSummary(t *testing.T) {
 			}))
 		})
 
-		t.Run("Old entity", func(t *ftt.Test) {
+		t.Run("Old entity", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
+			reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
+			assert.NoErr(t, err)
+
 			trs := TaskResultSummary{
 				Key: TaskResultSummaryKey(ctx, reqKey),
 			}
@@ -368,7 +378,7 @@ func TestTaskResultSummary(t *testing.T) {
 		})
 	})
 
-	ftt.Run("GetOutput", t, func(t *ftt.Test) {
+	t.Run("GetOutput", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
@@ -428,7 +438,8 @@ func TestTaskResultSummary(t *testing.T) {
 			TryNumber:        datastore.NewIndexedNullable(int64(1)),
 		}
 
-		assertExpectedOutput := func(offset, length, expectedLen int) {
+		assertExpectedOutput := func(t *testing.T, offset, length, expectedLen int) {
+			t.Helper()
 			var expected []byte
 			all := expectedOutput.Bytes()
 			expected = all[offset:min(offset+length, len(all))]
@@ -440,57 +451,57 @@ func TestTaskResultSummary(t *testing.T) {
 			assert.Loosely(t, got, should.Resemble(expected))
 		}
 
-		t.Run("No offset", func(t *ftt.Test) {
+		t.Run("No offset", func(t *testing.T) {
 			// Reading a part of the first chunk.
-			assertExpectedOutput(0, 100, 100)
+			assertExpectedOutput(t, 0, 100, 100)
 			// Reading one chunk precisely.
-			assertExpectedOutput(0, ChunkSize, ChunkSize)
+			assertExpectedOutput(t, 0, ChunkSize, ChunkSize)
 			// Reading one chunk and a little more.
-			assertExpectedOutput(0, ChunkSize+1, ChunkSize+1)
+			assertExpectedOutput(t, 0, ChunkSize+1, ChunkSize+1)
 			// Reading one chunk and a lot more.
-			assertExpectedOutput(0, 2*ChunkSize-1, 2*ChunkSize-1)
+			assertExpectedOutput(t, 0, 2*ChunkSize-1, 2*ChunkSize-1)
 			// Reading two chunks precisely.
-			assertExpectedOutput(0, ChunkSize*2, ChunkSize*2)
+			assertExpectedOutput(t, 0, ChunkSize*2, ChunkSize*2)
 			// Reading two chunks and a bit of a missing chunk.
-			assertExpectedOutput(0, ChunkSize*2+100, ChunkSize*2+100)
+			assertExpectedOutput(t, 0, ChunkSize*2+100, ChunkSize*2+100)
 			// Reading 4 chunks, with the missing one in the middle.
-			assertExpectedOutput(0, ChunkSize*3+100, ChunkSize*3+100)
+			assertExpectedOutput(t, 0, ChunkSize*3+100, ChunkSize*3+100)
 			// Reading all available output.
-			assertExpectedOutput(0, ChunkSize*5, totalSize)
+			assertExpectedOutput(t, 0, ChunkSize*5, totalSize)
 		})
 
-		t.Run("With offset within the first chunk", func(t *ftt.Test) {
+		t.Run("With offset within the first chunk", func(t *testing.T) {
 			// Reading a part of the first chunk.
-			assertExpectedOutput(200, 100, 100)
+			assertExpectedOutput(t, 200, 100, 100)
 			// Reading one chunk precisely.
-			assertExpectedOutput(200, ChunkSize-200, ChunkSize-200)
+			assertExpectedOutput(t, 200, ChunkSize-200, ChunkSize-200)
 			// Reading two chunks.
-			assertExpectedOutput(200, ChunkSize, ChunkSize)
+			assertExpectedOutput(t, 200, ChunkSize, ChunkSize)
 			// Reading all available output.
-			assertExpectedOutput(200, ChunkSize*5, totalSize-200)
+			assertExpectedOutput(t, 200, ChunkSize*5, totalSize-200)
 		})
 
-		t.Run("With offset within non-first chunk", func(t *ftt.Test) {
+		t.Run("With offset within non-first chunk", func(t *testing.T) {
 			// Reading a part of the chunk.
-			assertExpectedOutput(2*ChunkSize+200, 100, 100)
+			assertExpectedOutput(t, 2*ChunkSize+200, 100, 100)
 			// Reading one chunk precisely.
-			assertExpectedOutput(2*ChunkSize+200, ChunkSize-200, ChunkSize-200)
+			assertExpectedOutput(t, 2*ChunkSize+200, ChunkSize-200, ChunkSize-200)
 			// Reading two chunk.
-			assertExpectedOutput(2*ChunkSize+200, ChunkSize, ChunkSize)
+			assertExpectedOutput(t, 2*ChunkSize+200, ChunkSize, ChunkSize)
 			// Reading all available output.
-			assertExpectedOutput(2*ChunkSize+200, ChunkSize*5, totalSize-2*ChunkSize-200)
+			assertExpectedOutput(t, 2*ChunkSize+200, ChunkSize*5, totalSize-2*ChunkSize-200)
 		})
 
-		t.Run("With offset in the last chunk", func(t *ftt.Test) {
+		t.Run("With offset in the last chunk", func(t *testing.T) {
 			// Reading a part of the last chunk
-			assertExpectedOutput(4*ChunkSize+100, 100, 100)
+			assertExpectedOutput(t, 4*ChunkSize+100, 100, 100)
 			// Reading all available data in the last chunk.
-			assertExpectedOutput(4*ChunkSize+100, ChunkSize, unfinishedSize-100)
+			assertExpectedOutput(t, 4*ChunkSize+100, ChunkSize, unfinishedSize-100)
 			// Reading the last available byte.
-			assertExpectedOutput(totalSize-1, ChunkSize, 1)
+			assertExpectedOutput(t, totalSize-1, ChunkSize, 1)
 		})
 
-		t.Run("With offset outside of available range", func(t *ftt.Test) {
+		t.Run("With offset outside of available range", func(t *testing.T) {
 			// Precisely after the last byte.
 			got, err := trs.GetOutput(ctx, 4*ChunkSize+unfinishedSize, 10000)
 			assert.NoErr(t, err)
@@ -508,28 +519,30 @@ func TestTaskResultSummary(t *testing.T) {
 		})
 	})
 
-	ftt.Run("TaskResultSummaryFromID", t, func(t *ftt.Test) {
-		ctx := memory.Use(context.Background())
-
-		t.Run("empty_id", func(t *ftt.Test) {
+	t.Run("TaskResultSummaryFromID", func(t *testing.T) {
+		t.Run("empty_id", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			_, err := TaskResultSummaryFromID(ctx, "")
 			assert.That(t, err, should.ErrLike("task_id is required"))
 			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("invalid_id", func(t *ftt.Test) {
+		t.Run("invalid_id", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			_, err := TaskResultSummaryFromID(ctx, "not_a_task_id")
 			assert.That(t, err, should.ErrLike("bad task ID"))
 			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		})
 
-		t.Run("not_found", func(t *ftt.Test) {
+		t.Run("not_found", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			_, err := TaskResultSummaryFromID(ctx, "65aba3a3e6b99310")
 			assert.That(t, err, should.ErrLike("no such task"))
 			assert.That(t, err, grpccode.ShouldBe(codes.NotFound))
 		})
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
+			ctx := memory.Use(context.Background())
 			taskID := "65aba3a3e6b99310"
 			reqKey, err := TaskIDToRequestKey(ctx, taskID)
 			assert.NoErr(t, err)
@@ -549,7 +562,7 @@ func TestTaskResultSummary(t *testing.T) {
 		})
 	})
 
-	ftt.Run("NewTaskResultSummary", t, func(t *ftt.Test) {
+	t.Run("NewTaskResultSummary", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 		key, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
@@ -605,7 +618,8 @@ func TestTaskRunResult(t *testing.T) {
 	t.Parallel()
 	var testTime = time.Date(2023, time.January, 1, 2, 3, 4, 0, time.UTC)
 
-	ftt.Run("With Datastore", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, TaskRunResult) {
+		t.Helper()
 		ctx := memory.Use(context.Background())
 
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
@@ -674,81 +688,84 @@ func TestTaskRunResult(t *testing.T) {
 			Killing:        true,
 			DeadAfter:      datastore.NewUnindexedOptional(testTime.Add(time.Hour)),
 		}
+		return ctx, fullyPopulated
+	}
 
-		t.Run("Can round-trip", func(t *ftt.Test) {
-			assert.NoErr(t, datastore.Put(ctx, &fullyPopulated))
-			loaded := TaskRunResult{Key: fullyPopulated.Key}
-			assert.NoErr(t, datastore.Get(ctx, &loaded))
-			assert.Loosely(t, loaded, should.Resemble(fullyPopulated))
-		})
+	t.Run("Can round-trip", func(t *testing.T) {
+		ctx, fullyPopulated := setup(t)
+		assert.NoErr(t, datastore.Put(ctx, &fullyPopulated))
+		loaded := TaskRunResult{Key: fullyPopulated.Key}
+		assert.NoErr(t, datastore.Get(ctx, &loaded))
+		assert.Loosely(t, loaded, should.Resemble(fullyPopulated))
+	})
 
-		t.Run("ToProto", func(t *ftt.Test) {
-			assert.Loosely(t, fullyPopulated.ToProto(), should.Resemble(&apipb.TaskResultResponse{
-				BotDimensions: []*apipb.StringListPair{
-					{Key: "cpu", Value: []string{"x86_64"}},
-					{Key: "os", Value: []string{"linux"}},
+	t.Run("ToProto", func(t *testing.T) {
+		_, fullyPopulated := setup(t)
+		assert.Loosely(t, fullyPopulated.ToProto(), should.Resemble(&apipb.TaskResultResponse{
+			BotDimensions: []*apipb.StringListPair{
+				{Key: "cpu", Value: []string{"x86_64"}},
+				{Key: "os", Value: []string{"linux"}},
+			},
+			BotId:               "some-bot-id",
+			BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
+			BotLogsCloudProject: "example-cloud-project",
+			BotVersion:          "bot_version_123",
+			CasOutputRoot: &apipb.CASReference{
+				CasInstance: "cas-instance",
+				Digest: &apipb.Digest{
+					Hash:      "cas-hash",
+					SizeBytes: 1024,
 				},
-				BotId:               "some-bot-id",
-				BotIdleSinceTs:      timestamppb.New(testTime.Add(-30 * time.Minute)),
-				BotLogsCloudProject: "example-cloud-project",
-				BotVersion:          "bot_version_123",
-				CasOutputRoot: &apipb.CASReference{
-					CasInstance: "cas-instance",
+			},
+			CipdPins: &apipb.CipdPins{
+				ClientPackage: &apipb.CipdPackage{
+					PackageName: "client_pkg",
+					Version:     "1.0.0",
+					Path:        "client",
+				},
+			},
+			CompletedTs:      timestamppb.New(testTime),
+			CostsUsd:         []float32{123.456},
+			CreatedTs:        timestamppb.New(testTime),
+			CurrentTaskSlice: int32(1),
+			Duration:         float32(3600),
+			MissingCas: []*apipb.CASReference{
+				{
+					CasInstance: "cas-instance2",
 					Digest: &apipb.Digest{
-						Hash:      "cas-hash",
-						SizeBytes: 1024,
+						Hash:      "hash",
+						SizeBytes: int64(100),
 					},
 				},
-				CipdPins: &apipb.CipdPins{
-					ClientPackage: &apipb.CipdPackage{
-						PackageName: "client_pkg",
-						Version:     "1.0.0",
-						Path:        "client",
-					},
+			},
+			MissingCipd: []*apipb.CipdPackage{
+				{
+					PackageName: "package",
+					Version:     "version",
+					Path:        "path",
 				},
-				CompletedTs:      timestamppb.New(testTime),
-				CostsUsd:         []float32{123.456},
-				CreatedTs:        timestamppb.New(testTime),
-				CurrentTaskSlice: int32(1),
-				Duration:         float32(3600),
-				MissingCas: []*apipb.CASReference{
-					{
-						CasInstance: "cas-instance2",
-						Digest: &apipb.Digest{
-							Hash:      "hash",
-							SizeBytes: int64(100),
-						},
-					},
-				},
-				MissingCipd: []*apipb.CipdPackage{
-					{
-						PackageName: "package",
-						Version:     "version",
-						Path:        "path",
-					},
-				},
-				ModifiedTs: timestamppb.New(testTime),
-				Name:       "request-name",
-				ResultdbInfo: &apipb.ResultDBInfo{
-					Hostname:   "results.api.example.dev",
-					Invocation: "inv123",
-				},
-				RunId:          "65aba3a3e6b99311",
-				ServerVersions: []string{"v1.0"},
-				StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
-				State:          apipb.TaskState_COMPLETED,
-				Tags:           []string{"a:b", "c:d"},
-				TaskId:         "65aba3a3e6b99310",
-				User:           "request-user",
-			}))
-		})
+			},
+			ModifiedTs: timestamppb.New(testTime),
+			Name:       "request-name",
+			ResultdbInfo: &apipb.ResultDBInfo{
+				Hostname:   "results.api.example.dev",
+				Invocation: "inv123",
+			},
+			RunId:          "65aba3a3e6b99311",
+			ServerVersions: []string{"v1.0"},
+			StartedTs:      timestamppb.New(testTime.Add(-1 * time.Hour)),
+			State:          apipb.TaskState_COMPLETED,
+			Tags:           []string{"a:b", "c:d"},
+			TaskId:         "65aba3a3e6b99310",
+			User:           "request-user",
+		}))
 	})
 }
 
 func TestPerformanceStats(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With Datastore", t, func(t *ftt.Test) {
+	t.Run("With Datastore", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
@@ -771,13 +788,13 @@ func TestPerformanceStats(t *testing.T) {
 		assert.Loosely(t, loaded, should.Resemble(fullyPopulated))
 	})
 
-	ftt.Run("ToProto", t, func(t *ftt.Test) {
+	t.Run("ToProto", func(t *testing.T) {
 		ctx := memory.Use(context.Background())
 
 		reqKey, err := TaskIDToRequestKey(ctx, "65aba3a3e6b99310")
 		assert.NoErr(t, err)
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
 			ps := PerformanceStats{
 				Key:                  PerformanceStatsKey(ctx, reqKey),
 				BotOverheadSecs:      1,
@@ -802,7 +819,7 @@ func TestPerformanceStats(t *testing.T) {
 				IsolatedUpload:       &apipb.CASOperationStats{Duration: float32(7)},
 			}))
 		})
-		t.Run("error with CASOperationStats", func(t *ftt.Test) {
+		t.Run("error with CASOperationStats", func(t *testing.T) {
 			ps := PerformanceStats{
 				Key:                  PerformanceStatsKey(ctx, reqKey),
 				BotOverheadSecs:      1,
@@ -826,13 +843,13 @@ func TestPerformanceStats(t *testing.T) {
 func TestOperationStats(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ToProto", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("ToProto", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			r := OperationStats{}
 			assert.Loosely(t, r.ToProto(), should.BeNil)
 		})
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
 			r := OperationStats{DurationSecs: 1}
 			assert.Loosely(t, r.ToProto(), should.Resemble(&apipb.OperationStats{
 				Duration: 1,
@@ -844,15 +861,15 @@ func TestOperationStats(t *testing.T) {
 func TestCASOperationStats(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ToProto", t, func(t *ftt.Test) {
-		t.Run("nil", func(t *ftt.Test) {
+	t.Run("ToProto", func(t *testing.T) {
+		t.Run("nil", func(t *testing.T) {
 			r := CASOperationStats{}
 			resp, err := r.ToProto()
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.BeNil)
 		})
 
-		t.Run("ok", func(t *ftt.Test) {
+		t.Run("ok", func(t *testing.T) {
 			r := CASOperationStats{
 				DurationSecs: 1,
 				InitialItems: 2,
@@ -879,7 +896,7 @@ func TestCASOperationStats(t *testing.T) {
 			}))
 		})
 
-		t.Run("error with Unpack used for ItemsCold and ItemsHot", func(t *ftt.Test) {
+		t.Run("error with Unpack used for ItemsCold and ItemsHot", func(t *testing.T) {
 			r := CASOperationStats{
 				DurationSecs: 1,
 				InitialItems: 2,
@@ -897,7 +914,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 	ctx := memory.Use(context.Background())
 	testTime := time.Date(2023, 1, 1, 2, 3, 4, 0, time.UTC)
 
-	ftt.Run("FilterTasksByCreationTime: ok", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: ok", func(t *testing.T) {
 		q, err := FilterTasksByCreationTime(ctx,
 			TaskResultSummaryQuery(),
 			testTime,
@@ -915,7 +932,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		))
 	})
 
-	ftt.Run("FilterTasksByCreationTime: open end", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: open end", func(t *testing.T) {
 		q, err := FilterTasksByCreationTime(ctx,
 			TaskResultSummaryQuery(),
 			testTime,
@@ -932,7 +949,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		))
 	})
 
-	ftt.Run("FilterTasksByCreationTime: bad time", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: bad time", func(t *testing.T) {
 		_, err := FilterTasksByCreationTime(ctx,
 			TaskResultSummaryQuery(),
 			time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -942,7 +959,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("invalid start time"))
 	})
 
-	ftt.Run("FilterTasksByCreationTime: with cursor", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: with cursor", func(t *testing.T) {
 		q, err := FilterTasksByCreationTime(ctx,
 			TaskResultSummaryQuery(),
 			testTime,
@@ -962,7 +979,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		))
 	})
 
-	ftt.Run("FilterTasksByCreationTime: with cursor past the start time", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: with cursor past the start time", func(t *testing.T) {
 		_, err := FilterTasksByCreationTime(ctx,
 			TaskResultSummaryQuery(),
 			testTime,
@@ -974,7 +991,8 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("the cursor is outside of the requested time range"))
 	})
 
-	ftt.Run("FilterTasksByCreationTime: many tasks in a millisecond", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByCreationTime: many tasks in a millisecond", func(t *testing.T) {
+		ctx := memory.Use(context.Background())
 		put := func(when time.Time, sfx int64) {
 			reqKey, err := TimestampToRequestKey(ctx, when, sfx)
 			assert.NoErr(t, err)
@@ -1059,7 +1077,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		assert.Loosely(t, suffixes(q), should.Resemble([]int(nil)))
 	})
 
-	ftt.Run("FilterTasksByState: running", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByState: running", func(t *testing.T) {
 		qs, mode := FilterTasksByState(TaskResultSummaryQuery(), apipb.StateQuery_QUERY_RUNNING, SplitOptimally)
 		assert.Loosely(t, qs, should.HaveLength(1))
 		assert.Loosely(t, mode, should.Equal(SplitOptimally))
@@ -1069,8 +1087,8 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 			"SELECT * FROM `TaskResultSummary` WHERE `state` = 16 ORDER BY `__key__`"))
 	})
 
-	ftt.Run("FilterTasksByState: pending+running", t, func(t *ftt.Test) {
-		t.Run("SplitOptimally", func(t *ftt.Test) {
+	t.Run("FilterTasksByState: pending+running", func(t *testing.T) {
+		t.Run("SplitOptimally", func(t *testing.T) {
 			qs, mode := FilterTasksByState(TaskResultSummaryQuery(), apipb.StateQuery_QUERY_PENDING_RUNNING, SplitOptimally)
 			assert.Loosely(t, qs, should.HaveLength(1))
 			assert.Loosely(t, mode, should.Equal(SplitCompletely))
@@ -1080,7 +1098,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 				"SELECT * FROM `TaskResultSummary` WHERE `state` IN ARRAY(16, 32) ORDER BY `__key__`"))
 		})
 
-		t.Run("SplitCompletely", func(t *ftt.Test) {
+		t.Run("SplitCompletely", func(t *testing.T) {
 			qs, mode := FilterTasksByState(TaskResultSummaryQuery(), apipb.StateQuery_QUERY_PENDING_RUNNING, SplitCompletely)
 			assert.Loosely(t, qs, should.HaveLength(2))
 			assert.Loosely(t, mode, should.Equal(SplitCompletely))
@@ -1097,7 +1115,7 @@ func TestTaskResultSummaryQueries(t *testing.T) {
 		})
 	})
 
-	ftt.Run("FilterTasksByTags", t, func(t *ftt.Test) {
+	t.Run("FilterTasksByTags", func(t *testing.T) {
 		tags := []*apipb.StringPair{
 			{Key: "pool", Value: "chromium.tests"},
 			{Key: "buildbucket_id", Value: "1"},
@@ -1143,7 +1161,7 @@ func TestPendingNow(t *testing.T) {
 	ctx := context.Background()
 	now := testclock.TestRecentTimeUTC
 
-	ftt.Run("normal", t, func(t *ftt.Test) {
+	t.Run("normal", func(t *testing.T) {
 		trs := &TaskResultSummary{
 			TaskResultCommon: TaskResultCommon{
 				Started: datastore.NewIndexedNullable(now.Add(-1 * time.Hour)),
@@ -1155,7 +1173,7 @@ func TestPendingNow(t *testing.T) {
 		assert.Loosely(t, deduped, should.BeFalse)
 	})
 
-	ftt.Run("not started", t, func(t *ftt.Test) {
+	t.Run("not started", func(t *testing.T) {
 		trs := &TaskResultSummary{
 			Created: now.Add(-2 * time.Hour),
 		}
@@ -1164,7 +1182,7 @@ func TestPendingNow(t *testing.T) {
 		assert.Loosely(t, deduped, should.BeFalse)
 	})
 
-	ftt.Run("deduped", t, func(t *ftt.Test) {
+	t.Run("deduped", func(t *testing.T) {
 		trs := &TaskResultSummary{
 			TaskResultCommon: TaskResultCommon{
 				Started: datastore.NewIndexedNullable(now.Add(-1 * time.Hour)),
@@ -1177,7 +1195,7 @@ func TestPendingNow(t *testing.T) {
 		assert.Loosely(t, deduped, should.BeTrue)
 	})
 
-	ftt.Run("invalid diff", t, func(t *ftt.Test) {
+	t.Run("invalid diff", func(t *testing.T) {
 		trs := &TaskResultSummary{
 			Created: now.Add(-2 * time.Hour),
 		}

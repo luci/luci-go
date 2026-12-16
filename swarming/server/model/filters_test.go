@@ -21,7 +21,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -38,7 +37,7 @@ func init() {
 func TestFilter(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Ok", t, func(t *ftt.Test) {
+	t.Run("Ok", func(t *testing.T) {
 		f, err := NewFilter([]*apipb.StringPair{
 			{Key: "x", Value: "c|b|a"},
 			{Key: "x", Value: "y"},
@@ -57,7 +56,7 @@ func TestFilter(t *testing.T) {
 		assert.That(t, f.Pools(), should.Match([]string{"P1", "P2", "P3"}))
 	})
 
-	ftt.Run("NewFilterFromTags", t, func(t *ftt.Test) {
+	t.Run("NewFilterFromTags", func(t *testing.T) {
 		f, err := NewFilterFromTags([]string{
 			"k1:v1",
 			"k1:v1|v1", // skipped
@@ -74,7 +73,7 @@ func TestFilter(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("NewFilterFromTaskDimensions", t, func(t *ftt.Test) {
+	t.Run("NewFilterFromTaskDimensions", func(t *testing.T) {
 		f, err := NewFilterFromTaskDimensions(TaskDimensions{
 			"k1": {"v1", "v2|v1"},
 			"k2": {"v1"},
@@ -89,7 +88,7 @@ func TestFilter(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("ValidateAsTags errors", t, func(t *ftt.Test) {
+	t.Run("ValidateAsTags errors", func(t *testing.T) {
 		call := func(k, v string) error {
 			_, err := NewFilter([]*apipb.StringPair{
 				{Key: k, Value: v},
@@ -102,7 +101,7 @@ func TestFilter(t *testing.T) {
 		assert.That(t, call("key", "  val"), should.ErrLike("should have no leading or trailing spaces"))
 	})
 
-	ftt.Run("ValidateAsDimensions errors", t, func(t *ftt.Test) {
+	t.Run("ValidateAsDimensions errors", func(t *testing.T) {
 		call := func(k, v string) error {
 			_, err := NewFilter([]*apipb.StringPair{
 				{Key: k, Value: v},
@@ -114,7 +113,7 @@ func TestFilter(t *testing.T) {
 		assert.That(t, call("id", "bad:id"), should.ErrLike(`bot ID is not allowed to contain ":"`))
 	})
 
-	ftt.Run("Duplicate value in a predicate", t, func(t *ftt.Test) {
+	t.Run("Duplicate value in a predicate", func(t *testing.T) {
 		pairs := []*apipb.StringPair{
 			{Key: "key", Value: "v3|v1|v2|v1|v2"},
 		}
@@ -129,7 +128,7 @@ func TestFilter(t *testing.T) {
 		assert.That(t, err, should.ErrLike("key \"key\" has repeated values"))
 	})
 
-	ftt.Run("Duplicate predicates", t, func(t *ftt.Test) {
+	t.Run("Duplicate predicates", func(t *testing.T) {
 		pairs := []*apipb.StringPair{
 			{Key: "key", Value: "v2|v1"},
 			{Key: "key", Value: "v1|v2"},
@@ -145,14 +144,14 @@ func TestFilter(t *testing.T) {
 		assert.That(t, err, should.ErrLike("has duplicate constraints"))
 	})
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		f, err := NewFilter(nil, ValidateAsTags, false)
 		assert.NoErr(t, err)
 		assert.That(t, f.IsEmpty(), should.BeTrue)
 	})
 
-	ftt.Run("SplitForQuery", t, func(t *ftt.Test) {
-		split := func(q string, mode SplitMode) []string {
+	t.Run("SplitForQuery", func(t *testing.T) {
+		split := func(t *testing.T, q string, mode SplitMode) []string {
 			t.Helper()
 
 			in, err := NewFilterFromTags(strings.Split(q, " "))
@@ -172,7 +171,7 @@ func TestFilter(t *testing.T) {
 			return out
 		}
 
-		t.Run("Empty", func(t *ftt.Test) {
+		t.Run("Empty", func(t *testing.T) {
 			f, err := NewFilter(nil, ValidateAsTags, false)
 			assert.NoErr(t, err)
 			for _, mode := range []SplitMode{SplitCompletely, SplitOptimally} {
@@ -189,23 +188,23 @@ func TestFilter(t *testing.T) {
 			}
 		})
 
-		t.Run("SplitCompletely", func(t *ftt.Test) {
+		t.Run("SplitCompletely", func(t *testing.T) {
 			// Already simple query.
-			assert.That(t, split("k1:v1 k2:v2", SplitCompletely), should.Match([]string{"k1:v1 k2:v2"}))
+			assert.That(t, split(t, "k1:v1 k2:v2", SplitCompletely), should.Match([]string{"k1:v1 k2:v2"}))
 			// One disjunction.
-			assert.That(t, split("k1:v1|v2 k2:v3", SplitCompletely), should.Match([]string{
+			assert.That(t, split(t, "k1:v1|v2 k2:v3", SplitCompletely), should.Match([]string{
 				"k1:v1 k2:v3",
 				"k1:v2 k2:v3",
 			}))
 			// Two disjunctions.
-			assert.That(t, split("k1:v1|v2 k2:v3 k3:v4|v5", SplitCompletely), should.Match([]string{
+			assert.That(t, split(t, "k1:v1|v2 k2:v3 k3:v4|v5", SplitCompletely), should.Match([]string{
 				"k1:v1 k2:v3 k3:v4",
 				"k1:v1 k2:v3 k3:v5",
 				"k1:v2 k2:v3 k3:v4",
 				"k1:v2 k2:v3 k3:v5",
 			}))
 			// Repeated keys are OK, but may result in redundant filters.
-			assert.That(t, split("k1:v1|v2 k1:v2|v3 k1:v4", SplitCompletely), should.Match([]string{
+			assert.That(t, split(t, "k1:v1|v2 k1:v2|v3 k1:v4", SplitCompletely), should.Match([]string{
 				"k1:v1 k1:v2 k1:v4",
 				"k1:v1 k1:v3 k1:v4",
 				"k1:v2 k1:v2 k1:v4",
@@ -213,25 +212,25 @@ func TestFilter(t *testing.T) {
 			}))
 		})
 
-		t.Run("SplitOptimally", func(t *ftt.Test) {
+		t.Run("SplitOptimally", func(t *testing.T) {
 			// Already simple enough query.
-			assert.That(t, split("k1:v1 k2:v2", SplitOptimally), should.Match([]string{"k1:v1 k2:v2"}))
-			assert.That(t, split("k1:v1|v2 k2:v3", SplitOptimally), should.Match([]string{"k1:v1|v2 k2:v3"}))
+			assert.That(t, split(t, "k1:v1 k2:v2", SplitOptimally), should.Match([]string{"k1:v1 k2:v2"}))
+			assert.That(t, split(t, "k1:v1|v2 k2:v3", SplitOptimally), should.Match([]string{"k1:v1|v2 k2:v3"}))
 			// Splits on the smallest term.
-			assert.That(t, split("k1:v1|v2|v3 k2:v1|v2 k3:v3", SplitOptimally), should.Match([]string{
+			assert.That(t, split(t, "k1:v1|v2|v3 k2:v1|v2 k3:v3", SplitOptimally), should.Match([]string{
 				"k1:v1|v2|v3 k2:v1 k3:v3",
 				"k1:v1|v2|v3 k2:v2 k3:v3",
 			}))
 			// Leaves at most one disjunction (the largest one).
-			assert.That(t, split("k1:v1|v2|v3 k2:v1|v2 k3:v1", SplitOptimally), should.Match([]string{
+			assert.That(t, split(t, "k1:v1|v2|v3 k2:v1|v2 k3:v1", SplitOptimally), should.Match([]string{
 				"k1:v1|v2|v3 k2:v1 k3:v1",
 				"k1:v1|v2|v3 k2:v2 k3:v1",
 			}))
 		})
 	})
 
-	ftt.Run("ValidateComplexity", t, func(t *ftt.Test) {
-		t.Run("MaxDimensionChecks", func(t *ftt.Test) {
+	t.Run("ValidateComplexity", func(t *testing.T) {
+		t.Run("MaxDimensionChecks", func(t *testing.T) {
 			var pairs []*apipb.StringPair
 			for i := range MaxDimensionChecks + 5 {
 				pairs = append(pairs, &apipb.StringPair{
@@ -246,7 +245,7 @@ func TestFilter(t *testing.T) {
 			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many elementary entries 517 (max is 512)"))
 		})
 
-		t.Run("MaxCombinatorialAlternatives", func(t *ftt.Test) {
+		t.Run("MaxCombinatorialAlternatives", func(t *testing.T) {
 			f, err := NewFilter([]*apipb.StringPair{
 				{Key: "k1", Value: "v1|v2|v3"},
 				{Key: "k2", Value: "v1|v2|v3"},
@@ -256,7 +255,7 @@ func TestFilter(t *testing.T) {
 			assert.That(t, f.ValidateComplexity(), should.ErrLike("too many combinations 9 (max is 8), reduce usage of \"|\""))
 		})
 
-		t.Run("MaxCombinatorialAlternatives overflow", func(t *ftt.Test) {
+		t.Run("MaxCombinatorialAlternatives overflow", func(t *testing.T) {
 			var pairs []*apipb.StringPair
 			for i := range 65 {
 				pairs = append(pairs, &apipb.StringPair{
@@ -271,7 +270,7 @@ func TestFilter(t *testing.T) {
 		})
 	})
 
-	ftt.Run("MatchesBot", t, func(t *ftt.Test) {
+	t.Run("MatchesBot", func(t *testing.T) {
 		f, err := NewFilterFromTaskDimensions(TaskDimensions{
 			"k1": {"v1", "v2|v3"},
 			"k2": {"v4"},

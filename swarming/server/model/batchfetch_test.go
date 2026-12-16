@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/filter/featureBreaker"
@@ -61,7 +60,7 @@ func TestBatchFetcher(t *testing.T) {
 		{1, 100}, // edge case
 	}
 	for _, param := range params {
-		ftt.Run(fmt.Sprintf("Works for %d %d", param.batchSize, param.concurrencyLimit), t, func(t *ftt.Test) {
+		t.Run(fmt.Sprintf("Works for %d %d", param.batchSize, param.concurrencyLimit), func(t *testing.T) {
 			f := NewBatchFetcher[int, entity](ctx, param.batchSize, param.concurrencyLimit)
 			defer f.Close()
 
@@ -93,7 +92,7 @@ func TestBatchFetcher(t *testing.T) {
 		})
 	}
 
-	ftt.Run("Fatal errors", t, func(t *ftt.Test) {
+	t.Run("Fatal errors", func(t *testing.T) {
 		ctx, fb := featureBreaker.FilterRDS(ctx, nil)
 
 		fatalErr := errors.New("BOOM")
@@ -112,7 +111,7 @@ func TestBatchFetcher(t *testing.T) {
 		}
 	})
 
-	ftt.Run("Cancellation", t, func(t *ftt.Test) {
+	t.Run("Cancellation", func(t *testing.T) {
 		const batchSize = 3
 		const expectedCalls = 5
 

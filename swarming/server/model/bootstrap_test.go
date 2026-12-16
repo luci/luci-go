@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -32,7 +31,9 @@ func TestBootstrapToken(t *testing.T) {
 
 	const testIdent = identity.Identity("user:someone@example.com")
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx = caching.WithEmptyProcessCache(ctx)
 
@@ -41,24 +42,27 @@ func TestBootstrapToken(t *testing.T) {
 			Values: [][]byte{{0, 1, 2, 3, 4}},
 		})
 		assert.NoErr(t, err)
+		return ctx
+	}
 
-		t.Run("Legacy OK", func(t *ftt.Test) {
-			tok, err := GenerateBootstrapToken(ctx, testIdent)
-			assert.NoErr(t, err)
+	t.Run("Legacy OK", func(t *testing.T) {
+		ctx := setup(t)
+		tok, err := GenerateBootstrapToken(ctx, testIdent)
+		assert.NoErr(t, err)
 
-			ident, err := ValidateBootstrapToken(ctx, tok)
-			assert.NoErr(t, err)
-			assert.That(t, ident, should.Equal(testIdent))
-		})
+		ident, err := ValidateBootstrapToken(ctx, tok)
+		assert.NoErr(t, err)
+		assert.That(t, ident, should.Equal(testIdent))
+	})
 
-		t.Run("Legacy err", func(t *ftt.Test) {
-			tok, err := GenerateBootstrapToken(ctx, testIdent)
-			assert.NoErr(t, err)
+	t.Run("Legacy err", func(t *testing.T) {
+		ctx := setup(t)
+		tok, err := GenerateBootstrapToken(ctx, testIdent)
+		assert.NoErr(t, err)
 
-			modified := "AAAA" + tok[4:]
+		modified := "AAAA" + tok[4:]
 
-			_, err = ValidateBootstrapToken(ctx, modified)
-			assert.Loosely(t, err, should.NotBeNil)
-		})
+		_, err = ValidateBootstrapToken(ctx, modified)
+		assert.Loosely(t, err, should.NotBeNil)
 	})
 }
