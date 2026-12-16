@@ -15,6 +15,7 @@
 import { Box, Button, Tooltip } from '@mui/material';
 
 import { UserAvatar } from './user_avatar';
+import { isClaimedByCurrentUser } from './utils';
 
 export interface AssigneeCellProps {
   readonly claimedBy?: string;
@@ -49,14 +50,7 @@ export const AssigneeCell = ({
 
   if (trimmedClaimedBy) {
     const displayClaimedBy = trimmedClaimedBy.replace(/^user:/, '');
-    const isSelf = Boolean(
-      currentUser &&
-        (trimmedClaimedBy === currentUser ||
-          (currentUser.startsWith('user:') &&
-            trimmedClaimedBy === currentUser.replace(/^user:/, '')) ||
-          (trimmedClaimedBy.startsWith('user:') &&
-            trimmedClaimedBy.replace(/^user:/, '') === currentUser)),
-    );
+    const isSelf = isClaimedByCurrentUser(trimmedClaimedBy, currentUser);
 
     const tooltipTitle = isSelf
       ? 'Assigned to you (click to unclaim)'

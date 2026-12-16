@@ -13,7 +13,10 @@
 // limitations under the License.
 
 import { RepairIrmIncident } from '@/fleet/components/repair_queue/active_irm_table';
-import { enablePhysicalSites } from '@/fleet/features';
+import {
+  enableChromeOsRepairActions,
+  enablePhysicalSites,
+} from '@/fleet/features';
 import {
   REPAIR_LAB_LOCAL_STORAGE_KEY,
   RepairLab,
@@ -105,6 +108,10 @@ export const given = {
   physicalSites(sites: readonly PartialPhysicalSite[]) {
     genericGiven.featureFlag(enablePhysicalSites, true);
     fakeFleetConsoleBackend.physicalSites.seed(sites);
+  },
+
+  repairActionsEnabled(enabled = true) {
+    genericGiven.featureFlag(enableChromeOsRepairActions, enabled);
   },
 
   physicalSitesError(grpcCode: number, message: string) {

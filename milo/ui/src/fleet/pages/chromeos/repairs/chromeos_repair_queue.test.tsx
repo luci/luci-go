@@ -688,4 +688,47 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       });
     });
   });
+
+  describe('Repair Actions modal', () => {
+    it('shows claim-gated Repair Actions column and opens modal only for tasks claimed by the current user', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host4')
+          .unclaimed(),
+        aRepairQueueItem(2)
+          .withDutId('chromeos15-row2-rack3-host5')
+          .claimedBy('other@google.com'),
+        aRepairQueueItem(3)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+
+      then.tableColumnsAre([
+        'Rank',
+        'ID',
+        'Pool',
+        'Model',
+        'State',
+        'Active IRM',
+        'Assignee',
+        'Repair Actions',
+        'Peripherals',
+        'Pool / Model Health',
+        'Priority Score',
+      ]);
+      await then.repairActionsButtonIsNotVisible('chromeos15-row2-rack3-host4');
+      await then.repairActionsButtonIsNotVisible('chromeos15-row2-rack3-host5');
+      await then.repairActionsButtonIsVisible('chromeos15-row2-rack3-host6');
+
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await then.repairActionsModalIsOpen('chromeos15-row2-rack3-host6');
+
+      await when.userClosesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+    });
+  });
 });

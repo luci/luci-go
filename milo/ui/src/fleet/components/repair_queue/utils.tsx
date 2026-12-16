@@ -59,6 +59,23 @@ export const getBugUrl = (bugId: string): string =>
   `https://b.corp.google.com/issues/${encodeURIComponent(bugId)}`;
 
 /**
+ * Returns true when `claimedBy` and `currentUser` refer to the same identity,
+ * normalizing optional `user:` prefixes.
+ */
+export const isClaimedByCurrentUser = (
+  claimedBy: string | undefined,
+  currentUser: string,
+): boolean => {
+  const normalizedClaimedBy = (claimedBy ?? '').trim().replace(/^user:/, '');
+  const normalizedCurrentUser = currentUser.trim().replace(/^user:/, '');
+  return Boolean(
+    normalizedClaimedBy &&
+      normalizedCurrentUser &&
+      normalizedClaimedBy === normalizedCurrentUser,
+  );
+};
+
+/**
  * Sentinel expression list representing a match against all devices across
  * the fleet. By convention, a single empty string denotes a universal match.
  */

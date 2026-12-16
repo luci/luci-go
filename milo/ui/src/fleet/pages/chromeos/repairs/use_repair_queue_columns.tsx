@@ -18,12 +18,14 @@ import { Box, Chip, Tooltip, Typography } from '@mui/material';
 import { MRT_ColumnDef } from 'material-react-table';
 import { useMemo } from 'react';
 
+import { useFeatureFlag } from '@/common/feature_flags';
 import { labelValuesToString } from '@/fleet/components/device_table/dimensions';
 import { EllipsisTooltip } from '@/fleet/components/ellipsis_tooltip';
 import { AssigneeCell } from '@/fleet/components/repair_queue/assignee_cell';
 import { HealthPairCell } from '@/fleet/components/repair_queue/health_metric_cell';
 import { getRepairQueueRank } from '@/fleet/components/repair_queue/pinned_rows';
 import { PriorityScoreCell } from '@/fleet/components/repair_queue/priority_score_cell';
+import { RepairActionsCell } from '@/fleet/components/repair_queue/repair_actions_cell';
 import { RepairQueueRankCell } from '@/fleet/components/repair_queue/repair_queue_rank_cell';
 import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current_user_email';
 import {
@@ -32,6 +34,7 @@ import {
 } from '@/fleet/components/repair_queue/utils';
 import { renderCellWithLink } from '@/fleet/components/table/cell_with_link';
 import { generateChromeOsDeviceDetailsURL } from '@/fleet/constants/paths';
+import { enableChromeOsRepairActions } from '@/fleet/features';
 import { DutStateCell } from '@/fleet/pages/device_list_page/chromeos/dut_state_cell';
 import { toneColors } from '@/fleet/theme/tokens';
 import { FC_CellProps } from '@/fleet/types/table';
@@ -112,6 +115,7 @@ export const useRepairQueueColumns = ({
   const isPending = isClaimPending || isUnclaimPending;
 
   const currentUser = useCurrentUserEmail();
+  const isRepairActionsEnabled = useFeatureFlag(enableChromeOsRepairActions);
 
   const { filterBuilders } = useRepairQueueFilterBuilders();
 
@@ -286,6 +290,24 @@ export const useRepairQueueColumns = ({
           />
         ),
       },
+      ...(isRepairActionsEnabled
+        ? [
+            {
+              id: 'repair_actions',
+              header: 'Repair Actions',
+              size: 160,
+              minSize: 120,
+              maxSize: 420,
+              enableSorting: false,
+              Cell: ({ row }: FC_CellProps<RepairQueueRow>) => (
+                <RepairActionsCell
+                  row={row.original}
+                  currentUser={currentUser}
+                />
+              ),
+            },
+          ]
+        : []),
       {
         id: 'peripherals',
         header: 'Peripherals',
@@ -397,6 +419,7 @@ export const useRepairQueueColumns = ({
     unclaimTask,
     currentUser,
     isPending,
+    isRepairActionsEnabled,
     pageIndex,
     pageSize,
     pinnedRowIndices,

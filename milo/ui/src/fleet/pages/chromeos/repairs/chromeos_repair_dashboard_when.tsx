@@ -328,4 +328,20 @@ export const when = {
     const dialog = await screen.findByTestId('irm-filter-dialog');
     await getUser().click(within(dialog).getByTestId('irm-filter-cancel'));
   },
+
+  async userOpensRepairActionsModal(dutId: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    await getUser().click(
+      fleetTable
+        .withinRow(row)
+        .getByRole('button', { name: `Repair actions for ${dutId}` }),
+    );
+  },
+
+  async userClosesRepairActionsModal() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await getUser().click(
+      within(dialog).getByTestId('repair-actions-close-btn'),
+    );
+  },
 };

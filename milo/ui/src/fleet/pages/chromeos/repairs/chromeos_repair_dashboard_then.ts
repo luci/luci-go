@@ -570,4 +570,39 @@ export const then = {
   irmDialogIsClosed() {
     expect(screen.queryByTestId('irm-filter-dialog')).not.toBeInTheDocument();
   },
+
+  async repairActionsButtonIsVisible(dutId: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    expect(
+      fleetTable
+        .withinRow(row)
+        .getByRole('button', { name: `Repair actions for ${dutId}` }),
+    ).toBeInTheDocument();
+  },
+
+  async repairActionsButtonIsNotVisible(dutId: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    expect(
+      fleetTable
+        .withinRow(row)
+        .queryByRole('button', { name: `Repair actions for ${dutId}` }),
+    ).not.toBeInTheDocument();
+  },
+
+  async repairActionsModalIsOpen(dutId: string) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    expect(dialog).toBeInTheDocument();
+    const dutLink = within(dialog).getByTestId('repair-actions-dut-link');
+    expect(dutLink).toHaveTextContent(dutId);
+    expect(dutLink).toHaveAttribute(
+      'href',
+      `/ui/fleet/p/chromeos/devices/${dutId}`,
+    );
+  },
+
+  async repairActionsModalIsClosed() {
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  },
 };
