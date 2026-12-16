@@ -20,7 +20,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -35,7 +34,7 @@ import (
 )
 
 func TestFetchUpdateTestVariantBranch(t *testing.T) {
-	ftt.Run("Fetch not found", t, func(t *ftt.Test) {
+	t.Run("Fetch not found", func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
 		key := Key{
 			Project:     "proj",
@@ -49,7 +48,7 @@ func TestFetchUpdateTestVariantBranch(t *testing.T) {
 		assert.Loosely(t, tvbs[0], should.BeNil)
 	})
 
-	ftt.Run("Insert and fetch", t, func(t *ftt.Test) {
+	t.Run("Insert and fetch", func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
 		tvb1 := &Entry{
 			IsNew:       true,
@@ -168,7 +167,7 @@ func TestFetchUpdateTestVariantBranch(t *testing.T) {
 		assert.Loosely(t, tvbs[2], should.Match(tvb3))
 	})
 
-	ftt.Run("Insert and update", t, func(t *ftt.Test) {
+	t.Run("Insert and update", func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
 
 		// Insert a new record.
@@ -361,7 +360,7 @@ func TestFetchUpdateTestVariantBranch(t *testing.T) {
 }
 
 func TestInsertToInputBuffer(t *testing.T) {
-	ftt.Run("Insert simple test variant", t, func(t *ftt.Test) {
+	t.Run("Insert simple test variant", func(t *testing.T) {
 		tvb := &Entry{
 			InputBuffer: &inputbuffer.Buffer{
 				HotBufferCapacity:  10,
@@ -398,7 +397,7 @@ func TestInsertToInputBuffer(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Insert non-simple test variant", t, func(t *ftt.Test) {
+	t.Run("Insert non-simple test variant", func(t *testing.T) {
 		tvb := &Entry{
 			InputBuffer: &inputbuffer.Buffer{
 				HotBufferCapacity:  10,
@@ -534,7 +533,7 @@ func TestInsertToInputBuffer(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Insert root invocation test variant with Android sources and StatusV2", t, func(t *ftt.Test) {
+	t.Run("Insert root invocation test variant with Android sources and StatusV2", func(t *testing.T) {
 		tvb := &Entry{
 			InputBuffer: &inputbuffer.Buffer{
 				HotBufferCapacity:  10,
@@ -626,7 +625,7 @@ func TestInsertToInputBuffer(t *testing.T) {
 }
 
 func TestUpdateOutputBuffer(t *testing.T) {
-	ftt.Run("No existing finalizing segment", t, func(t *ftt.Test) {
+	t.Run("No existing finalizing segment", func(t *testing.T) {
 		tvb := Entry{}
 		evictedSegments := []inputbuffer.EvictedSegment{
 			{
@@ -789,7 +788,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, tvb.IsStatisticsDirty, should.BeTrue)
 	})
 
-	ftt.Run("Combine finalizing segment with finalizing segment", t, func(t *ftt.Test) {
+	t.Run("Combine finalizing segment with finalizing segment", func(t *testing.T) {
 		tvb := Entry{
 			FinalizingSegment: &cpb.Segment{
 				State:                        cpb.SegmentState_FINALIZING,
@@ -907,7 +906,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, tvb.FinalizingSegment, should.Match(expected))
 	})
 
-	ftt.Run("Combine finalizing segment with finalized segment", t, func(t *ftt.Test) {
+	t.Run("Combine finalizing segment with finalized segment", func(t *testing.T) {
 		tvb := Entry{
 			FinalizingSegment: &cpb.Segment{
 				State:                        cpb.SegmentState_FINALIZING,
@@ -1075,7 +1074,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, tvb.FinalizingSegment, should.Match(expectedFinalizingSegment))
 	})
 
-	ftt.Run("Combine finalizing segment with finalized segment, with a token finalizing segment in input buffer", t, func(t *ftt.Test) {
+	t.Run("Combine finalizing segment with finalized segment, with a token finalizing segment in input buffer", func(t *testing.T) {
 		tvb := Entry{
 			FinalizingSegment: &cpb.Segment{
 				State:                        cpb.SegmentState_FINALIZING,
@@ -1203,7 +1202,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, tvb.FinalizingSegment, should.Match(expectedFinalizing))
 	})
 
-	ftt.Run("Should panic if no finalizing segment in evicted segments", t, func(t *ftt.Test) {
+	t.Run("Should panic if no finalizing segment in evicted segments", func(t *testing.T) {
 		tvb := Entry{
 			FinalizingSegment: &cpb.Segment{
 				State:                        cpb.SegmentState_FINALIZING,
@@ -1247,7 +1246,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, f, should.Panic)
 	})
 
-	ftt.Run("Statistics should be updated following eviction", t, func(t *ftt.Test) {
+	t.Run("Statistics should be updated following eviction", func(t *testing.T) {
 		tvb := Entry{
 			Statistics: &cpb.Statistics{
 				HourlyBuckets: []*cpb.Statistics_HourBucket{
@@ -1379,7 +1378,7 @@ func TestUpdateOutputBuffer(t *testing.T) {
 		assert.Loosely(t, tvb.IsStatisticsDirty, should.BeTrue)
 	})
 
-	ftt.Run("Output buffer should not be updated if there is no eviction", t, func(t *ftt.Test) {
+	t.Run("Output buffer should not be updated if there is no eviction", func(t *testing.T) {
 		tvb := Entry{}
 		tvb.UpdateOutputBuffer([]inputbuffer.EvictedSegment{})
 		assert.Loosely(t, tvb.IsStatisticsDirty, should.BeFalse)
@@ -1389,8 +1388,8 @@ func TestUpdateOutputBuffer(t *testing.T) {
 }
 
 func TestOutOfOrderRuns(t *testing.T) {
-	ftt.Run("Test out of order runs", t, func(t *ftt.Test) {
-		tvb := &Entry{
+	newTVB := func() *Entry {
+		return &Entry{
 			IsNew:       true,
 			Project:     "proj_3",
 			TestID:      "test_id_3",
@@ -1412,55 +1411,58 @@ func TestOutOfOrderRuns(t *testing.T) {
 				ColdBuffer:         inputbuffer.History{},
 			},
 		}
+	}
 
-		t.Run("From empty", func(t *ftt.Test) {
-			tvb.InputBuffer.ColdBuffer.Runs = nil
-			tvb.InputBuffer.HotBuffer.Runs = nil
-			tvb.FinalizingSegment = nil
+	t.Run("From empty", func(t *testing.T) {
+		tvb := newTVB()
+		tvb.InputBuffer.ColdBuffer.Runs = nil
+		tvb.InputBuffer.HotBuffer.Runs = nil
+		tvb.FinalizingSegment = nil
 
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 100}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 1}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 100}), should.BeTrue)
-			assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(3))
-		})
-		t.Run("With finalizing segment and cold buffer setting bound", func(t *ftt.Test) {
-			tvb.InputBuffer.ColdBuffer.Runs = []inputbuffer.Run{
-				{
-					SourcePosition: 20,
-					Hour:           time.Unix(0, 0),
-					Expected: inputbuffer.ResultCounts{
-						PassCount: 1,
-					},
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 100}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 1}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 100}), should.BeTrue)
+		assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(3))
+	})
+	t.Run("With finalizing segment and cold buffer setting bound", func(t *testing.T) {
+		tvb := newTVB()
+		tvb.InputBuffer.ColdBuffer.Runs = []inputbuffer.Run{
+			{
+				SourcePosition: 20,
+				Hour:           time.Unix(0, 0),
+				Expected: inputbuffer.ResultCounts{
+					PassCount: 1,
 				},
-			}
-			tvb.FinalizingSegment = &cpb.Segment{
-				State: cpb.SegmentState_FINALIZING,
-			}
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 21}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 19}), should.BeFalse)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
-			assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(3))
-		})
-		t.Run("With finalizing segment and hot buffer setting bound", func(t *ftt.Test) {
-			tvb.InputBuffer.HotBuffer.Runs = []inputbuffer.Run{
-				{
-					SourcePosition: 20,
-					Hour:           time.Unix(0, 0),
-					Expected: inputbuffer.ResultCounts{
-						PassCount: 1,
-					},
+			},
+		}
+		tvb.FinalizingSegment = &cpb.Segment{
+			State: cpb.SegmentState_FINALIZING,
+		}
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 21}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 19}), should.BeFalse)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
+		assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(3))
+	})
+	t.Run("With finalizing segment and hot buffer setting bound", func(t *testing.T) {
+		tvb := newTVB()
+		tvb.InputBuffer.HotBuffer.Runs = []inputbuffer.Run{
+			{
+				SourcePosition: 20,
+				Hour:           time.Unix(0, 0),
+				Expected: inputbuffer.ResultCounts{
+					PassCount: 1,
 				},
-			}
-			tvb.FinalizingSegment = &cpb.Segment{
-				State: cpb.SegmentState_FINALIZING,
-			}
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 21}), should.BeTrue)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 19}), should.BeFalse)
-			assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
-			assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(4))
-		})
+			},
+		}
+		tvb.FinalizingSegment = &cpb.Segment{
+			State: cpb.SegmentState_FINALIZING,
+		}
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 21}), should.BeTrue)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 19}), should.BeFalse)
+		assert.Loosely(t, tvb.InsertToInputBuffer(inputbuffer.Run{SourcePosition: 20}), should.BeTrue)
+		assert.Loosely(t, tvb.InputBuffer.HotBuffer.Runs, should.HaveLength(4))
 	})
 }
 

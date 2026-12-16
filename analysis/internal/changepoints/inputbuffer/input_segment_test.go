@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -28,114 +27,112 @@ import (
 )
 
 func TestSegmentizeInputBuffer(t *testing.T) {
-	ftt.Run("Segmentize input buffer", t, func(t *ftt.Test) {
-		t.Run("No change point", func(t *ftt.Test) {
-			var (
-				// index      = []int{0, 1, 3, 4, 6, 7}
-				positions     = []int{1, 2, 3, 4, 5, 6}
-				total         = []int{1, 2, 1, 2, 1, 2}
-				hasUnexpected = []int{0, 1, 0, 2, 0, 0}
-			)
-			ib := genInputBuffer(10, 200, Verdicts(positions, total, hasUnexpected))
-			cps := []ChangePoint{}
+	t.Run("No change point", func(t *testing.T) {
+		var (
+			// index      = []int{0, 1, 3, 4, 6, 7}
+			positions     = []int{1, 2, 3, 4, 5, 6}
+			total         = []int{1, 2, 1, 2, 1, 2}
+			hasUnexpected = []int{0, 1, 0, 2, 0, 0}
+		)
+		ib := genInputBuffer(10, 200, Verdicts(positions, total, hasUnexpected))
+		cps := []ChangePoint{}
 
-			var merged []*Run
-			ib.MergeBuffer(&merged)
-			sib := ib.Segmentize(merged, cps)
-			ibSegments := sib.Segments
-			assert.Loosely(t, len(ibSegments), should.Equal(1))
-			assert.Loosely(t, ibSegments[0], should.Match(&Segment{
-				StartIndex:                     0,
-				EndIndex:                       8, // runs
-				HasStartChangepoint:            false,
-				StartPosition:                  1,
-				EndPosition:                    6,
-				StartHour:                      time.Unix(3600, 0),
-				EndHour:                        time.Unix(6*3600, 0),
-				MostRecentUnexpectedResultHour: time.Unix(4*3600, 0),
-			}))
-		})
+		var merged []*Run
+		ib.MergeBuffer(&merged)
+		sib := ib.Segmentize(merged, cps)
+		ibSegments := sib.Segments
+		assert.Loosely(t, len(ibSegments), should.Equal(1))
+		assert.Loosely(t, ibSegments[0], should.Match(&Segment{
+			StartIndex:                     0,
+			EndIndex:                       8, // runs
+			HasStartChangepoint:            false,
+			StartPosition:                  1,
+			EndPosition:                    6,
+			StartHour:                      time.Unix(3600, 0),
+			EndHour:                        time.Unix(6*3600, 0),
+			MostRecentUnexpectedResultHour: time.Unix(4*3600, 0),
+		}))
+	})
 
-		t.Run("With change points and retries", func(t *ftt.Test) {
-			var (
-				// index             = []int{0, 1, 2, 3, 5, 7, 9, 11,13,15, 16, 17}
-				positions            = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
-				total                = []int{1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1}
-				hasUnexpected        = []int{0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1, 1}
-				retries              = []int{0, 0, 0, 2, 2, 2, 2, 2, 2, 0, 0, 0}
-				unexpectedAfterRetry = []int{0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0, 0}
-			)
-			ib := genInputbufferWithRetries(10, 200, positions, total, hasUnexpected, retries, unexpectedAfterRetry)
-			cps := []ChangePoint{
-				{
-					NominalIndex:         3,
-					PositionDistribution: model.SimpleDistribution(3, 2),
-				},
-				{
-					NominalIndex:         9,
-					PositionDistribution: model.SimpleDistribution(9, 2),
-				},
-				{
-					NominalIndex:         15,
-					PositionDistribution: model.SimpleDistribution(15, 2),
-				},
-			}
-			var merged []*Run
-			ib.MergeBuffer(&merged)
-			sib := ib.Segmentize(merged, cps)
-			ibSegments := sib.Segments
-			assert.Loosely(t, len(ibSegments), should.Equal(4))
-			assert.Loosely(t, ibSegments[0], should.Match(&Segment{
-				StartIndex:          0,
-				EndIndex:            2,
-				HasStartChangepoint: false,
-				StartPosition:       1,
-				EndPosition:         3,
-				StartHour:           time.Unix(3600, 0),
-				EndHour:             time.Unix(3*3600, 0),
-			}))
+	t.Run("With change points and retries", func(t *testing.T) {
+		var (
+			// index             = []int{0, 1, 2, 3, 5, 7, 9, 11,13,15, 16, 17}
+			positions            = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+			total                = []int{1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1}
+			hasUnexpected        = []int{0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1, 1}
+			retries              = []int{0, 0, 0, 2, 2, 2, 2, 2, 2, 0, 0, 0}
+			unexpectedAfterRetry = []int{0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0, 0}
+		)
+		ib := genInputbufferWithRetries(10, 200, positions, total, hasUnexpected, retries, unexpectedAfterRetry)
+		cps := []ChangePoint{
+			{
+				NominalIndex:         3,
+				PositionDistribution: model.SimpleDistribution(3, 2),
+			},
+			{
+				NominalIndex:         9,
+				PositionDistribution: model.SimpleDistribution(9, 2),
+			},
+			{
+				NominalIndex:         15,
+				PositionDistribution: model.SimpleDistribution(15, 2),
+			},
+		}
+		var merged []*Run
+		ib.MergeBuffer(&merged)
+		sib := ib.Segmentize(merged, cps)
+		ibSegments := sib.Segments
+		assert.Loosely(t, len(ibSegments), should.Equal(4))
+		assert.Loosely(t, ibSegments[0], should.Match(&Segment{
+			StartIndex:          0,
+			EndIndex:            2,
+			HasStartChangepoint: false,
+			StartPosition:       1,
+			EndPosition:         3,
+			StartHour:           time.Unix(3600, 0),
+			EndHour:             time.Unix(3*3600, 0),
+		}))
 
-			assert.Loosely(t, ibSegments[1], should.Match(&Segment{
-				StartIndex:                     3,
-				EndIndex:                       8,
-				HasStartChangepoint:            true,
-				StartPosition:                  4,
-				StartPositionDistribution:      model.SimpleDistribution(3, 2),
-				EndPosition:                    6,
-				StartHour:                      time.Unix(4*3600, 0),
-				EndHour:                        time.Unix(6*3600, 0),
-				MostRecentUnexpectedResultHour: time.Unix(6*3600, 0),
-			}))
+		assert.Loosely(t, ibSegments[1], should.Match(&Segment{
+			StartIndex:                     3,
+			EndIndex:                       8,
+			HasStartChangepoint:            true,
+			StartPosition:                  4,
+			StartPositionDistribution:      model.SimpleDistribution(3, 2),
+			EndPosition:                    6,
+			StartHour:                      time.Unix(4*3600, 0),
+			EndHour:                        time.Unix(6*3600, 0),
+			MostRecentUnexpectedResultHour: time.Unix(6*3600, 0),
+		}))
 
-			assert.Loosely(t, ibSegments[2], should.Match(&Segment{
-				StartIndex:                     9,
-				EndIndex:                       14,
-				HasStartChangepoint:            true,
-				StartPosition:                  7,
-				StartPositionDistribution:      model.SimpleDistribution(9, 2),
-				EndPosition:                    9,
-				StartHour:                      time.Unix(7*3600, 0),
-				EndHour:                        time.Unix(9*3600, 0),
-				MostRecentUnexpectedResultHour: time.Unix(9*3600, 0),
-			}))
+		assert.Loosely(t, ibSegments[2], should.Match(&Segment{
+			StartIndex:                     9,
+			EndIndex:                       14,
+			HasStartChangepoint:            true,
+			StartPosition:                  7,
+			StartPositionDistribution:      model.SimpleDistribution(9, 2),
+			EndPosition:                    9,
+			StartHour:                      time.Unix(7*3600, 0),
+			EndHour:                        time.Unix(9*3600, 0),
+			MostRecentUnexpectedResultHour: time.Unix(9*3600, 0),
+		}))
 
-			assert.Loosely(t, ibSegments[3], should.Match(&Segment{
-				StartIndex:                     15,
-				EndIndex:                       17,
-				HasStartChangepoint:            true,
-				StartPosition:                  10,
-				StartPositionDistribution:      model.SimpleDistribution(15, 2),
-				EndPosition:                    12,
-				StartHour:                      time.Unix(10*3600, 0),
-				EndHour:                        time.Unix(12*3600, 0),
-				MostRecentUnexpectedResultHour: time.Unix(12*3600, 0),
-			}))
-		})
+		assert.Loosely(t, ibSegments[3], should.Match(&Segment{
+			StartIndex:                     15,
+			EndIndex:                       17,
+			HasStartChangepoint:            true,
+			StartPosition:                  10,
+			StartPositionDistribution:      model.SimpleDistribution(15, 2),
+			EndPosition:                    12,
+			StartHour:                      time.Unix(10*3600, 0),
+			EndHour:                        time.Unix(12*3600, 0),
+			MostRecentUnexpectedResultHour: time.Unix(12*3600, 0),
+		}))
 	})
 }
 
 func TestEvictSegments(t *testing.T) {
-	ftt.Run("Does not evict if there is no buffer pressure and no changepoint", t, func(t *ftt.Test) {
+	t.Run("Does not evict if there is no buffer pressure and no changepoint", func(t *testing.T) {
 		ib := genInputBuffer(100, 2000, simpleVerdicts(100, 1, []int{}))
 		segments := []*Segment{
 			{
@@ -157,7 +154,7 @@ func TestEvictSegments(t *testing.T) {
 		assert.Loosely(t, remaining[0], should.Match(segments[0]))
 	})
 
-	ftt.Run("Evict finalizing segment", t, func(t *ftt.Test) {
+	t.Run("Evict finalizing segment", func(t *testing.T) {
 		ib := genInputBuffer(100, 2000, simpleVerdicts(2100, 1, []int{50, 1900}))
 		segments := []*Segment{
 			{
@@ -220,7 +217,7 @@ func TestEvictSegments(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Evict finalized segment", t, func(t *ftt.Test) {
+	t.Run("Evict finalized segment", func(t *testing.T) {
 		ib := genInputBuffer(100, 2000, simpleVerdicts(2100, 1, []int{}))
 		segments := []*Segment{
 			{
@@ -323,7 +320,7 @@ func TestEvictSegments(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("Evict all hot buffer", t, func(t *ftt.Test) {
+	t.Run("Evict all hot buffer", func(t *testing.T) {
 		ib := genInputBuffer(100, 2000, simpleVerdicts(2000, 1, []int{}))
 		ib.HotBuffer = History{
 			Runs: []Run{

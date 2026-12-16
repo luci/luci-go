@@ -19,13 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestEncodeAndDecode(t *testing.T) {
-	ftt.Run(`Encode and decode should return the same result`, t, func(t *ftt.Test) {
+	t.Run(`Encode and decode should return the same result`, func(t *testing.T) {
 		history := History{
 			Runs: []Run{
 				{
@@ -100,7 +99,7 @@ func TestEncodeAndDecode(t *testing.T) {
 		assert.Loosely(t, decodedHistory, should.Match(history))
 	})
 
-	ftt.Run(`Encode and decode long history should not have error`, t, func(t *ftt.Test) {
+	t.Run(`Encode and decode long history should not have error`, func(t *testing.T) {
 		history := History{}
 		history.Runs = make([]Run, 2000)
 		for i := range 2000 {
@@ -125,8 +124,8 @@ func TestEncodeAndDecode(t *testing.T) {
 		assert.Loosely(t, len(decodedHistory.Runs), should.Equal(2000))
 		assert.Loosely(t, decodedHistory, should.Match(history))
 	})
-	ftt.Run(`Decode legacy data format v2`, t, func(t *ftt.Test) {
-		t.Run(`Short history`, func(t *ftt.Test) {
+	t.Run(`Decode legacy data format v2`, func(t *testing.T) {
+		t.Run(`Short history`, func(t *testing.T) {
 			// Four verdicts.
 			b, err := base64.StdEncoding.DecodeString("enRkCii1L/0EAKEBAAIEghXQDxUKAAIBAgMEBQYHCAABAAAAAAIAAAEEAwEEAQIBAAAAAAIAAAEJCgsMDQ4PEACx/UmM")
 			assert.Loosely(t, err, should.BeNil)
@@ -184,7 +183,7 @@ func TestEncodeAndDecode(t *testing.T) {
 			}
 			assert.Loosely(t, decodedHistory.Runs, should.Match(expectedRuns))
 		})
-		t.Run(`Long history`, func(t *ftt.Test) {
+		t.Run(`Long history`, func(t *testing.T) {
 			var expectedRuns []Run
 			for i := range 2000 {
 				for range 3 {
@@ -216,7 +215,7 @@ func TestEncodeAndDecode(t *testing.T) {
 }
 
 func TestInputBuffer(t *testing.T) {
-	ftt.Run(`Add item to input buffer`, t, func(t *ftt.Test) {
+	t.Run(`Add item to input buffer`, func(t *testing.T) {
 		ib := NewWithCapacity(10, 100)
 		originalHotBuffer := ib.HotBuffer.Runs
 		originalColdBuffer := ib.ColdBuffer.Runs
@@ -276,7 +275,7 @@ func TestInputBuffer(t *testing.T) {
 		assert.Loosely(t, &ib.HotBuffer.Runs[0:1][0], should.Equal(&originalHotBuffer[0:1][0]))
 		assert.Loosely(t, &ib.ColdBuffer.Runs[0], should.Equal(&originalColdBuffer[0:1][0]))
 	})
-	ftt.Run(`Test result flow is efficient`, t, func(t *ftt.Test) {
+	t.Run(`Test result flow is efficient`, func(t *testing.T) {
 		ib := NewWithCapacity(10, 100)
 		coldBufferDirtyCount := 0
 		evictionCount := 0
@@ -303,7 +302,7 @@ func TestInputBuffer(t *testing.T) {
 		// is full.
 		assert.Loosely(t, evictionCount, should.Equal(90))
 	})
-	ftt.Run(`Compaction should maintain order`, t, func(t *ftt.Test) {
+	t.Run(`Compaction should maintain order`, func(t *testing.T) {
 		ib := Buffer{
 			HotBufferCapacity: 5,
 			HotBuffer: History{
@@ -353,7 +352,7 @@ func TestInputBuffer(t *testing.T) {
 		assert.Loosely(t, &ib.ColdBuffer.Runs[0], should.Equal(&originalColdBuffer[0:1][0]))
 	})
 
-	ftt.Run(`Cold buffer should keep old verdicts after compaction`, t, func(t *ftt.Test) {
+	t.Run(`Cold buffer should keep old verdicts after compaction`, func(t *testing.T) {
 		ib := Buffer{
 			HotBufferCapacity: 2,
 			HotBuffer: History{
@@ -388,20 +387,25 @@ func TestInputBuffer(t *testing.T) {
 		}))
 	})
 
-	ftt.Run(`EvictBefore`, t, func(t *ftt.Test) {
-		buffer := History{
-			Runs: []Run{
-				createTestRun(2, 1),
-				createTestRun(4, 1),
-				createTestRun(6, 1),
-				createTestRun(8, 1),
-				createTestRun(10, 1),
-			},
+	t.Run(`EvictBefore`, func(t *testing.T) {
+		setup := func(t *testing.T) (History, []Run) {
+			t.Helper()
+			buffer := History{
+				Runs: []Run{
+					createTestRun(2, 1),
+					createTestRun(4, 1),
+					createTestRun(6, 1),
+					createTestRun(8, 1),
+					createTestRun(10, 1),
+				},
+			}
+			originalVerdictsBuffer := buffer.Runs
+			assert.Loosely(t, cap(buffer.Runs), should.Equal(5))
+			return buffer, originalVerdictsBuffer
 		}
-		originalVerdictsBuffer := buffer.Runs
-		assert.Loosely(t, cap(buffer.Runs), should.Equal(5))
 
-		t.Run(`Start of slice`, func(t *ftt.Test) {
+		t.Run(`Start of slice`, func(t *testing.T) {
+			buffer, originalVerdictsBuffer := setup(t)
 			buffer.EvictBefore(0)
 			assert.Loosely(t, buffer, should.Match(History{
 				Runs: []Run{
@@ -416,7 +420,8 @@ func TestInputBuffer(t *testing.T) {
 			assert.Loosely(t, &buffer.Runs[0:1][0], should.Equal(&originalVerdictsBuffer[0]))
 			assert.Loosely(t, cap(buffer.Runs), should.Equal(5))
 		})
-		t.Run(`Middle of slice`, func(t *ftt.Test) {
+		t.Run(`Middle of slice`, func(t *testing.T) {
+			buffer, originalVerdictsBuffer := setup(t)
 			buffer.EvictBefore(2)
 			assert.Loosely(t, buffer, should.Match(History{
 				Runs: []Run{
@@ -430,7 +435,8 @@ func TestInputBuffer(t *testing.T) {
 			assert.Loosely(t, &buffer.Runs[0:1][0], should.Equal(&originalVerdictsBuffer[0]))
 			assert.Loosely(t, cap(buffer.Runs), should.Equal(5))
 		})
-		t.Run(`End of slice`, func(t *ftt.Test) {
+		t.Run(`End of slice`, func(t *testing.T) {
+			buffer, originalVerdictsBuffer := setup(t)
 			buffer.EvictBefore(5)
 			assert.Loosely(t, buffer, should.Match(History{
 				Runs: []Run{},
@@ -440,7 +446,7 @@ func TestInputBuffer(t *testing.T) {
 			assert.Loosely(t, &buffer.Runs[0:1][0], should.Equal(&originalVerdictsBuffer[0]))
 			assert.Loosely(t, cap(buffer.Runs), should.Equal(5))
 		})
-		t.Run(`Empty slice`, func(t *ftt.Test) {
+		t.Run(`Empty slice`, func(t *testing.T) {
 			buffer := History{
 				Runs: []Run{},
 			}
@@ -451,7 +457,7 @@ func TestInputBuffer(t *testing.T) {
 		})
 	})
 
-	ftt.Run(`Clear`, t, func(t *ftt.Test) {
+	t.Run(`Clear`, func(t *testing.T) {
 		ib := NewWithCapacity(5, 10)
 		ib.HotBuffer.Runs = append(ib.HotBuffer.Runs, []Run{
 			createTestRun(1, 1),
