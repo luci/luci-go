@@ -14,15 +14,16 @@
 
 import { HTMLAttributes, ReactElement, useMemo } from 'react';
 
+import { GenericSegmentedHealthBar } from '@/fleet/components/health/generic_segmented_health_bar';
+import { HealthBreakdownPopover } from '@/fleet/components/health/health_breakdown_popover';
+import { HealthBreakdownPopoverContent } from '@/fleet/components/health/health_breakdown_popover_content';
+
 import {
   buildChromeOsBreakdownViewModel,
   ChromeOsBreakdownViewModelInput,
   EMPTY_CHROMEOS_BREAKDOWN,
 } from './chromeos_breakdown_adapter';
 import { DeviceStateBreakdown } from './compute_breakdown_stats';
-import { GenericSegmentedHealthBar } from './generic_segmented_health_bar';
-import { HealthBreakdownPopover } from './health_breakdown_popover';
-import { HealthBreakdownPopoverContent } from './health_breakdown_popover_content';
 
 export type HealthStatePopoverContentProps = ChromeOsBreakdownViewModelInput;
 

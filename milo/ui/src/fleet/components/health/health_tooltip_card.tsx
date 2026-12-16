@@ -18,9 +18,8 @@ import { ReactNode } from 'react';
 
 import { radii, toneColors } from '@/fleet/theme/tokens';
 
-import { HealthTooltip } from '../health_tooltip';
-
 import { BreakdownFooterMetric } from './breakdown_view_model';
+import { HealthTooltip } from './health_tooltip';
 
 export interface HealthTooltipCardProps {
   readonly title: string;

@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getHealthStatus } from '@/fleet/pages/chromeos/health/health_status_utils';
 import {
   BreakdownCategory,
   BreakdownFooterMetric,
   BreakdownSegment,
   formatStateCount,
   HealthBreakdownViewModel,
-} from '@/fleet/pages/chromeos/health/state_breakdown';
+} from '@/fleet/components/health/breakdown_view_model';
+import { getHealthStatus } from '@/fleet/components/health/health_status_utils';
 import { healthStateColors } from '@/fleet/theme/tokens';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 

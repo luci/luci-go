@@ -28,11 +28,11 @@ import {
   Typography,
 } from '@mui/material';
 
+import { HealthTooltip } from '@/fleet/components/health/health_tooltip';
 import { getBugUrl } from '@/fleet/components/repair_queue/utils';
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { elevations, fleetColors, radii } from '@/fleet/theme/tokens';
 
-import { HealthTooltip } from './health_tooltip';
 import { useSupportRiskIncidents } from './use_support_risk_incidents';
 
 export interface SupportRiskIncidentsPanelProps {

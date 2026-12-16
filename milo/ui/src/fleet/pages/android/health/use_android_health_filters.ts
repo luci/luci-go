@@ -15,12 +15,12 @@
 import { useMemo } from 'react';
 
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
-import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import {
   addColdCachePlaceholderBuilders,
   useHealthFiltersFromBuilders,
   useHealthFilterStateFromBuilders,
-} from '@/fleet/pages/chromeos/health/use_health_filters';
+} from '@/fleet/components/health/use_health_filter_builders';
+import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { getAndroidColumnHeader } from '@/fleet/pages/device_list_page/android/android_fields';
 import { useDeviceDimensions } from '@/fleet/pages/device_list_page/common/use_device_dimensions';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';

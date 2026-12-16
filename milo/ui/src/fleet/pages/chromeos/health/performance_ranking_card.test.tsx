@@ -15,6 +15,7 @@
 import { UseQueryResult } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { HEALTH_COMPARISON_TOOLTIP } from '@/fleet/components/health/ranking_utils';
 import {
   GetFleetAvailabilityTrendsResponse,
   TrendlineGrouping,
@@ -23,7 +24,6 @@ import {
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 import { PerformanceRankingCard } from './performance_ranking_card';
-import { HEALTH_COMPARISON_TOOLTIP } from './ranking_utils';
 import * as UseFleetAvailabilityTrendsModule from './use_fleet_availability_trends';
 
 describe('PerformanceRankingCard', () => {

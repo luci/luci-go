@@ -18,33 +18,10 @@ import {
   findAnnotationForBucket,
   getAnnotationsInRange,
   getAnnotationTimestampMs,
-  TRENDLINE_ANNOTATIONS,
   TrendlineAnnotation,
 } from './trendline_annotations';
 
-describe('trendline_annotations SSOT', () => {
-  it('contains valid default annotations with non-empty fields and valid DateTime timestamps', () => {
-    expect(TRENDLINE_ANNOTATIONS.length).toBeGreaterThan(0);
-    for (const annotation of TRENDLINE_ANNOTATIONS) {
-      expect(annotation.title).toBeTruthy();
-      expect(annotation.description).toBeTruthy();
-      expect(annotation.timestamp).toBeInstanceOf(DateTime);
-      expect(annotation.timestamp.isValid).toBe(true);
-      const ts = getAnnotationTimestampMs(annotation);
-      expect(ts).toBeDefined();
-      expect(Number.isFinite(ts)).toBe(true);
-    }
-  });
-
-  it('includes the 2026-10-20 algorithm change annotation', () => {
-    const change = TRENDLINE_ANNOTATIONS.find(
-      (a) => a.title === 'Algorithm change',
-    );
-    expect(change).toBeDefined();
-    expect(change?.description).toContain('additional device statuses');
-    expect(change?.timestamp.toISO()).toContain('2026-10-20T18:00:00');
-  });
-
+describe('trendline_annotations helpers', () => {
   describe('getAnnotationTimestampMs', () => {
     it('returns epoch milliseconds for valid DateTime', () => {
       const dt = DateTime.fromISO('2026-10-20T12:00:00Z', { zone: 'utc' });

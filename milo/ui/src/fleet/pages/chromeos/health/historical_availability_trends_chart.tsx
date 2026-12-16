@@ -15,6 +15,16 @@
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { useMemo, useState } from 'react';
 
+import { HealthChip } from '@/fleet/components/health/health_chip';
+import { HealthTrendsCardShell } from '@/fleet/components/health/health_trends_card_shell';
+import { MultiSeriesTrendsChart } from '@/fleet/components/health/multi_series_trends_chart';
+import { TrendlineAnnotation } from '@/fleet/components/health/trendline_annotations';
+import {
+  DEFAULT_VISIBLE_SERIES_MODEL,
+  DEFAULT_VISIBLE_SERIES_POOL,
+  sortModelSeries,
+  sortPoolSeries,
+} from '@/fleet/components/health/trends_chart_data';
 import { compactToggleGroupSx } from '@/fleet/theme/recipes';
 import {
   TrendlineGrouping,
@@ -22,19 +32,7 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { BaselineChip } from './baseline_chip';
-import { HealthChip } from './health_chip';
-import { HealthTrendsCardShell } from './health_trends_card_shell';
-import { MultiSeriesTrendsChart } from './multi_series_trends_chart';
-import {
-  TRENDLINE_ANNOTATIONS,
-  TrendlineAnnotation,
-} from './trendline_annotations';
-import {
-  DEFAULT_VISIBLE_SERIES_MODEL,
-  DEFAULT_VISIBLE_SERIES_POOL,
-  sortModelSeries,
-  sortPoolSeries,
-} from './trends_chart_data';
+import { TRENDLINE_ANNOTATIONS } from './chromeos_trendline_annotations';
 import { useFleetAvailabilityTrends } from './use_fleet_availability_trends';
 
 export interface HistoricalAvailabilityTrendsChartProps {

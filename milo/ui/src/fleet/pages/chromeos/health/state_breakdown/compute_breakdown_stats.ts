@@ -112,18 +112,6 @@ export const convertProtoCountsToBreakdown = (
 };
 
 /**
- * Formats a device count nicely:
- * - Integer numbers render as whole numbers: 10 -> "10"
- * - Fractional numbers render rounded to 1 decimal place: 0.333 -> "0.3", 1.5 -> "1.5"
- */
-export const formatStateCount = (count: number): string => {
-  if (Number.isInteger(count)) {
-    return count.toLocaleString();
-  }
-  return Number(count.toFixed(1)).toLocaleString();
-};
-
-/**
  * Computes individual state counts, percentages, and category groupings
  * from a raw DeviceStateBreakdown using category-first configuration.
  */

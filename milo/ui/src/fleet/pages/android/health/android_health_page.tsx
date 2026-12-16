@@ -17,10 +17,10 @@ import { useCallback, useMemo } from 'react';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
+import { HealthTooltip } from '@/fleet/components/health/health_tooltip';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
-import { HealthTooltip } from '@/fleet/pages/chromeos/health/health_tooltip';
 import { focusRingSx } from '@/fleet/theme/recipes';
 import { WarningNotifications } from '@/fleet/utils/use_warnings';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';

@@ -16,18 +16,16 @@ import { Box, Button, ListItem, Typography } from '@mui/material';
 import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
+import { formatStateCount } from '@/fleet/components/health/breakdown_view_model';
 import {
   CohortRankingCard,
   RankingDeltaBadge,
   RankingSortSelectOption,
   RankingTabOption,
-} from '@/fleet/pages/chromeos/health/cohort_ranking_card';
-import { getHealthStatus } from '@/fleet/pages/chromeos/health/health_status_utils';
-import {
-  formatStateCount,
-  GenericSegmentedHealthBar,
-  HealthBreakdownPopover,
-} from '@/fleet/pages/chromeos/health/state_breakdown';
+} from '@/fleet/components/health/cohort_ranking_card';
+import { GenericSegmentedHealthBar } from '@/fleet/components/health/generic_segmented_health_bar';
+import { HealthBreakdownPopover } from '@/fleet/components/health/health_breakdown_popover';
+import { getHealthStatus } from '@/fleet/components/health/health_status_utils';
 import { focusRingSx, subMetricRowSx } from '@/fleet/theme/recipes';
 import { controlHeights, fontSizes, radii } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';

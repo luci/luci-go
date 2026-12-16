@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { findClosestPoint24hPrior } from '@/fleet/pages/chromeos/health/ranking_utils';
+import { findClosestPoint24hPrior } from '@/fleet/components/health/ranking_utils';
 import {
   materializeHourlyBuckets,
   parseUtcHourBucketMs,
-} from '@/fleet/pages/chromeos/health/trends_chart_data';
+} from '@/fleet/components/health/trends_chart_data';
 import {
   fleetColors,
   healthStateColors,

@@ -19,9 +19,9 @@ import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
 import {
   SavedHealthSliceDialogCopy,
   SavedHealthSliceDraft,
-} from '@/fleet/pages/chromeos/health/health_slice_dialog';
-import { HealthSlicesRibbonShell } from '@/fleet/pages/chromeos/health/health_slices_card';
-import { useSliceRibbonCrud } from '@/fleet/pages/chromeos/health/use_slice_ribbon_crud';
+} from '@/fleet/components/health/health_slice_dialog';
+import { HealthSlicesRibbonShell } from '@/fleet/components/health/health_slices_ribbon_shell';
+import { useSliceRibbonCrud } from '@/fleet/components/health/use_slice_ribbon_crud';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 import { AndroidHealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';

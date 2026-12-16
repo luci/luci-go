@@ -14,7 +14,7 @@
 
 import { Box, Typography, type SxProps, type Theme } from '@mui/material';
 
-import { HealthChip } from './health_chip';
+import { HealthChip } from '@/fleet/components/health/health_chip';
 
 export interface BaselineChipProps {
   /**

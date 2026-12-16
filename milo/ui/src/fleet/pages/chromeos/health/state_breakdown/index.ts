@@ -12,14 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export type {
-  BreakdownCategory,
-  BreakdownColumnLabels,
-  BreakdownFooterMetric,
-  BreakdownHeaderMetric,
-  BreakdownSegment,
-  HealthBreakdownViewModel,
-} from './breakdown_view_model';
 export * from './chromeos_breakdown_adapter';
 export {
   HealthStatePopover,
@@ -30,14 +22,5 @@ export {
   type SegmentedHealthBarProps,
 } from './chromeos_breakdown_wrappers';
 export * from './compute_breakdown_stats';
-export * from './generic_segmented_health_bar';
-export {
-  HealthBreakdownPopover,
-  type HealthBreakdownPopoverProps,
-} from './health_breakdown_popover';
-export * from './health_breakdown_popover_content';
-export * from './health_series_tooltip_card';
 export * from './health_state_definitions';
-export * from './health_tooltip_card';
 export * from './state_navigation_utils';
-export * from './use_popover_hover';

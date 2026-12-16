@@ -17,7 +17,7 @@ import { MouseEvent, useMemo } from 'react';
 import {
   HealthSliceCardShell,
   HealthSliceMetricBody,
-} from '@/fleet/pages/chromeos/health/health_slice_card_shell';
+} from '@/fleet/components/health/health_slice_card_shell';
 import { combineAipFiltersWithParentheses } from '@/fleet/utils/search_param';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 import {

@@ -41,7 +41,7 @@ import {
   AnnotationMarker,
   type ReferenceLineShapeProps,
 } from './annotation_marker';
-import { HealthSeriesTooltipCard } from './state_breakdown/health_series_tooltip_card';
+import { HealthSeriesTooltipCard } from './health_series_tooltip_card';
 import {
   findAnnotationForBucket,
   getAnnotationsInRange,

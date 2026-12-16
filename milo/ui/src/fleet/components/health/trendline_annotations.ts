@@ -34,23 +34,6 @@ export interface TrendlineAnnotation {
 export type TrendlineEvent = TrendlineAnnotation;
 
 /**
- * Single Source of Truth (SSOT) for trendline annotations and algorithm change markers.
- * Add new timeline events here to automatically display vertical event markers and tooltips
- * on historical availability and health trendlines.
- */
-export const TRENDLINE_ANNOTATIONS: readonly TrendlineAnnotation[] = [
-  {
-    // 2026-10-20 20:00 CEST (Europe/Warsaw, UTC+2) -> 18:00 UTC
-    timestamp: DateTime.fromISO('2026-10-20T18:00:00Z', { zone: 'utc' }),
-    title: 'Algorithm change',
-    description:
-      'Health calculation updated to include additional device statuses. An increase in health scores is expected as a result.',
-  },
-];
-
-export const TRENDLINE_EVENTS = TRENDLINE_ANNOTATIONS;
-
-/**
  * Converts an annotation's DateTime timestamp to epoch milliseconds.
  * Returns undefined if the timestamp is missing or invalid.
  */

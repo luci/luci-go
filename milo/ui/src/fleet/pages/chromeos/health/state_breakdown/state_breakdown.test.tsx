@@ -20,9 +20,12 @@ import {
   waitForElementToBeRemoved,
 } from '@testing-library/react';
 
+import { HealthBreakdownViewModel } from '@/fleet/components/health/breakdown_view_model';
+import { HealthBreakdownPopoverContent } from '@/fleet/components/health/health_breakdown_popover_content';
+import { HealthSeriesTooltipCard } from '@/fleet/components/health/health_series_tooltip_card';
+import { HealthTooltipFooterMetrics } from '@/fleet/components/health/health_tooltip_card';
 import { DeviceStateCounts } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { HealthBreakdownViewModel } from './breakdown_view_model';
 import {
   HealthStatePopover,
   HealthStatePopoverContent,
@@ -34,13 +37,10 @@ import {
   convertProtoCountsToBreakdown,
   DeviceStateBreakdown,
 } from './compute_breakdown_stats';
-import { HealthBreakdownPopoverContent } from './health_breakdown_popover_content';
-import { HealthSeriesTooltipCard } from './health_series_tooltip_card';
 import {
   HEALTH_CATEGORIES,
   STATE_VISUAL_CONFIGS,
 } from './health_state_definitions';
-import { HealthTooltipFooterMetrics } from './health_tooltip_card';
 import {
   adaptHealthFilterToDeviceList,
   getDeviceListStateUrl,

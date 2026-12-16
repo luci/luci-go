@@ -13,7 +13,6 @@
 // limitations under the License.
 
 export { HealthPage, Component, default } from './health_page';
-export { HealthChip, type HealthChipProps } from './health_chip';
 export { BaselineChip, type BaselineChipProps } from './baseline_chip';
 export {
   HealthSlicesCard,
@@ -35,16 +34,6 @@ export {
   RANKING_HOURS_WINDOW,
 } from './time_window_utils';
 export {
-  AnnotationMarker,
-  type AnnotationMarkerProps,
-  type ReferenceLineShapeProps,
-} from './annotation_marker';
-export {
   TRENDLINE_ANNOTATIONS,
   TRENDLINE_EVENTS,
-  type TrendlineAnnotation,
-  type TrendlineEvent,
-  getAnnotationTimestampMs,
-  getAnnotationsInRange,
-  findAnnotationForBucket,
-} from './trendline_annotations';
+} from './chromeos_trendline_annotations';

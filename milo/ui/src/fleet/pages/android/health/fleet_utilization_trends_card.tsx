@@ -34,11 +34,11 @@ import {
   YAxis,
 } from 'recharts';
 
-import { HealthChip } from '@/fleet/pages/chromeos/health/health_chip';
-import { HealthTrendsCardShell } from '@/fleet/pages/chromeos/health/health_trends_card_shell';
-import { MultiSeriesTrendsChart } from '@/fleet/pages/chromeos/health/multi_series_trends_chart';
-import { HealthBreakdownPopoverContent } from '@/fleet/pages/chromeos/health/state_breakdown';
-import { formatStateCount } from '@/fleet/pages/chromeos/health/state_breakdown/breakdown_view_model';
+import { formatStateCount } from '@/fleet/components/health/breakdown_view_model';
+import { HealthBreakdownPopoverContent } from '@/fleet/components/health/health_breakdown_popover_content';
+import { HealthChip } from '@/fleet/components/health/health_chip';
+import { HealthTrendsCardShell } from '@/fleet/components/health/health_trends_card_shell';
+import { MultiSeriesTrendsChart } from '@/fleet/components/health/multi_series_trends_chart';
 import {
   buildTimeAxisTicks,
   parseUtcHourBucketMs,
@@ -53,7 +53,7 @@ import {
   getTrendsAxisTickStyle,
   TIME_AXIS_HEIGHT,
   VALUE_AXIS_WIDTH,
-} from '@/fleet/pages/chromeos/health/trends_chart_data';
+} from '@/fleet/components/health/trends_chart_data';
 import { compactSelectSx, compactToggleGroupSx } from '@/fleet/theme/recipes';
 import { fleetColors, radii, toneColors } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';

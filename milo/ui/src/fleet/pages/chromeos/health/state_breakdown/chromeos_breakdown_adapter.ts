@@ -13,19 +13,18 @@
 // limitations under the License.
 
 import { healthToDeviceFilter } from '@/fleet/adapters/filter_adapters';
-import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
-
-import { getHealthStatus } from '../health_status_utils';
-
 import {
   BreakdownCategory,
   BreakdownSegment,
+  formatStateCount,
   HealthBreakdownViewModel,
-} from './breakdown_view_model';
+} from '@/fleet/components/health/breakdown_view_model';
+import { getHealthStatus } from '@/fleet/components/health/health_status_utils';
+import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
+
 import {
   computeBreakdownStats,
   DeviceStateBreakdown,
-  formatStateCount,
 } from './compute_breakdown_stats';
 import { ExactDutStateKey } from './health_state_definitions';
 import { getDeviceListStateUrl } from './state_navigation_utils';

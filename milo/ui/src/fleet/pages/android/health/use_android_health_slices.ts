@@ -15,12 +15,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
-import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
-import { toAndroidWorkspaceEnum } from '@/fleet/pages/android/repair_queue/android_workspace';
 import {
   useDefaultSliceStorage,
   useDefaultSliceSyncEffect,
-} from '@/fleet/pages/chromeos/health/use_default_slice';
+} from '@/fleet/components/health/use_default_slice';
+import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
+import { toAndroidWorkspaceEnum } from '@/fleet/pages/android/repair_queue/android_workspace';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 import {
   AndroidHealthSlice,

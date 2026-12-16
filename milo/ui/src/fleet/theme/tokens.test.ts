@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getSeriesColor } from '../pages/chromeos/health/trends_chart_data';
+import { getSeriesColor } from '../components/health/trends_chart_data';
 
 import { contrastRatio } from './color_math';
 import {

@@ -16,6 +16,18 @@ import { Box, Button, ListItem, Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
 
 import {
+  CohortRankingCard,
+  RankingDeltaBadge,
+  RankingSortSelectOption,
+  RankingTabOption,
+} from '@/fleet/components/health/cohort_ranking_card';
+import { getHealthStatus } from '@/fleet/components/health/health_status_utils';
+import {
+  calculate24hDelta,
+  DeltaCalculationResult,
+  HEALTH_COMPARISON_TOOLTIP,
+} from '@/fleet/components/health/ranking_utils';
+import {
   CHROMEOS_PLATFORM,
   generateDeviceListURL,
 } from '@/fleet/constants/paths';
@@ -27,18 +39,6 @@ import {
 } from '@/fleet/utils/search_param';
 import { TrendlineGrouping } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import {
-  CohortRankingCard,
-  RankingDeltaBadge,
-  RankingSortSelectOption,
-  RankingTabOption,
-} from './cohort_ranking_card';
-import { getHealthStatus } from './health_status_utils';
-import {
-  calculate24hDelta,
-  DeltaCalculationResult,
-  HEALTH_COMPARISON_TOOLTIP,
-} from './ranking_utils';
 import {
   convertProtoCountsToBreakdown,
   DeviceStateBreakdown,

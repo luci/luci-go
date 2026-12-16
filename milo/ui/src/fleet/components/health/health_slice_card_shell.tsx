@@ -45,13 +45,11 @@ import {
   toneColors,
 } from '@/fleet/theme/tokens';
 
+import { HealthBreakdownViewModel } from './breakdown_view_model';
+import { GenericSegmentedHealthBar } from './generic_segmented_health_bar';
+import { HealthBreakdownPopover } from './health_breakdown_popover';
 import { SavedHealthSliceLike } from './health_slice_dialog';
 import { getHealthStatus } from './health_status_utils';
-import {
-  GenericSegmentedHealthBar,
-  HealthBreakdownPopover,
-  HealthBreakdownViewModel,
-} from './state_breakdown';
 
 export interface HealthSliceCardShellProps<T extends SavedHealthSliceLike> {
   readonly slice: T;

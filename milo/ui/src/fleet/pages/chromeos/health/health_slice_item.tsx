@@ -15,6 +15,10 @@
 import { DragEvent, MouseEvent, useMemo } from 'react';
 
 import { healthToDeviceFilter } from '@/fleet/adapters/filter_adapters';
+import {
+  HealthSliceCardShell,
+  HealthSliceMetricBody,
+} from '@/fleet/components/health/health_slice_card_shell';
 import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { combineAipFiltersWithParentheses } from '@/fleet/utils/search_param';
 import {
@@ -24,10 +28,6 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { BaselineChip } from './baseline_chip';
-import {
-  HealthSliceCardShell,
-  HealthSliceMetricBody,
-} from './health_slice_card_shell';
 import {
   buildChromeOsBreakdownViewModel,
   convertProtoCountsToBreakdown,

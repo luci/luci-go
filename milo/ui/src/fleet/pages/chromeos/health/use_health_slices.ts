@@ -14,13 +14,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
-import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
-
 import {
   useDefaultSliceStorage,
   useDefaultSliceSyncEffect,
-} from './use_default_slice';
+} from '@/fleet/components/health/use_default_slice';
+import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
+import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 export const HEALTH_SLICES_QUERY_KEY = ['ListHealthSlices'];
 export const DEFAULT_SLICE_STORAGE_KEY =
