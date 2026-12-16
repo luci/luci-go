@@ -24,7 +24,6 @@ import (
 
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -32,6 +31,7 @@ import (
 
 	configpb "go.chromium.org/luci/swarming/proto/config"
 	internalspb "go.chromium.org/luci/swarming/proto/internals"
+	"go.chromium.org/luci/swarming/server/cfg"
 	"go.chromium.org/luci/swarming/server/cfg/cfgtest"
 	"go.chromium.org/luci/swarming/server/model"
 	"go.chromium.org/luci/swarming/server/tqtasks"
@@ -40,14 +40,16 @@ import (
 func TestEnqueueTasks(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) (context.Context, time.Time, *tqtasks.TestingState, *cfg.Provider) {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		now := testclock.TestRecentTimeUTC
 		ctx, _ = testclock.UseTime(ctx, now)
 		ctx, tqt := tqtasks.TestingContext(ctx)
 
-		cfg := cfgtest.NewMockedConfigs()
-		poolCfg := cfg.MockPool("pool", "project:realm")
+		mockCfg := cfgtest.NewMockedConfigs()
+		poolCfg := mockCfg.MockPool("pool", "project:realm")
 		poolCfg.RbeMigration = &configpb.Pool_RBEMigration{
 			RbeInstance: "rbe-instance",
 			BotModeAllocation: []*configpb.Pool_RBEMigration_BotModeAllocation{
@@ -58,9 +60,9 @@ func TestEnqueueTasks(t *testing.T) {
 			},
 			EffectiveBotIdDimension: "dut_id",
 		}
-		cfg.MockBot("bot1", "pool")
+		mockCfg.MockBot("bot1", "pool")
 
-		cfg.MockPool("pool-2", "project:realm").RbeMigration = &configpb.Pool_RBEMigration{
+		mockCfg.MockPool("pool-2", "project:realm").RbeMigration = &configpb.Pool_RBEMigration{
 			RbeInstance: "rbe-instance",
 			BotModeAllocation: []*configpb.Pool_RBEMigration_BotModeAllocation{
 				{
@@ -70,12 +72,57 @@ func TestEnqueueTasks(t *testing.T) {
 			},
 			// No EffectiveBotIdDimension here.
 		}
-		cfg.MockBot("conflicting", "pool", "pool:pool-2")
+		mockCfg.MockBot("conflicting", "pool", "pool:pool-2")
 
-		p := cfgtest.MockConfigs(ctx, cfg)
+		p := cfgtest.MockConfigs(ctx, mockCfg)
+		return ctx, now, tqt, p
+	}
 
-		t.Run("EnqueueCancel", func(t *ftt.Test) {
-			tID := "65aba3a3e6b99310"
+	t.Run("EnqueueCancel", func(t *testing.T) {
+		ctx, now, tqt, _ := setup(t)
+		tID := "65aba3a3e6b99310"
+		reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
+		tr := &model.TaskRequest{
+			Key:         reqKey,
+			RBEInstance: "rbe-instance",
+			TaskSlices: []model.TaskSlice{
+				{
+					Properties: model.TaskProperties{
+						Dimensions: model.TaskDimensions{
+							"d1": {"v1", "v2"},
+						},
+					},
+				},
+			},
+			Name: "task",
+		}
+		ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
+		ttr := &model.TaskToRun{
+			Key:            ttrKey,
+			RBEReservation: "rbe-reservation",
+		}
+		txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+			return EnqueueRBECancel(ctx, tqt.TQ, tr, ttr)
+		}, nil)
+		assert.NoErr(t, txErr)
+		assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
+
+		expected := &internalspb.CancelRBETask{
+			RbeInstance:   "rbe-instance",
+			ReservationId: "rbe-reservation",
+			DebugInfo: &internalspb.CancelRBETask_DebugInfo{
+				Created:  timestamppb.New(now),
+				TaskName: "task",
+			},
+		}
+		actual := tqt.Payloads()[0].(*internalspb.CancelRBETask)
+		assert.Loosely(t, actual, should.Match(expected))
+	})
+
+	t.Run("EnqueueRBENew", func(t *testing.T) {
+		t.Run("OK", func(t *testing.T) {
+			ctx, now, tqt, p := setup(t)
+			tID := "65aba3a3e6b69310"
 			reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
 			tr := &model.TaskRequest{
 				Key:         reqKey,
@@ -84,12 +131,18 @@ func TestEnqueueTasks(t *testing.T) {
 					{
 						Properties: model.TaskProperties{
 							Dimensions: model.TaskDimensions{
-								"d1": {"v1", "v2"},
+								"d1": {"v1", "v2|v3"},
+								"id": {"bot1"},
 							},
+							ExecutionTimeoutSecs: 3600,
+							GracePeriodSecs:      300,
 						},
+						WaitForCapacity: true,
 					},
 				},
-				Name: "task",
+				Name:                "task",
+				Priority:            30,
+				SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
 			}
 			ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
 			ttr := &model.TaskToRun{
@@ -97,201 +150,156 @@ func TestEnqueueTasks(t *testing.T) {
 				RBEReservation: "rbe-reservation",
 			}
 			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-				return EnqueueRBECancel(ctx, tqt.TQ, tr, ttr)
+				return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
 			}, nil)
 			assert.NoErr(t, txErr)
 			assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
 
-			expected := &internalspb.CancelRBETask{
-				RbeInstance:   "rbe-instance",
-				ReservationId: "rbe-reservation",
-				DebugInfo: &internalspb.CancelRBETask_DebugInfo{
-					Created:  timestamppb.New(now),
-					TaskName: "task",
+			expected := &internalspb.EnqueueRBETask{
+				Payload: &internalspb.TaskPayload{
+					ReservationId:  "rbe-reservation",
+					TaskId:         tID,
+					SliceIndex:     0,
+					TaskToRunShard: 5,
+					TaskToRunId:    1,
+					DebugInfo: &internalspb.TaskPayload_DebugInfo{
+						Created:  timestamppb.New(now),
+						TaskName: "task",
+					},
 				},
+				RbeInstance:    "rbe-instance",
+				Expiry:         timestamppb.New(ttr.Expiration.Get()),
+				RequestedBotId: "bot1",
+				Constraints: []*internalspb.EnqueueRBETask_Constraint{
+					{Key: "d1", AllowedValues: []string{"v1"}},
+					{Key: "d1", AllowedValues: []string{"v2", "v3"}},
+				},
+				Priority:            30,
+				SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
+				ExecutionTimeout:    durationpb.New(time.Duration(3930) * time.Second),
+				WaitForCapacity:     true,
 			}
-			actual := tqt.Payloads()[0].(*internalspb.CancelRBETask)
+			actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
 			assert.Loosely(t, actual, should.Match(expected))
 		})
 
-		t.Run("EnqueueRBENew", func(t *ftt.Test) {
-			t.Run("OK", func(t *ftt.Test) {
-				tID := "65aba3a3e6b69310"
-				reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
-				tr := &model.TaskRequest{
-					Key:         reqKey,
-					RBEInstance: "rbe-instance",
-					TaskSlices: []model.TaskSlice{
-						{
-							Properties: model.TaskProperties{
-								Dimensions: model.TaskDimensions{
-									"d1": {"v1", "v2|v3"},
-									"id": {"bot1"},
-								},
-								ExecutionTimeoutSecs: 3600,
-								GracePeriodSecs:      300,
+		t.Run("Conflicting RBE config", func(t *testing.T) {
+			ctx, _, tqt, p := setup(t)
+			tID := "65aba3a3e6b69310"
+			reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
+			tr := &model.TaskRequest{
+				Key:         reqKey,
+				RBEInstance: "rbe-instance",
+				TaskSlices: []model.TaskSlice{
+					{
+						Properties: model.TaskProperties{
+							Dimensions: model.TaskDimensions{
+								"d1": {"v1", "v2|v3"},
+								"id": {"conflicting"},
 							},
-							WaitForCapacity: true,
+							ExecutionTimeoutSecs: 3600,
+							GracePeriodSecs:      300,
 						},
+						WaitForCapacity: true,
 					},
-					Name:                "task",
-					Priority:            30,
-					SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
-				}
-				ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
-				ttr := &model.TaskToRun{
-					Key:            ttrKey,
-					RBEReservation: "rbe-reservation",
-				}
-				txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
-				}, nil)
-				assert.NoErr(t, txErr)
-				assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
+				},
+				Name:                "task",
+				Priority:            30,
+				SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
+			}
+			ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
+			ttr := &model.TaskToRun{
+				Key:            ttrKey,
+				RBEReservation: "rbe-reservation",
+			}
+			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
+			}, nil)
+			assert.That(t, errors.Is(txErr, ErrBadReservation), should.BeTrue)
+			assert.That(t, txErr, should.ErrLike(`conflicting RBE config for bot "conflicting"`))
+		})
 
-				expected := &internalspb.EnqueueRBETask{
-					Payload: &internalspb.TaskPayload{
-						ReservationId:  "rbe-reservation",
-						TaskId:         tID,
-						SliceIndex:     0,
-						TaskToRunShard: 5,
-						TaskToRunId:    1,
-						DebugInfo: &internalspb.TaskPayload_DebugInfo{
-							Created:  timestamppb.New(now),
-							TaskName: "task",
-						},
-					},
-					RbeInstance:    "rbe-instance",
-					Expiry:         timestamppb.New(ttr.Expiration.Get()),
-					RequestedBotId: "bot1",
-					Constraints: []*internalspb.EnqueueRBETask_Constraint{
-						{Key: "d1", AllowedValues: []string{"v1"}},
-						{Key: "d1", AllowedValues: []string{"v2", "v3"}},
-					},
-					Priority:            30,
-					SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
-					ExecutionTimeout:    durationpb.New(time.Duration(3930) * time.Second),
-					WaitForCapacity:     true,
-				}
-				actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
-				assert.Loosely(t, actual, should.Match(expected))
-			})
-
-			t.Run("Conflicting RBE config", func(t *ftt.Test) {
-				tID := "65aba3a3e6b69310"
-				reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
-				tr := &model.TaskRequest{
-					Key:         reqKey,
-					RBEInstance: "rbe-instance",
-					TaskSlices: []model.TaskSlice{
-						{
-							Properties: model.TaskProperties{
-								Dimensions: model.TaskDimensions{
-									"d1": {"v1", "v2|v3"},
-									"id": {"conflicting"},
-								},
-								ExecutionTimeoutSecs: 3600,
-								GracePeriodSecs:      300,
+		t.Run("OK_with_effective_bot_id", func(t *testing.T) {
+			ctx, _, tqt, p := setup(t)
+			tID := "65aba3a3e6b69320"
+			reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
+			tr := &model.TaskRequest{
+				Key:         reqKey,
+				RBEInstance: "rbe-instance",
+				TaskSlices: []model.TaskSlice{
+					{
+						Properties: model.TaskProperties{
+							Dimensions: model.TaskDimensions{
+								"d1":     {"v1", "v2|v3"},
+								"pool":   {"pool"},
+								"dut_id": {"dut1"},
 							},
-							WaitForCapacity: true,
+							ExecutionTimeoutSecs: 3600,
+							GracePeriodSecs:      300,
 						},
 					},
-					Name:                "task",
-					Priority:            30,
-					SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
-				}
-				ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
-				ttr := &model.TaskToRun{
-					Key:            ttrKey,
-					RBEReservation: "rbe-reservation",
-				}
-				txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
-				}, nil)
-				assert.That(t, errors.Is(txErr, ErrBadReservation), should.BeTrue)
-				assert.That(t, txErr, should.ErrLike(`conflicting RBE config for bot "conflicting"`))
-			})
+				},
+				Name:                "task",
+				Priority:            30,
+				SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
+			}
+			ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
+			ttr := &model.TaskToRun{
+				Key:            ttrKey,
+				RBEReservation: "rbe-reservation",
+			}
+			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
+			}, nil)
+			assert.NoErr(t, txErr)
+			assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
 
-			t.Run("OK_with_effective_bot_id", func(t *ftt.Test) {
-				tID := "65aba3a3e6b69320"
-				reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
-				tr := &model.TaskRequest{
-					Key:         reqKey,
-					RBEInstance: "rbe-instance",
-					TaskSlices: []model.TaskSlice{
-						{
-							Properties: model.TaskProperties{
-								Dimensions: model.TaskDimensions{
-									"d1":     {"v1", "v2|v3"},
-									"pool":   {"pool"},
-									"dut_id": {"dut1"},
-								},
-								ExecutionTimeoutSecs: 3600,
-								GracePeriodSecs:      300,
+			actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
+			assert.That(t, actual.RequestedBotId, should.Equal("pool:dut_id:dut1"))
+		})
+
+		t.Run("OK_with_effective_bot_id_from_bot", func(t *testing.T) {
+			ctx, _, tqt, p := setup(t)
+			botInfo := &model.BotInfo{
+				Key:               model.BotInfoKey(ctx, "bot1"),
+				RBEEffectiveBotID: "pool:dut_id:dut1",
+			}
+			assert.NoErr(t, datastore.Put(ctx, botInfo))
+
+			tID := "65aba3a3e6b69330"
+			reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
+			tr := &model.TaskRequest{
+				Key:         reqKey,
+				RBEInstance: "rbe-instance",
+				TaskSlices: []model.TaskSlice{
+					{
+						Properties: model.TaskProperties{
+							Dimensions: model.TaskDimensions{
+								"d1": {"v1", "v2|v3"},
+								"id": {"bot1"},
 							},
+							ExecutionTimeoutSecs: 3600,
+							GracePeriodSecs:      300,
 						},
 					},
-					Name:                "task",
-					Priority:            30,
-					SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
-				}
-				ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
-				ttr := &model.TaskToRun{
-					Key:            ttrKey,
-					RBEReservation: "rbe-reservation",
-				}
-				txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
-				}, nil)
-				assert.NoErr(t, txErr)
-				assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
+				},
+				Name:                "task",
+				Priority:            30,
+				SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
+			}
+			ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
+			ttr := &model.TaskToRun{
+				Key:            ttrKey,
+				RBEReservation: "rbe-reservation",
+			}
+			txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
+			}, nil)
+			assert.NoErr(t, txErr)
+			assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
 
-				actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
-				assert.That(t, actual.RequestedBotId, should.Equal("pool:dut_id:dut1"))
-			})
-
-			t.Run("OK_with_effective_bot_id_from_bot", func(t *ftt.Test) {
-				botInfo := &model.BotInfo{
-					Key:               model.BotInfoKey(ctx, "bot1"),
-					RBEEffectiveBotID: "pool:dut_id:dut1",
-				}
-				assert.NoErr(t, datastore.Put(ctx, botInfo))
-
-				tID := "65aba3a3e6b69330"
-				reqKey, _ := model.TaskIDToRequestKey(ctx, tID)
-				tr := &model.TaskRequest{
-					Key:         reqKey,
-					RBEInstance: "rbe-instance",
-					TaskSlices: []model.TaskSlice{
-						{
-							Properties: model.TaskProperties{
-								Dimensions: model.TaskDimensions{
-									"d1": {"v1", "v2|v3"},
-									"id": {"bot1"},
-								},
-								ExecutionTimeoutSecs: 3600,
-								GracePeriodSecs:      300,
-							},
-						},
-					},
-					Name:                "task",
-					Priority:            30,
-					SchedulingAlgorithm: configpb.Pool_SCHEDULING_ALGORITHM_FIFO,
-				}
-				ttrKey, _ := model.TaskRequestToToRunKey(ctx, tr, 0)
-				ttr := &model.TaskToRun{
-					Key:            ttrKey,
-					RBEReservation: "rbe-reservation",
-				}
-				txErr := datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					return EnqueueRBENew(ctx, tqt.TQ, tr, ttr, p.Cached(ctx))
-				}, nil)
-				assert.NoErr(t, txErr)
-				assert.Loosely(t, tqt.PendingAll(), should.HaveLength(1))
-
-				actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
-				assert.That(t, actual.RequestedBotId, should.Equal("pool:dut_id:dut1"))
-			})
+			actual := tqt.Payloads()[0].(*internalspb.EnqueueRBETask)
+			assert.That(t, actual.RequestedBotId, should.Equal("pool:dut_id:dut1"))
 		})
 	})
 }
