@@ -127,15 +127,19 @@ function promptForToken(clientId: string): Promise<string> {
   });
 }
 
+export function hasCachedFleetGoogleAccessToken(): boolean {
+  return Boolean(
+    cachedToken &&
+      cachedToken.expiresAtMs > Date.now() + TOKEN_EXPIRY_BUFFER_MS,
+  );
+}
+
 /** Returns a cached or freshly prompted Drive access token for the user. */
 export function requestFleetGoogleAccessToken(
   options: { readonly forceRefresh?: boolean } = {},
 ): Promise<string> {
   if (options.forceRefresh) cachedToken = null;
-  if (
-    cachedToken &&
-    cachedToken.expiresAtMs > Date.now() + TOKEN_EXPIRY_BUFFER_MS
-  ) {
+  if (hasCachedFleetGoogleAccessToken() && cachedToken) {
     return Promise.resolve(cachedToken.token);
   }
   if (inFlightTokenPromise) return inFlightTokenPromise;

@@ -183,8 +183,8 @@ describe('<ChromeOSDevicesPage />', () => {
     const exportButton = screen.getByText('Export');
     fireEvent.click(exportButton);
 
-    // Find and click "Export all (CSV)" menu item
-    const exportAllItem = await screen.findByText('Export all (CSV)');
+    // Find and click "All matching rows (CSV)" menu item
+    const exportAllItem = await screen.findByText('All matching rows (CSV)');
     await act(async () => {
       fireEvent.click(exportAllItem);
     });

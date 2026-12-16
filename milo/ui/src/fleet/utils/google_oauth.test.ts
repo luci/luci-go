@@ -16,6 +16,7 @@ import {
   DRIVE_FILE_OAUTH_SCOPE,
   fetchWithFleetGoogleOAuth,
   GoogleOAuthPopupBlockedError,
+  hasCachedFleetGoogleAccessToken,
   preloadGoogleGisScript,
   requestFleetGoogleAccessToken,
   resetFleetGoogleOAuthCacheForTesting,
@@ -118,7 +119,9 @@ describe('google_oauth', () => {
       cfg.callback({ access_token: `tok-${++seq}`, expires_in: '1800' }),
     );
 
+    expect(hasCachedFleetGoogleAccessToken()).toBe(false);
     await expect(requestFleetGoogleAccessToken()).resolves.toBe('tok-1');
+    expect(hasCachedFleetGoogleAccessToken()).toBe(true);
     expect(initTokenClient).toHaveBeenCalledWith(
       expect.objectContaining({
         client_id: 'client-123.apps.googleusercontent.com',
@@ -128,9 +131,11 @@ describe('google_oauth', () => {
     );
 
     nowMs += 1_800_000 - TOKEN_EXPIRY_BUFFER_MS - 1000;
+    expect(hasCachedFleetGoogleAccessToken()).toBe(true);
     await expect(requestFleetGoogleAccessToken()).resolves.toBe('tok-1');
 
     nowMs += 2000;
+    expect(hasCachedFleetGoogleAccessToken()).toBe(false);
     await expect(requestFleetGoogleAccessToken()).resolves.toBe('tok-2');
     await expect(
       requestFleetGoogleAccessToken({ forceRefresh: true }),

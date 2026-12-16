@@ -511,9 +511,9 @@ describe('<AndroidDevicesPage /> Integration', () => {
 
     fireEvent.click(screen.getByText('Export'));
     expect(
-      await screen.findByText('Export current page (CSV)'),
+      await screen.findByText('Current page (1) (CSV)'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Export selected (CSV)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Selected rows/)).not.toBeInTheDocument();
   });
 
   it('clears row selection when changing page size', async () => {
@@ -554,8 +554,8 @@ describe('<AndroidDevicesPage /> Integration', () => {
 
     fireEvent.click(screen.getByText('Export'));
     expect(
-      await screen.findByText('Export current page (CSV)'),
+      await screen.findByText('Current page (1) (CSV)'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Export selected (CSV)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Selected rows/)).not.toBeInTheDocument();
   });
 });

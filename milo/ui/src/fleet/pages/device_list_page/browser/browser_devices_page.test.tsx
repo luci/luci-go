@@ -197,8 +197,8 @@ describe('<BrowserDevicesPage />', () => {
     const exportButton = await screen.findByText('Export');
     fireEvent.click(exportButton);
 
-    // Find and click "Export all (CSV)" menu item
-    const exportAllItem = await screen.findByText('Export all (CSV)');
+    // Find and click "All matching rows (CSV)" menu item
+    const exportAllItem = await screen.findByText('All matching rows (CSV)');
     fireEvent.click(exportAllItem);
 
     // Verify that exportAs was called (which means export completed)
