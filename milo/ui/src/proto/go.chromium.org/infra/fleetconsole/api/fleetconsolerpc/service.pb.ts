@@ -141,6 +141,8 @@ import {
   UpdateIrmIncidentResponse,
   UpdatePriorityRuleRequest,
   UpdatePriorityRuleResponse,
+  UpdateRepairActionsRequest,
+  UpdateRepairActionsResponse,
 } from "./chromeos.pb";
 import { ListCustomerSlosRequest, ListCustomerSlosResponse } from "./customer_slos.pb";
 import {
@@ -470,6 +472,7 @@ export interface FleetConsole {
   ListRepairQueue(request: ListRepairQueueRequest): Promise<ListRepairQueueResponse>;
   ClaimRepairTask(request: ClaimRepairTaskRequest): Promise<ClaimRepairTaskResponse>;
   UnclaimRepairTask(request: UnclaimRepairTaskRequest): Promise<UnclaimRepairTaskResponse>;
+  UpdateRepairActions(request: UpdateRepairActionsRequest): Promise<UpdateRepairActionsResponse>;
   ListPriorityRules(request: ListPriorityRulesRequest): Promise<ListPriorityRulesResponse>;
   CreatePriorityRule(request: CreatePriorityRuleRequest): Promise<CreatePriorityRuleResponse>;
   UpdatePriorityRule(request: UpdatePriorityRuleRequest): Promise<UpdatePriorityRuleResponse>;
@@ -580,6 +583,7 @@ export class FleetConsoleClientImpl implements FleetConsole {
     this.ListRepairQueue = this.ListRepairQueue.bind(this);
     this.ClaimRepairTask = this.ClaimRepairTask.bind(this);
     this.UnclaimRepairTask = this.UnclaimRepairTask.bind(this);
+    this.UpdateRepairActions = this.UpdateRepairActions.bind(this);
     this.ListPriorityRules = this.ListPriorityRules.bind(this);
     this.CreatePriorityRule = this.CreatePriorityRule.bind(this);
     this.UpdatePriorityRule = this.UpdatePriorityRule.bind(this);
@@ -904,6 +908,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     const data = UnclaimRepairTaskRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "UnclaimRepairTask", data);
     return promise.then((data) => UnclaimRepairTaskResponse.fromJSON(data));
+  }
+
+  UpdateRepairActions(request: UpdateRepairActionsRequest): Promise<UpdateRepairActionsResponse> {
+    const data = UpdateRepairActionsRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "UpdateRepairActions", data);
+    return promise.then((data) => UpdateRepairActionsResponse.fromJSON(data));
   }
 
   ListPriorityRules(request: ListPriorityRulesRequest): Promise<ListPriorityRulesResponse> {

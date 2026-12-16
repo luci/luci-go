@@ -16,7 +16,10 @@ import {
   aPriorityRule,
   aRepairQueueItem,
 } from '@/fleet/testing_tools/builders/repair_queue_item_builder';
-import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  Platform,
+  RepairActionType,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { given } from './chromeos_repair_dashboard_given';
 import { then } from './chromeos_repair_dashboard_then';
@@ -690,16 +693,23 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
   });
 
   describe('Repair Actions modal', () => {
-    it('shows claim-gated Repair Actions column and opens modal only for tasks claimed by the current user', async () => {
+    it('gates Repair Actions by claim owner and shows read-only handoff icons on other technicians rows', async () => {
       given.authenticatedAs('user:tech@google.com', 'tech@google.com');
       given.repairActionsEnabled();
       given.repairQueue([
         aRepairQueueItem(1)
           .withDutId('chromeos15-row2-rack3-host4')
-          .unclaimed(),
+          .unclaimed()
+          .withRepairActions([
+            RepairActionType.REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE,
+          ]),
         aRepairQueueItem(2)
           .withDutId('chromeos15-row2-rack3-host5')
-          .claimedBy('other@google.com'),
+          .claimedBy('other@google.com')
+          .withRepairActions([
+            RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+            RepairActionType.REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP,
+          ]),
         aRepairQueueItem(3)
           .withDutId('chromeos15-row2-rack3-host6')
           .claimedBy('tech@google.com'),
@@ -721,7 +731,14 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
         'Priority Score',
       ]);
       await then.repairActionsButtonIsNotVisible('chromeos15-row2-rack3-host4');
+      await then.rowHasReadOnlyRepairActions('chromeos15-row2-rack3-host4', [
+        'Reboot Labstn',
+      ]);
       await then.repairActionsButtonIsNotVisible('chromeos15-row2-rack3-host5');
+      await then.rowHasReadOnlyRepairActions('chromeos15-row2-rack3-host5', [
+        'Cycle DUT',
+        'Swap Servo',
+      ]);
       await then.repairActionsButtonIsVisible('chromeos15-row2-rack3-host6');
 
       await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
@@ -729,6 +746,76 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
 
       await when.userClosesRepairActionsModal();
       await then.repairActionsModalIsClosed();
+    });
+
+    it('logs repeated actions, shows repeat badges and Done strip, and supports 1-click undo from both modal and table row', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+      );
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+      );
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG,
+      );
+
+      await then.repairActionTileShowsRepeatCount(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+        2,
+      );
+      await then.modalDoneStepsAre(['Cycle DUT', 'Cycle DUT', 'Replug Servo']);
+
+      await when.userUndoesModalDoneStep(1);
+      await then.modalDoneStepsAre(['Cycle DUT', 'Replug Servo']);
+      await then.repairActionTileShowsRepeatCount(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+        1,
+      );
+
+      await when.userClosesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', [
+        'Cycle DUT',
+        'Replug Servo',
+      ]);
+
+      await when.userUndoesRowRepairAction('chromeos15-row2-rack3-host6', 0);
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', [
+        'Replug Servo',
+      ]);
+    });
+
+    it('optimistically logs an action and rolls back when UpdateRepairActions fails', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      const updateRpc = given.deferredRpc('UpdateRepairActions');
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+      );
+
+      await then.modalDoneStepsAre(['Cycle DUT']);
+
+      await updateRpc.rejectWithError(7, 'Permission denied');
+      await then.modalHasNoDoneSteps();
     });
   });
 });

@@ -21,6 +21,8 @@ import {
   RepairQueueItem,
   UnclaimRepairTaskRequest,
   UnclaimRepairTaskResponse,
+  UpdateRepairActionsRequest,
+  UpdateRepairActionsResponse,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { useRepairLab } from './use_repair_lab';
@@ -77,6 +79,27 @@ export const useUnclaimRepairTask = (
       ...item,
       claimedBy: '',
       claimedAt: undefined,
+    }),
+    onError: options?.onError,
+  });
+};
+
+export const useUpdateRepairActions = (
+  options?: UseRepairTaskMutationOptions,
+) => {
+  const client = useFleetConsoleClient();
+
+  return useRepairQueueOptimisticMutation<
+    UpdateRepairActionsResponse,
+    UpdateRepairActionsRequest,
+    RepairQueueItem
+  >({
+    queryKey: REPAIR_QUEUE_QUERY_KEY,
+    mutationFn: (req: UpdateRepairActionsRequest) =>
+      client.UpdateRepairActions(req),
+    updateItem: (item, req) => ({
+      ...item,
+      repairActions: req.repairActions,
     }),
     onError: options?.onError,
   });

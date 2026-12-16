@@ -13,48 +13,58 @@
 // limitations under the License.
 
 import AddIcon from '@mui/icons-material/Add';
-import {
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Link,
-  Tooltip,
-} from '@mui/material';
-import { MouseEvent, useState } from 'react';
+import CloseIcon from '@mui/icons-material/Close';
+import { Box, ButtonBase, IconButton, Tooltip } from '@mui/material';
+import { MouseEvent, useMemo, useState } from 'react';
 
-import { generateChromeOsDeviceDetailsURL } from '@/fleet/constants/paths';
 import { focusRingSx } from '@/fleet/theme/recipes';
 import {
-  borders,
   controlHeights,
+  elevations,
   fleetColors,
-  fontFamilies,
-  fontSizes,
   iconSizes,
   radii,
+  toneColors,
 } from '@/fleet/theme/tokens';
-import { RepairQueueItem } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  RepairActionEntry,
+  RepairActionType,
+  RepairQueueItem,
+  UpdateRepairActionsRequest,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { RepairActionIcon } from './repair_action_icon';
+import { REPAIR_ACTION_BY_TYPE } from './repair_actions';
+import { RepairActionsDialog } from './repair_actions_dialog';
 import { isClaimedByCurrentUser } from './utils';
 
 export interface RepairActionsCellProps {
   readonly row: RepairQueueItem;
   readonly currentUser?: string;
+  readonly onUpdateActions?: (req: UpdateRepairActionsRequest) => void;
+  readonly isPending?: boolean;
 }
 
-const ClaimedRepairActionsCell = ({
-  row,
-}: {
-  readonly row: RepairQueueItem;
-}) => {
-  const [open, setOpen] = useState(false);
+interface ClaimedRepairActionsTriggerProps {
+  readonly taskId: string;
+  readonly deviceId: string;
+  readonly hostLabel: string;
+  readonly actions: readonly RepairActionEntry[];
+  readonly isPending: boolean;
+  readonly onAddAction: (actionType: RepairActionType) => void;
+  readonly onRemoveAt: (index: number) => void;
+}
 
-  const deviceId = (row.deviceId ?? '').trim();
-  const hostLabel = deviceId || row.dutId || row.taskId;
+const ClaimedRepairActionsTrigger = ({
+  taskId,
+  deviceId,
+  hostLabel,
+  actions,
+  isPending,
+  onAddAction,
+  onRemoveAt,
+}: ClaimedRepairActionsTriggerProps) => {
+  const [open, setOpen] = useState(false);
 
   const handleOpen = (event: MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -66,18 +76,12 @@ const ClaimedRepairActionsCell = ({
   };
 
   return (
-    <Box
-      onClick={(e) => e.stopPropagation()}
-      sx={{
-        display: 'inline-flex',
-        alignItems: 'center',
-      }}
-    >
+    <>
       <Tooltip title="Repair actions" arrow>
         <IconButton
           size="small"
           aria-label={`Repair actions for ${hostLabel}`}
-          data-testid={`open-repair-actions-modal-${row.taskId}`}
+          data-testid={`open-repair-actions-modal-${taskId}`}
           onClick={handleOpen}
           sx={{
             ...focusRingSx,
@@ -103,103 +107,175 @@ const ClaimedRepairActionsCell = ({
       </Tooltip>
 
       {open && (
-        <Dialog
+        <RepairActionsDialog
           open
+          deviceId={deviceId}
+          hostLabel={hostLabel}
+          actions={actions}
+          isPending={isPending}
+          onAddAction={onAddAction}
+          onRemoveAt={onRemoveAt}
           onClose={handleClose}
-          maxWidth="xl"
-          fullWidth
-          data-testid="repair-actions-modal"
-          PaperProps={{
-            sx: {
-              width: '92vw',
-              maxWidth: 1480,
-              borderRadius: radii.md,
-            },
-          }}
-        >
-          <DialogTitle
-            sx={{
-              fontWeight: 700,
-              fontSize: fontSizes.title,
-              pb: 1,
-              pt: 1.5,
-              px: 2.5,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1.25,
-            }}
-          >
-            <span>Repair Actions</span>
-            {deviceId ? (
-              <Link
-                href={generateChromeOsDeviceDetailsURL(deviceId)}
-                target="_blank"
-                rel="noopener noreferrer"
-                underline="hover"
-                data-testid="repair-actions-dut-link"
-                sx={{
-                  fontFamily: fontFamilies.mono,
-                  fontWeight: 400,
-                  fontSize: fontSizes.body,
-                  color: 'primary.main',
-                }}
-              >
-                {deviceId}
-              </Link>
-            ) : (
-              <Box
-                component="span"
-                data-testid="repair-actions-dut-label"
-                sx={{
-                  fontFamily: fontFamilies.mono,
-                  fontWeight: 400,
-                  fontSize: fontSizes.body,
-                  color: fleetColors.textSecondary,
-                }}
-              >
-                {hostLabel}
-              </Box>
-            )}
-          </DialogTitle>
-
-          <DialogContent sx={{ px: 3, py: 2 }} />
-
-          <DialogActions
-            sx={{
-              px: 2.5,
-              py: 1.25,
-              borderTop: borders.divider,
-            }}
-          >
-            <Button
-              disableElevation
-              variant="contained"
-              onClick={handleClose}
-              data-testid="repair-actions-close-btn"
-              sx={{ textTransform: 'none' }}
-            >
-              Close
-            </Button>
-          </DialogActions>
-        </Dialog>
+        />
       )}
-    </Box>
+    </>
   );
 };
 
 /**
  * Claim-gated Repair Actions cell for the ChromeOS Manual Repair Queue.
  *
- * Unclaimed rows and rows claimed by other technicians stay empty. Rows
- * claimed by the current user mount `ClaimedRepairActionsCell` so unclaiming
- * unmounts the dialog state automatically.
+ * - Empty unclaimed or other-technician rows stay empty.
+ * - Unclaimed rows or rows claimed by another technician that have logged
+ *   actions show them read-only for shift-handoff context.
+ * - Rows claimed by the current user show logged action icons (with 1-click
+ *   hover undo) and mount `ClaimedRepairActionsTrigger` so unclaiming resets
+ *   the dialog state automatically.
  */
 export const RepairActionsCell = ({
   row,
   currentUser = '',
+  onUpdateActions,
+  isPending = false,
 }: RepairActionsCellProps) => {
-  if (!isClaimedByCurrentUser(row.claimedBy, currentUser)) {
+  const actions = useMemo(() => row.repairActions ?? [], [row.repairActions]);
+
+  const isMine = isClaimedByCurrentUser(row.claimedBy, currentUser);
+  if (!isMine && actions.length === 0) {
     return null;
   }
-  return <ClaimedRepairActionsCell row={row} />;
+
+  const deviceId = (row.deviceId ?? '').trim();
+  const hostLabel = deviceId || row.dutId || row.taskId;
+
+  const emitActions = (nextActions: RepairActionEntry[]) => {
+    onUpdateActions?.(
+      UpdateRepairActionsRequest.fromPartial({
+        taskId: row.taskId,
+        repairActions: nextActions,
+      }),
+    );
+  };
+
+  const handleAddAction = (actionType: RepairActionType) => {
+    const nextActions: RepairActionEntry[] = [
+      ...actions,
+      RepairActionEntry.fromPartial({ actionType }),
+    ];
+    emitActions(nextActions);
+  };
+
+  const handleRemoveAt = (index: number) => {
+    const nextActions = actions.filter((_, idx) => idx !== index);
+    emitActions(nextActions);
+  };
+
+  return (
+    <Box
+      onClick={(e) => e.stopPropagation()}
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 0.75,
+      }}
+    >
+      {actions.map((entry, idx) => {
+        const def = REPAIR_ACTION_BY_TYPE[entry.actionType];
+        if (!def) {
+          return null;
+        }
+        const key = `${entry.actionType}-${idx}`;
+        const tooltipText = isMine
+          ? `#${idx + 1} ${def.shortTitle} — ${def.label} (click to undo)`
+          : `#${idx + 1} ${def.shortTitle} — ${def.label}`;
+
+        if (!isMine) {
+          return (
+            <Tooltip key={key} title={tooltipText} arrow>
+              <Box
+                component="span"
+                data-testid={`row-repair-action-readonly-${row.taskId}-${idx}`}
+                aria-label={`Logged step ${idx + 1}: ${def.shortTitle}`}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: controlHeights.button,
+                  height: controlHeights.button,
+                  borderRadius: radii.sm,
+                  backgroundColor: fleetColors.surfaceTonal,
+                }}
+              >
+                <RepairActionIcon actionType={entry.actionType} size="sm" />
+              </Box>
+            </Tooltip>
+          );
+        }
+
+        return (
+          <Tooltip key={key} title={tooltipText} arrow>
+            <span>
+              <ButtonBase
+                disabled={isPending}
+                onClick={() => handleRemoveAt(idx)}
+                aria-label={`Undo step ${idx + 1}: ${def.shortTitle}`}
+                data-testid={`row-repair-action-${row.taskId}-${idx}`}
+                sx={{
+                  ...focusRingSx,
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: controlHeights.button,
+                  height: controlHeights.button,
+                  borderRadius: radii.sm,
+                  backgroundColor: fleetColors.surface,
+                  boxShadow: elevations.card,
+                  '& .undo-overlay': {
+                    opacity: 0,
+                    transition: 'opacity 120ms ease',
+                  },
+                  '&:hover .undo-overlay, &:focus-visible .undo-overlay': {
+                    opacity: 1,
+                  },
+                }}
+              >
+                <RepairActionIcon actionType={entry.actionType} size="sm" />
+                <Box
+                  component="span"
+                  className="undo-overlay"
+                  aria-hidden="true"
+                  sx={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: radii.sm,
+                    backgroundColor: toneColors.error.container,
+                    color: toneColors.error.accent,
+                  }}
+                >
+                  <CloseIcon sx={{ fontSize: iconSizes.control }} />
+                </Box>
+              </ButtonBase>
+            </span>
+          </Tooltip>
+        );
+      })}
+
+      {isMine && (
+        <ClaimedRepairActionsTrigger
+          taskId={row.taskId}
+          deviceId={deviceId}
+          hostLabel={hostLabel}
+          actions={actions}
+          isPending={isPending}
+          onAddAction={handleAddAction}
+          onRemoveAt={handleRemoveAt}
+        />
+      )}
+    </Box>
+  );
 };

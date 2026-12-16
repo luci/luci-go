@@ -84,6 +84,7 @@ export interface FleetConsoleMockFixtures {
   ListRepairQueue: unknown;
   ClaimRepairTask: unknown;
   UnclaimRepairTask: unknown;
+  UpdateRepairActions: unknown;
   ListPriorityRules: unknown;
   CreatePriorityRule: unknown;
   UpdatePriorityRule: unknown;
@@ -571,6 +572,12 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
   UnclaimRepairTask: {
     task: {
       id: 'task-unclaimed-001',
+    },
+  },
+  UpdateRepairActions: {
+    repairQueueItem: {
+      taskId: 'task-001',
+      repairActions: [],
     },
   },
   ListPriorityRules: {

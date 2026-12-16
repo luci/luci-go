@@ -45,6 +45,7 @@ import { PeripheralsCell } from './peripheral_state_indicator';
 import {
   useClaimRepairTask,
   useUnclaimRepairTask,
+  useUpdateRepairActions,
 } from './use_claim_repair_task';
 import { useIrmIncidents } from './use_irm_incidents';
 import { usePriorityRules } from './use_priority_rules';
@@ -110,6 +111,12 @@ export const useRepairQueueColumns = ({
     useUnclaimRepairTask({
       onError: (err) => {
         onError?.(getErrorMessage(err, 'unclaim repair task'));
+      },
+    });
+  const { mutate: updateRepairActions, isPending: isUpdateActionsPending } =
+    useUpdateRepairActions({
+      onError: (err) => {
+        onError?.(getErrorMessage(err, 'update repair actions'));
       },
     });
   const isPending = isClaimPending || isUnclaimPending;
@@ -303,6 +310,8 @@ export const useRepairQueueColumns = ({
                 <RepairActionsCell
                   row={row.original}
                   currentUser={currentUser}
+                  onUpdateActions={updateRepairActions}
+                  isPending={isUpdateActionsPending}
                 />
               ),
             },
@@ -417,8 +426,10 @@ export const useRepairQueueColumns = ({
   }, [
     claimTask,
     unclaimTask,
+    updateRepairActions,
     currentUser,
     isPending,
+    isUpdateActionsPending,
     isRepairActionsEnabled,
     pageIndex,
     pageSize,

@@ -113,6 +113,236 @@ export function peripheralStateFromJSON(object: any): PeripheralState {
   }
 }
 
+export enum RepairActionType {
+  REPAIR_ACTION_TYPE_UNSPECIFIED = 0,
+  /** REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL - Power & Battery */
+  REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL = 1,
+  REPAIR_ACTION_TYPE_CHARGER_PSU_SWAP = 2,
+  REPAIR_ACTION_TYPE_BATTERY_DISCONNECT_DRAIN = 3,
+  REPAIR_ACTION_TYPE_POWER_CYCLE_RPM_PDU = 4,
+  /** REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG - Servo & Debug */
+  REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG = 5,
+  REPAIR_ACTION_TYPE_SERVO_FW_UPDATE_CCD = 6,
+  REPAIR_ACTION_TYPE_SERVO_RESTART_SERVOD = 7,
+  REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP = 8,
+  /** REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP - Cables & Ports */
+  REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP = 9,
+  REPAIR_ACTION_TYPE_CABLE_USB_TYPEC_REPLUG_SWAP = 10,
+  REPAIR_ACTION_TYPE_CABLE_HDMI_DISPLAY_REPLUG_SWAP = 11,
+  REPAIR_ACTION_TYPE_CABLE_ETHERNET_DONGLE_SWAP = 12,
+  /** REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE - OS & Firmware */
+  REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE = 13,
+  REPAIR_ACTION_TYPE_FLASH_AP_BIOS_FIRMWARE = 14,
+  REPAIR_ACTION_TYPE_REIMAGE_OS_REMOTE_SWARMING = 15,
+  REPAIR_ACTION_TYPE_REIMAGE_OS_RECOVERY_USB = 16,
+  REPAIR_ACTION_TYPE_RMA_SHIM_FACTORY_RESET = 17,
+  REPAIR_ACTION_TYPE_MALLET_RECOVERY_PLAN = 18,
+  /** REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE - Labstation & Net */
+  REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE = 19,
+  REPAIR_ACTION_TYPE_NETWORK_SWITCH_DHCP_IP_FIX = 20,
+  REPAIR_ACTION_TYPE_LABSTATION_UPDATE_REPAIR = 21,
+  REPAIR_ACTION_TYPE_ANDROID_ADB_DEVMODE_CONFIG = 22,
+  /** REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE - DUT HW Swap */
+  REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE = 23,
+  REPAIR_ACTION_TYPE_HW_SWAP_WIFI_NIC_MODULE = 24,
+  REPAIR_ACTION_TYPE_HW_SWAP_BATTERY = 25,
+  REPAIR_ACTION_TYPE_HW_SWAP_RAM_MEMORY = 26,
+  REPAIR_ACTION_TYPE_HW_SWAP_KVM_SWITCH = 27,
+  REPAIR_ACTION_TYPE_HW_SWAP_BOARD_OR_WHOLE_DUT = 28,
+  /** REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX - Peripherals */
+  REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX = 29,
+  REPAIR_ACTION_TYPE_PERIPHERAL_CHAMELEON_RESET_SWAP = 30,
+  REPAIR_ACTION_TYPE_PERIPHERAL_AUDIO_CAMERA_PHONE_FIX = 31,
+  /** REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION - Decom & UFS */
+  REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION = 32,
+  REPAIR_ACTION_TYPE_UFS_SHIVAS_MANUAL_UPDATE = 33,
+}
+
+export function repairActionTypeFromJSON(object: any): RepairActionType {
+  switch (object) {
+    case 0:
+    case "REPAIR_ACTION_TYPE_UNSPECIFIED":
+      return RepairActionType.REPAIR_ACTION_TYPE_UNSPECIFIED;
+    case 1:
+    case "REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL":
+      return RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL;
+    case 2:
+    case "REPAIR_ACTION_TYPE_CHARGER_PSU_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_CHARGER_PSU_SWAP;
+    case 3:
+    case "REPAIR_ACTION_TYPE_BATTERY_DISCONNECT_DRAIN":
+      return RepairActionType.REPAIR_ACTION_TYPE_BATTERY_DISCONNECT_DRAIN;
+    case 4:
+    case "REPAIR_ACTION_TYPE_POWER_CYCLE_RPM_PDU":
+      return RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_RPM_PDU;
+    case 5:
+    case "REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG":
+      return RepairActionType.REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG;
+    case 6:
+    case "REPAIR_ACTION_TYPE_SERVO_FW_UPDATE_CCD":
+      return RepairActionType.REPAIR_ACTION_TYPE_SERVO_FW_UPDATE_CCD;
+    case 7:
+    case "REPAIR_ACTION_TYPE_SERVO_RESTART_SERVOD":
+      return RepairActionType.REPAIR_ACTION_TYPE_SERVO_RESTART_SERVOD;
+    case 8:
+    case "REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP;
+    case 9:
+    case "REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP;
+    case 10:
+    case "REPAIR_ACTION_TYPE_CABLE_USB_TYPEC_REPLUG_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_CABLE_USB_TYPEC_REPLUG_SWAP;
+    case 11:
+    case "REPAIR_ACTION_TYPE_CABLE_HDMI_DISPLAY_REPLUG_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_CABLE_HDMI_DISPLAY_REPLUG_SWAP;
+    case 12:
+    case "REPAIR_ACTION_TYPE_CABLE_ETHERNET_DONGLE_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_CABLE_ETHERNET_DONGLE_SWAP;
+    case 13:
+    case "REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE":
+      return RepairActionType.REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE;
+    case 14:
+    case "REPAIR_ACTION_TYPE_FLASH_AP_BIOS_FIRMWARE":
+      return RepairActionType.REPAIR_ACTION_TYPE_FLASH_AP_BIOS_FIRMWARE;
+    case 15:
+    case "REPAIR_ACTION_TYPE_REIMAGE_OS_REMOTE_SWARMING":
+      return RepairActionType.REPAIR_ACTION_TYPE_REIMAGE_OS_REMOTE_SWARMING;
+    case 16:
+    case "REPAIR_ACTION_TYPE_REIMAGE_OS_RECOVERY_USB":
+      return RepairActionType.REPAIR_ACTION_TYPE_REIMAGE_OS_RECOVERY_USB;
+    case 17:
+    case "REPAIR_ACTION_TYPE_RMA_SHIM_FACTORY_RESET":
+      return RepairActionType.REPAIR_ACTION_TYPE_RMA_SHIM_FACTORY_RESET;
+    case 18:
+    case "REPAIR_ACTION_TYPE_MALLET_RECOVERY_PLAN":
+      return RepairActionType.REPAIR_ACTION_TYPE_MALLET_RECOVERY_PLAN;
+    case 19:
+    case "REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE":
+      return RepairActionType.REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE;
+    case 20:
+    case "REPAIR_ACTION_TYPE_NETWORK_SWITCH_DHCP_IP_FIX":
+      return RepairActionType.REPAIR_ACTION_TYPE_NETWORK_SWITCH_DHCP_IP_FIX;
+    case 21:
+    case "REPAIR_ACTION_TYPE_LABSTATION_UPDATE_REPAIR":
+      return RepairActionType.REPAIR_ACTION_TYPE_LABSTATION_UPDATE_REPAIR;
+    case 22:
+    case "REPAIR_ACTION_TYPE_ANDROID_ADB_DEVMODE_CONFIG":
+      return RepairActionType.REPAIR_ACTION_TYPE_ANDROID_ADB_DEVMODE_CONFIG;
+    case 23:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE;
+    case 24:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_WIFI_NIC_MODULE":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_WIFI_NIC_MODULE;
+    case 25:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_BATTERY":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_BATTERY;
+    case 26:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_RAM_MEMORY":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_RAM_MEMORY;
+    case 27:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_KVM_SWITCH":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_KVM_SWITCH;
+    case 28:
+    case "REPAIR_ACTION_TYPE_HW_SWAP_BOARD_OR_WHOLE_DUT":
+      return RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_BOARD_OR_WHOLE_DUT;
+    case 29:
+    case "REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX":
+      return RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX;
+    case 30:
+    case "REPAIR_ACTION_TYPE_PERIPHERAL_CHAMELEON_RESET_SWAP":
+      return RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_CHAMELEON_RESET_SWAP;
+    case 31:
+    case "REPAIR_ACTION_TYPE_PERIPHERAL_AUDIO_CAMERA_PHONE_FIX":
+      return RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_AUDIO_CAMERA_PHONE_FIX;
+    case 32:
+    case "REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION":
+      return RepairActionType.REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION;
+    case 33:
+    case "REPAIR_ACTION_TYPE_UFS_SHIVAS_MANUAL_UPDATE":
+      return RepairActionType.REPAIR_ACTION_TYPE_UFS_SHIVAS_MANUAL_UPDATE;
+    default:
+      throw new globalThis.Error("Unrecognized enum value " + object + " for enum RepairActionType");
+  }
+}
+
+export function repairActionTypeToJSON(object: RepairActionType): string {
+  switch (object) {
+    case RepairActionType.REPAIR_ACTION_TYPE_UNSPECIFIED:
+      return "REPAIR_ACTION_TYPE_UNSPECIFIED";
+    case RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL:
+      return "REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL";
+    case RepairActionType.REPAIR_ACTION_TYPE_CHARGER_PSU_SWAP:
+      return "REPAIR_ACTION_TYPE_CHARGER_PSU_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_BATTERY_DISCONNECT_DRAIN:
+      return "REPAIR_ACTION_TYPE_BATTERY_DISCONNECT_DRAIN";
+    case RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_RPM_PDU:
+      return "REPAIR_ACTION_TYPE_POWER_CYCLE_RPM_PDU";
+    case RepairActionType.REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG:
+      return "REPAIR_ACTION_TYPE_SERVO_POWER_CYCLE_REPLUG";
+    case RepairActionType.REPAIR_ACTION_TYPE_SERVO_FW_UPDATE_CCD:
+      return "REPAIR_ACTION_TYPE_SERVO_FW_UPDATE_CCD";
+    case RepairActionType.REPAIR_ACTION_TYPE_SERVO_RESTART_SERVOD:
+      return "REPAIR_ACTION_TYPE_SERVO_RESTART_SERVOD";
+    case RepairActionType.REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP:
+      return "REPAIR_ACTION_TYPE_SERVO_HARDWARE_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP:
+      return "REPAIR_ACTION_TYPE_USB_HUB_POWER_CYCLE_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_CABLE_USB_TYPEC_REPLUG_SWAP:
+      return "REPAIR_ACTION_TYPE_CABLE_USB_TYPEC_REPLUG_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_CABLE_HDMI_DISPLAY_REPLUG_SWAP:
+      return "REPAIR_ACTION_TYPE_CABLE_HDMI_DISPLAY_REPLUG_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_CABLE_ETHERNET_DONGLE_SWAP:
+      return "REPAIR_ACTION_TYPE_CABLE_ETHERNET_DONGLE_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE:
+      return "REPAIR_ACTION_TYPE_FLASH_EC_FIRMWARE";
+    case RepairActionType.REPAIR_ACTION_TYPE_FLASH_AP_BIOS_FIRMWARE:
+      return "REPAIR_ACTION_TYPE_FLASH_AP_BIOS_FIRMWARE";
+    case RepairActionType.REPAIR_ACTION_TYPE_REIMAGE_OS_REMOTE_SWARMING:
+      return "REPAIR_ACTION_TYPE_REIMAGE_OS_REMOTE_SWARMING";
+    case RepairActionType.REPAIR_ACTION_TYPE_REIMAGE_OS_RECOVERY_USB:
+      return "REPAIR_ACTION_TYPE_REIMAGE_OS_RECOVERY_USB";
+    case RepairActionType.REPAIR_ACTION_TYPE_RMA_SHIM_FACTORY_RESET:
+      return "REPAIR_ACTION_TYPE_RMA_SHIM_FACTORY_RESET";
+    case RepairActionType.REPAIR_ACTION_TYPE_MALLET_RECOVERY_PLAN:
+      return "REPAIR_ACTION_TYPE_MALLET_RECOVERY_PLAN";
+    case RepairActionType.REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE:
+      return "REPAIR_ACTION_TYPE_LABSTATION_REBOOT_POWERCYCLE";
+    case RepairActionType.REPAIR_ACTION_TYPE_NETWORK_SWITCH_DHCP_IP_FIX:
+      return "REPAIR_ACTION_TYPE_NETWORK_SWITCH_DHCP_IP_FIX";
+    case RepairActionType.REPAIR_ACTION_TYPE_LABSTATION_UPDATE_REPAIR:
+      return "REPAIR_ACTION_TYPE_LABSTATION_UPDATE_REPAIR";
+    case RepairActionType.REPAIR_ACTION_TYPE_ANDROID_ADB_DEVMODE_CONFIG:
+      return "REPAIR_ACTION_TYPE_ANDROID_ADB_DEVMODE_CONFIG";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_SSD_STORAGE";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_WIFI_NIC_MODULE:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_WIFI_NIC_MODULE";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_BATTERY:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_BATTERY";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_RAM_MEMORY:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_RAM_MEMORY";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_KVM_SWITCH:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_KVM_SWITCH";
+    case RepairActionType.REPAIR_ACTION_TYPE_HW_SWAP_BOARD_OR_WHOLE_DUT:
+      return "REPAIR_ACTION_TYPE_HW_SWAP_BOARD_OR_WHOLE_DUT";
+    case RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX:
+      return "REPAIR_ACTION_TYPE_PERIPHERAL_AP_ROUTER_BTPEER_FIX";
+    case RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_CHAMELEON_RESET_SWAP:
+      return "REPAIR_ACTION_TYPE_PERIPHERAL_CHAMELEON_RESET_SWAP";
+    case RepairActionType.REPAIR_ACTION_TYPE_PERIPHERAL_AUDIO_CAMERA_PHONE_FIX:
+      return "REPAIR_ACTION_TYPE_PERIPHERAL_AUDIO_CAMERA_PHONE_FIX";
+    case RepairActionType.REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION:
+      return "REPAIR_ACTION_TYPE_RMA_HART_DECOMMISSION";
+    case RepairActionType.REPAIR_ACTION_TYPE_UFS_SHIVAS_MANUAL_UPDATE:
+      return "REPAIR_ACTION_TYPE_UFS_SHIVAS_MANUAL_UPDATE";
+    default:
+      throw new globalThis.Error("Unrecognized enum value " + object + " for enum RepairActionType");
+  }
+}
+
+
 export function peripheralStateToJSON(object: PeripheralState): string {
   switch (object) {
     case PeripheralState.PERIPHERAL_STATE_UNSPECIFIED:
@@ -812,6 +1042,30 @@ export interface RepairQueueItem {
    * of caller-claimed pinning). Set by ListRepairQueue.
    */
   readonly rank?: number | undefined;
+  /** Ordered repair actions logged by technicians for this task. */
+  readonly repairActions?: readonly RepairActionEntry[];
+}
+
+export interface RepairActionEntry {
+  readonly actionType: RepairActionType;
+  /**
+   * Server-assigned UTC timestamp when the action was recorded. If omitted in
+   * UpdateRepairActionsRequest, the server stamps it with the current UTC time.
+   */
+  readonly recordedAt: string | undefined;
+}
+
+export interface UpdateRepairActionsRequest {
+  readonly taskId: string;
+  /**
+   * Full ordered list of manual repair actions to persist on the task (max 100).
+   * Requires the task to be open and currently claimed by the caller.
+   */
+  readonly repairActions: readonly RepairActionEntry[];
+}
+
+export interface UpdateRepairActionsResponse {
+  readonly repairQueueItem: RepairQueueItem | undefined;
 }
 
 export interface ListRepairQueueResponse {
@@ -7178,6 +7432,7 @@ function createBaseRepairQueueItem(): RepairQueueItem {
     etag: "",
     activeIrmIds: [],
     rank: 0,
+    repairActions: [],
   };
 }
 
@@ -7250,6 +7505,9 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     }
     if (message.rank !== undefined && message.rank !== 0) {
       writer.uint32(176).int32(message.rank);
+    }
+    for (const v of message.repairActions ?? []) {
+      RepairActionEntry.encode(v!, writer.uint32(186).fork()).join();
     }
     return writer;
   },
@@ -7453,6 +7711,14 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
             message.rank = reader.int32();
             continue;
           }
+          case 23: {
+            if (tag !== 186) {
+              break;
+            }
+
+            message.repairActions.push(RepairActionEntry.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7555,6 +7821,11 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
         ? object.activeIrmIds.map((e: any) => globalThis.String(e))
         : [],
       rank: isSet(object.rank) ? globalThis.Number(object.rank) : 0,
+      repairActions: globalThis.Array.isArray(object?.repairActions)
+        ? object.repairActions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : globalThis.Array.isArray(object?.repair_actions)
+        ? object.repair_actions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : [],
     };
   },
 
@@ -7626,6 +7897,9 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     if (message.rank !== undefined && message.rank !== 0) {
       obj.rank = Math.round(message.rank);
     }
+    if (message.repairActions?.length) {
+      obj.repairActions = message.repairActions.map((e) => RepairActionEntry.toJSON(e));
+    }
     return obj;
   },
 
@@ -7656,6 +7930,268 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     message.etag = object.etag ?? "";
     message.activeIrmIds = object.activeIrmIds?.map((e) => e) || [];
     message.rank = object.rank ?? 0;
+    message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseRepairActionEntry(): RepairActionEntry {
+  return { actionType: 0, recordedAt: undefined };
+}
+
+export const RepairActionEntry: MessageFns<RepairActionEntry> = {
+  encode(message: RepairActionEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.actionType !== 0) {
+      writer.uint32(8).int32(message.actionType);
+    }
+    if (message.recordedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.recordedAt), writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RepairActionEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRepairActionEntry() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.actionType = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.recordedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): RepairActionEntry {
+    return {
+      actionType: isSet(object.actionType)
+        ? repairActionTypeFromJSON(object.actionType)
+        : isSet(object.action_type)
+        ? repairActionTypeFromJSON(object.action_type)
+        : 0,
+      recordedAt: isSet(object.recordedAt)
+        ? globalThis.String(object.recordedAt)
+        : isSet(object.recorded_at)
+        ? globalThis.String(object.recorded_at)
+        : undefined,
+    };
+  },
+
+  toJSON(message: RepairActionEntry): unknown {
+    const obj: any = {};
+    if (message.actionType !== 0) {
+      obj.actionType = repairActionTypeToJSON(message.actionType);
+    }
+    if (message.recordedAt !== undefined) {
+      obj.recordedAt = message.recordedAt;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<RepairActionEntry>): RepairActionEntry {
+    return RepairActionEntry.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<RepairActionEntry>): RepairActionEntry {
+    const message = createBaseRepairActionEntry() as any;
+    message.actionType = object.actionType ?? 0;
+    message.recordedAt = object.recordedAt ?? undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateRepairActionsRequest(): UpdateRepairActionsRequest {
+  return { taskId: "0", repairActions: [] };
+}
+
+export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> = {
+  encode(message: UpdateRepairActionsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "0") {
+      writer.uint32(8).int64(message.taskId);
+    }
+    for (const v of message.repairActions) {
+      RepairActionEntry.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateRepairActionsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateRepairActionsRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.taskId = reader.int64().toString();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.repairActions.push(RepairActionEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): UpdateRepairActionsRequest {
+    return {
+      taskId: isSet(object.taskId)
+        ? globalThis.String(object.taskId)
+        : isSet(object.task_id)
+        ? globalThis.String(object.task_id)
+        : "0",
+      repairActions: globalThis.Array.isArray(object?.repairActions)
+        ? object.repairActions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : globalThis.Array.isArray(object?.repair_actions)
+        ? object.repair_actions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: UpdateRepairActionsRequest): unknown {
+    const obj: any = {};
+    if (message.taskId !== "0") {
+      obj.taskId = message.taskId;
+    }
+    if (message.repairActions?.length) {
+      obj.repairActions = message.repairActions.map((e) => RepairActionEntry.toJSON(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<UpdateRepairActionsRequest>): UpdateRepairActionsRequest {
+    return UpdateRepairActionsRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<UpdateRepairActionsRequest>): UpdateRepairActionsRequest {
+    const message = createBaseUpdateRepairActionsRequest() as any;
+    message.taskId = object.taskId ?? "0";
+    message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseUpdateRepairActionsResponse(): UpdateRepairActionsResponse {
+  return { repairQueueItem: undefined };
+}
+
+export const UpdateRepairActionsResponse: MessageFns<UpdateRepairActionsResponse> = {
+  encode(message: UpdateRepairActionsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.repairQueueItem !== undefined) {
+      RepairQueueItem.encode(message.repairQueueItem, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateRepairActionsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateRepairActionsResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.repairQueueItem = RepairQueueItem.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): UpdateRepairActionsResponse {
+    return {
+      repairQueueItem: isSet(object.repairQueueItem)
+        ? RepairQueueItem.fromJSON(object.repairQueueItem)
+        : isSet(object.repair_queue_item)
+        ? RepairQueueItem.fromJSON(object.repair_queue_item)
+        : undefined,
+    };
+  },
+
+  toJSON(message: UpdateRepairActionsResponse): unknown {
+    const obj: any = {};
+    if (message.repairQueueItem !== undefined) {
+      obj.repairQueueItem = RepairQueueItem.toJSON(message.repairQueueItem);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<UpdateRepairActionsResponse>): UpdateRepairActionsResponse {
+    return UpdateRepairActionsResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<UpdateRepairActionsResponse>): UpdateRepairActionsResponse {
+    const message = createBaseUpdateRepairActionsResponse() as any;
+    message.repairQueueItem = (object.repairQueueItem !== undefined && object.repairQueueItem !== null)
+      ? RepairQueueItem.fromPartial(object.repairQueueItem)
+      : undefined;
     return message;
   },
 };

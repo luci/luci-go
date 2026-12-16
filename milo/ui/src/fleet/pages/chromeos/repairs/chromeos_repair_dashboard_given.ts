@@ -79,6 +79,10 @@ export const given = {
     genericGiven.rpcError('ClaimRepairTask', grpcCode, message);
   },
 
+  updateRepairActionsError(grpcCode: number, message: string) {
+    genericGiven.rpcError('UpdateRepairActions', grpcCode, message);
+  },
+
   priorityRules(rules: PriorityRule[]) {
     fakeFleetConsoleBackend.priorityRules.seed(rules);
   },

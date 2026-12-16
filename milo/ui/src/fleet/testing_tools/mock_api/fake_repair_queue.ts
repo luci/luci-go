@@ -19,9 +19,12 @@ import {
   ListRepairQueueRequest,
   ListRepairQueueResponse,
   Platform,
+  RepairActionEntry,
   RepairQueueItem,
   UnclaimRepairTaskRequest,
   UnclaimRepairTaskResponse,
+  UpdateRepairActionsRequest,
+  UpdateRepairActionsResponse,
 } from '../../../proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { createPhysicalSitesFake } from './fake_physical_sites';
@@ -91,7 +94,10 @@ export function createRepairQueueFake(deps: {
 
   const service: Pick<
     FleetConsole,
-    'ListRepairQueue' | 'ClaimRepairTask' | 'UnclaimRepairTask'
+    | 'ListRepairQueue'
+    | 'ClaimRepairTask'
+    | 'UnclaimRepairTask'
+    | 'UpdateRepairActions'
   > = {
     async ListRepairQueue(req: ListRepairQueueRequest) {
       if ((req.filter ?? '').trim() !== '') {
@@ -187,6 +193,35 @@ export function createRepairQueueFake(deps: {
           RepairQueueItem.create({ taskId: req.taskId, claimedBy: '' }),
       });
     },
+
+    async UpdateRepairActions(req: UpdateRepairActionsRequest) {
+      const nowIso = new Date().toISOString();
+      const normalizedActions = (req.repairActions ?? []).map((entry) =>
+        RepairActionEntry.create({
+          actionType: entry.actionType,
+          recordedAt: entry.recordedAt || nowIso,
+        }),
+      );
+      let updated: RepairQueueItem | undefined;
+      items = items.map((item) => {
+        if (item.taskId === req.taskId) {
+          updated = RepairQueueItem.create({
+            ...item,
+            repairActions: normalizedActions,
+          });
+          return updated;
+        }
+        return item;
+      });
+      return UpdateRepairActionsResponse.create({
+        repairQueueItem:
+          updated ??
+          RepairQueueItem.create({
+            taskId: req.taskId,
+            repairActions: normalizedActions,
+          }),
+      });
+    },
   };
 
   return {
@@ -206,6 +241,11 @@ export function createRepairQueueFake(deps: {
         UnclaimRepairTaskRequest,
         UnclaimRepairTaskResponse,
         service.UnclaimRepairTask,
+      ),
+      UpdateRepairActions: rpc(
+        UpdateRepairActionsRequest,
+        UpdateRepairActionsResponse,
+        service.UpdateRepairActions,
       ),
     } satisfies Record<string, RpcJsonHandler>,
     getSnapshot() {

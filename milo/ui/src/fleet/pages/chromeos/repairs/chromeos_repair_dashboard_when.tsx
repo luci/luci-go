@@ -21,6 +21,7 @@ import {
   genericWhen,
   getUser,
 } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import { RepairActionType } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { ChromeOSRepairDashboard } from './chromeos_repair_dashboard';
 import { ChromeOSRepairTable } from './chromeos_repair_table';
@@ -343,5 +344,31 @@ export const when = {
     await getUser().click(
       within(dialog).getByTestId('repair-actions-close-btn'),
     );
+  },
+
+  async userClicksRepairActionTile(actionType: RepairActionType) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const tile = await within(dialog).findByTestId(
+      `repair-action-tile-${actionType}`,
+    );
+    await waitFor(() => expect(tile).toBeEnabled());
+    await getUser().click(tile);
+  },
+
+  async userUndoesModalDoneStep(stepIndex: number) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const stepChip = await within(dialog).findByTestId(
+      `repair-action-done-step-${stepIndex}`,
+    );
+    await getUser().click(stepChip);
+  },
+
+  async userUndoesRowRepairAction(dutId: string, stepIndex: number) {
+    const row = await fleetTable.findRowByText(dutId);
+    const btn = fleetTable
+      .withinRow(row)
+      .getByTestId(new RegExp(`^row-repair-action-.*-${stepIndex}$`));
+    await waitFor(() => expect(btn).toBeEnabled());
+    await getUser().click(btn);
   },
 };

@@ -25,6 +25,7 @@ import {
   genericThen,
 } from '@/fleet/testing_tools/integration/fleet_integration_test';
 import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
+import { RepairActionType } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 export interface ExpectedRepairTaskRow {
   rank?: string | number;
@@ -601,8 +602,99 @@ export const then = {
   },
 
   async repairActionsModalIsClosed() {
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+  },
+
+  async modalDoneStepsAre(expectedShortTitles: readonly string[]) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const chips = within(dialog).getAllByTestId(/^repair-action-done-step-/);
+      expect(chips).toHaveLength(expectedShortTitles.length);
+      expectedShortTitles.forEach((title, idx) => {
+        expect(chips[idx]).toHaveTextContent(`#${idx + 1}`);
+        expect(chips[idx]).toHaveTextContent(title);
+      });
+    });
+  },
+
+  async modalHasNoDoneSteps() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await waitFor(() => {
+      expect(
+        within(dialog).getByTestId('repair-actions-done-empty'),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByTestId(/^repair-action-done-step-/),
+      ).not.toBeInTheDocument();
+    });
+  },
+
+  async repairActionTileShowsRepeatCount(
+    actionType: RepairActionType,
+    count: number,
+  ) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    expect(
+      await within(dialog).findByTestId(
+        `repair-action-tile-count-${actionType}`,
+      ),
+    ).toHaveTextContent(`×${count}`);
+  },
+
+  async repairActionTileHasNoRepeatCount(actionType: RepairActionType) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByTestId(`repair-action-tile-count-${actionType}`),
+      ).not.toBeInTheDocument();
+    });
+  },
+
+  async rowHasEditableRepairActions(
+    dutId: string,
+    expectedShortTitles: readonly string[],
+  ) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    await waitFor(() => {
+      const items = within(cell).queryAllByTestId(
+        /^row-repair-action-(?!readonly)/,
+      );
+      expect(items).toHaveLength(expectedShortTitles.length);
+      expectedShortTitles.forEach((title, idx) => {
+        expect(items[idx]).toHaveAttribute(
+          'aria-label',
+          `Undo step ${idx + 1}: ${title}`,
+        );
+      });
+    });
+  },
+
+  async rowHasReadOnlyRepairActions(
+    dutId: string,
+    expectedShortTitles: readonly string[],
+  ) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    await waitFor(() => {
+      const items = within(cell).queryAllByTestId(
+        /^row-repair-action-readonly-/,
+      );
+      expect(items).toHaveLength(expectedShortTitles.length);
+      expectedShortTitles.forEach((title, idx) => {
+        expect(items[idx]).toHaveAttribute(
+          'aria-label',
+          `Logged step ${idx + 1}: ${title}`,
+        );
+      });
+      expect(
+        within(cell).queryByTestId(/^row-repair-action-(?!readonly)/),
+      ).not.toBeInTheDocument();
     });
   },
 };

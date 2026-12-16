@@ -15,6 +15,8 @@
 import {
   PeripheralState,
   PriorityRule,
+  RepairActionEntry,
+  RepairActionType,
   RepairQueueItem,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
@@ -134,6 +136,16 @@ export class RepairQueueItemBuilder {
   unclaimed() {
     this.item.claimedBy = '';
     this.item.claimedAt = undefined;
+    return this;
+  }
+
+  withRepairActions(
+    actionTypes: readonly RepairActionType[],
+    recordedAt = '2026-08-19T10:05:00Z',
+  ) {
+    this.item.repairActions = actionTypes.map((actionType) =>
+      RepairActionEntry.fromPartial({ actionType, recordedAt }),
+    );
     return this;
   }
 
