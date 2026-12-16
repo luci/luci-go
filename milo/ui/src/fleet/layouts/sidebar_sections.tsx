@@ -31,11 +31,15 @@ import { enableAndroidHealth, enablePhysicalSites } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
+  DEFAULT_PLATFORM,
   SITES_PATH,
   generateAdminTasksURL,
   generateDeviceListURL,
   generateHealthURL,
   generateRepairsURL,
+  isAdminTasksSupportedPlatform,
+  isRepairsSupportedPlatform,
+  isValidPlatform,
   platformToURL,
 } from '../constants/paths';
 
@@ -105,45 +109,41 @@ function generateLabHealthSection(
   pendingAdminTasksCount?: number,
   flags?: SidebarSectionFlags,
 ): SidebarSection {
-  const isRepairsEnabled =
-    !platform ||
-    platform === Platform.ANDROID ||
-    platform === Platform.PIXEL ||
-    platform === Platform.CHROMEOS;
-  const isAdminTasksEnabled = !platform || platform === Platform.CHROMEOS;
+  const resolvedPlatform = isValidPlatform(platform)
+    ? platform
+    : DEFAULT_PLATFORM;
+  const resolvedPlatformUrl = platformToURL(resolvedPlatform);
+  const isRepairsEnabled = isRepairsSupportedPlatform(resolvedPlatform);
+  const isAdminTasksEnabled = isAdminTasksSupportedPlatform(resolvedPlatform);
   const isAndroidHealthEnabled =
     flags?.isAndroidHealthEnabled ?? getFeatureFlagValue(enableAndroidHealth);
   const isHealthEnabled =
-    !platform ||
-    platform === Platform.CHROMEOS ||
-    ((platform === Platform.ANDROID || platform === Platform.PIXEL) &&
+    resolvedPlatform === Platform.CHROMEOS ||
+    ((resolvedPlatform === Platform.ANDROID ||
+      resolvedPlatform === Platform.PIXEL) &&
       isAndroidHealthEnabled);
   return {
     title: 'Lab Health',
     pages: [
       {
         label: 'Devices',
-        url: generateDeviceListURL(
-          platformToURL(platform || Platform.CHROMEOS),
-        ),
+        url: generateDeviceListURL(resolvedPlatformUrl),
         icon: <DevicesIcon />,
       },
       {
         label: 'Repairs',
-        url: generateRepairsURL(platformToURL(platform || Platform.ANDROID)),
+        url: generateRepairsURL(resolvedPlatformUrl),
         icon: <ConstructionIcon />,
         disabled: !isRepairsEnabled,
         tooltip: !isRepairsEnabled
-          ? `Repairs for ${getPlatformName(platform)} are not available yet`
+          ? `Repairs for ${getPlatformName(resolvedPlatform)} are not available yet`
           : undefined,
       },
       ...(isAdminTasksEnabled
         ? [
             {
               label: 'Admin tasks',
-              url: generateAdminTasksURL(
-                platformToURL(platform || Platform.CHROMEOS),
-              ),
+              url: generateAdminTasksURL(resolvedPlatformUrl),
               icon: <TaskIcon />,
               badgeCount: pendingAdminTasksCount,
               badgeAriaLabel: `${pendingAdminTasksCount ?? 0} pending admin tasks`,
@@ -154,9 +154,7 @@ function generateLabHealthSection(
         ? [
             {
               label: 'Health',
-              url: generateHealthURL(
-                platformToURL(platform || Platform.CHROMEOS),
-              ),
+              url: generateHealthURL(resolvedPlatformUrl),
               icon: <MonitorHeartIcon />,
             },
           ]

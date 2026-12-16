@@ -184,6 +184,24 @@ describe('generateSidebarSections', () => {
       expect(repairsPage?.disabled).toBeFalsy();
       expect(repairsPage?.url).toBe('/ui/fleet/p/pixel/repairs');
     });
+    it('defaults all Lab Health links consistently to ChromeOS when platform is undefined or UNSPECIFIED', () => {
+      for (const platform of [undefined, Platform.UNSPECIFIED]) {
+        const sections = generateSidebarSections(platform);
+        const labHealth = sections.find((s) => s.title === 'Lab Health');
+        expect(labHealth?.pages.find((p) => p.label === 'Devices')?.url).toBe(
+          '/ui/fleet/p/chromeos/devices',
+        );
+        const repairsPage = labHealth?.pages.find((p) => p.label === 'Repairs');
+        expect(repairsPage?.disabled).toBeFalsy();
+        expect(repairsPage?.url).toBe('/ui/fleet/p/chromeos/repairs');
+        expect(
+          labHealth?.pages.find((p) => p.label === 'Admin tasks')?.url,
+        ).toBe('/ui/fleet/p/chromeos/admin-tasks');
+        expect(labHealth?.pages.find((p) => p.label === 'Health')?.url).toBe(
+          '/ui/fleet/p/chromeos/health',
+        );
+      }
+    });
   });
 
   it('includes Product Catalog by default for all callers', () => {

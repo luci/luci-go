@@ -13,9 +13,16 @@
 // limitations under the License.
 
 import { act, renderHook } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router';
 
 import * as FeatureFlagsModule from '@/common/feature_flags';
+import { LAST_PLATFORM_LOCAL_STORAGE_KEY } from '@/fleet/constants/local_storage_keys';
 import {
   enableAndroidHealth,
   enableAndroidRepairQueue,
@@ -23,7 +30,11 @@ import {
 } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { useIsInPlatformScope, usePlatform } from './usePlatform';
+import {
+  useIsInPlatformScope,
+  useNavigationPlatform,
+  usePlatform,
+} from './usePlatform';
 
 describe('usePlatform', () => {
   beforeEach(() => {
@@ -150,5 +161,75 @@ describe('usePlatform', () => {
       result.current.platform.setPlatform(Platform.PIXEL);
     });
     expect(result.current.location.pathname).toBe('/ui/fleet/p/pixel/devices');
+  });
+});
+
+describe('useNavigationPlatform', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const renderNavigationPlatform = (initialEntry: string) => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/ui/fleet" element={children}>
+            <Route index element={null} />
+            <Route path="sites" element={null} />
+            <Route path="p/:platform/*" element={null} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+    return renderHook(
+      () => ({
+        platform: useNavigationPlatform(),
+        inScope: useIsInPlatformScope(),
+        navigate: useNavigate(),
+      }),
+      { wrapper },
+    );
+  };
+
+  it('ignores corrupted or unspecified storage values and falls back to ChromeOS', () => {
+    for (const raw of [null, '', 'bogus', 'unspecified', '"android"']) {
+      localStorage.clear();
+      if (raw !== null) {
+        localStorage.setItem(LAST_PLATFORM_LOCAL_STORAGE_KEY, raw);
+      }
+      const { result, unmount } = renderNavigationPlatform('/ui/fleet/');
+      expect(result.current.platform).toBe(Platform.CHROMEOS);
+      expect(result.current.inScope).toBe(false);
+      unmount();
+    }
+  });
+
+  it('keeps the active tab platform in memory even when another tab writes to localStorage', () => {
+    const { result } = renderNavigationPlatform('/ui/fleet/p/pixel/devices');
+    expect(result.current.platform).toBe(Platform.PIXEL);
+
+    // Simulate another tab switching to ChromeOS while this tab stays on Pixel.
+    localStorage.setItem(LAST_PLATFORM_LOCAL_STORAGE_KEY, 'chromeos');
+
+    act(() => {
+      result.current.navigate('/ui/fleet/');
+    });
+    expect(result.current.platform).toBe(Platform.PIXEL);
+    expect(localStorage.getItem(LAST_PLATFORM_LOCAL_STORAGE_KEY)).toBe(
+      'chromeos',
+    );
+  });
+
+  it('skips redundant localStorage writes when the stored platform already matches', () => {
+    localStorage.setItem(LAST_PLATFORM_LOCAL_STORAGE_KEY, 'android');
+    const setItemSpy = jest.spyOn(Storage.prototype, 'setItem');
+
+    renderNavigationPlatform('/ui/fleet/p/android/devices');
+    expect(setItemSpy).not.toHaveBeenCalled();
   });
 });

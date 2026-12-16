@@ -15,9 +15,13 @@
 import { Platform } from '../../proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
+  VALID_PLATFORMS,
   generateAnotherPlatformCorrespondingURL,
   getCurrentFleetPathname,
   getCurrentFleetPathnameWithParams,
+  isAdminTasksSupportedPlatform,
+  isRepairsSupportedPlatform,
+  platformFromURL,
   platformToURL,
 } from './paths';
 
@@ -172,6 +176,31 @@ describe('generateAnotherPlatformCorrespondingURL', () => {
     expect(platformToURL(Platform.ANDROID)).toBe('android');
     expect(platformToURL(Platform.CHROMIUM)).toBe('chromium');
     expect(platformToURL(Platform.PIXEL)).toBe('pixel');
+  });
+
+  it('platformFromURL round-trips valid platforms and rejects invalid ones', () => {
+    for (const platform of VALID_PLATFORMS) {
+      expect(platformFromURL(platformToURL(platform))).toBe(platform);
+    }
+    expect(platformFromURL('unspecified')).toBeUndefined();
+    expect(platformFromURL('invalid')).toBeUndefined();
+    expect(platformFromURL('')).toBeUndefined();
+    expect(platformFromURL(null)).toBeUndefined();
+    expect(platformFromURL(undefined)).toBeUndefined();
+  });
+
+  it('reports platform capability support for repairs and admin tasks', () => {
+    expect(isRepairsSupportedPlatform(Platform.CHROMEOS)).toBe(true);
+    expect(isRepairsSupportedPlatform(Platform.ANDROID)).toBe(true);
+    expect(isRepairsSupportedPlatform(Platform.PIXEL)).toBe(true);
+    expect(isRepairsSupportedPlatform(Platform.CHROMIUM)).toBe(false);
+    expect(isRepairsSupportedPlatform(Platform.UNSPECIFIED)).toBe(false);
+
+    expect(isAdminTasksSupportedPlatform(Platform.CHROMEOS)).toBe(true);
+    expect(isAdminTasksSupportedPlatform(Platform.ANDROID)).toBe(false);
+    expect(isAdminTasksSupportedPlatform(Platform.PIXEL)).toBe(false);
+    expect(isAdminTasksSupportedPlatform(Platform.CHROMIUM)).toBe(false);
+    expect(isAdminTasksSupportedPlatform(Platform.UNSPECIFIED)).toBe(false);
   });
 
   it('resolves hash-routed prototype URLs for platform switching and back-links', () => {

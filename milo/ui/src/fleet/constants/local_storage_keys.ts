@@ -33,3 +33,4 @@ export const BROWSER_DEVICES_LOCAL_STORAGE_KEY =
 export const RRI_DEVICES_COLUMNS_LOCAL_STORAGE_KEY =
   'fleet-console-rri-columns';
 export const SETTINGS_LOCAL_STORAGE_KEY = 'fleet-console-settings';
+export const LAST_PLATFORM_LOCAL_STORAGE_KEY = 'fleet-console-last-platform';

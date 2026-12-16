@@ -24,14 +24,12 @@ import { PrivacyFooter } from '@/common/layouts/privacy_footer';
 import { VersionBanner } from '@/common/layouts/version_banner';
 import { useShortcut } from '@/fleet/components/shortcut_provider';
 import {
-  CHROMEOS_PLATFORM,
-  ANDROID_PLATFORM,
-  PIXEL_PLATFORM,
   generateDeviceListURL,
   generateRepairsURL,
+  isRepairsSupportedPlatform,
   platformToURL,
 } from '@/fleet/constants/paths';
-import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
+import { useNavigationPlatform } from '@/fleet/hooks/usePlatform';
 import { useFleetAnalytics } from '@/fleet/hooks/use_fleet_analytics';
 import {
   QueuedStickyScrollingBase,
@@ -60,35 +58,31 @@ const ScrollingBase = styled(QueuedStickyScrollingBase)`
     'sidebar footer';
 `;
 
-const FleetLayoutContent = () => {
+export const FleetLayoutContent = () => {
   const [sidebarOpen = false, setSidebarOpen] = useLocalStorage<boolean>(
     SIDE_BAR_OPEN_CACHE_KEY,
   );
   const navigate = useNavigate();
-  const currentPlatform = useCurrentPlatform();
+  const navigationPlatform = useNavigationPlatform();
   const { trackExternalLinkClick } = useFleetAnalytics();
 
   Settings.defaultLocale = 'en';
 
-  const platformStr = currentPlatform ? platformToURL(currentPlatform) : null;
+  const platformStr = platformToURL(navigationPlatform);
 
   useShortcut(
     'Go to Devices',
     ['g d', 'g h'],
-    () => navigate(generateDeviceListURL(platformStr || CHROMEOS_PLATFORM)),
+    () => navigate(generateDeviceListURL(platformStr)),
     { category: 'Navigation' },
   );
   useShortcut(
     'Go to Repairs',
     'g r',
-    () => navigate(generateRepairsURL(platformStr || ANDROID_PLATFORM)),
+    () => navigate(generateRepairsURL(platformStr)),
     {
       category: 'Navigation',
-      enabled:
-        !currentPlatform ||
-        platformStr === ANDROID_PLATFORM ||
-        platformStr === PIXEL_PLATFORM ||
-        platformStr === CHROMEOS_PLATFORM,
+      enabled: isRepairsSupportedPlatform(navigationPlatform),
     },
   );
   useShortcut(
@@ -155,7 +149,7 @@ const FleetLayoutContent = () => {
           zIndex: (theme) => theme.zIndex.drawer,
         }}
       >
-        <Sidebar open={sidebarOpen} />
+        <Sidebar open={sidebarOpen} platform={navigationPlatform} />
       </Sticky>
       <Sticky
         top

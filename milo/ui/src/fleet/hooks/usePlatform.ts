@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 
 import { getFeatureFlagValue } from '@/common/feature_flags';
@@ -22,7 +23,16 @@ import {
 } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { generateAnotherPlatformCorrespondingURL } from '../constants/paths';
+import { LAST_PLATFORM_LOCAL_STORAGE_KEY } from '../constants/local_storage_keys';
+import {
+  DEFAULT_PLATFORM,
+  ValidPlatform,
+  generateAnotherPlatformCorrespondingURL,
+  isValidPlatform,
+  platformFromURL,
+  platformToURL,
+} from '../constants/paths';
+import { safeLocalStorageGet, safeLocalStorageSet } from '../utils/storage';
 
 export type PlatformDetails = {
   setPlatform: (p: Platform) => void;
@@ -79,25 +89,49 @@ export function useCurrentPlatform() {
   if (platform === undefined) {
     return undefined;
   }
-
-  switch (platform) {
-    case 'android':
-      return Platform.ANDROID;
-    case 'chromeos':
-      return Platform.CHROMEOS;
-    case 'chromium':
-      return Platform.CHROMIUM;
-    case 'pixel':
-      return Platform.PIXEL;
-    case 'unspecified':
-      return Platform.UNSPECIFIED;
-    default:
-      return Platform.UNSPECIFIED;
-  }
+  return platformFromURL(platform) ?? Platform.UNSPECIFIED;
 }
 
 export function useIsInPlatformScope() {
-  const platform = useCurrentPlatform();
+  return isValidPlatform(useCurrentPlatform());
+}
 
-  return platform !== undefined && platform !== Platform.UNSPECIFIED;
+function readStoredPlatform(): ValidPlatform | undefined {
+  return platformFromURL(safeLocalStorageGet(LAST_PLATFORM_LOCAL_STORAGE_KEY));
+}
+
+/**
+ * Returns the platform targeted by global navigation (sidebar links and
+ * shortcuts). Prefers the active route platform when valid, remembers the last
+ * valid platform for this tab in memory and seeds reloads/new tabs from
+ * localStorage (last-write-wins across tabs), falling back to
+ * {@link DEFAULT_PLATFORM} on cold start.
+ */
+export function useNavigationPlatform(): ValidPlatform {
+  const currentPlatform = useCurrentPlatform();
+  const validCurrentPlatform = isValidPlatform(currentPlatform)
+    ? currentPlatform
+    : undefined;
+  const [rememberedPlatform, setRememberedPlatform] = useState<
+    ValidPlatform | undefined
+  >(() => validCurrentPlatform ?? readStoredPlatform());
+
+  if (
+    validCurrentPlatform !== undefined &&
+    validCurrentPlatform !== rememberedPlatform
+  ) {
+    setRememberedPlatform(validCurrentPlatform);
+  }
+
+  useEffect(() => {
+    if (validCurrentPlatform === undefined) {
+      return;
+    }
+    const serialized = platformToURL(validCurrentPlatform);
+    if (safeLocalStorageGet(LAST_PLATFORM_LOCAL_STORAGE_KEY) !== serialized) {
+      safeLocalStorageSet(LAST_PLATFORM_LOCAL_STORAGE_KEY, serialized);
+    }
+  }, [validCurrentPlatform]);
+
+  return validCurrentPlatform ?? rememberedPlatform ?? DEFAULT_PLATFORM;
 }

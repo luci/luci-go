@@ -27,12 +27,14 @@ import { Fragment, useMemo } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
+import {
+  ValidPlatform,
+  isAdminTasksSupportedPlatform,
+} from '@/fleet/constants/paths';
 import { enableAndroidHealth } from '@/fleet/features';
 import { shellBackdropSx } from '@/fleet/theme/recipes';
 import { fleetColors } from '@/fleet/theme/tokens';
-import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { useCurrentPlatform } from '../hooks/usePlatform';
 import { usePendingAdminTasksCount } from '../hooks/use_pending_admin_tasks';
 
 import { DRAWER_WIDTH, MAX_BADGE_COUNT } from './constants';
@@ -53,10 +55,15 @@ const Drawer = styled(MuiDrawer)(({ theme, open }) => ({
   }),
 }));
 
-export const Sidebar = ({ open }: { open: boolean }) => {
+export const Sidebar = ({
+  open,
+  platform,
+}: {
+  open: boolean;
+  platform: ValidPlatform;
+}) => {
   const location = useLocation();
-  const platform = useCurrentPlatform();
-  const isAdminTasksEnabled = !platform || platform === Platform.CHROMEOS;
+  const isAdminTasksEnabled = isAdminTasksSupportedPlatform(platform);
   const pendingAdminTasksCount = usePendingAdminTasksCount({
     enabled: isAdminTasksEnabled,
   });

@@ -51,6 +51,10 @@ export const generateCatalogDetailsURL = (id: string) => {
   return `${CATALOG_PATH}/${id}`;
 };
 
+export type ValidPlatform = Exclude<Platform, Platform.UNSPECIFIED>;
+
+export const DEFAULT_PLATFORM: ValidPlatform = Platform.CHROMEOS;
+
 export const platformToURL = (p: Platform) => {
   return platformToJSON(p).toLowerCase();
 };
@@ -59,6 +63,43 @@ export const CHROMEOS_PLATFORM = platformToURL(Platform.CHROMEOS);
 export const ANDROID_PLATFORM = platformToURL(Platform.ANDROID);
 export const CHROMIUM_PLATFORM = platformToURL(Platform.CHROMIUM);
 export const PIXEL_PLATFORM = platformToURL(Platform.PIXEL);
+
+export const VALID_PLATFORMS: readonly ValidPlatform[] = [
+  Platform.CHROMEOS,
+  Platform.ANDROID,
+  Platform.CHROMIUM,
+  Platform.PIXEL,
+];
+
+export const isValidPlatform = (
+  platform: Platform | undefined,
+): platform is ValidPlatform =>
+  platform !== undefined && platform !== Platform.UNSPECIFIED;
+
+export const platformFromURL = (
+  platform: string | null | undefined,
+): ValidPlatform | undefined => {
+  switch (platform) {
+    case ANDROID_PLATFORM:
+      return Platform.ANDROID;
+    case CHROMEOS_PLATFORM:
+      return Platform.CHROMEOS;
+    case CHROMIUM_PLATFORM:
+      return Platform.CHROMIUM;
+    case PIXEL_PLATFORM:
+      return Platform.PIXEL;
+    default:
+      return undefined;
+  }
+};
+
+export const isRepairsSupportedPlatform = (platform: Platform): boolean =>
+  platform === Platform.ANDROID ||
+  platform === Platform.PIXEL ||
+  platform === Platform.CHROMEOS;
+
+export const isAdminTasksSupportedPlatform = (platform: Platform): boolean =>
+  platform === Platform.CHROMEOS;
 
 export const generateDeviceListURL = (platform: string) => {
   return `${FLEET_CONSOLE_BASE_URL}/p/${platform}/${DEVICES_SUBROUTE}`;
