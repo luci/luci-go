@@ -17,7 +17,6 @@ package authdb
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -33,7 +32,7 @@ func TestValidation(t *testing.T) {
 		return err
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.AuthDB{}), should.BeNil)
 		assert.Loosely(t, validate(&protocol.AuthDB{
 			Groups: []*protocol.AuthGroup{
@@ -45,7 +44,7 @@ func TestValidation(t *testing.T) {
 		}), should.BeNil)
 	})
 
-	ftt.Run("Bad group", t, func(t *ftt.Test) {
+	t.Run("Bad group", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.AuthDB{
 			Groups: []*protocol.AuthGroup{
 				{
@@ -56,7 +55,7 @@ func TestValidation(t *testing.T) {
 		}), should.ErrLike("invalid identity"))
 	})
 
-	ftt.Run("Bad IP allowlist", t, func(t *ftt.Test) {
+	t.Run("Bad IP allowlist", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.AuthDB{
 			IpWhitelists: []*protocol.AuthIPWhitelist{
 				{
@@ -67,7 +66,7 @@ func TestValidation(t *testing.T) {
 		}), should.ErrLike("bad IP allowlist"))
 	})
 
-	ftt.Run("Bad SecurityConfig", t, func(t *ftt.Test) {
+	t.Run("Bad SecurityConfig", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.AuthDB{
 			SecurityConfig: []byte("not a serialized proto"),
 		}), should.ErrLike("failed to deserialize SecurityConfig"))
@@ -77,7 +76,7 @@ func TestValidation(t *testing.T) {
 func TestValidateAuthGroup(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("validateAuthGroup works", t, func(t *ftt.Test) {
+	t.Run("validateAuthGroup works", func(t *testing.T) {
 		groups := map[string]*protocol.AuthGroup{
 			"group1": {
 				Name:    "group1",
@@ -92,7 +91,7 @@ func TestValidateAuthGroup(t *testing.T) {
 		assert.Loosely(t, validateAuthGroup("group1", groups), should.BeNil)
 	})
 
-	ftt.Run("validateAuthGroup bad identity", t, func(t *ftt.Test) {
+	t.Run("validateAuthGroup bad identity", func(t *testing.T) {
 		groups := map[string]*protocol.AuthGroup{
 			"group1": {
 				Name:    "group1",
@@ -102,7 +101,7 @@ func TestValidateAuthGroup(t *testing.T) {
 		assert.Loosely(t, validateAuthGroup("group1", groups), should.ErrLike("invalid identity"))
 	})
 
-	ftt.Run("validateAuthGroup bad glob", t, func(t *ftt.Test) {
+	t.Run("validateAuthGroup bad glob", func(t *testing.T) {
 		groups := map[string]*protocol.AuthGroup{
 			"group1": {
 				Name:  "group1",
@@ -112,7 +111,7 @@ func TestValidateAuthGroup(t *testing.T) {
 		assert.Loosely(t, validateAuthGroup("group1", groups), should.ErrLike("invalid glob"))
 	})
 
-	ftt.Run("validateAuthGroup missing nested group", t, func(t *ftt.Test) {
+	t.Run("validateAuthGroup missing nested group", func(t *testing.T) {
 		groups := map[string]*protocol.AuthGroup{
 			"group1": {
 				Name:   "group1",
@@ -122,7 +121,7 @@ func TestValidateAuthGroup(t *testing.T) {
 		assert.Loosely(t, validateAuthGroup("group1", groups), should.ErrLike("unknown nested group"))
 	})
 
-	ftt.Run("validateAuthGroup dependency cycle", t, func(t *ftt.Test) {
+	t.Run("validateAuthGroup dependency cycle", func(t *testing.T) {
 		groups := map[string]*protocol.AuthGroup{
 			"group1": {
 				Name:   "group1",
@@ -149,11 +148,11 @@ func TestFindGroupCycle(t *testing.T) {
 		return findGroupCycle("start", asProto)
 	}
 
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{"start": nil}), should.BeEmpty)
 	})
 
-	ftt.Run("No cycles", t, func(t *ftt.Test) {
+	t.Run("No cycles", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"A"},
 			"A":     []string{"B"},
@@ -161,20 +160,20 @@ func TestFindGroupCycle(t *testing.T) {
 		}), should.BeEmpty)
 	})
 
-	ftt.Run("Self reference", t, func(t *ftt.Test) {
+	t.Run("Self reference", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"start"},
 		}), should.Match([]string{"start"}))
 	})
 
-	ftt.Run("Simple cycle", t, func(t *ftt.Test) {
+	t.Run("Simple cycle", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"A"},
 			"A":     []string{"start"},
 		}), should.Match([]string{"start", "A"}))
 	})
 
-	ftt.Run("Long cycle", t, func(t *ftt.Test) {
+	t.Run("Long cycle", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"A"},
 			"A":     []string{"B"},
@@ -183,7 +182,7 @@ func TestFindGroupCycle(t *testing.T) {
 		}), should.Match([]string{"start", "A", "B", "C"}))
 	})
 
-	ftt.Run("Diamond no cycles", t, func(t *ftt.Test) {
+	t.Run("Diamond no cycles", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"A1", "A2"},
 			"A1":    []string{"B"},
@@ -192,7 +191,7 @@ func TestFindGroupCycle(t *testing.T) {
 		}), should.BeEmpty)
 	})
 
-	ftt.Run("Diamond with cycles", t, func(t *ftt.Test) {
+	t.Run("Diamond with cycles", func(t *testing.T) {
 		assert.Loosely(t, call(groupGraph{
 			"start": []string{"A1", "A2"},
 			"A1":    []string{"B"},
@@ -213,7 +212,7 @@ func TestValidateRealms(t *testing.T) {
 	perm := &protocol.Permission{}
 	cond := &protocol.Condition{}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.Realms{
 			ApiVersion:  realmset.ExpectedAPIVersion,
 			Conditions:  []*protocol.Condition{cond, cond},
@@ -230,7 +229,7 @@ func TestValidateRealms(t *testing.T) {
 		}), should.BeNil)
 	})
 
-	ftt.Run("Out of bounds permission", t, func(t *ftt.Test) {
+	t.Run("Out of bounds permission", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.Realms{
 			ApiVersion:  realmset.ExpectedAPIVersion,
 			Conditions:  []*protocol.Condition{cond, cond},
@@ -245,7 +244,7 @@ func TestValidateRealms(t *testing.T) {
 		}), should.ErrLike("referencing out-of-bounds permission"))
 	})
 
-	ftt.Run("Out of bounds condition", t, func(t *ftt.Test) {
+	t.Run("Out of bounds condition", func(t *testing.T) {
 		assert.Loosely(t, validate(&protocol.Realms{
 			ApiVersion:  realmset.ExpectedAPIVersion,
 			Conditions:  []*protocol.Condition{cond, cond},

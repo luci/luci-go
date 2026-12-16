@@ -23,7 +23,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -34,55 +33,53 @@ import (
 )
 
 func TestWorks(t *testing.T) {
-	ftt.Run("GetCertificates works", t, func(c *ftt.Test) {
-		tokenService := signingtest.NewSigner(&signing.ServiceInfo{
-			AppID:              "token-server",
-			ServiceAccountName: "token-server-account@example.com",
-		})
-
-		ctx, tc := testclock.UseTime(context.Background(), time.Time{})
-		ctx = caching.WithEmptyProcessCache(ctx)
-
-		calls := 0
-
-		ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
-			calls++
-			if r.URL.String() != "http://token-server/auth/api/v1/server/certificates" {
-				return 404, "Wrong URL"
-			}
-			certs, err := tokenService.Certificates(ctx)
-			if err != nil {
-				panic(err)
-			}
-			blob, err := json.Marshal(certs)
-			if err != nil {
-				panic(err)
-			}
-			return 200, string(blob)
-		})
-
-		bundle := Bundle{ServiceURL: "http://token-server"}
-
-		id, certs, err := bundle.GetCerts(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
-		assert.Loosely(c, certs, should.NotBeNil)
-		assert.Loosely(c, calls, should.Equal(1))
-
-		// Reuses stuff from cache.
-		id, certs, err = bundle.GetCerts(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
-		assert.Loosely(c, certs, should.NotBeNil)
-		assert.Loosely(c, calls, should.Equal(1))
-
-		tc.Add(time.Hour + 5*time.Minute)
-
-		// Until it expires.
-		id, certs, err = bundle.GetCerts(ctx)
-		assert.Loosely(c, err, should.BeNil)
-		assert.Loosely(c, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
-		assert.Loosely(c, certs, should.NotBeNil)
-		assert.Loosely(c, calls, should.Equal(2))
+	tokenService := signingtest.NewSigner(&signing.ServiceInfo{
+		AppID:              "token-server",
+		ServiceAccountName: "token-server-account@example.com",
 	})
+
+	ctx, tc := testclock.UseTime(context.Background(), time.Time{})
+	ctx = caching.WithEmptyProcessCache(ctx)
+
+	calls := 0
+
+	ctx = internal.WithTestTransport(ctx, func(r *http.Request, body string) (int, string) {
+		calls++
+		if r.URL.String() != "http://token-server/auth/api/v1/server/certificates" {
+			return 404, "Wrong URL"
+		}
+		certs, err := tokenService.Certificates(ctx)
+		if err != nil {
+			panic(err)
+		}
+		blob, err := json.Marshal(certs)
+		if err != nil {
+			panic(err)
+		}
+		return 200, string(blob)
+	})
+
+	bundle := Bundle{ServiceURL: "http://token-server"}
+
+	id, certs, err := bundle.GetCerts(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
+	assert.Loosely(t, certs, should.NotBeNil)
+	assert.Loosely(t, calls, should.Equal(1))
+
+	// Reuses stuff from cache.
+	id, certs, err = bundle.GetCerts(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
+	assert.Loosely(t, certs, should.NotBeNil)
+	assert.Loosely(t, calls, should.Equal(1))
+
+	tc.Add(time.Hour + 5*time.Minute)
+
+	// Until it expires.
+	id, certs, err = bundle.GetCerts(ctx)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, id, should.Equal(identity.Identity("user:token-server-account@example.com")))
+	assert.Loosely(t, certs, should.NotBeNil)
+	assert.Loosely(t, calls, should.Equal(2))
 }

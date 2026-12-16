@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -75,7 +74,7 @@ func ancestors(g *Graph, node string) []string {
 func TestGraph(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Linear", t, func(t *ftt.Test) {
+	t.Run("Linear", func(t *testing.T) {
 		g := mkGraph(map[string][]string{
 			"1": {"2"},
 			"2": {"3"},
@@ -91,7 +90,7 @@ func TestGraph(t *testing.T) {
 		assert.Loosely(t, ancestors(g, "3"), should.Match([]string{"1", "2", "3"}))
 	})
 
-	ftt.Run("Tree", t, func(t *ftt.Test) {
+	t.Run("Tree", func(t *testing.T) {
 		g := mkGraph(map[string][]string{
 			"root": {"l1", "r1"},
 			"l1":   {"l2", "r2"},
@@ -104,7 +103,7 @@ func TestGraph(t *testing.T) {
 		assert.Loosely(t, ancestors(g, "r2"), should.Match([]string{"l1", "r2", "root"}))
 	})
 
-	ftt.Run("Diamond", t, func(t *ftt.Test) {
+	t.Run("Diamond", func(t *testing.T) {
 		g := mkGraph(map[string][]string{
 			"root": {"l", "r"},
 			"l":    {"leaf"},
@@ -115,7 +114,7 @@ func TestGraph(t *testing.T) {
 		assert.Loosely(t, ancestors(g, "leaf"), should.Match([]string{"l", "leaf", "r", "root"}))
 	})
 
-	ftt.Run("Cycle", t, func(t *ftt.Test) {
+	t.Run("Cycle", func(t *testing.T) {
 		// Cycles aren't allowed in AuthDB, but we make sure if they happen for
 		// whatever reason, Graph doesn't get stuck in an endless loop.
 		g := mkGraph(map[string][]string{
@@ -130,7 +129,7 @@ func TestGraph(t *testing.T) {
 		assert.Loosely(t, ancestors(g, "2"), should.Match([]string{"2"}))
 	})
 
-	ftt.Run("Bad nested group reference", t, func(t *ftt.Test) {
+	t.Run("Bad nested group reference", func(t *testing.T) {
 		g := mkGraph(map[string][]string{"1": {"missing"}})
 		assert.Loosely(t, descendants(g, "1"), should.Match([]string{"1"}))
 	})
@@ -139,47 +138,45 @@ func TestGraph(t *testing.T) {
 func TestNodeSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ns1 := make(NodeSet, 0)
-		ns1.Add(5)
-		ns1.Add(3)
+	ns1 := make(NodeSet, 0)
+	ns1.Add(5)
+	ns1.Add(3)
 
-		ns2 := make(NodeSet, 0)
-		ns2.Add(10)
-		ns2.Add(5)
+	ns2 := make(NodeSet, 0)
+	ns2.Add(10)
+	ns2.Add(5)
 
-		ns3 := make(NodeSet, 0)
-		ns3.Update(ns1)
-		ns3.Update(ns2)
+	ns3 := make(NodeSet, 0)
+	ns3.Update(ns1)
+	ns3.Update(ns2)
 
-		sorted := ns3.Sort()
-		assert.Loosely(t, sorted, should.Match(SortedNodeSet{3, 5, 10}))
+	sorted := ns3.Sort()
+	assert.Loosely(t, sorted, should.Match(SortedNodeSet{3, 5, 10}))
 
-		assert.Loosely(t, sorted.Has(1), should.BeFalse)
-		assert.Loosely(t, sorted.Has(3), should.BeTrue)
-		assert.Loosely(t, sorted.Has(5), should.BeTrue)
-		assert.Loosely(t, sorted.Has(10), should.BeTrue)
-		assert.Loosely(t, sorted.Has(11), should.BeFalse)
+	assert.Loosely(t, sorted.Has(1), should.BeFalse)
+	assert.Loosely(t, sorted.Has(3), should.BeTrue)
+	assert.Loosely(t, sorted.Has(5), should.BeTrue)
+	assert.Loosely(t, sorted.Has(10), should.BeTrue)
+	assert.Loosely(t, sorted.Has(11), should.BeFalse)
 
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{1}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 4}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 4, 11}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{11}), should.BeFalse)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{3}), should.BeTrue)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 3}), should.BeTrue)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{10, 11}), should.BeTrue)
-		assert.Loosely(t, sorted.Intersects(SortedNodeSet{5}), should.BeTrue)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{1}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 4}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 4, 11}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{11}), should.BeFalse)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{3}), should.BeTrue)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{1, 2, 3}), should.BeTrue)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{10, 11}), should.BeTrue)
+	assert.Loosely(t, sorted.Intersects(SortedNodeSet{5}), should.BeTrue)
 
-		assert.Loosely(t, sorted.MapKey(), should.Match("\x03\x00\x05\x00\x0a\x00"))
-	})
+	assert.Loosely(t, sorted.MapKey(), should.Match("\x03\x00\x05\x00\x0a\x00"))
 }
 
 func TestQueryable(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Globs map", t, func(t *ftt.Test) {
+	t.Run("Globs map", func(t *testing.T) {
 		q, err := BuildQueryable([]*protocol.AuthGroup{
 			{
 				Name:   "root",
@@ -227,7 +224,7 @@ func TestQueryable(t *testing.T) {
 		assert.Loosely(t, q.IsMember("user:a@1.example.com", "child2"), should.Equal(IdentIsNotMember))
 	})
 
-	ftt.Run("Memberships map", t, func(t *ftt.Test) {
+	t.Run("Memberships map", func(t *testing.T) {
 		q, err := BuildQueryable([]*protocol.AuthGroup{
 			{
 				Name:    "root", // 0
@@ -275,7 +272,7 @@ func TestQueryable(t *testing.T) {
 		assert.Loosely(t, q.IsMember("user:1@example.com", "unknown"), should.Equal(GroupIsUnknown))
 	})
 
-	ftt.Run("IsMemberOfAny", t, func(t *ftt.Test) {
+	t.Run("IsMemberOfAny", func(t *testing.T) {
 		q, err := BuildQueryable([]*protocol.AuthGroup{
 			{
 				Name:    "root",

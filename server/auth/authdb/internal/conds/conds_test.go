@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -42,7 +41,7 @@ func TestConds(t *testing.T) {
 		}
 	}
 
-	ftt.Run("AttributeRestriction empty", t, func(t *ftt.Test) {
+	t.Run("AttributeRestriction empty", func(t *testing.T) {
 		builder := NewBuilder([]*protocol.Condition{
 			restrict("a", nil),
 		})
@@ -55,7 +54,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond.Eval(ctx, realms.Attrs{"a": ""}), should.BeFalse)
 	})
 
-	ftt.Run("AttributeRestriction non-empty", t, func(t *ftt.Test) {
+	t.Run("AttributeRestriction non-empty", func(t *testing.T) {
 		builder := NewBuilder([]*protocol.Condition{
 			restrict("a", []string{"val1", "val2"}),
 		})
@@ -71,7 +70,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond.Eval(ctx, realms.Attrs{"b": "val1"}), should.BeFalse)
 	})
 
-	ftt.Run("Unrecognized elementary condition", t, func(t *ftt.Test) {
+	t.Run("Unrecognized elementary condition", func(t *testing.T) {
 		builder := NewBuilder([]*protocol.Condition{
 			{},
 		})
@@ -83,7 +82,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond.Eval(ctx, nil), should.BeFalse)
 	})
 
-	ftt.Run("Empty Condition", t, func(t *ftt.Test) {
+	t.Run("Empty Condition", func(t *testing.T) {
 		builder := NewBuilder(nil)
 
 		cond, err := builder.Condition(nil)
@@ -91,7 +90,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond, should.BeNil)
 	})
 
-	ftt.Run("Condition ANDs elementary conditions", t, func(t *ftt.Test) {
+	t.Run("Condition ANDs elementary conditions", func(t *testing.T) {
 		builder := NewBuilder([]*protocol.Condition{
 			restrict("a", []string{"val1", "val2"}),
 			restrict("b", []string{"val1", "val2"}),
@@ -109,7 +108,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond.Eval(ctx, realms.Attrs{"a": "xxxx", "b": "val1"}), should.BeFalse)
 	})
 
-	ftt.Run("Conditions are cached", t, func(t *ftt.Test) {
+	t.Run("Conditions are cached", func(t *testing.T) {
 		builder := NewBuilder([]*protocol.Condition{
 			restrict("a", []string{"val1", "val2"}),
 			restrict("b", []string{"val1", "val2"}),
@@ -141,7 +140,7 @@ func TestConds(t *testing.T) {
 		assert.Loosely(t, cond5.Index(), should.Equal(3))
 	})
 
-	ftt.Run("Out of bounds", t, func(t *ftt.Test) {
+	t.Run("Out of bounds", func(t *testing.T) {
 		builder := NewBuilder(nil)
 
 		cond, err := builder.Condition([]uint32{0})

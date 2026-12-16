@@ -18,7 +18,6 @@ import (
 	"net"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -26,7 +25,7 @@ import (
 )
 
 func TestAllowlist(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		l, _ := NewAllowlist(
 			[]*protocol.AuthIPWhitelist{
 				{
@@ -48,12 +47,12 @@ func TestAllowlist(t *testing.T) {
 			},
 		)
 
-		t.Run("IP assignment", func(t *ftt.Test) {
+		t.Run("IP assignment", func(t *testing.T) {
 			assert.Loosely(t, l.GetAllowlistForIdentity("user:abc@example.com"), should.Equal("allowlist"))
 			assert.Loosely(t, l.GetAllowlistForIdentity("user:unknown@example.com"), should.BeEmpty)
 		})
 
-		t.Run("Allowlist", func(t *ftt.Test) {
+		t.Run("Allowlist", func(t *testing.T) {
 			call := func(ip, allowlist string) bool {
 				ipaddr := net.ParseIP(ip)
 				assert.Loosely(t, ipaddr, should.NotBeNil)
@@ -67,7 +66,7 @@ func TestAllowlist(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Bad subnet", t, func(t *ftt.Test) {
+	t.Run("Bad subnet", func(t *testing.T) {
 		_, err := NewAllowlist(
 			[]*protocol.AuthIPWhitelist{
 				{

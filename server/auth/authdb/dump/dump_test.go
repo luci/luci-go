@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"go.chromium.org/luci/common/retry"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -41,53 +40,67 @@ func TestFetcher(t *testing.T) {
 
 	signer := signingtest.NewSigner(nil)
 
-	ftt.Run("With mocks", t, func(c *ftt.Test) {
-		serverAllowAccess := true           // is caller allowed to access authdb?
-		serverHasAccessNow := false         // does caller have access right now?
-		serverDumpPath := "bucket/prefix"   // where server dumps AuthDB
-		serverSignerID := "auth-service-id" // ID used to sign blob by the server
-		serverSignature := []byte(nil)      // if non-nil, mocked signature
+	type testEnv struct {
+		ctx                context.Context
+		serverAllowAccess  bool   // is caller allowed to access authdb?
+		serverHasAccessNow bool   // does caller have access right now?
+		serverDumpPath     string // where server dumps AuthDB
+		serverSignerID     string // ID used to sign blob by the server
+		serverSignature    []byte // if non-nil, mocked signature
+		serverLatestRev    int64  // revision of the latest dump
+		serverLatestVal    string // payload in the latest dump
+		f                  Fetcher
+	}
 
-		serverLatestRev := int64(1234) // revision of the latest dump
-		serverLatestVal := "latest"    // payload in the latest dump
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 
-		ctx := authtest.MockAuthConfig(context.Background())
+		env := &testEnv{
+			ctx:                authtest.MockAuthConfig(context.Background()),
+			serverAllowAccess:  true,
+			serverHasAccessNow: false,
+			serverDumpPath:     "bucket/prefix",
+			serverSignerID:     "auth-service-id",
+			serverSignature:    nil,
+			serverLatestRev:    1234,
+			serverLatestVal:    "latest",
+		}
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/auth_service/api/v1/authdb/subscription/authorization":
-				if !serverAllowAccess {
+				if !env.serverAllowAccess {
 					w.WriteHeader(403)
 				} else {
-					serverHasAccessNow = true
-					w.Write([]byte(fmt.Sprintf(`{"gs":{"auth_db_gs_path":%q}}`, serverDumpPath)))
+					env.serverHasAccessNow = true
+					w.Write([]byte(fmt.Sprintf(`{"gs":{"auth_db_gs_path":%q}}`, env.serverDumpPath)))
 				}
 			case "/bucket/prefix/latest.json":
-				if !serverHasAccessNow {
+				if !env.serverHasAccessNow {
 					w.WriteHeader(403)
 				} else {
-					w.Write([]byte(fmt.Sprintf(`{"auth_db_rev": "%d"}`, serverLatestRev)))
+					w.Write([]byte(fmt.Sprintf(`{"auth_db_rev": "%d"}`, env.serverLatestRev)))
 				}
 			case "/bucket/prefix/latest.db":
-				if !serverHasAccessNow {
+				if !env.serverHasAccessNow {
 					w.WriteHeader(403)
 				} else {
-					w.Write(genSignedAuthDB(ctx, signer,
-						serverSignerID, serverSignature, serverLatestRev, serverLatestVal))
+					w.Write(genSignedAuthDB(env.ctx, signer,
+						env.serverSignerID, env.serverSignature, env.serverLatestRev, env.serverLatestVal))
 				}
 			default:
-				assert.Loosely(c, r.URL, should.BeEmpty)
+				assert.Loosely(t, r.URL, should.BeEmpty)
 			}
 		}))
-		defer ts.Close()
+		t.Cleanup(ts.Close)
 
-		signingCerts, err := signer.Certificates(ctx)
-		assert.Loosely(c, err, should.BeNil)
+		signingCerts, err := signer.Certificates(env.ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-		f := Fetcher{
+		env.f = Fetcher{
 			StorageDumpPath:    "bucket/prefix",
 			AuthServiceURL:     ts.URL,
-			AuthServiceAccount: serverSignerID,
+			AuthServiceAccount: env.serverSignerID,
 			OAuthScopes:        []string{"scope1", "scope2"},
 
 			testRetryPolicy:   func() retry.Iterator { return &retry.Limited{Retries: 0} },
@@ -96,59 +109,73 @@ func TestFetcher(t *testing.T) {
 			testSigningCerts:  signingCerts,
 		}
 
-		c.Run("Fetching works", func(c *ftt.Test) {
-			db, err := f.FetchAuthDB(ctx, nil)
-			assert.Loosely(c, err, should.BeNil)
-			assertAuthDB(t, db, serverLatestRev, serverLatestVal)
+		return env
+	}
 
-			c.Run("Skips updating if nothing has changed", func(c *ftt.Test) {
-				fetched, err := f.FetchAuthDB(ctx, db)
-				assert.Loosely(c, err, should.BeNil)
-				assert.Loosely(c, fetched == db, should.BeTrue) // the exact same object
-			})
+	t.Run("Fetching works", func(t *testing.T) {
+		setupFetched := func(t *testing.T) (*testEnv, *authdb.SnapshotDB) {
+			t.Helper()
+			env := setup(t)
+			db, err := env.f.FetchAuthDB(env.ctx, nil)
+			assert.Loosely(t, err, should.BeNil)
+			assertAuthDB(t, db, env.serverLatestRev, env.serverLatestVal)
+			return env, db
+		}
 
-			c.Run("Updates if the revision goes up", func(c *ftt.Test) {
-				serverLatestRev++
-				serverLatestVal = "newer"
-
-				fetched, err := f.FetchAuthDB(ctx, db)
-				assert.Loosely(c, err, should.BeNil)
-				assertAuthDB(t, fetched, serverLatestRev, serverLatestVal)
-			})
-
-			c.Run("Refuses to update if the revision goes down", func(c *ftt.Test) {
-				serverLatestRev--
-				serverLatestVal = "older"
-
-				fetched, err := f.FetchAuthDB(ctx, db)
-				assert.Loosely(c, err, should.BeNil)
-				assert.Loosely(c, fetched == db, should.BeTrue) // the exact same object
-			})
+		t.Run("Skips updating if nothing has changed", func(t *testing.T) {
+			env, db := setupFetched(t)
+			fetched, err := env.f.FetchAuthDB(env.ctx, db)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fetched == db, should.BeTrue) // the exact same object
 		})
 
-		c.Run("Not authorized", func(c *ftt.Test) {
-			serverAllowAccess = false
-			_, err := f.FetchAuthDB(ctx, nil)
-			assert.Loosely(c, err, should.ErrLike("HTTP code (403)"))
+		t.Run("Updates if the revision goes up", func(t *testing.T) {
+			env, db := setupFetched(t)
+			env.serverLatestRev++
+			env.serverLatestVal = "newer"
+
+			fetched, err := env.f.FetchAuthDB(env.ctx, db)
+			assert.Loosely(t, err, should.BeNil)
+			assertAuthDB(t, fetched, env.serverLatestRev, env.serverLatestVal)
 		})
 
-		c.Run("Wrong storage path", func(c *ftt.Test) {
-			serverDumpPath = "something/else"
-			_, err := f.FetchAuthDB(ctx, nil)
-			assert.Loosely(c, err, should.ErrLike("wrong configuration"))
-		})
+		t.Run("Refuses to update if the revision goes down", func(t *testing.T) {
+			env, db := setupFetched(t)
+			env.serverLatestRev--
+			env.serverLatestVal = "older"
 
-		c.Run("Unexpected signer", func(c *ftt.Test) {
-			serverSignerID = "someone-else"
-			_, err := f.FetchAuthDB(ctx, nil)
-			assert.Loosely(c, err, should.ErrLike("the snapshot is signed by"))
+			fetched, err := env.f.FetchAuthDB(env.ctx, db)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, fetched == db, should.BeTrue) // the exact same object
 		})
+	})
 
-		c.Run("Bad signature", func(c *ftt.Test) {
-			serverSignature = []byte("bad signature")
-			_, err := f.FetchAuthDB(ctx, nil)
-			assert.Loosely(c, err, should.ErrLike("failed to verify that AuthDB was signed"))
-		})
+	t.Run("Not authorized", func(t *testing.T) {
+		env := setup(t)
+		env.serverAllowAccess = false
+		_, err := env.f.FetchAuthDB(env.ctx, nil)
+		assert.Loosely(t, err, should.ErrLike("HTTP code (403)"))
+	})
+
+	t.Run("Wrong storage path", func(t *testing.T) {
+		env := setup(t)
+		env.serverDumpPath = "something/else"
+		_, err := env.f.FetchAuthDB(env.ctx, nil)
+		assert.Loosely(t, err, should.ErrLike("wrong configuration"))
+	})
+
+	t.Run("Unexpected signer", func(t *testing.T) {
+		env := setup(t)
+		env.serverSignerID = "someone-else"
+		_, err := env.f.FetchAuthDB(env.ctx, nil)
+		assert.Loosely(t, err, should.ErrLike("the snapshot is signed by"))
+	})
+
+	t.Run("Bad signature", func(t *testing.T) {
+		env := setup(t)
+		env.serverSignature = []byte("bad signature")
+		_, err := env.f.FetchAuthDB(env.ctx, nil)
+		assert.Loosely(t, err, should.ErrLike("failed to verify that AuthDB was signed"))
 	})
 }
 

@@ -17,19 +17,18 @@ package globset
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestGlobSet(t *testing.T) {
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		gs, err := NewBuilder().Build()
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, gs, should.BeNil)
 	})
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		b := NewBuilder()
 		assert.Loosely(t, b.Add("user:*@example.com"), should.BeNil)
 		assert.Loosely(t, b.Add("user:*@other.example.com"), should.BeNil)
@@ -49,7 +48,7 @@ func TestGlobSet(t *testing.T) {
 		assert.Loosely(t, gs.Has("anonymous:anonymous"), should.BeFalse)
 	})
 
-	ftt.Run("Caches regexps", t, func(t *ftt.Test) {
+	t.Run("Caches regexps", func(t *testing.T) {
 		b := NewBuilder()
 
 		assert.Loosely(t, b.Add("user:*@example.com"), should.BeNil)
@@ -69,7 +68,7 @@ func TestGlobSet(t *testing.T) {
 		assert.Loosely(t, gs1["user"], should.Equal(gs2["user"]))
 	})
 
-	ftt.Run("Edge cases in Has", t, func(t *ftt.Test) {
+	t.Run("Edge cases in Has", func(t *testing.T) {
 		b := NewBuilder()
 		b.Add("user:a*@example.com")
 		b.Add("user:*@other.example.com")
