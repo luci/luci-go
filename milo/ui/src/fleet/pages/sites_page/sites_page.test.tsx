@@ -623,4 +623,80 @@ describe('<SitesPage /> (Full Page Integration)', () => {
 
     await then.platformSlaasControlIsHidden('android');
   });
+
+  it('opens device-count preview links in a new tab without discarding unsaved form state in Add and Edit modals', async () => {
+    given.platformCounts({
+      chromeos: { total: 19477, ready: 17714 },
+      android: { totalDevices: 120, inService: 100 },
+      browser: { total: 45 },
+    });
+    given.sites([
+      {
+        id: 'MTV',
+        name: 'Mountain View MTV',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_SFO36_OS")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+    await then.siteCardIsVisible('Mountain View MTV', 'MTV');
+
+    await when.userOpensAddSiteDialog();
+    await when.userFillsSiteForm({
+      id: 'EM25',
+      name: 'Palo Alto EM25',
+      chromeosFilter: 'labels.zone:ZONE_SFO36_OS',
+      androidFilter: 'lab_name:sjc-mdpt9',
+      browserFilter: 'ufs_zone:SFO36_BROWSER',
+    });
+
+    await then.dialogPlatformPreviewLinkOpensInNewTab(
+      'chromeos',
+      '19,477 devices (ChromeOS, opens in a new tab)',
+      '/ui/fleet/p/chromeos/devices?filters=%28labels.%22zone%22+%3D+%22ZONE_SFO36_OS%22%29',
+      '19,477 devices',
+    );
+    await then.dialogPlatformPreviewLinkOpensInNewTab(
+      'android',
+      '120 devices (Android, opens in a new tab)',
+      '/ui/fleet/p/android/devices?filters=%28%22lab_name%22+%3D+%22sjc-mdpt9%22%29',
+      '120 devices',
+    );
+    await then.dialogPlatformPreviewLinkOpensInNewTab(
+      'chromium',
+      '45 devices (Browser, opens in a new tab)',
+      '/ui/fleet/p/chromium/devices?filters=%28ufs_zone+%3D+%22SFO36_BROWSER%22%29',
+      '45 devices',
+    );
+
+    const intercepted = await when.userClicksDialogPlatformPreviewLink(
+      'chromeos',
+      '19,477 devices (ChromeOS, opens in a new tab)',
+    );
+    expect(intercepted).toBe(false);
+    then.siteFormPreservesValues({ id: 'EM25', name: 'Palo Alto EM25' });
+
+    await when.userClicksButton('Cancel');
+    given.rpcError('CountBrowserDevices', 13, 'Browser count unavailable');
+
+    await when.userOpensEditSiteDialog('Mountain View MTV');
+    await then.dialogPlatformPreviewLinkOpensInNewTab(
+      'chromeos',
+      '19,477 devices (ChromeOS, opens in a new tab)',
+      '/ui/fleet/p/chromeos/devices?filters=%28labels.%22zone%22+%3D+%22ZONE_SFO36_OS%22%29',
+      '19,477 devices',
+    );
+    await when.userFillsSiteForm({ browserFilter: 'ufs_zone:ZONE_MTV96' });
+    await then.dialogPlatformPreviewLinkOpensInNewTab(
+      'chromium',
+      'View Browser devices (opens in a new tab)',
+      '/ui/fleet/p/chromium/devices?filters=%28ufs_zone+%3D+%22ZONE_MTV96%22%29',
+      '—',
+    );
+  });
 });

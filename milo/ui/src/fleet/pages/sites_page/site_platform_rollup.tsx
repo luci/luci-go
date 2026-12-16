@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Box, Link, Tooltip, Typography } from '@mui/material';
 import { useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
@@ -70,6 +71,14 @@ const inlineSx = {
   minWidth: 0,
 } as const;
 const linkSx = { fontSize: fs, fontWeight: 500, ...tnumSx } as const;
+const previewLinkSx = {
+  ...linkSx,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 0.375,
+  whiteSpace: 'nowrap',
+} as const;
+const previewIconSx = { fontSize: fs } as const;
 const colSx = { display: 'flex', flexDirection: 'column', gap: 0.75 } as const;
 const logoSx = {
   width: 16,
@@ -495,8 +504,21 @@ const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
         </Box>
         {row ? (
           <Box sx={inlineSx}>
-            <Link component={RouterLink} to={row.url} sx={linkSx}>
+            <Link
+              component={RouterLink}
+              to={row.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="hover"
+              aria-label={
+                !row.isError && !row.isLoading && row.total !== null
+                  ? `${cntTxt} (${cfg.label}, opens in a new tab)`
+                  : `View ${cfg.label} devices (opens in a new tab)`
+              }
+              sx={previewLinkSx}
+            >
               {cntTxt}
+              <OpenInNewIcon aria-hidden="true" sx={previewIconSx} />
             </Link>
             <HealthIndicator state={row} />
           </Box>

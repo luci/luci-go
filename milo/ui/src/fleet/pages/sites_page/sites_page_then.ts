@@ -227,4 +227,29 @@ export const then = {
     const addBtn = within(dialog).getByRole('button', { name: 'Add photo' });
     expect(addBtn).toBeDisabled();
   },
+
+  async dialogPlatformPreviewLinkOpensInNewTab(
+    platformSlug: 'chromeos' | 'android' | 'chromium',
+    expectedName: string,
+    expectedHref: string,
+    expectedText: string,
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const row = within(dialog).getByTestId(`site-filter-bar-${platformSlug}`);
+    const link = await within(row).findByRole('link', { name: expectedName });
+    expect(link).toHaveAttribute('href', expectedHref);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).toHaveTextContent(expectedText);
+  },
+
+  siteFormPreservesValues(expected: { id: string; name: string }) {
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText(/Site code \(ID\)/i)).toHaveValue(
+      expected.id,
+    );
+    expect(within(dialog).getByLabelText(/Display name/i)).toHaveValue(
+      expected.name,
+    );
+  },
 };

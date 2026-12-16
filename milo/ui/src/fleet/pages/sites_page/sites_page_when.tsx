@@ -192,4 +192,25 @@ export const when = {
       within(dialog).getByRole('button', { name: `Remove photo ${label}` }),
     );
   },
+
+  async userClicksDialogPlatformPreviewLink(
+    platformSlug: 'chromeos' | 'android' | 'chromium',
+    linkName: string,
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const row = within(dialog).getByTestId(`site-filter-bar-${platformSlug}`);
+    const link = within(row).getByRole('link', { name: linkName });
+    let wasDefaultPrevented = false;
+    const guardJsdomNavigation = (e: MouseEvent) => {
+      wasDefaultPrevented = e.defaultPrevented;
+      e.preventDefault();
+    };
+    window.addEventListener('click', guardJsdomNavigation);
+    try {
+      await getUser().click(link);
+    } finally {
+      window.removeEventListener('click', guardJsdomNavigation);
+    }
+    return wasDefaultPrevented;
+  },
 };
