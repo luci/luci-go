@@ -87,10 +87,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -172,6 +174,58 @@ type Flags struct {
 
 	hasSecretsDirFlags bool   // true if registered -secrets-dir
 	secretsDir         string // value of -secrets-dir
+
+	hasAllowHostFlags bool           // true if registered -auth-allow-host
+	allowHosts        allowHostsFlag // value of -auth-allow-host
+}
+
+// allowHostsFlag is a repeatable flag.Value collecting bare hostnames to allow
+// sending authentication tokens to over HTTPS.
+type allowHostsFlag []string
+
+var _ flag.Value = (*allowHostsFlag)(nil)
+
+func (f *allowHostsFlag) String() string {
+	if f == nil {
+		return ""
+	}
+	return strings.Join(*f, ",")
+}
+
+func (f *allowHostsFlag) Set(val string) error {
+	if err := validateAuthAllowHost(val); err != nil {
+		return err
+	}
+	*f = append(*f, val)
+	return nil
+}
+
+func validateAuthAllowHost(val string) error {
+	if val == "" {
+		return errors.New("must be a non-empty hostname")
+	}
+	if strings.Contains(val, "://") {
+		return fmt.Errorf("expecting a bare hostname without scheme, got %q", val)
+	}
+	if strings.Contains(val, "*") {
+		return fmt.Errorf("wildcards are not supported, got %q", val)
+	}
+	u, err := url.Parse("https://" + val)
+	if err != nil {
+		return fmt.Errorf("invalid hostname %q: %w", val, err)
+	}
+	hostname := u.Hostname()
+	if hostname == "" ||
+		u.Host != val ||
+		(u.Host != hostname && u.Host != "["+hostname+"]") ||
+		u.Port() != "" ||
+		u.User != nil ||
+		u.Path != "" ||
+		u.RawQuery != "" ||
+		u.Fragment != "" {
+		return fmt.Errorf("expecting a bare hostname without scheme, port, or path, got %q", val)
+	}
+	return nil
 }
 
 // Register adds auth related flags to a FlagSet.
@@ -234,6 +288,35 @@ func (fl *Flags) RegisterSecretsDirFlags(f *flag.FlagSet) {
 		"Path to directory with secrets for LUCI-specific auth methods. (Do not try to use this directory directly; the format is not stable.)")
 }
 
+// RegisterAllowHostFlags adds the repeatable -auth-allow-host flag for
+// configuring [auth.Options.RestrictToHosts].
+//
+// Must be called after Register. When defaults.RestrictToHosts is non-empty,
+// hosts passed via -auth-allow-host are added to the default allowlist. When
+// defaults.RestrictToHosts is empty, passing -auth-allow-host restricts
+// authentication to only the specified hosts.
+//
+// Only register this on commands whose Authenticator.Client() or Transport()
+// enforces RestrictToHosts (do not register on token-vending commands such as
+// login, token, or context).
+func (fl *Flags) RegisterAllowHostFlags(f *flag.FlagSet) {
+	fl.hasAllowHostFlags = true
+	var desc string
+	if len(fl.defaults.RestrictToHosts) > 0 {
+		desc = fmt.Sprintf(
+			"Additional HTTPS hostname (bare hostname without scheme, port, or path) "+
+				"to allow sending authentication tokens to, in addition to the default allowed hosts (%s). "+
+				"May be specified multiple times.",
+			strings.Join(fl.defaults.RestrictToHosts, ", "),
+		)
+	} else {
+		desc = "HTTPS hostname (bare hostname without scheme, port, or path) " +
+			"to allow sending authentication tokens to. If unset, any HTTPS host is allowed. " +
+			"May be specified multiple times."
+	}
+	f.Var(&fl.allowHosts, "auth-allow-host", desc)
+}
+
 // Options returns auth.Options populated based on parsed command line flags.
 func (fl *Flags) Options() (auth.Options, error) {
 	opts := fl.defaults
@@ -291,6 +374,10 @@ func (fl *Flags) Options() (auth.Options, error) {
 
 	if fl.hasSecretsDirFlags {
 		opts.SecretsDir = fl.secretsDir
+	}
+
+	if fl.hasAllowHostFlags && len(fl.allowHosts) > 0 {
+		opts.RestrictToHosts = slices.Concat(opts.RestrictToHosts, fl.allowHosts)
 	}
 
 	return opts, nil
