@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -53,7 +52,7 @@ func TestInterceptor(t *testing.T) {
 		return status.Code(err)
 	}
 
-	ftt.Run("Anonymous", t, func(t *ftt.Test) {
+	t.Run("Anonymous", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{})
 
 		assert.Loosely(t, check(ctx, "all", "method"), should.Equal(codes.OK))
@@ -67,7 +66,7 @@ func TestInterceptor(t *testing.T) {
 		assert.Loosely(t, check(ctx, "mixed", "unknown"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authenticated, but not authorized", t, func(t *ftt.Test) {
+	t.Run("Authenticated, but not authorized", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{"some-random-group"},
@@ -84,7 +83,7 @@ func TestInterceptor(t *testing.T) {
 		assert.Loosely(t, check(ctx, "mixed", "unknown"), should.Equal(codes.PermissionDenied))
 	})
 
-	ftt.Run("Authorized", t, func(t *ftt.Test) {
+	t.Run("Authorized", func(t *testing.T) {
 		ctx := auth.WithState(context.Background(), &authtest.FakeState{
 			Identity:       "user:someone@example.com",
 			IdentityGroups: []string{"some-group"},

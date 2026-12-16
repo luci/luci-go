@@ -17,7 +17,6 @@ package realms
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,21 +24,19 @@ import (
 func TestValidateProjectName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		assert.Loosely(t, ValidateProjectName("something-blah"), should.BeNil)
-		assert.Loosely(t, ValidateProjectName("@internal"), should.BeNil)
+	assert.Loosely(t, ValidateProjectName("something-blah"), should.BeNil)
+	assert.Loosely(t, ValidateProjectName("@internal"), should.BeNil)
 
-		assert.Loosely(t, ValidateProjectName("something-BLAH"), should.NotBeNil)
-		assert.Loosely(t, ValidateProjectName(""), should.NotBeNil)
-		assert.Loosely(t, ValidateProjectName(":"), should.NotBeNil)
-		assert.Loosely(t, ValidateProjectName("@blah"), should.NotBeNil)
-	})
+	assert.Loosely(t, ValidateProjectName("something-BLAH"), should.NotBeNil)
+	assert.Loosely(t, ValidateProjectName(""), should.NotBeNil)
+	assert.Loosely(t, ValidateProjectName(":"), should.NotBeNil)
+	assert.Loosely(t, ValidateProjectName("@blah"), should.NotBeNil)
 }
 
 func TestValidateRealmName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("GlobalScope", t, func(t *ftt.Test) {
+	t.Run("GlobalScope", func(t *testing.T) {
 		call := func(r string) error {
 			return ValidateRealmName(r, GlobalScope)
 		}
@@ -63,7 +60,7 @@ func TestValidateRealmName(t *testing.T) {
 		assert.Loosely(t, call("blah:@zzz"), should.ErrLike("the realm name should match"))
 	})
 
-	ftt.Run("ProjectScope", t, func(t *ftt.Test) {
+	t.Run("ProjectScope", func(t *testing.T) {
 		call := func(r string) error {
 			return ValidateRealmName(r, ProjectScope)
 		}
@@ -84,17 +81,15 @@ func TestValidateRealmName(t *testing.T) {
 func TestRealmSplitJoin(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		a, b := Split("a:b")
-		assert.Loosely(t, a, should.Equal("a"))
-		assert.Loosely(t, b, should.Equal("b"))
+	a, b := Split("a:b")
+	assert.Loosely(t, a, should.Equal("a"))
+	assert.Loosely(t, b, should.Equal("b"))
 
-		a, b = Split(":")
-		assert.Loosely(t, a, should.BeEmpty)
-		assert.Loosely(t, b, should.BeEmpty)
+	a, b = Split(":")
+	assert.Loosely(t, a, should.BeEmpty)
+	assert.Loosely(t, b, should.BeEmpty)
 
-		assert.Loosely(t, func() { Split("ab") }, should.Panic)
+	assert.Loosely(t, func() { Split("ab") }, should.Panic)
 
-		assert.Loosely(t, Join("a", "b"), should.Equal("a:b"))
-	})
+	assert.Loosely(t, Join("a", "b"), should.Equal("a:b"))
 }

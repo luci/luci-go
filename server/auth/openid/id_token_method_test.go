@@ -27,7 +27,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -56,38 +55,46 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 
 	const fakeHost = "fake-host.example.com"
 
-	method := GoogleIDTokenAuthMethod{
-		Audience:      []string{"aud1", "aud2"},
-		AudienceCheck: AudienceMatchesHost,
-		discoveryURL:  provider.discoveryURL,
-	}
-	call := func(fakeHost, authHeader string) (*auth.User, error) {
-		req := authtest.NewFakeRequestMetadata()
-		req.FakeHost = fakeHost
-		req.FakeHeader.Set("Authorization", authHeader)
-		u, _, err := method.Authenticate(ctx, req)
-		return u, err
+	setup := func(t *testing.T) (*GoogleIDTokenAuthMethod, func(fakeHost, authHeader string) (*auth.User, error)) {
+		t.Helper()
+		method := &GoogleIDTokenAuthMethod{
+			Audience:      []string{"aud1", "aud2"},
+			AudienceCheck: AudienceMatchesHost,
+			discoveryURL:  provider.discoveryURL,
+		}
+		call := func(fakeHost, authHeader string) (*auth.User, error) {
+			req := authtest.NewFakeRequestMetadata()
+			req.FakeHost = fakeHost
+			req.FakeHeader.Set("Authorization", authHeader)
+			u, _, err := method.Authenticate(ctx, req)
+			return u, err
+		}
+		return method, call
 	}
 
-	ftt.Run("Skipped if no header", t, func(t *ftt.Test) {
+	t.Run("Skipped if no header", func(t *testing.T) {
+		_, call := setup(t)
 		user, err := call(fakeHost, "")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, user, should.BeNil)
 	})
 
-	ftt.Run("Skipped if not Bearer", t, func(t *ftt.Test) {
+	t.Run("Skipped if not Bearer", func(t *testing.T) {
+		_, call := setup(t)
 		user, err := call(fakeHost, "OAuth zzz")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, user, should.BeNil)
 	})
 
-	ftt.Run("Not JWT token and SkipNonJWT == false", t, func(t *ftt.Test) {
+	t.Run("Not JWT token and SkipNonJWT == false", func(t *testing.T) {
+		_, call := setup(t)
 		user, err := call(fakeHost, "Bearer "+"im-not-a-jwt")
 		assert.Loosely(t, err, should.ErrLike("bad ID token: bad JWT"))
 		assert.Loosely(t, user, should.BeNil)
 	})
 
-	ftt.Run("Not JWT token and SkipNonJWT == true", t, func(t *ftt.Test) {
+	t.Run("Not JWT token and SkipNonJWT == true", func(t *testing.T) {
+		method, call := setup(t)
 		method.SkipNonJWT = true
 
 		user, err := call(fakeHost, "Bearer "+"im-not-a-jwt")
@@ -95,8 +102,9 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 		assert.Loosely(t, user, should.BeNil)
 	})
 
-	ftt.Run("Credential forwarding", t, func(t *ftt.Test) {
-		t.Run("Works with bearer token", func(t *ftt.Test) {
+	t.Run("Credential forwarding", func(t *testing.T) {
+		t.Run("Works with bearer token", func(t *testing.T) {
+			method, _ := setup(t)
 			req := authtest.NewFakeRequestMetadata()
 			req.FakeHost = fakeHost
 			req.FakeHeader.Set("Authorization", "Bearer some_token")
@@ -107,7 +115,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			assert.Loosely(t, creds, should.Resemble(&oauth2.Token{AccessToken: "some_token", TokenType: "Bearer"}))
 		})
 
-		t.Run("Doesn't work with non-bearer tokens", func(t *ftt.Test) {
+		t.Run("Doesn't work with non-bearer tokens", func(t *testing.T) {
+			method, _ := setup(t)
 			req := authtest.NewFakeRequestMetadata()
 			req.FakeHost = fakeHost
 			req.FakeHeader.Set("Authorization", "some_token")
@@ -118,8 +127,9 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Regular user", t, func(t *ftt.Test) {
-		t.Run("Happy path", func(t *ftt.Test) {
+	t.Run("Regular user", func(t *testing.T) {
+		t.Run("Happy path", func(t *testing.T) {
+			_, call := setup(t)
 			original := IDToken{
 				Iss:           provider.Issuer,
 				EmailVerified: true,
@@ -147,7 +157,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			}))
 		})
 
-		t.Run("Expired token", func(t *ftt.Test) {
+		t.Run("Expired token", func(t *testing.T) {
+			_, call := setup(t)
 			_, err := call(fakeHost, "Bearer "+provider.mintIDToken(ctx, IDToken{
 				Iss:           provider.Issuer,
 				EmailVerified: true,
@@ -162,7 +173,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			assert.Loosely(t, err, should.ErrLike("bad ID token: expired"))
 		})
 
-		t.Run("Credentials are forwarded", func(t *ftt.Test) {
+		t.Run("Credentials are forwarded", func(t *testing.T) {
+			method, _ := setup(t)
 			req := authtest.NewFakeRequestMetadata()
 			req.FakeHost = fakeHost
 			req.FakeHeader.Set("Authorization", "Bearer some_token")
@@ -174,8 +186,9 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Service account", t, func(t *ftt.Test) {
-		t.Run("Happy path using Audience field", func(t *ftt.Test) {
+	t.Run("Service account", func(t *testing.T) {
+		t.Run("Happy path using Audience field", func(t *testing.T) {
+			_, call := setup(t)
 			user, err := call(fakeHost, "Bearer "+provider.mintIDToken(ctx, IDToken{
 				Iss:           provider.Issuer,
 				EmailVerified: true,
@@ -193,7 +206,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			}))
 		})
 
-		t.Run("Happy path using AudienceCheck field", func(t *ftt.Test) {
+		t.Run("Happy path using AudienceCheck field", func(t *testing.T) {
+			_, call := setup(t)
 			cases := []struct {
 				host string
 				aud  string
@@ -227,7 +241,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			}
 		})
 
-		t.Run("Mismatched aud in AudienceCheck", func(t *ftt.Test) {
+		t.Run("Mismatched aud in AudienceCheck", func(t *testing.T) {
+			_, call := setup(t)
 			cases := []struct {
 				host string
 				aud  string
@@ -256,7 +271,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			}
 		})
 
-		t.Run("Happy path using OAuth2 client ID", func(t *ftt.Test) {
+		t.Run("Happy path using OAuth2 client ID", func(t *testing.T) {
+			_, call := setup(t)
 			user, err := call(fakeHost, "Bearer "+provider.mintIDToken(ctx, IDToken{
 				Iss:           provider.Issuer,
 				EmailVerified: true,
@@ -275,7 +291,8 @@ func TestGoogleIDTokenAuthMethod(t *testing.T) {
 			}))
 		})
 
-		t.Run("Unknown audience", func(t *ftt.Test) {
+		t.Run("Unknown audience", func(t *testing.T) {
+			_, call := setup(t)
 			_, err := call(fakeHost, "Bearer "+provider.mintIDToken(ctx, IDToken{
 				Iss:           provider.Issuer,
 				EmailVerified: true,

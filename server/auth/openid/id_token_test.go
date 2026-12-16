@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -32,9 +31,6 @@ import (
 func TestVerifyIDToken(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	ctx, tc := testclock.UseTime(ctx, time.Unix(1442540000, 0))
-
 	// Prepare the signing keys.
 	const issuer = "https://issuer.example.com"
 	const signingKeyID = "signing-key"
@@ -42,27 +38,39 @@ func TestVerifyIDToken(t *testing.T) {
 	signer := signingtest.NewSigner(nil)
 	jwks, _ := NewJSONWebKeySet(jwksForTest(signingKeyID, &signer.KeyForTest().PublicKey))
 
-	newToken := func() *IDToken {
-		return &IDToken{
-			Iss:           issuer,
-			EmailVerified: true,
-			Sub:           "user_id_sub",
-			Email:         "user@example.com",
-			Name:          "Some Dude",
-			Picture:       "https://picture/url/s64/photo.jpg",
-			Aud:           "client_id",
-			Iat:           clock.Now(ctx).Unix(),
-			Exp:           clock.Now(ctx).Add(time.Hour).Unix(),
+	setup := func(t *testing.T) (
+		ctx context.Context,
+		tc testclock.TestClock,
+		newToken func() *IDToken,
+		signToken func(*IDToken) string,
+		verifyToken func(string) (*IDToken, error),
+	) {
+		t.Helper()
+		ctx, tc = testclock.UseTime(context.Background(), time.Unix(1442540000, 0))
+		newToken = func() *IDToken {
+			return &IDToken{
+				Iss:           issuer,
+				EmailVerified: true,
+				Sub:           "user_id_sub",
+				Email:         "user@example.com",
+				Name:          "Some Dude",
+				Picture:       "https://picture/url/s64/photo.jpg",
+				Aud:           "client_id",
+				Iat:           clock.Now(ctx).Unix(),
+				Exp:           clock.Now(ctx).Add(time.Hour).Unix(),
+			}
 		}
-	}
-	signToken := func(t *IDToken) string {
-		return idTokenForTest(ctx, t, signingKeyID, signer)
-	}
-	verifyToken := func(token string) (*IDToken, error) {
-		return VerifyIDToken(ctx, token, jwks, issuer)
+		signToken = func(t *IDToken) string {
+			return idTokenForTest(ctx, t, signingKeyID, signer)
+		}
+		verifyToken = func(token string) (*IDToken, error) {
+			return VerifyIDToken(ctx, token, jwks, issuer)
+		}
+		return ctx, tc, newToken, signToken, verifyToken
 	}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
+		_, _, newToken, signToken, verifyToken := setup(t)
 		original := newToken()
 		parsed, err := verifyToken(signToken(original))
 		assert.Loosely(t, err, should.BeNil)
@@ -75,45 +83,52 @@ func TestVerifyIDToken(t *testing.T) {
 		assert.Loosely(t, parsed, should.Match(original))
 	})
 
-	ftt.Run("Bad JWT", t, func(t *ftt.Test) {
+	t.Run("Bad JWT", func(t *testing.T) {
+		_, _, _, _, verifyToken := setup(t)
 		_, err := verifyToken("IMANOTAJWT")
 		assert.Loosely(t, err, should.ErrLike("bad JWT"))
 	})
 
-	ftt.Run("Bad body (not JSON)", t, func(t *ftt.Test) {
+	t.Run("Bad body (not JSON)", func(t *testing.T) {
+		ctx, _, _, _, verifyToken := setup(t)
 		_, err := verifyToken(jwtForTest(ctx, []byte("IAMNOTJSON"), signingKeyID, signer))
 		assert.Loosely(t, err, should.ErrLike("can't deserialize JSON"))
 	})
 
-	ftt.Run("Bad issuer", t, func(t *ftt.Test) {
+	t.Run("Bad issuer", func(t *testing.T) {
+		_, _, newToken, signToken, verifyToken := setup(t)
 		tok := newToken()
 		tok.Iss = "something else"
 		_, err := verifyToken(signToken(tok))
 		assert.Loosely(t, err, should.ErrLike("expecting issuer"))
 	})
 
-	ftt.Run("Unverified email", t, func(t *ftt.Test) {
+	t.Run("Unverified email", func(t *testing.T) {
+		_, _, newToken, signToken, verifyToken := setup(t)
 		tok := newToken()
 		tok.EmailVerified = false
 		_, err := verifyToken(signToken(tok))
 		assert.Loosely(t, err, should.ErrLike("is not verified"))
 	})
 
-	ftt.Run("No audience", t, func(t *ftt.Test) {
+	t.Run("No audience", func(t *testing.T) {
+		_, _, newToken, signToken, verifyToken := setup(t)
 		tok := newToken()
 		tok.Aud = ""
 		_, err := verifyToken(signToken(tok))
 		assert.Loosely(t, err, should.ErrLike("the audience is missing"))
 	})
 
-	ftt.Run("No subject", t, func(t *ftt.Test) {
+	t.Run("No subject", func(t *testing.T) {
+		_, _, newToken, signToken, verifyToken := setup(t)
 		tok := newToken()
 		tok.Sub = ""
 		_, err := verifyToken(signToken(tok))
 		assert.Loosely(t, err, should.ErrLike("the subject is missing"))
 	})
 
-	ftt.Run("Expired", t, func(t *ftt.Test) {
+	t.Run("Expired", func(t *testing.T) {
+		_, tc, newToken, signToken, verifyToken := setup(t)
 		tok := signToken(newToken())
 
 		// Still good enough after 1h due to clock skew protection.

@@ -19,7 +19,6 @@ import (
 	"crypto/rsa"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,7 +28,7 @@ import (
 func TestParseJSONWebKeySet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		keys, err := NewJSONWebKeySet(&JSONWebKeySetStruct{
 			Keys: []JSONWebKeyStruct{
 				{
@@ -50,7 +49,7 @@ func TestParseJSONWebKeySet(t *testing.T) {
 		assert.Loosely(t, keys.keys["key-1"].E, should.Equal(65537))
 	})
 
-	ftt.Run("No key ID", t, func(t *ftt.Test) {
+	t.Run("No key ID", func(t *testing.T) {
 		_, err := NewJSONWebKeySet(&JSONWebKeySetStruct{
 			Keys: []JSONWebKeyStruct{
 				{
@@ -65,7 +64,7 @@ func TestParseJSONWebKeySet(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("missing 'kid' field"))
 	})
 
-	ftt.Run("Bad e", t, func(t *ftt.Test) {
+	t.Run("Bad e", func(t *testing.T) {
 		_, err := NewJSONWebKeySet(&JSONWebKeySetStruct{
 			Keys: []JSONWebKeyStruct{
 				{
@@ -81,7 +80,7 @@ func TestParseJSONWebKeySet(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("bad exponent encoding"))
 	})
 
-	ftt.Run("Bad n", t, func(t *ftt.Test) {
+	t.Run("Bad n", func(t *testing.T) {
 		_, err := NewJSONWebKeySet(&JSONWebKeySetStruct{
 			Keys: []JSONWebKeyStruct{
 				{
@@ -97,7 +96,7 @@ func TestParseJSONWebKeySet(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("bad modulus encoding"))
 	})
 
-	ftt.Run("No signing keys", t, func(t *ftt.Test) {
+	t.Run("No signing keys", func(t *testing.T) {
 		_, err := NewJSONWebKeySet(&JSONWebKeySetStruct{
 			Keys: []JSONWebKeyStruct{
 				{
@@ -117,29 +116,27 @@ func TestParseJSONWebKeySet(t *testing.T) {
 func TestCheckSignature(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With signed blob", t, func(t *ftt.Test) {
-		ctx := context.Background()
-		signer := signingtest.NewSigner(nil)
-		keys := JSONWebKeySet{
-			keys: map[string]rsa.PublicKey{
-				"key-1": signer.KeyForTest().PublicKey,
-			},
-		}
+	ctx := context.Background()
+	signer := signingtest.NewSigner(nil)
+	keys := JSONWebKeySet{
+		keys: map[string]rsa.PublicKey{
+			"key-1": signer.KeyForTest().PublicKey,
+		},
+	}
 
-		var blob = []byte("blah blah")
-		_, sig, err := signer.SignBytes(ctx, blob)
-		assert.Loosely(t, err, should.BeNil)
+	var blob = []byte("blah blah")
+	_, sig, err := signer.SignBytes(ctx, blob)
+	assert.Loosely(t, err, should.BeNil)
 
-		t.Run("Good signature", func(t *ftt.Test) {
-			assert.Loosely(t, keys.CheckSignature("key-1", blob, sig), should.BeNil)
-		})
+	t.Run("Good signature", func(t *testing.T) {
+		assert.Loosely(t, keys.CheckSignature("key-1", blob, sig), should.BeNil)
+	})
 
-		t.Run("Bad signature", func(t *ftt.Test) {
-			assert.Loosely(t, keys.CheckSignature("key-1", []byte("something else"), sig), should.ErrLike("bad signature"))
-		})
+	t.Run("Bad signature", func(t *testing.T) {
+		assert.Loosely(t, keys.CheckSignature("key-1", []byte("something else"), sig), should.ErrLike("bad signature"))
+	})
 
-		t.Run("Unknown key", func(t *ftt.Test) {
-			assert.Loosely(t, keys.CheckSignature("unknown", blob, sig), should.ErrLike("unknown signing key"))
-		})
+	t.Run("Unknown key", func(t *testing.T) {
+		assert.Loosely(t, keys.CheckSignature("unknown", blob, sig), should.ErrLike("unknown signing key"))
 	})
 }

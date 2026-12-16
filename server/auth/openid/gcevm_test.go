@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -59,13 +58,13 @@ func TestGoogleComputeAuthMethod(t *testing.T) {
 		return u, err
 	}
 
-	ftt.Run("Skipped if no header", t, func(t *ftt.Test) {
+	t.Run("Skipped if no header", func(t *testing.T) {
 		user, err := call("")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, user, should.BeNil)
 	})
 
-	ftt.Run("Valid token", t, func(t *ftt.Test) {
+	t.Run("Valid token", func(t *testing.T) {
 		tok := IDToken{
 			Iss:           "https://accounts.google.com",
 			Sub:           "example@example.gserviceaccount.com",
@@ -93,7 +92,7 @@ func TestGoogleComputeAuthMethod(t *testing.T) {
 		}))
 	})
 
-	ftt.Run("No GCE info", t, func(t *ftt.Test) {
+	t.Run("No GCE info", func(t *testing.T) {
 		tok := IDToken{
 			Iss:           "https://accounts.google.com",
 			Sub:           "example@example.gserviceaccount.com",
@@ -108,7 +107,7 @@ func TestGoogleComputeAuthMethod(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("no google.compute_engine in the GCE VM token"))
 	})
 
-	ftt.Run("Bad audience info", t, func(t *ftt.Test) {
+	t.Run("Bad audience info", func(t *testing.T) {
 		tok := IDToken{
 			Iss:           "https://accounts.google.com",
 			Sub:           "example@example.gserviceaccount.com",

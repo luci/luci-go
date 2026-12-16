@@ -20,7 +20,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -32,61 +31,58 @@ func init() {
 }
 
 func TestFetch(t *testing.T) {
-	ftt.Run("with test context", t, func(c *ftt.Test) {
-		body := ""
-		status := http.StatusOK
+	startServer := func(t *testing.T, status int, body string) string {
+		t.Helper()
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 			w.Write([]byte(body))
 		}))
-		defer ts.Close()
+		t.Cleanup(ts.Close)
+		return ts.URL
+	}
 
-		ctx := context.Background()
+	ctx := context.Background()
 
-		c.Run("fetch works", func(c *ftt.Test) {
-			var val struct {
-				A string `json:"a"`
-			}
-			body = `{"a": "hello"}`
-			req := Request{
-				Method: "GET",
-				URL:    ts.URL,
-				Out:    &val,
-			}
-			assert.Loosely(c, req.Do(ctx), should.BeNil)
-			assert.Loosely(c, val.A, should.Equal("hello"))
-		})
+	t.Run("fetch works", func(t *testing.T) {
+		var val struct {
+			A string `json:"a"`
+		}
+		req := Request{
+			Method: "GET",
+			URL:    startServer(t, http.StatusOK, `{"a": "hello"}`),
+			Out:    &val,
+		}
+		assert.Loosely(t, req.Do(ctx), should.BeNil)
+		assert.Loosely(t, val.A, should.Equal("hello"))
+	})
 
-		c.Run("handles bad status code", func(c *ftt.Test) {
-			var val struct{}
-			status = http.StatusNotFound
-			req := Request{
-				Method: "GET",
-				URL:    ts.URL,
-				Out:    &val,
-			}
-			assert.Loosely(c, req.Do(ctx), should.ErrLike("HTTP code (404)"))
-		})
+	t.Run("handles bad status code", func(t *testing.T) {
+		var val struct{}
+		req := Request{
+			Method: "GET",
+			URL:    startServer(t, http.StatusNotFound, ""),
+			Out:    &val,
+		}
+		assert.Loosely(t, req.Do(ctx), should.ErrLike("HTTP code (404)"))
+	})
 
-		c.Run("handles bad body", func(c *ftt.Test) {
-			var val struct{}
-			body = "not json"
-			req := Request{
-				Method: "GET",
-				URL:    ts.URL,
-				Out:    &val,
-			}
-			assert.Loosely(c, req.Do(ctx), should.ErrLike("can't deserialize JSON"))
-		})
+	t.Run("handles bad body", func(t *testing.T) {
+		var val struct{}
+		req := Request{
+			Method: "GET",
+			URL:    startServer(t, http.StatusOK, "not json"),
+			Out:    &val,
+		}
+		assert.Loosely(t, req.Do(ctx), should.ErrLike("can't deserialize JSON"))
+	})
 
-		c.Run("handles connection error", func(c *ftt.Test) {
-			var val struct{}
-			req := Request{
-				Method: "GET",
-				URL:    "http://localhost:12345678",
-				Out:    &val,
-			}
-			assert.Loosely(c, req.Do(ctx), should.ErrLike("dial tcp"))
-		})
+	t.Run("handles connection error", func(t *testing.T) {
+		var val struct{}
+		req := Request{
+			Method: "GET",
+			URL:    "http://localhost:12345678",
+			Out:    &val,
+		}
+		assert.Loosely(t, req.Do(ctx), should.ErrLike("dial tcp"))
 	})
 }
