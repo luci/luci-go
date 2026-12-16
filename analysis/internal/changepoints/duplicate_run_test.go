@@ -19,7 +19,6 @@ import (
 
 	"cloud.google.com/go/spanner"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -28,30 +27,29 @@ import (
 )
 
 func TestTryClaimInvocations(t *testing.T) {
-	ftt.Run(`With Spanner Test Database`, t, func(t *ftt.Test) {
+	t.Run(`Claims unclaimed invocations and invocations already claimed by this root invocation`, func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
-		t.Run(`Claims unclaimed invocations and invocations already claimed by this root invocation`, func(t *ftt.Test) {
-			// Insert some values into spanner.
-			mutations := []*spanner.Mutation{
-				invocationMutation("chromium", "inv-1", "build-8001"),
-				invocationMutation("chromeos", "inv-2", "build-8002"),
-				invocationMutation("chromium", "inv-3", "build-8003"),
-				invocationMutation("chromium", "inv-4", "build-8000"),
-			}
-			testutil.MustApply(ctx, t, mutations...)
+		// Insert some values into spanner.
+		mutations := []*spanner.Mutation{
+			invocationMutation("chromium", "inv-1", "build-8001"),
+			invocationMutation("chromeos", "inv-2", "build-8002"),
+			invocationMutation("chromium", "inv-3", "build-8003"),
+			invocationMutation("chromium", "inv-4", "build-8000"),
+		}
+		testutil.MustApply(ctx, t, mutations...)
 
-			claimed, err := tryClaimInvocations(span.Single(ctx), "chromium", "build-8000", []string{"inv-1", "inv-2", "inv-3", "inv-4"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, claimed, should.Match(map[string]bool{
-				"inv-2": true,
-				"inv-4": true,
-			}))
-		})
-		t.Run(`Claims an empty list of invocations`, func(t *ftt.Test) {
-			claimed, err := tryClaimInvocations(span.Single(ctx), "chromium", "build-8000", []string{})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, claimed, should.Match(map[string]bool{}))
-		})
+		claimed, err := tryClaimInvocations(span.Single(ctx), "chromium", "build-8000", []string{"inv-1", "inv-2", "inv-3", "inv-4"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, claimed, should.Match(map[string]bool{
+			"inv-2": true,
+			"inv-4": true,
+		}))
+	})
+	t.Run(`Claims an empty list of invocations`, func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		claimed, err := tryClaimInvocations(span.Single(ctx), "chromium", "build-8000", []string{})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, claimed, should.Match(map[string]bool{}))
 	})
 }
 

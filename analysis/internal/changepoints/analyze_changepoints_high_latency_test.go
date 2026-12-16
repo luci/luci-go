@@ -24,7 +24,6 @@ import (
 	"cloud.google.com/go/spanner"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -55,9 +54,9 @@ type Invocation struct {
 }
 
 func TestAnalyzeChangePoint(t *testing.T) {
-	exporter, _ := fakeExporter()
-	ftt.Run(`Can batch result`, t, func(t *ftt.Test) {
+	t.Run(`Can batch result`, func(t *testing.T) {
 		ctx := newContext(t)
+		exporter, _ := fakeExporter()
 		payload := tu.SamplePayload()
 		sourcesMap := tu.SampleSourcesWithChangelistsMap(10)
 
@@ -70,8 +69,9 @@ func TestAnalyzeChangePoint(t *testing.T) {
 		assert.Loosely(t, countCheckPoint(ctx, t), should.Equal(5))
 	})
 
-	ftt.Run(`Can skip batch`, t, func(t *ftt.Test) {
+	t.Run(`Can skip batch`, func(t *testing.T) {
 		ctx := newContext(t)
+		exporter, _ := fakeExporter()
 		payload := tu.SamplePayload()
 		sourcesMap := tu.SampleSourcesWithChangelistsMap(10)
 		tvs := testVariants(100)
@@ -85,8 +85,9 @@ func TestAnalyzeChangePoint(t *testing.T) {
 		assert.Loosely(t, countCheckPoint(ctx, t), should.Equal(1))
 	})
 
-	ftt.Run(`Dirty sources should skip`, t, func(t *ftt.Test) {
+	t.Run(`Dirty sources should skip`, func(t *testing.T) {
 		ctx := newContext(t)
+		exporter, _ := fakeExporter()
 		payload := tu.SamplePayload()
 		sourcesMap := map[string]*pb.Sources{
 			"sources_id": {
@@ -108,7 +109,7 @@ func TestAnalyzeChangePoint(t *testing.T) {
 		assert.Loosely(t, verdictCounter.Get(ctx, "chromium", "skipped_dirty_sources"), should.Equal(100))
 	})
 
-	ftt.Run(`Filter test variant`, t, func(t *ftt.Test) {
+	t.Run(`Filter test variant`, func(t *testing.T) {
 		ctx := newContext(t)
 		payload := &taskspb.IngestTestVerdicts{
 			Project: "chromium",
@@ -245,7 +246,7 @@ func TestAnalyzeChangePoint(t *testing.T) {
 		assert.Loosely(t, verdictCounter.Get(ctx, "chromium", "skipped_all_skipped_or_unclaimed"), should.Equal(2))
 	})
 
-	ftt.Run(`Filter test variant with failed presubmit`, t, func(t *ftt.Test) {
+	t.Run(`Filter test variant with failed presubmit`, func(t *testing.T) {
 		ctx := newContext(t)
 		payload := &taskspb.IngestTestVerdicts{
 			Project: "chromium",
@@ -289,9 +290,9 @@ func TestAnalyzeChangePoint(t *testing.T) {
 }
 
 func TestAnalyzeSingleBatch(t *testing.T) {
-	exporter, client := fakeExporter()
-	ftt.Run(`Analyze batch with empty buffer`, t, func(t *ftt.Test) {
+	t.Run(`Analyze batch with empty buffer`, func(t *testing.T) {
 		ctx := newContext(t)
+		exporter, client := fakeExporter()
 		payload := tu.SamplePayload()
 		sourcesMap := tu.SampleSourcesWithChangelistsMap(10)
 		tvs := []*rdbpb.TestVariant{
@@ -596,7 +597,7 @@ func TestAnalyzeSingleBatch(t *testing.T) {
 		assert.Loosely(t, verdictCounter.Get(ctx, "chromium", "ingested"), should.Equal(2))
 	})
 
-	ftt.Run(`Analyze batch run analysis got change point`, t, func(t *ftt.Test) {
+	t.Run(`Analyze batch run analysis got change point`, func(t *testing.T) {
 		ctx := newContext(t)
 		exporter, client := fakeExporter()
 
@@ -789,7 +790,7 @@ func TestAnalyzeSingleBatch(t *testing.T) {
 		assert.Loosely(t, verdictCounter.Get(ctx, "chromium", "ingested"), should.Equal(1))
 	})
 
-	ftt.Run(`Analyze batch should apply retention policy`, t, func(t *ftt.Test) {
+	t.Run(`Analyze batch should apply retention policy`, func(t *testing.T) {
 		ctx := newContext(t)
 		exporter, client := fakeExporter()
 
@@ -935,7 +936,7 @@ func TestAnalyzeSingleBatch(t *testing.T) {
 		assert.Loosely(t, verdictCounter.Get(ctx, "chromium", "ingested"), should.Equal(1))
 	})
 
-	ftt.Run(`Analyze root invocation batch with Android sources`, t, func(t *ftt.Test) {
+	t.Run(`Analyze root invocation batch with Android sources`, func(t *testing.T) {
 		ctx := newContext(t)
 		exporter, client := fakeExporter()
 

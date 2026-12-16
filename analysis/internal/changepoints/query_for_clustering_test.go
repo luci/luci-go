@@ -15,12 +15,12 @@
 package changepoints
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	rdbpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -36,111 +36,117 @@ import (
 )
 
 func TestQueryForClustering(t *testing.T) {
-	ftt.Run(`With analysis available`, t, func(t *ftt.Test) {
-		ctx := newContext(t)
-		sourcesMap := tu.SampleSourcesMap(10)
+	t.Run(`With analysis available`, func(t *testing.T) {
+		setup := func(t *testing.T) (context.Context, map[string]*pb.Sources, []*rdbpb.TestVariant, time.Time, *clusteringpb.TestVariantBranch) {
+			t.Helper()
+			ctx := newContext(t)
+			sourcesMap := tu.SampleSourcesMap(10)
 
-		ref := pbutil.SourceRefFromSources(sourcesMap["sources_id"])
-		tvb := &testvariantbranch.Entry{
-			IsNew:       true,
-			Project:     "chromium",
-			TestID:      "test_1",
-			VariantHash: "hash_1",
-			SourceRef:   ref,
-			RefHash:     pbutil.SourceRefHash(ref),
-			Variant: &pb.Variant{
-				Def: map[string]string{
-					"k": "v",
-				},
-			},
-			// Final source verdicts:
-			// - At hour 125: 1 flaky verdict (from commit position 10,
-			//   merging unexpected run in the input buffer with the passing
-			//   partial source verdict in the output buffer)
-			// - At hour 124: 1 unexpected verdict (input buffer), plus
-			//   8 flaky verdicts (output buffer).
-			// - At hour 123: 1 unexpected verdict (input buffer), plus
-			//   4 flaky verdicts (output buffer).
-			// - At hour 122: 1 flaky verdict (input buffer).
-			// - At hour 100: 2 flaky verdicts (output buffer), 1 unexpected
-			//   verdict (output buffer), 1 unexpected verdict (input buffer).
-			// - At hour 99: 1 flaky verdict (output buffer).
-			InputBuffer: &inputbuffer.Buffer{
-				HotBuffer: inputbuffer.History{
-					Runs: []inputbuffer.Run{
-						unexpectedRunAtPositionAndHour(10, 125),
-						unexpectedRunAtPositionAndHour(12, 100),
-					},
-				},
-				ColdBuffer: inputbuffer.History{
-					Runs: []inputbuffer.Run{
-						flakyRunAtPositionAndHour(13, 122),
-						unexpectedRunAtPositionAndHour(14, 123),
-						unexpectedRunAtPositionAndHour(15, 124),
-					},
-				},
-			},
-			Statistics: &cpb.Statistics{
-				PartialSourceVerdict: &cpb.PartialSourceVerdict{
-					// Should merge with unexpectedRunAtPositionAndHour(1, 99) to produce
-					// a flaky verdict at hour 125.
-					CommitPosition:  10,
-					LastHour:        timestamppb.New(time.Unix(int64(99)*3600, 0)),
-					ExpectedResults: 1,
-				},
-				HourlyBuckets: []*cpb.Statistics_HourBucket{
-					{
-						Hour:                99,
-						FlakySourceVerdicts: 1,
-						TotalSourceVerdicts: 1,
-					},
-					{
-						Hour:                100,
-						FlakySourceVerdicts: 2,
-						TotalSourceVerdicts: 3,
-					},
-					{
-						Hour:                123,
-						FlakySourceVerdicts: 4,
-						TotalSourceVerdicts: 5,
-					},
-					{
-						Hour:                124,
-						FlakySourceVerdicts: 8,
-						TotalSourceVerdicts: 8,
-					},
-				},
-			},
-		}
-		var hs inputbuffer.HistorySerializer
-		mutation, err := tvb.ToMutation(&hs)
-		assert.Loosely(t, err, should.BeNil)
-		testutil.MustApply(ctx, t, mutation)
-
-		tvs := []*rdbpb.TestVariant{
-			{
-				TestId:      "test_1",
+			ref := pbutil.SourceRefFromSources(sourcesMap["sources_id"])
+			tvb := &testvariantbranch.Entry{
+				IsNew:       true,
+				Project:     "chromium",
+				TestID:      "test_1",
 				VariantHash: "hash_1",
-				SourcesId:   "sources_id",
-			},
-		}
-		partitionTime := time.Unix(123*3600+1000, 0)
+				SourceRef:   ref,
+				RefHash:     pbutil.SourceRefHash(ref),
+				Variant: &pb.Variant{
+					Def: map[string]string{
+						"k": "v",
+					},
+				},
+				// Final source verdicts:
+				// - At hour 125: 1 flaky verdict (from commit position 10,
+				//   merging unexpected run in the input buffer with the passing
+				//   partial source verdict in the output buffer)
+				// - At hour 124: 1 unexpected verdict (input buffer), plus
+				//   8 flaky verdicts (output buffer).
+				// - At hour 123: 1 unexpected verdict (input buffer), plus
+				//   4 flaky verdicts (output buffer).
+				// - At hour 122: 1 flaky verdict (input buffer).
+				// - At hour 100: 2 flaky verdicts (output buffer), 1 unexpected
+				//   verdict (output buffer), 1 unexpected verdict (input buffer).
+				// - At hour 99: 1 flaky verdict (output buffer).
+				InputBuffer: &inputbuffer.Buffer{
+					HotBuffer: inputbuffer.History{
+						Runs: []inputbuffer.Run{
+							unexpectedRunAtPositionAndHour(10, 125),
+							unexpectedRunAtPositionAndHour(12, 100),
+						},
+					},
+					ColdBuffer: inputbuffer.History{
+						Runs: []inputbuffer.Run{
+							flakyRunAtPositionAndHour(13, 122),
+							unexpectedRunAtPositionAndHour(14, 123),
+							unexpectedRunAtPositionAndHour(15, 124),
+						},
+					},
+				},
+				Statistics: &cpb.Statistics{
+					PartialSourceVerdict: &cpb.PartialSourceVerdict{
+						// Should merge with unexpectedRunAtPositionAndHour(1, 99) to produce
+						// a flaky verdict at hour 125.
+						CommitPosition:  10,
+						LastHour:        timestamppb.New(time.Unix(int64(99)*3600, 0)),
+						ExpectedResults: 1,
+					},
+					HourlyBuckets: []*cpb.Statistics_HourBucket{
+						{
+							Hour:                99,
+							FlakySourceVerdicts: 1,
+							TotalSourceVerdicts: 1,
+						},
+						{
+							Hour:                100,
+							FlakySourceVerdicts: 2,
+							TotalSourceVerdicts: 3,
+						},
+						{
+							Hour:                123,
+							FlakySourceVerdicts: 4,
+							TotalSourceVerdicts: 5,
+						},
+						{
+							Hour:                124,
+							FlakySourceVerdicts: 8,
+							TotalSourceVerdicts: 8,
+						},
+					},
+				},
+			}
+			var hs inputbuffer.HistorySerializer
+			mutation, err := tvb.ToMutation(&hs)
+			assert.Loosely(t, err, should.BeNil)
+			testutil.MustApply(ctx, t, mutation)
 
-		expectedResult := &clusteringpb.TestVariantBranch{
-			FlakyVerdicts_24H:      7,  // 2 + 4 (from stored statistics) + 1 (cold buffer).
-			UnexpectedVerdicts_24H: 2,  // 1 (hot buffer) + 1 (cold buffer).
-			TotalVerdicts_24H:      11, // 3 + 5 (from stored statistics) + 2 (cold buffer) + 1 (hot buffer).
+			tvs := []*rdbpb.TestVariant{
+				{
+					TestId:      "test_1",
+					VariantHash: "hash_1",
+					SourcesId:   "sources_id",
+				},
+			}
+			partitionTime := time.Unix(123*3600+1000, 0)
+
+			expectedResult := &clusteringpb.TestVariantBranch{
+				FlakyVerdicts_24H:      7,  // 2 + 4 (from stored statistics) + 1 (cold buffer).
+				UnexpectedVerdicts_24H: 2,  // 1 (hot buffer) + 1 (cold buffer).
+				TotalVerdicts_24H:      11, // 3 + 5 (from stored statistics) + 2 (cold buffer) + 1 (hot buffer).
+			}
+			return ctx, sourcesMap, tvs, partitionTime, expectedResult
 		}
 
-		t.Run(`Query single test verdict`, func(t *ftt.Test) {
+		t.Run(`Query single test verdict`, func(t *testing.T) {
+			ctx, sourcesMap, tvs, partitionTime, expectedResult := setup(t)
 			result, err := QueryStatsForClustering(ctx, tvs, "chromium", partitionTime, sourcesMap)
 			assert.Loosely(t, err, should.BeNil)
 
 			assert.Loosely(t, result, should.HaveLength(1))
 			assert.Loosely(t, result[0], should.Match(expectedResult))
 		})
-		t.Run(`Query multiple test verdicts, some without sources`, func(t *ftt.Test) {
-			tvs = []*rdbpb.TestVariant{
+		t.Run(`Query multiple test verdicts, some without sources`, func(t *testing.T) {
+			ctx, sourcesMap, _, partitionTime, expectedResult := setup(t)
+			tvs := []*rdbpb.TestVariant{
 				{
 					TestId:      "test_0",
 					VariantHash: "hash_0",
@@ -164,7 +170,8 @@ func TestQueryForClustering(t *testing.T) {
 			assert.Loosely(t, result[1], should.Match(expectedResult))
 			assert.Loosely(t, result[2], should.BeNil)
 		})
-		t.Run(`Query multiple test verdicts, some without stored analysis available`, func(t *ftt.Test) {
+		t.Run(`Query multiple test verdicts, some without stored analysis available`, func(t *testing.T) {
+			ctx, sourcesMap, _, partitionTime, expectedResult := setup(t)
 			tvs := testVariants(3)
 			result, err := QueryStatsForClustering(ctx, tvs, "chromium", partitionTime, sourcesMap)
 			assert.Loosely(t, err, should.BeNil)
@@ -180,7 +187,8 @@ func TestQueryForClustering(t *testing.T) {
 				}
 			}
 		})
-		t.Run(`Query large number of test verdicts`, func(t *ftt.Test) {
+		t.Run(`Query large number of test verdicts`, func(t *testing.T) {
+			ctx, sourcesMap, _, partitionTime, expectedResult := setup(t)
 			// Up to 10,000 test variant branches may be queried at once.
 			tvs := testVariants(10000)
 			result, err := QueryStatsForClustering(ctx, tvs, "chromium", partitionTime, sourcesMap)
@@ -195,7 +203,7 @@ func TestQueryForClustering(t *testing.T) {
 			}
 		})
 	})
-	ftt.Run(`No verdicts have sources`, t, func(t *ftt.Test) {
+	t.Run(`No verdicts have sources`, func(t *testing.T) {
 		ctx := newContext(t)
 		tvs := []*rdbpb.TestVariant{
 			{
@@ -209,7 +217,7 @@ func TestQueryForClustering(t *testing.T) {
 		assert.Loosely(t, result, should.HaveLength(1))
 		assert.Loosely(t, result[0], should.BeNil)
 	})
-	ftt.Run(`Empty request`, t, func(t *ftt.Test) {
+	t.Run(`Empty request`, func(t *testing.T) {
 		ctx := newContext(t)
 		tvs := []*rdbpb.TestVariant{}
 		result, err := QueryStatsForClustering(ctx, tvs, "chromium", time.Unix(10*3600, 0), nil)

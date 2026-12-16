@@ -22,7 +22,6 @@ import (
 
 	"cloud.google.com/go/bigquery"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,58 +29,54 @@ import (
 func TestGroupChangepoints(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ftt.Run("TestGroupChangepoints", t, func(t *ftt.Test) {
-		// Group 1 - test id num gap less than the TestIDGroupingThreshold in the same group.
-		cp1 := makeChangepointRow(4, 100, 200, "refhash")
-		cp2 := makeChangepointRow(30, 160, 261, "refhash") // 41 commits, 40.6% overlap with cp1
-		cp3 := makeChangepointRow(90, 100, 200, "refhash")
-		cp4 := makeChangepointRow(1, 100, 300, "refhash") // large regression range.
-		// Group 2 - same test id group, but different regression range with group 1.
-		cp5 := makeChangepointRow(2, 161, 263, "refhash") // 40 commits. 39.6% overlap wtih cp 1.
-		cp6 := makeChangepointRow(3, 161, 264, "refhash")
-		// Group 4 - different id group
-		cp7 := makeChangepointRow(1000, 100, 200, "refhash")
-		cp8 := makeChangepointRow(1001, 100, 200, "refhash")
-		// Group 5 - same test variant can't be in the same group more than once.
-		cp9 := makeChangepointRow(1001, 120, 230, "refhash")
-		// Group 6 - different branch should't be grouped together.
-		cp10 := makeChangepointRow(1002, 120, 230, "otherrefhash")
+	// Group 1 - test id num gap less than the TestIDGroupingThreshold in the same group.
+	cp1 := makeChangepointRow(4, 100, 200, "refhash")
+	cp2 := makeChangepointRow(30, 160, 261, "refhash") // 41 commits, 40.6% overlap with cp1
+	cp3 := makeChangepointRow(90, 100, 200, "refhash")
+	cp4 := makeChangepointRow(1, 100, 300, "refhash") // large regression range.
+	// Group 2 - same test id group, but different regression range with group 1.
+	cp5 := makeChangepointRow(2, 161, 263, "refhash") // 40 commits. 39.6% overlap wtih cp 1.
+	cp6 := makeChangepointRow(3, 161, 264, "refhash")
+	// Group 4 - different id group
+	cp7 := makeChangepointRow(1000, 100, 200, "refhash")
+	cp8 := makeChangepointRow(1001, 100, 200, "refhash")
+	// Group 5 - same test variant can't be in the same group more than once.
+	cp9 := makeChangepointRow(1001, 120, 230, "refhash")
+	// Group 6 - different branch should't be grouped together.
+	cp10 := makeChangepointRow(1002, 120, 230, "otherrefhash")
 
-		groups := GroupChangepoints(ctx, []*ChangepointDetailRow{cp1, cp2, cp3, cp4, cp5, cp6, cp7, cp8, cp9, cp10})
-		assert.That(t, groups, should.Match([][]*ChangepointDetailRow{
-			{cp1, cp3, cp2, cp4},
-			{cp5, cp6},
-			{cp7, cp8},
-			{cp9},
-			{cp10},
-		}))
-	})
+	groups := GroupChangepoints(ctx, []*ChangepointDetailRow{cp1, cp2, cp3, cp4, cp5, cp6, cp7, cp8, cp9, cp10})
+	assert.That(t, groups, should.Match([][]*ChangepointDetailRow{
+		{cp1, cp3, cp2, cp4},
+		{cp5, cp6},
+		{cp7, cp8},
+		{cp9},
+		{cp10},
+	}))
 }
 
 func TestStartOfWeek(t *testing.T) {
-	ftt.Run("TestStartOfWeek", t, func(t *ftt.Test) {
-		week := StartOfWeek(time.Date(2024, 9, 14, 0, 0, 0, 0, time.UTC))
-		expected := time.Date(2024, 9, 8, 0, 0, 0, 0, time.UTC)
-		assert.That(t, week, should.Match(expected))
+	week := StartOfWeek(time.Date(2024, 9, 14, 0, 0, 0, 0, time.UTC))
+	expected := time.Date(2024, 9, 8, 0, 0, 0, 0, time.UTC)
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 13, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
+	week = StartOfWeek(time.Date(2024, 9, 13, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 12, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
+	week = StartOfWeek(time.Date(2024, 9, 12, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 11, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
+	week = StartOfWeek(time.Date(2024, 9, 11, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 10, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
+	week = StartOfWeek(time.Date(2024, 9, 10, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 9, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
+	week = StartOfWeek(time.Date(2024, 9, 9, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 
-		week = StartOfWeek(time.Date(2024, 9, 8, 0, 0, 0, 0, time.UTC))
-		assert.That(t, week, should.Match(expected))
-	})
+	week = StartOfWeek(time.Date(2024, 9, 8, 0, 0, 0, 0, time.UTC))
+	assert.That(t, week, should.Match(expected))
 }
 
 func makeChangepointRow(TestIDNum, lowerBound, upperBound int64, refHash string) *ChangepointDetailRow {

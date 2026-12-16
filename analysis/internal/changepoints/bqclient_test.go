@@ -17,7 +17,6 @@ package changepoints
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -25,23 +24,21 @@ import (
 )
 
 func TestParseReadChangepointGroupSummariesPageToken(t *testing.T) {
-	ftt.Run(`Test parseReadChangepointGroupSummariesPageToken`, t, func(t *ftt.Test) {
-		t.Run(`valid token`, func(t *ftt.Test) {
-			nextPageToken := pagination.Token("123", "testid", "variantHash", "refhash", "100")
+	t.Run(`valid token`, func(t *testing.T) {
+		nextPageToken := pagination.Token("123", "testid", "variantHash", "refhash", "100")
 
-			afterStartHourUnix, afterTestID, afterVariantHash, afterRefHash, afterNominalStartPosition, err := parseReadChangepointGroupSummariesPageToken(nextPageToken)
-			assert.NoErr(t, err)
-			assert.That(t, afterStartHourUnix, should.Equal(123))
-			assert.That(t, afterTestID, should.Equal("testid"))
-			assert.That(t, afterVariantHash, should.Equal("variantHash"))
-			assert.That(t, afterRefHash, should.Equal("refhash"))
-			assert.That(t, afterNominalStartPosition, should.Equal(100))
-		})
-		t.Run(`malformated token`, func(t *ftt.Test) {
-			nextPageToken := pagination.Token("one", "testid", "variantHash", "refhash", "100")
+		afterStartHourUnix, afterTestID, afterVariantHash, afterRefHash, afterNominalStartPosition, err := parseReadChangepointGroupSummariesPageToken(nextPageToken)
+		assert.NoErr(t, err)
+		assert.That(t, afterStartHourUnix, should.Equal(123))
+		assert.That(t, afterTestID, should.Equal("testid"))
+		assert.That(t, afterVariantHash, should.Equal("variantHash"))
+		assert.That(t, afterRefHash, should.Equal("refhash"))
+		assert.That(t, afterNominalStartPosition, should.Equal(100))
+	})
+	t.Run(`malformated token`, func(t *testing.T) {
+		nextPageToken := pagination.Token("one", "testid", "variantHash", "refhash", "100")
 
-			_, _, _, _, _, err := parseReadChangepointGroupSummariesPageToken(nextPageToken)
-			assert.That(t, err, should.ErrLike("expect the first page_token component to be an integer"))
-		})
+		_, _, _, _, _, err := parseReadChangepointGroupSummariesPageToken(nextPageToken)
+		assert.That(t, err, should.ErrLike("expect the first page_token component to be an integer"))
 	})
 }
