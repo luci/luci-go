@@ -26,7 +26,6 @@ import (
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -55,7 +54,16 @@ func TestBotCode(t *testing.T) {
 		unknownIP         = "192.0.2.2"
 	)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx          context.Context
+		stableDigest string
+		canaryDigest string
+		call         func(callerID identity.Identity, peerIP, version string, q url.Values, botIDAuth any) *httptest.ResponseRecorder
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx = caching.WithEmptyProcessCache(ctx) // for the bootstrap token
 
@@ -129,104 +137,118 @@ func TestBotCode(t *testing.T) {
 			return rr
 		}
 
-		t.Run("Happy stable via redirect", func(t *ftt.Test) {
-			// Hitting /bot_code redirects to a stable version.
-			rr := call(bootstrapperIdent, unknownIP, "", nil, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-			assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
-				"/swarming/api/v1/bot/bot_code/"+stableDigest,
-			))
+		return &fixture{
+			ctx:          ctx,
+			stableDigest: stableDigest,
+			canaryDigest: canaryDigest,
+			call:         call,
+		}
+	}
 
-			// Hitting the stable version produces the blob.
-			rr = call(anonymous, unknownIP, stableDigest, nil, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusOK))
-			assert.That(t, rr.Result().Header.Get("Cache-Control"), should.Equal("public, max-age=3600"))
-			assert.That(t, rr.Body.Len(), should.BeGreaterThan(0))
+	t.Run("Happy stable via redirect", func(t *testing.T) {
+		f := setup(t)
+		// Hitting /bot_code redirects to a stable version.
+		rr := f.call(bootstrapperIdent, unknownIP, "", nil, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+		assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
+			"/swarming/api/v1/bot/bot_code/"+f.stableDigest,
+		))
+
+		// Hitting the stable version produces the blob.
+		rr = f.call(anonymous, unknownIP, f.stableDigest, nil, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusOK))
+		assert.That(t, rr.Result().Header.Get("Cache-Control"), should.Equal("public, max-age=3600"))
+		assert.That(t, rr.Body.Len(), should.BeGreaterThan(0))
+	})
+
+	t.Run("Hitting canary directly", func(t *testing.T) {
+		f := setup(t)
+		// Hitting the canary version produces the blob.
+		rr := f.call(anonymous, unknownIP, f.canaryDigest, nil, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusOK))
+		assert.That(t, rr.Result().Header.Get("Cache-Control"), should.Equal("public, max-age=3600"))
+		assert.That(t, rr.Body.Len(), should.BeGreaterThan(0))
+	})
+
+	t.Run("Redirect using token", func(t *testing.T) {
+		f := setup(t)
+		tok, err := model.GenerateBootstrapToken(f.ctx, bootstrapperIdent)
+		assert.NoErr(t, err)
+
+		// Good.
+		rr := f.call(anonymous, unknownIP, "", url.Values{"tok": {tok}}, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+
+		// Bad.
+		rr = f.call(anonymous, unknownIP, "", url.Values{"tok": {tok + "zzz"}}, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
+	})
+
+	t.Run("Redirect using bot auth", func(t *testing.T) {
+		f := setup(t)
+		// Good, using bot_id.
+		rr := f.call(anonymous, unknownIP, "", url.Values{"bot_id": {goodBot}}, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+
+		// Good, using the header.
+		rr = f.call(anonymous, unknownIP, "", nil, goodBot)
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+
+		// Good, using LUCI machine token.
+		rr = f.call(anonymous, unknownIP, "", nil, &machine.MachineTokenInfo{
+			FQDN: goodBot + ".some.domain",
 		})
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
 
-		t.Run("Hitting canary directly", func(t *ftt.Test) {
-			// Hitting the canary version produces the blob.
-			rr := call(anonymous, unknownIP, canaryDigest, nil, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusOK))
-			assert.That(t, rr.Result().Header.Get("Cache-Control"), should.Equal("public, max-age=3600"))
-			assert.That(t, rr.Body.Len(), should.BeGreaterThan(0))
+		// Good, using GCE VM identity token.
+		rr = f.call(anonymous, unknownIP, "", nil, &openid.GoogleComputeTokenInfo{
+			Instance: goodBot,
 		})
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
 
-		t.Run("Redirect using token", func(t *ftt.Test) {
-			tok, err := model.GenerateBootstrapToken(ctx, bootstrapperIdent)
-			assert.NoErr(t, err)
+		// Bad, unknown bot ID.
+		rr = f.call(anonymous, unknownIP, "", nil, "unknown")
+		assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
 
-			// Good.
-			rr := call(anonymous, unknownIP, "", url.Values{"tok": {tok}}, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-
-			// Bad.
-			rr = call(anonymous, unknownIP, "", url.Values{"tok": {tok + "zzz"}}, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
+		// Bad, LUCI machine token with unknown bot.
+		rr = f.call(anonymous, unknownIP, "", nil, &machine.MachineTokenInfo{
+			FQDN: "unknown",
 		})
+		assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
 
-		t.Run("Redirect using bot auth", func(t *ftt.Test) {
-			// Good, using bot_id.
-			rr := call(anonymous, unknownIP, "", url.Values{"bot_id": {goodBot}}, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-
-			// Good, using the header.
-			rr = call(anonymous, unknownIP, "", nil, goodBot)
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-
-			// Good, using LUCI machine token.
-			rr = call(anonymous, unknownIP, "", nil, &machine.MachineTokenInfo{
-				FQDN: goodBot + ".some.domain",
-			})
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-
-			// Good, using GCE VM identity token.
-			rr = call(anonymous, unknownIP, "", nil, &openid.GoogleComputeTokenInfo{
-				Instance: goodBot,
-			})
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-
-			// Bad, unknown bot ID.
-			rr = call(anonymous, unknownIP, "", nil, "unknown")
-			assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
-
-			// Bad, LUCI machine token with unknown bot.
-			rr = call(anonymous, unknownIP, "", nil, &machine.MachineTokenInfo{
-				FQDN: "unknown",
-			})
-			assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
-
-			// Bad, GCE VM identity token with unknown bot.
-			rr = call(anonymous, unknownIP, "", nil, &openid.GoogleComputeTokenInfo{
-				Instance: "unknown",
-			})
-			assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
+		// Bad, GCE VM identity token with unknown bot.
+		rr = f.call(anonymous, unknownIP, "", nil, &openid.GoogleComputeTokenInfo{
+			Instance: "unknown",
 		})
+		assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("Redirect using IP allowlist", func(t *ftt.Test) {
-			// Good, using allowed IP.
-			rr := call(anonymous, allowedIP, "", nil, "ignored-bot-id")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
+	t.Run("Redirect using IP allowlist", func(t *testing.T) {
+		f := setup(t)
+		// Good, using allowed IP.
+		rr := f.call(anonymous, allowedIP, "", nil, "ignored-bot-id")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
 
-			// Bad, using unknown IP.
-			rr = call(anonymous, unknownIP, "", nil, "ignored-bot-id")
-			assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
-		})
+		// Bad, using unknown IP.
+		rr = f.call(anonymous, unknownIP, "", nil, "ignored-bot-id")
+		assert.That(t, rr.Code, should.Equal(http.StatusForbidden))
+	})
 
-		t.Run("Hitting unknown version", func(t *ftt.Test) {
-			rr := call(bootstrapperIdent, unknownIP, "unknown-version", nil, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-			assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
-				"/swarming/api/v1/bot/bot_code/"+stableDigest,
-			))
-		})
+	t.Run("Hitting unknown version", func(t *testing.T) {
+		f := setup(t)
+		rr := f.call(bootstrapperIdent, unknownIP, "unknown-version", nil, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+		assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
+			"/swarming/api/v1/bot/bot_code/"+f.stableDigest,
+		))
+	})
 
-		t.Run("Query string stripping", func(t *ftt.Test) {
-			rr := call(bootstrapperIdent, unknownIP, stableDigest, url.Values{"bot_id": {"ignored"}}, "")
-			assert.That(t, rr.Code, should.Equal(http.StatusFound))
-			assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
-				"/swarming/api/v1/bot/bot_code/"+stableDigest,
-			))
-		})
+	t.Run("Query string stripping", func(t *testing.T) {
+		f := setup(t)
+		rr := f.call(bootstrapperIdent, unknownIP, f.stableDigest, url.Values{"bot_id": {"ignored"}}, "")
+		assert.That(t, rr.Code, should.Equal(http.StatusFound))
+		assert.That(t, rr.Result().Header.Get("Location"), should.Equal(
+			"/swarming/api/v1/bot/bot_code/"+f.stableDigest,
+		))
 	})
 }

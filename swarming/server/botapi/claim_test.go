@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -62,34 +61,75 @@ func TestClaim(t *testing.T) {
 		idleSince  = testTime.Add(-time.Hour)
 	)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	const (
+		taskID   = "65aba3a3e6b99310"
+		runID    = "65aba3a3e6b99311"
+		ttrShard = int32(5)
+	)
+	ttrID := model.TaskToRunID(0)
+
+	secret := hmactoken.NewStaticSecret(secrets.Secret{
+		Active: []byte("secret"),
+	})
+
+	taskProps := model.TaskProperties{
+		ExecutionTimeoutSecs: 3600,
+		GracePeriodSecs:      300,
+	}
+
+	prepBotSrvReq := func() *botsrv.Request {
+		return &botsrv.Request{
+			Session: &internalspb.Session{
+				BotId: "bot-id",
+				BotConfig: &internalspb.BotConfig{
+					LogsCloudProject: "logs-cloud-project",
+				},
+				SessionId:    "session-id",
+				LastSyncTime: timestamppb.New(testTime),
+			},
+			Dimensions: []string{
+				"id:bot-id",
+				"pool:bot-pool",
+			},
+		}
+	}
+
+	sessionCfgExp := func(session []byte) time.Time {
+		pb, err := botsession.Unmarshal(session, secret)
+		if err != nil {
+			panic(err)
+		}
+		return pb.BotConfig.Expiry.AsTime()
+	}
+
+	expectedCfgExp := func(claimedAt time.Time) time.Time {
+		return claimedAt.Add(maxPossibleTaskRuntime(&taskProps))
+	}
+
+	type claimFixture struct {
+		ctx      context.Context
+		srv      *BotAPIServer
+		prepTask func(dims model.TaskDimensions, claimID *string, claimedAt time.Time) (*model.TaskRequest, *model.TaskToRun)
+		call     func(req *ClaimRequest) (*ClaimResponse, error)
+	}
+
+	setup := func(t *testing.T) *claimFixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, testTime)
 
-		taskID := "65aba3a3e6b99310"
-		runID := "65aba3a3e6b99311"
 		reqKey, err := model.TaskIDToRequestKey(ctx, taskID)
 		assert.NoErr(t, err)
 
-		ttrID := model.TaskToRunID(0)
-		ttrShard := int32(5)
-
-		secret := hmactoken.NewStaticSecret(secrets.Secret{
-			Active: []byte("secret"),
-		})
-
-		taskProps := model.TaskProperties{
-			ExecutionTimeoutSecs: 3600,
-			GracePeriodSecs:      300,
-		}
-
-		srv := BotAPIServer{
+		srv := &BotAPIServer{
 			cfg:        cfgtest.MockConfigs(ctx, cfgtest.NewMockedConfigs()),
 			hmacSecret: secret,
 			version:    "server-ver",
 		}
 
 		prepTask := func(dims model.TaskDimensions, claimID *string, claimedAt time.Time) (*model.TaskRequest, *model.TaskToRun) {
+			t.Helper()
 			var claim datastore.Optional[string, datastore.Unindexed]
 			var cldAt datastore.Optional[time.Time, datastore.Unindexed]
 			var exp datastore.Optional[time.Time, datastore.Unindexed]
@@ -121,23 +161,6 @@ func TestClaim(t *testing.T) {
 			return req, ttr
 		}
 
-		prepBotSrvReq := func() *botsrv.Request {
-			return &botsrv.Request{
-				Session: &internalspb.Session{
-					BotId: "bot-id",
-					BotConfig: &internalspb.BotConfig{
-						LogsCloudProject: "logs-cloud-project",
-					},
-					SessionId:    "session-id",
-					LastSyncTime: timestamppb.New(testTime),
-				},
-				Dimensions: []string{
-					"id:bot-id",
-					"pool:bot-pool",
-				},
-			}
-		}
-
 		call := func(req *ClaimRequest) (*ClaimResponse, error) {
 			ctx := auth.WithState(ctx, &authtest.FakeState{
 				Identity: "bot:bot-id",
@@ -149,307 +172,325 @@ func TestClaim(t *testing.T) {
 			return resp.(*ClaimResponse), nil
 		}
 
-		sessionCfgExp := func(session []byte) time.Time {
-			pb, err := botsession.Unmarshal(session, secret)
-			if err != nil {
-				panic(err)
-			}
-			return pb.BotConfig.Expiry.AsTime()
+		return &claimFixture{
+			ctx:      ctx,
+			srv:      srv,
+			prepTask: prepTask,
+			call:     call,
 		}
+	}
 
-		expectedCfgExp := func(claimedAt time.Time) time.Time {
-			return claimedAt.Add(maxPossibleTaskRuntime(&taskProps))
+	t.Run("Bad request", func(t *testing.T) {
+		f := setup(t)
+		calls := []ClaimRequest{
+			{ClaimID: "", TaskID: taskID, TaskToRunID: ttrID},
+			{ClaimID: "claim-id", TaskID: "", TaskToRunID: ttrID},
+			{ClaimID: "claim-id", TaskID: taskID},
+			{ClaimID: "claim-id", TaskID: "huh", TaskToRunID: ttrID},
 		}
+		for _, c := range calls {
+			_, err := f.call(&c)
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		}
+	})
 
-		t.Run("Bad request", func(t *ftt.Test) {
-			calls := []ClaimRequest{
-				{ClaimID: "", TaskID: taskID, TaskToRunID: ttrID},
-				{ClaimID: "claim-id", TaskID: "", TaskToRunID: ttrID},
-				{ClaimID: "claim-id", TaskID: taskID},
-				{ClaimID: "claim-id", TaskID: "huh", TaskToRunID: ttrID},
-			}
-			for _, c := range calls {
-				_, err := call(&c)
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			}
+	t.Run("No task", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:     "claim-id",
+			TaskID:      taskID,
+			TaskToRunID: ttrID,
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:    ClaimSkip,
+			Reason: "No such task",
+		}))
+	})
 
-		t.Run("No task", func(t *ftt.Test) {
-			resp, err := call(&ClaimRequest{
-				ClaimID:     "claim-id",
-				TaskID:      taskID,
-				TaskToRunID: ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:    ClaimSkip,
-				Reason: "No such task",
-			}))
+	t.Run("Stale session config", func(t *testing.T) {
+		f := setup(t)
+		botSrvReq := prepBotSrvReq()
+		botSrvReq.Session.LastSyncTime = timestamppb.New(testTime.Add(-time.Hour))
+		_, err := f.srv.Claim(f.ctx, &ClaimRequest{
+			ClaimID:     "claim-id",
+			TaskID:      taskID,
+			TaskToRunID: ttrID,
+		}, botSrvReq)
+		assert.That(t, status.Code(err), should.Equal(codes.FailedPrecondition))
+	})
+
+	t.Run("Ignores broken state", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&ClaimRequest{
+			ClaimID:     "claim-id",
+			TaskID:      taskID,
+			TaskToRunID: ttrID,
+			State:       botstate.Dict{JSON: []byte("broken")},
 		})
+		assert.NoErr(t, err)
+	})
 
-		t.Run("Stale session config", func(t *ftt.Test) {
-			botSrvReq := prepBotSrvReq()
-			botSrvReq.Session.LastSyncTime = timestamppb.New(testTime.Add(-time.Hour))
-			_, err := srv.Claim(ctx, &ClaimRequest{
-				ClaimID:     "claim-id",
-				TaskID:      taskID,
-				TaskToRunID: ttrID,
-			}, botSrvReq)
-			assert.That(t, status.Code(err), should.Equal(codes.FailedPrecondition))
+	t.Run("Dimensions mismatch", func(t *testing.T) {
+		f := setup(t)
+		f.prepTask(model.TaskDimensions{"pool": {"another-pool"}}, nil, time.Time{})
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:    ClaimSkip,
+			Reason: "Dimensions mismatch",
+		}))
+	})
 
-		t.Run("Ignores broken state", func(t *ftt.Test) {
-			_, err := call(&ClaimRequest{
-				ClaimID:     "claim-id",
-				TaskID:      taskID,
-				TaskToRunID: ttrID,
-				State:       botstate.Dict{JSON: []byte("broken")},
-			})
-			assert.NoErr(t, err)
+	t.Run("Expired", func(t *testing.T) {
+		f := setup(t)
+		existingClaimID := "" // means the slice expired
+		f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:    ClaimSkip,
+			Reason: "The task slice has expired or was cancelled",
+		}))
+	})
 
-		t.Run("Dimensions mismatch", func(t *ftt.Test) {
-			prepTask(model.TaskDimensions{"pool": {"another-pool"}}, nil, time.Time{})
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:    ClaimSkip,
-				Reason: "Dimensions mismatch",
-			}))
+	t.Run("Claimed by someone else", func(t *testing.T) {
+		f := setup(t)
+		existingClaimID := "another-bot:new-claim-id"
+		f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:    ClaimSkip,
+			Reason: `Already claimed by "another-bot:new-claim-id"`,
+		}))
+	})
 
-		t.Run("Expired", func(t *ftt.Test) {
-			existingClaimID := "" // means the slice expired
-			prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:    ClaimSkip,
-				Reason: "The task slice has expired or was cancelled",
-			}))
+	t.Run("Claimed by us already", func(t *testing.T) {
+		f := setup(t)
+		existingClaimID := "bot-id:new-claim-id"
+		f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
+		assert.NoErr(t, err)
+		// Note: detailed tests for this response are in TestClaimTaskResponse.
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:     ClaimRun,
+			TaskID:  runID,
+			Session: resp.Session,
+			Manifest: &TaskManifest{
+				TaskID:          runID,
+				Dimensions:      model.TaskDimensions{"pool": {"bot-pool"}},
+				GracePeriodSecs: taskProps.GracePeriodSecs,
+				HardTimeoutSecs: taskProps.ExecutionTimeoutSecs,
+				ServiceAccounts: TaskServiceAccounts{
+					System: TaskServiceAccount{ServiceAccount: "none"},
+					Task:   TaskServiceAccount{ServiceAccount: "none"},
+				},
+				BotID:              "bot-id",
+				BotDimensions:      map[string][]string{"id": {"bot-id"}, "pool": {"bot-pool"}},
+				BotAuthenticatedAs: "bot:bot-id",
+			},
+		}))
+		assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(beforeTime)))
+	})
 
-		t.Run("Claimed by someone else", func(t *ftt.Test) {
-			existingClaimID := "another-bot:new-claim-id"
-			prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:    ClaimSkip,
-				Reason: `Already claimed by "another-bot:new-claim-id"`,
-			}))
-		})
-
-		t.Run("Claimed by us already", func(t *ftt.Test) {
-			existingClaimID := "bot-id:new-claim-id"
-			prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, &existingClaimID, beforeTime)
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			// Note: detailed tests for this response are in TestClaimTaskResponse.
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:     ClaimRun,
-				TaskID:  runID,
-				Session: resp.Session,
-				Manifest: &TaskManifest{
-					TaskID:          runID,
-					Dimensions:      model.TaskDimensions{"pool": {"bot-pool"}},
-					GracePeriodSecs: taskProps.GracePeriodSecs,
-					HardTimeoutSecs: taskProps.ExecutionTimeoutSecs,
-					ServiceAccounts: TaskServiceAccounts{
-						System: TaskServiceAccount{ServiceAccount: "none"},
-						Task:   TaskServiceAccount{ServiceAccount: "none"},
+	t.Run("Claim txn OK", func(t *testing.T) {
+		f := setup(t)
+		var botInfoUpdate *botinfo.Update
+		f.srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
+			u.PanicIfInvalid(u.EventType, false)
+			botInfoUpdate = u
+			return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				res, err := u.Prepare(ctx, &model.BotInfo{
+					Key: model.BotInfoKey(ctx, u.BotID),
+					BotCommon: model.BotCommon{
+						Version:   "bot-version",
+						IdleSince: datastore.NewUnindexedOptional(idleSince),
 					},
-					BotID:              "bot-id",
-					BotDimensions:      map[string][]string{"id": {"bot-id"}, "pool": {"bot-pool"}},
-					BotAuthenticatedAs: "bot:bot-id",
-				},
-			}))
-			assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(beforeTime)))
+				})
+				assert.NoErr(t, err)
+				assert.That(t, res.Proceed, should.BeTrue)
+				return nil
+			}, nil)
+		}
+
+		var claimOp *tasks.ClaimOp
+		f.srv.tasksManager = &tasks.MockedManager{
+			ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
+				claimOp = op
+				return &tasks.ClaimOpOutcome{
+					Claimed:   true,
+					ClaimedAt: testTime,
+				}, nil
+			},
+		}
+
+		req, ttr := f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
+			State:          botstate.Dict{JSON: []byte(`{"some": "state"}`)},
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:      ClaimRun,
+			TaskID:   runID,
+			Session:  resp.Session,
+			Manifest: resp.Manifest,
+		}))
+		assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(testTime)))
 
-		t.Run("Claim txn OK", func(t *ftt.Test) {
-			var botInfoUpdate *botinfo.Update
-			srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
-				u.PanicIfInvalid(u.EventType, false)
-				botInfoUpdate = u
-				return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					res, err := u.Prepare(ctx, &model.BotInfo{
-						Key: model.BotInfoKey(ctx, u.BotID),
-						BotCommon: model.BotCommon{
-							Version:   "bot-version",
-							IdleSince: datastore.NewUnindexedOptional(idleSince),
-						},
-					})
-					assert.NoErr(t, err)
-					assert.That(t, res.Proceed, should.BeTrue)
-					return nil
-				}, nil)
-			}
+		botInfoUpdate.TasksManager = nil // non-comparable
+		assert.That(t, botInfoUpdate, should.Match(&botinfo.Update{
+			BotID:         "bot-id",
+			EventType:     model.BotEventTask,
+			EventDedupKey: "new-claim-id",
+			Prepare:       botInfoUpdate.Prepare,
+			State:         &botstate.Dict{JSON: []byte(`{"some": "state"}`)},
+			CallInfo: &botinfo.CallInfo{
+				SessionID:       "session-id",
+				ExternalIP:      "127.0.0.1",
+				AuthenticatedAs: "bot:bot-id",
+			},
+			TaskInfo: &botinfo.TaskInfo{
+				TaskID:    runID,
+				TaskName:  "task-name",
+				TaskFlags: 0,
+			},
+		}))
 
-			var claimOp *tasks.ClaimOp
-			srv.tasksManager = &tasks.MockedManager{
-				ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
-					claimOp = op
-					return &tasks.ClaimOpOutcome{
-						Claimed:   true,
-						ClaimedAt: testTime,
-					}, nil
-				},
-			}
+		assert.That(t, claimOp, should.Match(&tasks.ClaimOp{
+			Request:             req,
+			TaskToRunKey:        ttr.Key,
+			ClaimID:             "bot-id:new-claim-id",
+			BotDimensions:       model.BotDimensions{"id": {"bot-id"}, "pool": {"bot-pool"}},
+			BotVersion:          "bot-version",
+			BotLogsCloudProject: "logs-cloud-project",
+			BotIdleSince:        idleSince,
+		}))
+	})
 
-			req, ttr := prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-				State:          botstate.Dict{JSON: []byte(`{"some": "state"}`)},
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:      ClaimRun,
-				TaskID:   runID,
-				Session:  resp.Session,
-				Manifest: resp.Manifest,
-			}))
-			assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(testTime)))
+	t.Run("Claim txn unavailable", func(t *testing.T) {
+		f := setup(t)
+		f.srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
+			u.PanicIfInvalid(u.EventType, false)
+			return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				res, err := u.Prepare(ctx, &model.BotInfo{
+					Key: model.BotInfoKey(ctx, u.BotID),
+					BotCommon: model.BotCommon{
+						Version:   "bot-version",
+						IdleSince: datastore.NewUnindexedOptional(idleSince),
+					},
+				})
+				assert.NoErr(t, err)
+				assert.That(t, res.Proceed, should.BeFalse)
+				return nil
+			}, nil)
+		}
 
-			botInfoUpdate.TasksManager = nil // non-comparable
-			assert.That(t, botInfoUpdate, should.Match(&botinfo.Update{
-				BotID:         "bot-id",
-				EventType:     model.BotEventTask,
-				EventDedupKey: "new-claim-id",
-				Prepare:       botInfoUpdate.Prepare,
-				State:         &botstate.Dict{JSON: []byte(`{"some": "state"}`)},
-				CallInfo: &botinfo.CallInfo{
-					SessionID:       "session-id",
-					ExternalIP:      "127.0.0.1",
-					AuthenticatedAs: "bot:bot-id",
-				},
-				TaskInfo: &botinfo.TaskInfo{
-					TaskID:    runID,
-					TaskName:  "task-name",
-					TaskFlags: 0,
-				},
-			}))
+		f.srv.tasksManager = &tasks.MockedManager{
+			ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
+				return &tasks.ClaimOpOutcome{Unavailable: "unavailable"}, nil
+			},
+		}
 
-			assert.That(t, claimOp, should.Match(&tasks.ClaimOp{
-				Request:             req,
-				TaskToRunKey:        ttr.Key,
-				ClaimID:             "bot-id:new-claim-id",
-				BotDimensions:       model.BotDimensions{"id": {"bot-id"}, "pool": {"bot-pool"}},
-				BotVersion:          "bot-version",
-				BotLogsCloudProject: "logs-cloud-project",
-				BotIdleSince:        idleSince,
-			}))
+		f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:    ClaimSkip,
+			Reason: "unavailable",
+		}))
+	})
 
-		t.Run("Claim txn unavailable", func(t *ftt.Test) {
-			srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
-				u.PanicIfInvalid(u.EventType, false)
-				return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					res, err := u.Prepare(ctx, &model.BotInfo{
-						Key: model.BotInfoKey(ctx, u.BotID),
-						BotCommon: model.BotCommon{
-							Version:   "bot-version",
-							IdleSince: datastore.NewUnindexedOptional(idleSince),
-						},
-					})
-					assert.NoErr(t, err)
-					assert.That(t, res.Proceed, should.BeFalse)
-					return nil
-				}, nil)
-			}
+	t.Run("Claim txn already claimed", func(t *testing.T) {
+		f := setup(t)
+		f.srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
+			u.PanicIfInvalid(u.EventType, false)
+			return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+				res, err := u.Prepare(ctx, &model.BotInfo{
+					Key: model.BotInfoKey(ctx, u.BotID),
+					BotCommon: model.BotCommon{
+						Version:   "bot-version",
+						IdleSince: datastore.NewUnindexedOptional(idleSince),
+					},
+				})
+				assert.NoErr(t, err)
+				assert.That(t, res.Proceed, should.BeFalse)
+				return nil
+			}, nil)
+		}
 
-			srv.tasksManager = &tasks.MockedManager{
-				ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
-					return &tasks.ClaimOpOutcome{Unavailable: "unavailable"}, nil
-				},
-			}
+		f.srv.tasksManager = &tasks.MockedManager{
+			ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
+				return &tasks.ClaimOpOutcome{
+					Claimed:   false,      // was already claimed by us
+					ClaimedAt: beforeTime, // at this time
+				}, nil
+			},
+		}
 
-			prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:    ClaimSkip,
-				Reason: "unavailable",
-			}))
+		f.prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
+		resp, err := f.call(&ClaimRequest{
+			ClaimID:        "new-claim-id",
+			TaskID:         taskID,
+			TaskToRunShard: ttrShard,
+			TaskToRunID:    ttrID,
 		})
-
-		t.Run("Claim txn already claimed", func(t *ftt.Test) {
-			srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
-				u.PanicIfInvalid(u.EventType, false)
-				return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-					res, err := u.Prepare(ctx, &model.BotInfo{
-						Key: model.BotInfoKey(ctx, u.BotID),
-						BotCommon: model.BotCommon{
-							Version:   "bot-version",
-							IdleSince: datastore.NewUnindexedOptional(idleSince),
-						},
-					})
-					assert.NoErr(t, err)
-					assert.That(t, res.Proceed, should.BeFalse)
-					return nil
-				}, nil)
-			}
-
-			srv.tasksManager = &tasks.MockedManager{
-				ClaimTxnMock: func(ctx context.Context, op *tasks.ClaimOp) (*tasks.ClaimOpOutcome, error) {
-					return &tasks.ClaimOpOutcome{
-						Claimed:   false,      // was already claimed by us
-						ClaimedAt: beforeTime, // at this time
-					}, nil
-				},
-			}
-
-			prepTask(model.TaskDimensions{"pool": {"bot-pool"}}, nil, time.Time{})
-			resp, err := call(&ClaimRequest{
-				ClaimID:        "new-claim-id",
-				TaskID:         taskID,
-				TaskToRunShard: ttrShard,
-				TaskToRunID:    ttrID,
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&ClaimResponse{
-				Cmd:      ClaimRun,
-				TaskID:   runID,
-				Session:  resp.Session,
-				Manifest: resp.Manifest,
-			}))
-			assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(beforeTime)))
-		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&ClaimResponse{
+			Cmd:      ClaimRun,
+			TaskID:   runID,
+			Session:  resp.Session,
+			Manifest: resp.Manifest,
+		}))
+		assert.That(t, sessionCfgExp(resp.Session), should.Match(expectedCfgExp(beforeTime)))
 	})
 }
 
 func TestFetchClaimDetails(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx                  context.Context
+		srv                  BotAPIServer
+		botReq               botsrv.Request
+		storeTaskRequest     func(slices []model.TaskSlice)
+		storeSecretBytes     func(blob []byte)
+		storedNamedCacheHint func(os, pool, cache string, val int64)
+		ttr                  func(sliceIdx int) *model.TaskToRun
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 
 		taskID := "65aba3a3e6b99310"
@@ -466,6 +507,7 @@ func TestFetchClaimDetails(t *testing.T) {
 		}
 
 		storeTaskRequest := func(slices []model.TaskSlice) {
+			t.Helper()
 			assert.NoErr(t, datastore.Put(ctx, &model.TaskRequest{
 				Key:        reqKey,
 				TaskSlices: slices,
@@ -473,6 +515,7 @@ func TestFetchClaimDetails(t *testing.T) {
 		}
 
 		storeSecretBytes := func(blob []byte) {
+			t.Helper()
 			assert.NoErr(t, datastore.Put(ctx, &model.SecretBytes{
 				Key:         model.SecretBytesKey(ctx, reqKey),
 				SecretBytes: blob,
@@ -480,6 +523,7 @@ func TestFetchClaimDetails(t *testing.T) {
 		}
 
 		storedNamedCacheHint := func(os, pool, cache string, val int64) {
+			t.Helper()
 			assert.NoErr(t, datastore.Put(ctx, &model.NamedCacheStats{
 				Key: model.NamedCacheStatsKey(ctx, pool, cache),
 				OS: []model.PerOSEntry{
@@ -497,126 +541,142 @@ func TestFetchClaimDetails(t *testing.T) {
 			}
 		}
 
-		t.Run("Missing task", func(t *ftt.Test) {
-			// Note: no TaskRequest in the datastore.
-			d, err := srv.fetchClaimDetails(ctx, ttr(0), &botReq)
-			assert.NoErr(t, err)
-			assert.Loosely(t, d, should.BeNil)
+		return &fixture{
+			ctx:                  ctx,
+			srv:                  srv,
+			botReq:               botReq,
+			storeTaskRequest:     storeTaskRequest,
+			storeSecretBytes:     storeSecretBytes,
+			storedNamedCacheHint: storedNamedCacheHint,
+			ttr:                  ttr,
+		}
+	}
+
+	t.Run("Missing task", func(t *testing.T) {
+		f := setup(t)
+		// Note: no TaskRequest in the datastore.
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(0), &f.botReq)
+		assert.NoErr(t, err)
+		assert.Loosely(t, d, should.BeNil)
+	})
+
+	t.Run("Termination task", func(t *testing.T) {
+		f := setup(t)
+		f.storeTaskRequest([]model.TaskSlice{
+			{Properties: model.TaskProperties{
+				Dimensions: map[string][]string{"id": {"bot"}},
+			}},
 		})
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(0), &f.botReq)
+		assert.NoErr(t, err)
+		assert.Loosely(t, d.req, should.NotBeNil)
+	})
 
-		t.Run("Termination task", func(t *ftt.Test) {
-			storeTaskRequest([]model.TaskSlice{
-				{Properties: model.TaskProperties{
-					Dimensions: map[string][]string{"id": {"bot"}},
-				}},
-			})
-			d, err := srv.fetchClaimDetails(ctx, ttr(0), &botReq)
-			assert.NoErr(t, err)
-			assert.Loosely(t, d.req, should.NotBeNil)
+	t.Run("Missing slice", func(t *testing.T) {
+		f := setup(t)
+		f.storeTaskRequest([]model.TaskSlice{
+			{Properties: model.TaskProperties{
+				Command: []string{"boo"},
+			}},
 		})
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(1), &f.botReq)
+		assert.NoErr(t, err)
+		assert.Loosely(t, d, should.BeNil)
+	})
 
-		t.Run("Missing slice", func(t *ftt.Test) {
-			storeTaskRequest([]model.TaskSlice{
-				{Properties: model.TaskProperties{
-					Command: []string{"boo"},
-				}},
-			})
-			d, err := srv.fetchClaimDetails(ctx, ttr(1), &botReq)
-			assert.NoErr(t, err)
-			assert.Loosely(t, d, should.BeNil)
-		})
-
-		t.Run("OK minimal", func(t *ftt.Test) {
-			storeTaskRequest([]model.TaskSlice{
-				{Properties: model.TaskProperties{
-					Command: []string{"boo 1"},
-					Dimensions: map[string][]string{
-						"pool": {"test-pool"},
-					},
-				}},
-				{Properties: model.TaskProperties{
-					Command: []string{"boo 2"},
-					Dimensions: map[string][]string{
-						"pool": {"test-pool"},
-					},
-				}},
-			})
-			d, err := srv.fetchClaimDetails(ctx, ttr(1), &botReq)
-			assert.NoErr(t, err)
-			assert.Loosely(t, d.req, should.NotBeNil)
-			assert.That(t, d.slice, should.Equal(1))
-			assert.That(t, d.secret, should.Match([]byte(nil)))
-			assert.That(t, d.caches, should.Match([]TaskCache(nil)))
-			assert.Loosely(t, d.settings, should.NotBeNil)
-		})
-
-		t.Run("OK full", func(t *ftt.Test) {
-			botReq.Dimensions = botsrv.BotDimensions{
-				"os:Linux",
-				"pool:test-pool",
-			}
-
-			storeTaskRequest([]model.TaskSlice{
-				{Properties: model.TaskProperties{
-					Command: []string{"boo 1"},
-					Dimensions: map[string][]string{
-						"pool": {"test-pool"},
-					},
-				}},
-				{Properties: model.TaskProperties{
-					Command: []string{"boo 2"},
-					Dimensions: map[string][]string{
-						"pool": {"test-pool"},
-					},
-					Caches: []model.CacheEntry{
-						{Name: "cache1", Path: "path1"},
-						{Name: "cache2", Path: "path2"},
-						{Name: "cache3", Path: "path3"},
-					},
-					HasSecretBytes: true,
-				}},
-			})
-			storeSecretBytes([]byte("hi"))
-			storedNamedCacheHint("Linux", "test-pool", "cache1", 123)
-			storedNamedCacheHint("Linux", "test-pool", "cache2", 456)
-
-			d, err := srv.fetchClaimDetails(ctx, ttr(1), &botReq)
-			assert.NoErr(t, err)
-
-			assert.That(t, d.secret, should.Match([]byte("hi")))
-			assert.That(t, d.caches, should.Match([]TaskCache{
-				{
-					Name: "cache1",
-					Path: "path1",
-					Hint: "123",
+	t.Run("OK minimal", func(t *testing.T) {
+		f := setup(t)
+		f.storeTaskRequest([]model.TaskSlice{
+			{Properties: model.TaskProperties{
+				Command: []string{"boo 1"},
+				Dimensions: map[string][]string{
+					"pool": {"test-pool"},
 				},
-				{
-					Name: "cache2",
-					Path: "path2",
-					Hint: "456",
+			}},
+			{Properties: model.TaskProperties{
+				Command: []string{"boo 2"},
+				Dimensions: map[string][]string{
+					"pool": {"test-pool"},
 				},
-				{
-					Name: "cache3",
-					Path: "path3",
-					Hint: "-1",
-				},
-			}))
+			}},
 		})
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(1), &f.botReq)
+		assert.NoErr(t, err)
+		assert.Loosely(t, d.req, should.NotBeNil)
+		assert.That(t, d.slice, should.Equal(1))
+		assert.That(t, d.secret, should.Match([]byte(nil)))
+		assert.That(t, d.caches, should.Match([]TaskCache(nil)))
+		assert.Loosely(t, d.settings, should.NotBeNil)
+	})
 
-		t.Run("OK missing SecretBytes", func(t *ftt.Test) {
-			storeTaskRequest([]model.TaskSlice{
-				{Properties: model.TaskProperties{
-					Command: []string{"boo 1"},
-					Dimensions: map[string][]string{
-						"pool": {"test-pool"},
-					},
-					HasSecretBytes: true,
-				}},
-			})
-			d, err := srv.fetchClaimDetails(ctx, ttr(0), &botReq)
-			assert.NoErr(t, err)
-			assert.That(t, d.secret, should.Match([]byte(nil)))
+	t.Run("OK full", func(t *testing.T) {
+		f := setup(t)
+		f.botReq.Dimensions = botsrv.BotDimensions{
+			"os:Linux",
+			"pool:test-pool",
+		}
+
+		f.storeTaskRequest([]model.TaskSlice{
+			{Properties: model.TaskProperties{
+				Command: []string{"boo 1"},
+				Dimensions: map[string][]string{
+					"pool": {"test-pool"},
+				},
+			}},
+			{Properties: model.TaskProperties{
+				Command: []string{"boo 2"},
+				Dimensions: map[string][]string{
+					"pool": {"test-pool"},
+				},
+				Caches: []model.CacheEntry{
+					{Name: "cache1", Path: "path1"},
+					{Name: "cache2", Path: "path2"},
+					{Name: "cache3", Path: "path3"},
+				},
+				HasSecretBytes: true,
+			}},
 		})
+		f.storeSecretBytes([]byte("hi"))
+		f.storedNamedCacheHint("Linux", "test-pool", "cache1", 123)
+		f.storedNamedCacheHint("Linux", "test-pool", "cache2", 456)
+
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(1), &f.botReq)
+		assert.NoErr(t, err)
+
+		assert.That(t, d.secret, should.Match([]byte("hi")))
+		assert.That(t, d.caches, should.Match([]TaskCache{
+			{
+				Name: "cache1",
+				Path: "path1",
+				Hint: "123",
+			},
+			{
+				Name: "cache2",
+				Path: "path2",
+				Hint: "456",
+			},
+			{
+				Name: "cache3",
+				Path: "path3",
+				Hint: "-1",
+			},
+		}))
+	})
+
+	t.Run("OK missing SecretBytes", func(t *testing.T) {
+		f := setup(t)
+		f.storeTaskRequest([]model.TaskSlice{
+			{Properties: model.TaskProperties{
+				Command: []string{"boo 1"},
+				Dimensions: map[string][]string{
+					"pool": {"test-pool"},
+				},
+				HasSecretBytes: true,
+			}},
+		})
+		d, err := f.srv.fetchClaimDetails(f.ctx, f.ttr(0), &f.botReq)
+		assert.NoErr(t, err)
+		assert.That(t, d.secret, should.Match([]byte(nil)))
 	})
 }
 

@@ -28,7 +28,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/mathrand"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -64,7 +63,17 @@ func TestHandshake(t *testing.T) {
 
 	var testTime = time.Date(2044, time.February, 3, 4, 5, 0, 0, time.UTC)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type fixture struct {
+		configRev    string
+		botDigest    string
+		secret       *hmactoken.Secret
+		latestUpdate *botinfo.Update
+		call         func(req *HandshakeRequest) (*HandshakeResponse, error)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx = mathrand.Set(ctx, rand.New(rand.NewSource(12345)))
 		ctx, _ = testclock.UseTime(ctx, testTime)
@@ -103,6 +112,12 @@ func TestHandshake(t *testing.T) {
 			Active: []byte("secret"),
 		})
 
+		f := &fixture{
+			configRev: configRev,
+			botDigest: botDigest,
+			secret:    secret,
+		}
+
 		srv := NewBotAPIServer(conf, nil, secret, "test-project", serverVer)
 		srv.authorizeBot = func(ctx context.Context, bot string, methods []*configpb.BotAuth) error {
 			if bot == botID || bot == conflictingBotID {
@@ -110,10 +125,9 @@ func TestHandshake(t *testing.T) {
 			}
 			return errors.New("denied")
 		}
-		var latestUpdate *botinfo.Update
 		srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
 			u.PanicIfInvalid(u.EventType, false)
-			latestUpdate = u
+			f.latestUpdate = u
 			return nil
 		}
 
@@ -122,7 +136,7 @@ func TestHandshake(t *testing.T) {
 			PeerIPOverride: net.ParseIP(botIP),
 		})
 
-		call := func(req *HandshakeRequest) (*HandshakeResponse, error) {
+		f.call = func(req *HandshakeRequest) (*HandshakeResponse, error) {
 			resp, err := srv.Handshake(ctx, req, &botsrv.Request{})
 			if err != nil {
 				return nil, err
@@ -130,53 +144,57 @@ func TestHandshake(t *testing.T) {
 			return resp.(*HandshakeResponse), nil
 		}
 
-		t.Run("OK", func(t *ftt.Test) {
-			resp, err := call(&HandshakeRequest{
+		return f
+	}
+
+	t.Run("OK", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id":      {botID},
+				"ignored": {"stuff"},
+			},
+			State:     botstate.Dict{JSON: []byte(`{"state_key": "state_val"}`)},
+			Version:   "reported-bot-version",
+			SessionID: "reported-session-id",
+		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&HandshakeResponse{
+			Session:       resp.Session,
+			BotVersion:    f.botDigest,
+			ServerVersion: serverVer,
+			BotConfig:     botHooksPyBody,
+			BotConfigName: botHooksPy,
+			BotConfigRev:  f.configRev,
+			BotGroupCfg: BotGroupCfg{
 				Dimensions: map[string][]string{
-					"id":      {botID},
-					"ignored": {"stuff"},
+					"pool":  {botPool},
+					"extra": {"1", "2"},
 				},
-				State:     botstate.Dict{JSON: []byte(`{"state_key": "state_val"}`)},
-				Version:   "reported-bot-version",
-				SessionID: "reported-session-id",
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&HandshakeResponse{
-				Session:       resp.Session,
-				BotVersion:    botDigest,
-				ServerVersion: serverVer,
-				BotConfig:     botHooksPyBody,
-				BotConfigName: botHooksPy,
-				BotConfigRev:  configRev,
-				BotGroupCfg: BotGroupCfg{
-					Dimensions: map[string][]string{
-						"pool":  {botPool},
-						"extra": {"1", "2"},
-					},
-				},
-				RBE: &BotRBEParams{
-					Instance:  rbeInstance,
-					PollToken: "legacy-unused-field",
-				},
-			}))
+			},
+			RBE: &BotRBEParams{
+				Instance:  rbeInstance,
+				PollToken: "legacy-unused-field",
+			},
+		}))
 
-			session, err := botsession.Unmarshal(resp.Session, secret)
-			assert.NoErr(t, err)
-			assert.That(t, session, should.Match(&internalspb.Session{
-				BotId:               botID,
-				SessionId:           "reported-session-id",
-				Expiry:              session.Expiry,
-				DebugInfo:           session.DebugInfo,
-				BotConfig:           session.BotConfig,
-				HandshakeConfigHash: session.HandshakeConfigHash,
-				LastSeenConfig:      timestamppb.New(testTime),
-				LastSyncTime:        timestamppb.New(testTime),
-			}))
+		session, err := botsession.Unmarshal(resp.Session, f.secret)
+		assert.NoErr(t, err)
+		assert.That(t, session, should.Match(&internalspb.Session{
+			BotId:               botID,
+			SessionId:           "reported-session-id",
+			Expiry:              session.Expiry,
+			DebugInfo:           session.DebugInfo,
+			BotConfig:           session.BotConfig,
+			HandshakeConfigHash: session.HandshakeConfigHash,
+			LastSeenConfig:      timestamppb.New(testTime),
+			LastSyncTime:        timestamppb.New(testTime),
+		}))
 
-			assert.That(t, latestUpdate, should.Match(&botinfo.Update{
-				BotID: botID,
-				State: &botstate.Dict{
-					JSON: []byte(`{
+		assert.That(t, f.latestUpdate, should.Match(&botinfo.Update{
+			BotID: botID,
+			State: &botstate.Dict{
+				JSON: []byte(`{
 							"handshaking": true,
 							"initial_dimensions": {
 								"id": ["good-bot"],
@@ -184,100 +202,102 @@ func TestHandshake(t *testing.T) {
 							},
 							"state_key": "state_val"
 						}`),
-				},
-				EventType:     model.BotEventConnected,
-				EventDedupKey: "reported-session-id",
-				CallInfo: &botinfo.CallInfo{
-					SessionID:       "reported-session-id",
-					Version:         "reported-bot-version",
-					ExternalIP:      botIP,
-					AuthenticatedAs: botIdent,
-				},
-				BotGroupInfo: &botinfo.BotGroupInfo{
-					Dimensions: map[string][]string{
-						"pool":  {botPool},
-						"extra": {"1", "2"},
-					},
-					Owners: []string{"owner-1@example.com", "owner-2@example.com"},
-				},
-				HealthInfo: &botinfo.HealthInfo{},
-			}))
-		})
-
-		t.Run("OK: minimal + auto gen session ID", func(t *ftt.Test) {
-			resp, err := call(&HandshakeRequest{
+			},
+			EventType:     model.BotEventConnected,
+			EventDedupKey: "reported-session-id",
+			CallInfo: &botinfo.CallInfo{
+				SessionID:       "reported-session-id",
+				Version:         "reported-bot-version",
+				ExternalIP:      botIP,
+				AuthenticatedAs: botIdent,
+			},
+			BotGroupInfo: &botinfo.BotGroupInfo{
 				Dimensions: map[string][]string{
-					"id": {botID},
+					"pool":  {botPool},
+					"extra": {"1", "2"},
 				},
-			})
-			assert.NoErr(t, err)
-			assert.That(t, resp, should.Match(&HandshakeResponse{
-				Session:       resp.Session,
-				BotVersion:    botDigest,
-				ServerVersion: serverVer,
-				BotConfig:     botHooksPyBody,
-				BotConfigName: botHooksPy,
-				BotConfigRev:  configRev,
-				BotGroupCfg: BotGroupCfg{
-					Dimensions: map[string][]string{
-						"pool":  {botPool},
-						"extra": {"1", "2"},
-					},
-				},
-				RBE: &BotRBEParams{
-					Instance:  rbeInstance,
-					PollToken: "legacy-unused-field",
-				},
-			}))
+				Owners: []string{"owner-1@example.com", "owner-2@example.com"},
+			},
+			HealthInfo: &botinfo.HealthInfo{},
+		}))
+	})
 
-			assert.That(t, latestUpdate, should.Match(&botinfo.Update{
-				BotID: botID,
-				State: &botstate.Dict{
-					JSON: []byte(`{
+	t.Run("OK: minimal + auto gen session ID", func(t *testing.T) {
+		f := setup(t)
+		resp, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id": {botID},
+			},
+		})
+		assert.NoErr(t, err)
+		assert.That(t, resp, should.Match(&HandshakeResponse{
+			Session:       resp.Session,
+			BotVersion:    f.botDigest,
+			ServerVersion: serverVer,
+			BotConfig:     botHooksPyBody,
+			BotConfigName: botHooksPy,
+			BotConfigRev:  f.configRev,
+			BotGroupCfg: BotGroupCfg{
+				Dimensions: map[string][]string{
+					"pool":  {botPool},
+					"extra": {"1", "2"},
+				},
+			},
+			RBE: &BotRBEParams{
+				Instance:  rbeInstance,
+				PollToken: "legacy-unused-field",
+			},
+		}))
+
+		assert.That(t, f.latestUpdate, should.Match(&botinfo.Update{
+			BotID: botID,
+			State: &botstate.Dict{
+				JSON: []byte(`{
 							"handshaking": true,
 							"initial_dimensions": {
 								"id": ["good-bot"]
 							}
 						}`),
-				},
-				EventType:     model.BotEventConnected,
-				EventDedupKey: "autogen-2338085100000-7828158075477027098",
-				CallInfo: &botinfo.CallInfo{
-					SessionID:       "autogen-2338085100000-7828158075477027098",
-					ExternalIP:      botIP,
-					AuthenticatedAs: botIdent,
-				},
-				BotGroupInfo: &botinfo.BotGroupInfo{
-					Dimensions: map[string][]string{
-						"pool":  {botPool},
-						"extra": {"1", "2"},
-					},
-					Owners: []string{"owner-1@example.com", "owner-2@example.com"},
-				},
-				HealthInfo: &botinfo.HealthInfo{},
-			}))
-		})
-
-		t.Run("OK: quarantine", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
+			},
+			EventType:     model.BotEventConnected,
+			EventDedupKey: "autogen-2338085100000-7828158075477027098",
+			CallInfo: &botinfo.CallInfo{
+				SessionID:       "autogen-2338085100000-7828158075477027098",
+				ExternalIP:      botIP,
+				AuthenticatedAs: botIdent,
+			},
+			BotGroupInfo: &botinfo.BotGroupInfo{
 				Dimensions: map[string][]string{
-					"id":          {botID},
-					"quarantined": {"Boom"},
+					"pool":  {botPool},
+					"extra": {"1", "2"},
 				},
-				State: botstate.Dict{
-					JSON: []byte(`{
+				Owners: []string{"owner-1@example.com", "owner-2@example.com"},
+			},
+			HealthInfo: &botinfo.HealthInfo{},
+		}))
+	})
+
+	t.Run("OK: quarantine", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id":          {botID},
+				"quarantined": {"Boom"},
+			},
+			State: botstate.Dict{
+				JSON: []byte(`{
 						"state_key": "state_val",
 						"quarantined": true
 					}`),
-				},
-				SessionID: "reported-session-id",
-			})
-			assert.NoErr(t, err)
+			},
+			SessionID: "reported-session-id",
+		})
+		assert.NoErr(t, err)
 
-			assert.That(t, latestUpdate, should.Match(&botinfo.Update{
-				BotID: botID,
-				State: &botstate.Dict{
-					JSON: []byte(`{
+		assert.That(t, f.latestUpdate, should.Match(&botinfo.Update{
+			BotID: botID,
+			State: &botstate.Dict{
+				JSON: []byte(`{
 							"handshaking": true,
 							"initial_dimensions": {
 								"id": ["good-bot"],
@@ -286,96 +306,101 @@ func TestHandshake(t *testing.T) {
 							"quarantined": "Boom",
 							"state_key": "state_val"
 						}`),
-				},
-				EventType:     model.BotEventConnected,
-				EventDedupKey: "reported-session-id",
-				CallInfo: &botinfo.CallInfo{
-					SessionID:       "reported-session-id",
-					ExternalIP:      botIP,
-					AuthenticatedAs: botIdent,
-				},
-				BotGroupInfo: &botinfo.BotGroupInfo{
-					Dimensions: map[string][]string{
-						"pool":  {botPool},
-						"extra": {"1", "2"},
-					},
-					Owners: []string{"owner-1@example.com", "owner-2@example.com"},
-				},
-				HealthInfo: &botinfo.HealthInfo{
-					Quarantined: "Boom",
-				},
-			}))
-		})
-
-		t.Run("No ID", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
-				Dimensions: map[string][]string{},
-			})
-			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.That(t, err, should.ErrLike("no `id` dimension reported"))
-		})
-
-		t.Run("Bad ID", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
-				Dimensions: map[string][]string{"id": {"  bad id  "}},
-			})
-			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-			assert.That(t, err, should.ErrLike("bad bot `id`"))
-		})
-
-		t.Run("Unauthorized", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
-				Dimensions: map[string][]string{"id": {"unknown-id"}},
-			})
-			assert.That(t, status.Code(err), should.Equal(codes.Unauthenticated))
-			assert.That(t, err, should.ErrLike("the bot is not in bots.cfg"))
-		})
-
-		t.Run("Bad dims and state", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
+			},
+			EventType:     model.BotEventConnected,
+			EventDedupKey: "reported-session-id",
+			CallInfo: &botinfo.CallInfo{
+				SessionID:       "reported-session-id",
+				ExternalIP:      botIP,
+				AuthenticatedAs: botIdent,
+			},
+			BotGroupInfo: &botinfo.BotGroupInfo{
 				Dimensions: map[string][]string{
-					"id":    {botID, "huh"},
-					"bad_a": {" bad "},
-					"bad_b": {"dup", "dup"},
+					"pool":  {botPool},
+					"extra": {"1", "2"},
 				},
-				State: botstate.Dict{JSON: []byte("not JSON")},
-			})
-			assert.NoErr(t, err)
+				Owners: []string{"owner-1@example.com", "owner-2@example.com"},
+			},
+			HealthInfo: &botinfo.HealthInfo{
+				Quarantined: "Boom",
+			},
+		}))
+	})
 
-			assert.That(t, latestUpdate.HealthInfo.Quarantined, should.Equal(
-				`bad dimensions: key "bad_a": bad value " bad ": the value should have no leading or trailing spaces
+	t.Run("No ID", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{},
+		})
+		assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.That(t, err, should.ErrLike("no `id` dimension reported"))
+	})
+
+	t.Run("Bad ID", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{"id": {"  bad id  "}},
+		})
+		assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+		assert.That(t, err, should.ErrLike("bad bot `id`"))
+	})
+
+	t.Run("Unauthorized", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{"id": {"unknown-id"}},
+		})
+		assert.That(t, status.Code(err), should.Equal(codes.Unauthenticated))
+		assert.That(t, err, should.ErrLike("the bot is not in bots.cfg"))
+	})
+
+	t.Run("Bad dims and state", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id":    {botID, "huh"},
+				"bad_a": {" bad "},
+				"bad_b": {"dup", "dup"},
+			},
+			State: botstate.Dict{JSON: []byte("not JSON")},
+		})
+		assert.NoErr(t, err)
+
+		assert.That(t, f.latestUpdate.HealthInfo.Quarantined, should.Equal(
+			`bad dimensions: key "bad_a": bad value " bad ": the value should have no leading or trailing spaces
 bad dimensions: key "bad_b": duplicate value "dup"
 bad dimensions: key "id": must have only one value
 bad state dict: invalid character 'o' in literal null (expecting 'u')`))
-		})
+	})
 
-		t.Run("Bad dims + self-quarantine", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
-				Dimensions: map[string][]string{
-					"id": {botID, "huh"},
-				},
-				State: botstate.Dict{JSON: []byte(`{"quarantined": true}`)},
-			})
-			assert.NoErr(t, err)
-
-			assert.That(t, latestUpdate.HealthInfo.Quarantined, should.Equal(
-				"Bot self-quarantined.\nbad dimensions: key \"id\": must have only one value"))
+	t.Run("Bad dims + self-quarantine", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id": {botID, "huh"},
+			},
+			State: botstate.Dict{JSON: []byte(`{"quarantined": true}`)},
 		})
+		assert.NoErr(t, err)
 
-		t.Run("Conflicting RBE config", func(t *ftt.Test) {
-			_, err := call(&HandshakeRequest{
-				Dimensions: map[string][]string{
-					"id": {conflictingBotID},
-				},
-				State: botstate.Dict{
-					JSON: []byte(`{"state_key": "state_val"}`),
-				},
-				SessionID: "reported-session-id",
-			})
-			assert.NoErr(t, err)
-			assert.That(t, latestUpdate.HealthInfo, should.Match(&botinfo.HealthInfo{
-				Quarantined: `conflicting RBE config: bot pools are configured with conflicting RBE instances: ["another-instance" "some-instance"]`,
-			}))
+		assert.That(t, f.latestUpdate.HealthInfo.Quarantined, should.Equal(
+			"Bot self-quarantined.\nbad dimensions: key \"id\": must have only one value"))
+	})
+
+	t.Run("Conflicting RBE config", func(t *testing.T) {
+		f := setup(t)
+		_, err := f.call(&HandshakeRequest{
+			Dimensions: map[string][]string{
+				"id": {conflictingBotID},
+			},
+			State: botstate.Dict{
+				JSON: []byte(`{"state_key": "state_val"}`),
+			},
+			SessionID: "reported-session-id",
 		})
+		assert.NoErr(t, err)
+		assert.That(t, f.latestUpdate.HealthInfo, should.Match(&botinfo.HealthInfo{
+			Quarantined: `conflicting RBE config: bot pools are configured with conflicting RBE instances: ["another-instance" "some-instance"]`,
+		}))
 	})
 }
