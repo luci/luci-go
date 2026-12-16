@@ -25,6 +25,7 @@ package portal
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"net"
 	"net/http"
@@ -48,6 +49,9 @@ import (
 // are not possible).
 var AssumeTrustedPort auth.Method = trustedPortAuth{}
 
+// AdminGroup is a group that controls access to admin pages.
+const AdminGroup = "administrators"
+
 // InstallHandlers installs HTTP handlers that implement admin UI.
 //
 // `adminAuth` is the method that will be used to authenticate the access
@@ -66,28 +70,22 @@ func InstallHandlers(r *router.Router, base router.MiddlewareChain, adminAuth au
 			"includeCSS": func(name string) template.CSS { return template.CSS(assets.GetAsset(name)) },
 			"includeJS":  func(name string) template.JS { return template.JS(assets.GetAsset(name)) },
 		},
-		DefaultArgs: func(c context.Context, e *templates.Extra) (templates.Args, error) {
-			logoutURL, err := auth.LogoutURL(c, "/")
+		DefaultArgs: func(ctx context.Context, e *templates.Extra) (templates.Args, error) {
+			logoutURL, err := auth.LogoutURL(ctx, "/")
 			if err != nil && err != auth.ErrNoUsersAPI {
 				return nil, err
 			}
 			return templates.Args{
-				"Email":     auth.CurrentUser(c).Email,
+				"Email":     auth.CurrentUser(ctx).Email,
 				"LogoutURL": logoutURL,
 			}, nil
-		},
-	}
-
-	adminDB := adminBypassDB{
-		authdb.ErroringDB{
-			Error: errors.New("admin: unexpected call to authdb.DB on admin page"),
 		},
 	}
 
 	rr := r.Subrouter("/admin/portal")
 	rr.Use(base.Extend(
 		templates.WithTemplates(tmpl),
-		adminDB.install,
+		installAdminAuthDB,
 		auth.Authenticate(adminAuth),
 		adminAutologin,
 	))
@@ -101,19 +99,36 @@ func InstallHandlers(r *router.Router, base router.MiddlewareChain, adminAuth au
 
 // replyError sends HTML error page with status 500 on transient errors or 400
 // on fatal ones.
-func replyError(c context.Context, rw http.ResponseWriter, err error) {
+//
+// It assumes the caller is authorized already.
+func replyError(ctx context.Context, rw http.ResponseWriter, err error) {
 	if transient.Tag.In(err) {
 		rw.WriteHeader(http.StatusInternalServerError)
 	} else {
 		rw.WriteHeader(http.StatusBadRequest)
 	}
-	templates.MustRender(c, rw, "pages/error.html", templates.Args{
+	templates.MustRender(ctx, rw, "pages/error.html", templates.Args{
 		"Error": err.Error(),
 	})
 }
 
+// replyAuthError logs an error and renders a generic error response HTML page.
+//
+// Can be used to report pre-authorization errors.
+func replyAuthError(ctx context.Context, w http.ResponseWriter, what string, err error) {
+	logging.WithError(err).Errorf(ctx, "Error when %s", what)
+	if transient.Tag.In(err) {
+		http.Error(w, fmt.Sprintf("Transient error when %s, see logs", what), 500)
+	} else {
+		http.Error(w, fmt.Sprintf("Fatal error when %s, see logs", what), 401)
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Auth related helpers.
+
+// errUnconfiguredDB signals the AuthDB is not configured yet.
+var errUnconfiguredDB = errors.New("admin: unexpected call to authdb.DB on admin page")
 
 // trustedPortAuth is auth.Method that assumes all request are coming from a
 // super-admin through a trusted internal port.
@@ -131,72 +146,116 @@ func (trustedPortAuth) Authenticate(context.Context, auth.RequestMetadata) (*aut
 	}, nil, nil
 }
 
-// adminBypassDB skips IP allowlist checks (assuming no IPs are allowlisted) and
-// errors on all other checks.
+// adminAuthDB allows to access admin pages on unconfigured server.
 //
-// It is needed to make admin pages accessible even when AuthDB is not
-// configured.
-type adminBypassDB struct {
-	authdb.ErroringDB
+// If server's AuthDB is not configured yet, this DB silently skips IP allowlist
+// checks (assuming no IPs are denied) and returns errors on all other checks.
+// This is needed to make admin pages accessible even when AuthDB is not
+// configured (to allow to configure it). In that case authorization falls back
+// to user.Superuser derived based on GAE permissions, see [adminAutologin].
+//
+// If server's AuthDB is already configured, just deferrs to it.
+type adminAuthDB struct {
+	authdb.DB
 }
 
-func (adminBypassDB) GetAllowlistForIdentity(c context.Context, ident identity.Identity) (string, error) {
-	return "", nil
+func (db adminAuthDB) GetAllowlistForIdentity(ctx context.Context, ident identity.Identity) (string, error) {
+	res, err := db.DB.GetAllowlistForIdentity(ctx, ident)
+	if errors.Is(err, errUnconfiguredDB) {
+		return "", nil
+	}
+	return res, err
 }
 
-func (adminBypassDB) IsAllowedIP(c context.Context, ip net.IP, allowlist string) (bool, error) {
-	return false, nil
+func (db adminAuthDB) IsAllowedIP(ctx context.Context, ip net.IP, allowlist string) (bool, error) {
+	res, err := db.DB.IsAllowedIP(ctx, ip, allowlist)
+	if errors.Is(err, errUnconfiguredDB) {
+		return false, nil
+	}
+	return res, err
 }
 
-func (d adminBypassDB) install(c *router.Context, next router.Handler) {
+// installAdminAuthDB installs an adminAuthDB that wraps a DB in the context.
+func installAdminAuthDB(c *router.Context, next router.Handler) {
 	c.Request = c.Request.WithContext(auth.ModifyConfig(c.Request.Context(), func(cfg auth.Config) auth.Config {
-		cfg.DBProvider = func(context.Context) (authdb.DB, error) {
-			return d, nil
+		provider := cfg.DBProvider
+		cfg.DBProvider = func(ctx context.Context) (authdb.DB, error) {
+			if provider == nil {
+				return adminAuthDB{DB: authdb.ErroringDB{Error: errUnconfiguredDB}}, nil
+			}
+			db, err := provider(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if _, configured := db.(*authdb.SnapshotDB); !configured {
+				db = authdb.ErroringDB{Error: errUnconfiguredDB}
+			}
+			return adminAuthDB{DB: db}, nil
 		}
 		return cfg
 	}))
 	next(c)
 }
 
-// adminAutologin is middleware that ensures authenticated user is local site
-// admin (aka superuser).
-//
-// On GAE it grants access only to users that have Editor or Owner roles in
-// the Cloud Project.
-//
-// It redirect anonymous users to login page, and displays "Access denied" page
-// to authenticated non-admin users.
-func adminAutologin(c *router.Context, next router.Handler) {
-	u := auth.CurrentUser(c.Request.Context())
+// isTrustedPortUser returns true if the call happened through a trusted port.
+func isTrustedPortUser(ctx context.Context) bool {
+	s := auth.GetState(ctx)
+	if s == nil {
+		return false
+	}
+	_, yes := s.Method().(trustedPortAuth)
+	return yes
+}
 
-	// Redirect anonymous users to a login page that redirects back to the current
-	// page. Don't do it if this anonymous user is also marked as Superuser, which
-	// happens when using AssumeTrustedPort auth method.
-	if u.Identity == identity.AnonymousIdentity && !u.Superuser {
+// isAdmin is true if the caller is a known service admin.
+//
+// If the AuthDB is already configured, checks the admin group. Otherwise falls
+// back to user.Superuser flag for the initial bootstrap.
+func isAdmin(ctx context.Context) (bool, error) {
+	yes, err := auth.IsMember(ctx, AdminGroup)
+	if errors.Is(err, errUnconfiguredDB) {
+		return auth.CurrentUser(ctx).Superuser, nil
+	}
+	return yes, err
+}
+
+// adminAutologin is middleware that ensures authenticated user is an admin.
+//
+// If the service has AuthDB bootstrapped already, this just checks the caller
+// is in "administrators" group. Otherwise it grants access only to users that
+// have appengine.runtimes.actAsAdmin Cloud IAM permission in the project.
+func adminAutologin(c *router.Context, next router.Handler) {
+	ctx := c.Request.Context()
+
+	// If the call came from a trusted admin port, we skip any further auth.
+	if isTrustedPortUser(ctx) {
+		next(c)
+		return
+	}
+
+	// Redirect anonymous users to a login page.
+	if auth.CurrentIdentity(ctx) == identity.AnonymousIdentity {
 		// Make the current URL relative to the host.
 		destURL := *c.Request.URL
 		destURL.Host = ""
 		destURL.Scheme = ""
-		url, err := auth.LoginURL(c.Request.Context(), destURL.String())
+		url, err := auth.LoginURL(ctx, destURL.String())
 		if err != nil {
-			logging.WithError(err).Errorf(c.Request.Context(), "Error when generating login URL")
-			if transient.Tag.In(err) {
-				http.Error(c.Writer, "Transient error when generating login URL, see logs", 500)
-			} else {
-				http.Error(c.Writer, "Can't generate login URL, see logs", 401)
-			}
+			replyAuthError(ctx, c.Writer, "generating login URL", err)
 			return
 		}
 		http.Redirect(c.Writer, c.Request, url, 302)
 		return
 	}
 
-	// Only superusers can proceed.
-	if !u.Superuser {
+	// Only admins can proceed.
+	switch yes, err := isAdmin(ctx); {
+	case err != nil:
+		replyAuthError(ctx, c.Writer, "checking group membership", err)
+	case !yes:
 		c.Writer.WriteHeader(http.StatusForbidden)
-		templates.MustRender(c.Request.Context(), c.Writer, "pages/access_denied.html", nil)
-		return
+		templates.MustRender(ctx, c.Writer, "pages/access_denied.html", nil)
+	default:
+		next(c)
 	}
-
-	next(c)
 }
