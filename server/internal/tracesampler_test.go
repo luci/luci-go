@@ -22,7 +22,6 @@ import (
 
 	"go.opentelemetry.io/otel/sdk/trace"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -30,7 +29,7 @@ import (
 func TestSamplerParsing(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Percent", t, func(t *ftt.Test) {
+	t.Run("Percent", func(t *testing.T) {
 		s, err := BaseSampler("0.1%")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, s, should.NotBeNil)
@@ -39,7 +38,7 @@ func TestSamplerParsing(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`not a float percent "abc%"`))
 	})
 
-	ftt.Run("QPS", t, func(t *ftt.Test) {
+	t.Run("QPS", func(t *testing.T) {
 		s, err := BaseSampler("0.1qps")
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, s, should.NotBeNil)
@@ -48,7 +47,7 @@ func TestSamplerParsing(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`not a float QPS "abcqps"`))
 	})
 
-	ftt.Run("Unrecognized", t, func(t *ftt.Test) {
+	t.Run("Unrecognized", func(t *testing.T) {
 		_, err := BaseSampler("huh")
 		assert.Loosely(t, err, should.ErrLike("unrecognized sampling spec string"))
 	})
@@ -57,30 +56,28 @@ func TestSamplerParsing(t *testing.T) {
 func TestQPSSampler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		now := atomic.Value{}
-		now.Store(time.Now()) // the absolute value doesn't matter
-		tick := func(dt time.Duration) { now.Store(now.Load().(time.Time).Add(dt)) }
+	now := atomic.Value{}
+	now.Store(time.Now()) // the absolute value doesn't matter
+	tick := func(dt time.Duration) { now.Store(now.Load().(time.Time).Add(dt)) }
 
-		sampler := qpsSampler{
-			period: time.Second, // sample one request per second
-			now:    func() time.Time { return now.Load().(time.Time) },
-			rnd:    rand.New(rand.NewSource(0)),
-		}
+	sampler := qpsSampler{
+		period: time.Second, // sample one request per second
+		now:    func() time.Time { return now.Load().(time.Time) },
+		rnd:    rand.New(rand.NewSource(0)),
+	}
 
-		sampled := 0
-		for range 10000 {
-			// Note: TraceID is not used in the current implementation, but we supply
-			// it nonetheless to make the test also work with other implementations.
-			params := trace.SamplingParameters{}
-			if _, err := rand.Read(params.TraceID[:]); err != nil {
-				panic(err)
-			}
-			if sampler.ShouldSample(params).Decision == trace.RecordAndSample {
-				sampled++
-			}
-			tick(10 * time.Millisecond) // 100 QPS
+	sampled := 0
+	for range 10000 {
+		// Note: TraceID is not used in the current implementation, but we supply
+		// it nonetheless to make the test also work with other implementations.
+		params := trace.SamplingParameters{}
+		if _, err := rand.Read(params.TraceID[:]); err != nil {
+			panic(err)
 		}
-		assert.Loosely(t, sampled, should.Equal(10000/100+1)) // '+1' is due to randomization
-	})
+		if sampler.ShouldSample(params).Decision == trace.RecordAndSample {
+			sampled++
+		}
+		tick(10 * time.Millisecond) // 100 QPS
+	}
+	assert.Loosely(t, sampled, should.Equal(10000/100+1)) // '+1' is due to randomization
 }

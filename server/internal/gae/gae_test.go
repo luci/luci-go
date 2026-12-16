@@ -25,7 +25,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -77,9 +76,9 @@ func TestCall(t *testing.T) {
 	}
 
 	req := &gaebasepb.StringProto{Value: proto.String("req")}
-	res := &gaebasepb.StringProto{}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
+		res := &gaebasepb.StringProto{}
 		var body []byte
 		var headers http.Header
 
@@ -110,14 +109,16 @@ func TestCall(t *testing.T) {
 		assert.Loosely(t, headers.Get("X-Cloud-Trace-Context"), should.Equal("01020000000000000000000000000000/217298682020626432;o=0"))
 	})
 
-	ftt.Run("Bad HTTP status code", t, func(t *ftt.Test) {
+	t.Run("Bad HTTP status code", func(t *testing.T) {
+		res := &gaebasepb.StringProto{}
 		err := call(req, res, func(rw http.ResponseWriter, req *http.Request) {
 			rw.WriteHeader(404)
 		})
 		assert.Loosely(t, err, should.ErrLike("unexpected HTTP 404"))
 	})
 
-	ftt.Run("RPC error", t, func(t *ftt.Test) {
+	t.Run("RPC error", func(t *testing.T) {
+		res := &gaebasepb.StringProto{}
 		err := call(req, res, func(rw http.ResponseWriter, req *http.Request) {
 			respond(rw, &remotepb.Response{
 				RpcError: &remotepb.RpcError{
@@ -129,7 +130,8 @@ func TestCall(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("RPC error CALL_NOT_FOUND calling service.SomeMethod: boo"))
 	})
 
-	ftt.Run("Application error", t, func(t *ftt.Test) {
+	t.Run("Application error", func(t *testing.T) {
+		res := &gaebasepb.StringProto{}
 		err := call(req, res, func(rw http.ResponseWriter, req *http.Request) {
 			respond(rw, &remotepb.Response{
 				ApplicationError: &remotepb.ApplicationError{
@@ -141,7 +143,8 @@ func TestCall(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("API error 123 calling service.SomeMethod: boo"))
 	})
 
-	ftt.Run("Exception error", t, func(t *ftt.Test) {
+	t.Run("Exception error", func(t *testing.T) {
+		res := &gaebasepb.StringProto{}
 		err := call(req, res, func(rw http.ResponseWriter, req *http.Request) {
 			respond(rw, &remotepb.Response{
 				Exception: []byte{1},

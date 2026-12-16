@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -31,13 +30,17 @@ import (
 	"go.chromium.org/luci/server/loginsessions/internal/statepb"
 )
 
-func testStore(ctx context.Context, t *ftt.Test, store SessionStore) {
-	t.Run("Create", func(t *ftt.Test) {
+func testStore(t *testing.T, setup func(t *testing.T) (context.Context, SessionStore)) {
+	t.Helper()
+
+	t.Run("Create", func(t *testing.T) {
+		ctx, store := setup(t)
 		assert.Loosely(t, store.Create(ctx, &statepb.LoginSession{Id: "session-0"}), should.BeNil)
 		assert.Loosely(t, store.Create(ctx, &statepb.LoginSession{Id: "session-0"}), should.NotBeNil)
 	})
 
-	t.Run("Get", func(t *ftt.Test) {
+	t.Run("Get", func(t *testing.T) {
+		ctx, store := setup(t)
 		stored := &statepb.LoginSession{
 			Id:                     "session-0",
 			OauthS256CodeChallenge: "some-string",
@@ -53,7 +56,8 @@ func testStore(ctx context.Context, t *ftt.Test, store SessionStore) {
 		assert.Loosely(t, session, should.BeNil)
 	})
 
-	t.Run("Update", func(t *ftt.Test) {
+	t.Run("Update", func(t *testing.T) {
+		ctx, store := setup(t)
 		stored := &statepb.LoginSession{
 			Id:                     "session-0",
 			OauthS256CodeChallenge: "some-string",
@@ -80,14 +84,16 @@ func testStore(ctx context.Context, t *ftt.Test, store SessionStore) {
 		assert.Loosely(t, fetched, should.Match(updated))
 	})
 
-	t.Run("Update missing", func(t *ftt.Test) {
+	t.Run("Update missing", func(t *testing.T) {
+		ctx, store := setup(t)
 		_, err := store.Update(ctx, "session-0", func(*statepb.LoginSession) {
 			panic("must not be called")
 		})
 		assert.Loosely(t, err, should.Equal(ErrNoSession))
 	})
 
-	t.Run("Update ID change", func(t *ftt.Test) {
+	t.Run("Update ID change", func(t *testing.T) {
+		ctx, store := setup(t)
 		assert.Loosely(t, store.Create(ctx, &statepb.LoginSession{
 			Id:                     "session-0",
 			OauthS256CodeChallenge: "some-string",
@@ -104,54 +110,59 @@ func testStore(ctx context.Context, t *ftt.Test, store SessionStore) {
 func TestMemorySessionStore(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx := context.Background()
-
-		testStore(ctx, t, &MemorySessionStore{})
+	testStore(t, func(t *testing.T) (context.Context, SessionStore) {
+		t.Helper()
+		return context.Background(), &MemorySessionStore{}
 	})
 }
 
 func TestDatastoreSessionStore(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		var now = testclock.TestRecentTimeUTC.Round(time.Millisecond)
+	now := testclock.TestRecentTimeUTC.Round(time.Millisecond)
 
+	setup := func(t *testing.T) (context.Context, testclock.TestClock, *DatastoreSessionStore) {
+		t.Helper()
 		ctx, tc := testclock.UseTime(memory.Use(context.Background()), now)
 		datastore.GetTestable(ctx).Consistent(true)
+		return ctx, tc, &DatastoreSessionStore{}
+	}
 
-		testStore(ctx, t, &DatastoreSessionStore{})
+	testStore(t, func(t *testing.T) (context.Context, SessionStore) {
+		t.Helper()
+		ctx, _, store := setup(t)
+		return ctx, store
+	})
 
-		t.Run("Cleanup", func(t *ftt.Test) {
-			store := &DatastoreSessionStore{}
+	t.Run("Cleanup", func(t *testing.T) {
+		ctx, tc, store := setup(t)
 
-			put := func(id string, dur time.Duration) {
-				assert.Loosely(t, store.Create(ctx, &statepb.LoginSession{
-					Id:     id,
-					Expiry: timestamppb.New(now.Add(dur)),
-				}), should.BeNil)
-			}
+		put := func(id string, dur time.Duration) {
+			assert.Loosely(t, store.Create(ctx, &statepb.LoginSession{
+				Id:     id,
+				Expiry: timestamppb.New(now.Add(dur)),
+			}), should.BeNil)
+		}
 
-			put("keep", time.Minute)
-			put("delete-1", time.Second)
+		put("keep", time.Minute)
+		put("delete-1", time.Second)
 
-			// Make sure changing Expiry also moves the cleanup deadline.
-			put("delete-2", time.Minute)
-			_, err := store.Update(ctx, "delete-2", func(s *statepb.LoginSession) {
-				s.Expiry = timestamppb.New(now.Add(time.Second))
-			})
-			assert.Loosely(t, err, should.BeNil)
-
-			tc.Add(sessionCleanupDelay + 2*time.Second)
-			assert.Loosely(t, store.Cleanup(ctx), should.BeNil)
-
-			get := func(id string) bool {
-				_, err := store.Get(ctx, id)
-				return err == nil
-			}
-			assert.Loosely(t, get("keep"), should.BeTrue)
-			assert.Loosely(t, get("delete-1"), should.BeFalse)
-			assert.Loosely(t, get("delete-2"), should.BeFalse)
+		// Make sure changing Expiry also moves the cleanup deadline.
+		put("delete-2", time.Minute)
+		_, err := store.Update(ctx, "delete-2", func(s *statepb.LoginSession) {
+			s.Expiry = timestamppb.New(now.Add(time.Second))
 		})
+		assert.Loosely(t, err, should.BeNil)
+
+		tc.Add(sessionCleanupDelay + 2*time.Second)
+		assert.Loosely(t, store.Cleanup(ctx), should.BeNil)
+
+		get := func(id string) bool {
+			_, err := store.Get(ctx, id)
+			return err == nil
+		}
+		assert.Loosely(t, get("keep"), should.BeTrue)
+		assert.Loosely(t, get("delete-1"), should.BeFalse)
+		assert.Loosely(t, get("delete-2"), should.BeFalse)
 	})
 }

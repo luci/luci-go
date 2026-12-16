@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,11 +28,11 @@ import (
 func TestRandom(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("RandomBlob", t, func(t *ftt.Test) {
+	t.Run("RandomBlob", func(t *testing.T) {
 		assert.Loosely(t, RandomBlob(40), should.HaveLength(40))
 	})
 
-	ftt.Run("RandomAlphaNum", t, func(t *ftt.Test) {
+	t.Run("RandomAlphaNum", func(t *testing.T) {
 		assert.Loosely(t, RandomAlphaNum(40), should.HaveLength(40))
 	})
 }
@@ -41,20 +40,18 @@ func TestRandom(t *testing.T) {
 func TestState(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Round trip", t, func(t *ftt.Test) {
-		ctx := secrets.GeneratePrimaryTinkAEADForTest(context.Background())
+	ctx := secrets.GeneratePrimaryTinkAEADForTest(context.Background())
 
-		original := &statepb.OpenIDState{
-			LoginSessionId:   "login-session-id",
-			LoginCookieValue: "cookie-value",
-		}
+	original := &statepb.OpenIDState{
+		LoginSessionId:   "login-session-id",
+		LoginCookieValue: "cookie-value",
+	}
 
-		blob, err := EncryptState(ctx, original)
-		assert.Loosely(t, err, should.BeNil)
+	blob, err := EncryptState(ctx, original)
+	assert.Loosely(t, err, should.BeNil)
 
-		decrypted, err := DecryptState(ctx, blob)
-		assert.Loosely(t, err, should.BeNil)
+	decrypted, err := DecryptState(ctx, blob)
+	assert.Loosely(t, err, should.BeNil)
 
-		assert.Loosely(t, decrypted, should.Match(original))
-	})
+	assert.Loosely(t, decrypted, should.Match(original))
 }
