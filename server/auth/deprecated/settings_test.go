@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -26,12 +25,10 @@ import (
 )
 
 func TestSettings(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		c := context.Background()
-		c = settings.Use(c, settings.New(&settings.MemoryStorage{}))
+	c := context.Background()
+	c = settings.Use(c, settings.New(&settings.MemoryStorage{}))
 
-		cfg, err := FetchOpenIDSettings(c)
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, cfg, should.Match(&Settings{}))
-	})
+	cfg, err := FetchOpenIDSettings(c)
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, cfg, should.Match(&Settings{}))
 }

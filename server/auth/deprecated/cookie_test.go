@@ -22,7 +22,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -31,75 +30,80 @@ import (
 )
 
 func TestCookie(t *testing.T) {
-	ftt.Run("With context", t, func(t *ftt.Test) {
+	setup := func(t *testing.T) context.Context {
+		t.Helper()
 		c := context.Background()
 		c, _ = testclock.UseTime(c, time.Unix(1442540000, 0))
 		c = secrets.Use(c, &testsecrets.Store{})
+		return c
+	}
 
-		t.Run("Encode and decode works", func(t *ftt.Test) {
-			cookie, err := makeSessionCookie(c, "sid", true)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, cookie, should.Match(&http.Cookie{
-				Name: "oid_session",
-				Value: "AXsiX2kiOiIxNDQyNTQwMDAwMDAwIiwic2lkIjoic2lkIn1NXPzKTFXWhzt" +
-					"tmqW2uODV4f1Nvt1zLxAnWTtjqkhGEQ",
-				Path:     "/",
-				Expires:  clock.Now(c).Add(2591100 * time.Second),
-				MaxAge:   2591100,
-				Secure:   true,
-				HttpOnly: true,
-			}))
+	t.Run("Encode and decode works", func(t *testing.T) {
+		c := setup(t)
+		cookie, err := makeSessionCookie(c, "sid", true)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, cookie, should.Match(&http.Cookie{
+			Name: "oid_session",
+			Value: "AXsiX2kiOiIxNDQyNTQwMDAwMDAwIiwic2lkIjoic2lkIn1NXPzKTFXWhzt" +
+				"tmqW2uODV4f1Nvt1zLxAnWTtjqkhGEQ",
+			Path:     "/",
+			Expires:  clock.Now(c).Add(2591100 * time.Second),
+			MaxAge:   2591100,
+			Secure:   true,
+			HttpOnly: true,
+		}))
 
-			r, err := http.NewRequest("GET", "http://example.com", nil)
-			assert.Loosely(t, err, should.BeNil)
-			r.AddCookie(cookie)
+		r, err := http.NewRequest("GET", "http://example.com", nil)
+		assert.Loosely(t, err, should.BeNil)
+		r.AddCookie(cookie)
 
-			sid, err := decodeSessionCookie(c, r)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sid, should.Equal("sid"))
+		sid, err := decodeSessionCookie(c, r)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sid, should.Equal("sid"))
+	})
+
+	t.Run("Bad cookie is ignored", func(t *testing.T) {
+		c := setup(t)
+		r, err := http.NewRequest("GET", "http://example.com", nil)
+		assert.Loosely(t, err, should.BeNil)
+		r.AddCookie(&http.Cookie{
+			Name:     "oid_session",
+			Value:    "garbage",
+			Path:     "/",
+			Expires:  clock.Now(c).Add(2591100 * time.Second),
+			MaxAge:   2591100,
+			Secure:   true,
+			HttpOnly: true,
+		})
+		sid, err := decodeSessionCookie(c, r)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sid, should.BeEmpty)
+	})
+
+	t.Run("Expired session token is ignored", func(t *testing.T) {
+		c := setup(t)
+		r, err := http.NewRequest("GET", "http://example.com", nil)
+		assert.Loosely(t, err, should.BeNil)
+		r.AddCookie(&http.Cookie{
+			Name: "oid_session",
+			Value: "AXsiX2kiOiIxNDQyNTQwMDAwMDAwIiwic2lkIjoic2lkIn1NXPzKTFXWhzt" +
+				"tmqW2uODV4f1Nvt1zLxAnWTtjqkhGEQ",
+			Path:     "/",
+			Expires:  clock.Now(c).Add(2591100 * time.Second),
+			MaxAge:   2591100,
+			Secure:   true,
+			HttpOnly: true,
 		})
 
-		t.Run("Bad cookie is ignored", func(t *ftt.Test) {
-			r, err := http.NewRequest("GET", "http://example.com", nil)
-			assert.Loosely(t, err, should.BeNil)
-			r.AddCookie(&http.Cookie{
-				Name:     "oid_session",
-				Value:    "garbage",
-				Path:     "/",
-				Expires:  clock.Now(c).Add(2591100 * time.Second),
-				MaxAge:   2591100,
-				Secure:   true,
-				HttpOnly: true,
-			})
-			sid, err := decodeSessionCookie(c, r)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sid, should.BeEmpty)
-		})
+		// Works now.
+		sid, err := decodeSessionCookie(c, r)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sid, should.Equal("sid"))
 
-		t.Run("Expired session token is ignored", func(t *ftt.Test) {
-			r, err := http.NewRequest("GET", "http://example.com", nil)
-			assert.Loosely(t, err, should.BeNil)
-			r.AddCookie(&http.Cookie{
-				Name: "oid_session",
-				Value: "AXsiX2kiOiIxNDQyNTQwMDAwMDAwIiwic2lkIjoic2lkIn1NXPzKTFXWhzt" +
-					"tmqW2uODV4f1Nvt1zLxAnWTtjqkhGEQ",
-				Path:     "/",
-				Expires:  clock.Now(c).Add(2591100 * time.Second),
-				MaxAge:   2591100,
-				Secure:   true,
-				HttpOnly: true,
-			})
-
-			// Works now.
-			sid, err := decodeSessionCookie(c, r)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sid, should.Equal("sid"))
-
-			// Doesn't work after expiration.
-			clock.Get(c).(testclock.TestClock).Add(2600000 * time.Second)
-			sid, err = decodeSessionCookie(c, r)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, sid, should.BeEmpty)
-		})
+		// Doesn't work after expiration.
+		clock.Get(c).(testclock.TestClock).Add(2600000 * time.Second)
+		sid, err = decodeSessionCookie(c, r)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, sid, should.BeEmpty)
 	})
 }

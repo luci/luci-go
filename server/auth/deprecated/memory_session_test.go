@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -29,31 +28,29 @@ import (
 )
 
 func TestSession(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		ctx, _ := testclock.UseTime(context.Background(), time.Unix(1442540000, 0))
-		s := MemorySessionStore{}
+	ctx, _ := testclock.UseTime(context.Background(), time.Unix(1442540000, 0))
+	s := MemorySessionStore{}
 
-		ss, err := s.GetSession(ctx, "missing")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, ss, should.BeNil)
+	ss, err := s.GetSession(ctx, "missing")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, ss, should.BeNil)
 
-		sid, err := s.OpenSession(ctx, "uid", &auth.User{Name: "dude"}, clock.Now(ctx).Add(1*time.Hour))
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, sid, should.Equal("uid/1"))
+	sid, err := s.OpenSession(ctx, "uid", &auth.User{Name: "dude"}, clock.Now(ctx).Add(1*time.Hour))
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, sid, should.Equal("uid/1"))
 
-		ss, err = s.GetSession(ctx, "uid/1")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, ss, should.Match(&Session{
-			SessionID: "uid/1",
-			UserID:    "uid",
-			User:      auth.User{Name: "dude"},
-			Exp:       clock.Now(ctx).Add(1 * time.Hour),
-		}))
+	ss, err = s.GetSession(ctx, "uid/1")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, ss, should.Match(&Session{
+		SessionID: "uid/1",
+		UserID:    "uid",
+		User:      auth.User{Name: "dude"},
+		Exp:       clock.Now(ctx).Add(1 * time.Hour),
+	}))
 
-		assert.Loosely(t, s.CloseSession(ctx, "uid/1"), should.BeNil)
+	assert.Loosely(t, s.CloseSession(ctx, "uid/1"), should.BeNil)
 
-		ss, err = s.GetSession(ctx, "missing")
-		assert.Loosely(t, err, should.BeNil)
-		assert.Loosely(t, ss, should.BeNil)
-	})
+	ss, err = s.GetSession(ctx, "missing")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, ss, should.BeNil)
 }

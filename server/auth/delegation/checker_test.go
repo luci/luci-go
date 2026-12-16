@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/memlogger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -41,17 +40,22 @@ import (
 )
 
 func TestCheckToken(t *testing.T) {
-	c := memlogger.Use(context.Background())
-	c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC)
-	minter := newFakeTokenMinter()
+	setup := func(t *testing.T) (context.Context, *fakeTokenMinter) {
+		t.Helper()
+		c := memlogger.Use(context.Background())
+		c, _ = testclock.UseTime(c, testclock.TestRecentTimeUTC)
+		minter := newFakeTokenMinter()
 
-	defer func() {
-		if t.Failed() {
-			logging.Get(c).(*memlogger.MemLogger).Dump(os.Stderr)
-		}
-	}()
+		t.Cleanup(func() {
+			if t.Failed() {
+				logging.Get(c).(*memlogger.MemLogger).Dump(os.Stderr)
+			}
+		})
+		return c, minter
+	}
 
-	ftt.Run("Basic use case", t, func(t *ftt.Test) {
+	t.Run("Basic use case", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		ident, err := CheckToken(c, CheckTokenParams{
 			Token:                tok,
@@ -64,7 +68,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, ident, should.Equal(identity.Identity("user:from@example.com")))
 	})
 
-	ftt.Run("Basic use case with group check", t, func(t *ftt.Test) {
+	t.Run("Basic use case with group check", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "group:token-users"))
 
 		groups := &fakeGroups{
@@ -95,7 +100,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrForbiddenDelegationToken))
 	})
 
-	ftt.Run("Not base64", t, func(t *ftt.Test) {
+	t.Run("Not base64", func(t *testing.T) {
+		c, minter := setup(t)
 		_, err := CheckToken(c, CheckTokenParams{
 			Token:                "(^*#%^&#%",
 			PeerID:               "user:to@example.com",
@@ -106,7 +112,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrMalformedDelegationToken))
 	})
 
-	ftt.Run("Huge token is skipped", t, func(t *ftt.Test) {
+	t.Run("Huge token is skipped", func(t *testing.T) {
+		c, minter := setup(t)
 		_, err := CheckToken(c, CheckTokenParams{
 			Token:                strings.Repeat("aaaa", 10000),
 			PeerID:               "user:to@example.com",
@@ -117,7 +124,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrMalformedDelegationToken))
 	})
 
-	ftt.Run("Untrusted signer", t, func(t *ftt.Test) {
+	t.Run("Untrusted signer", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		minter.signerID = "service:nah-i-renamed-myself"
 		_, err := CheckToken(c, CheckTokenParams{
@@ -130,7 +138,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrUnsignedDelegationToken))
 	})
 
-	ftt.Run("Bad signature", t, func(t *ftt.Test) {
+	t.Run("Bad signature", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		// An offset in serialized token that points to Subtoken field. Replace one
 		// byte there to "break" the signature.
@@ -146,7 +155,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrUnsignedDelegationToken))
 	})
 
-	ftt.Run("Expired token", t, func(t *ftt.Test) {
+	t.Run("Expired token", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 
 		clock.Get(c).(testclock.TestClock).Add(2 * time.Hour)
@@ -161,7 +171,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrForbiddenDelegationToken))
 	})
 
-	ftt.Run("Wrong target service", t, func(t *ftt.Test) {
+	t.Run("Wrong target service", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		_, err := CheckToken(c, CheckTokenParams{
 			Token:                tok,
@@ -173,7 +184,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrForbiddenDelegationToken))
 	})
 
-	ftt.Run("Wrong audience", t, func(t *ftt.Test) {
+	t.Run("Wrong audience", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		_, err := CheckToken(c, CheckTokenParams{
 			Token:                tok,
@@ -185,7 +197,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrForbiddenDelegationToken))
 	})
 
-	ftt.Run("Unknown fields in envelope rejected", t, func(t *ftt.Test) {
+	t.Run("Unknown fields in envelope rejected", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		raw, err := base64.RawURLEncoding.DecodeString(tok)
 		assert.Loosely(t, err, should.BeNil)
@@ -204,7 +217,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrMalformedDelegationToken))
 	})
 
-	ftt.Run("Non-strict base64 rejected", t, func(t *ftt.Test) {
+	t.Run("Non-strict base64 rejected", func(t *testing.T) {
+		c, minter := setup(t)
 		tok := minter.mintToken(c, subtoken(c, "user:from@example.com", "user:to@example.com"))
 		// Add trailing whitespace or invalid strict padding
 		_, err := CheckToken(c, CheckTokenParams{
@@ -217,7 +231,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrMalformedDelegationToken))
 	})
 
-	ftt.Run("Missing serialized_subtoken rejected", t, func(t *ftt.Test) {
+	t.Run("Missing serialized_subtoken rejected", func(t *testing.T) {
+		c, minter := setup(t)
 		env := &messages.DelegationToken{
 			SignerId:       "service:fake-signer",
 			SigningKeyId:   "key",
@@ -236,7 +251,8 @@ func TestCheckToken(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrMalformedDelegationToken))
 	})
 
-	ftt.Run("TokenFingerprint and EnvelopeFingerprint work", t, func(t *ftt.Test) {
+	t.Run("TokenFingerprint and EnvelopeFingerprint work", func(t *testing.T) {
+		c, minter := setup(t)
 		sub := subtoken(c, "user:from@example.com", "user:to@example.com")
 		subBytes, err := proto.Marshal(sub)
 		assert.Loosely(t, err, should.BeNil)

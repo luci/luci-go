@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -48,8 +47,9 @@ func TestFakeDB(t *testing.T) {
 	dataRoot := &protocol.RealmData{EnforceInService: []string{"A"}}
 	dataSome := &protocol.RealmData{EnforceInService: []string{"B"}}
 
-	ftt.Run("With FakeDB", t, func(t *ftt.Test) {
-		db := NewFakeDB(
+	setup := func(t *testing.T) *FakeDB {
+		t.Helper()
+		return NewFakeDB(
 			MockMembership("user:abc@def.com", "group-a"),
 			MockMembership("user:abc@def.com", "group-b"),
 
@@ -71,181 +71,189 @@ func TestFakeDB(t *testing.T) {
 
 			MockIPAllowlist("127.0.0.42", "allowlist"),
 		)
+	}
 
-		t.Run("Membership checks work", func(t *ftt.Test) {
-			out, err := db.CheckMembership(ctx, "user:abc@def.com", []string{"group-a", "group-b", "group-c", "group-d"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, out, should.Match([]string{"group-a", "group-b", "group-c"}))
+	t.Run("Membership checks work", func(t *testing.T) {
+		db := setup(t)
+		out, err := db.CheckMembership(ctx, "user:abc@def.com", []string{"group-a", "group-b", "group-c", "group-d"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, out, should.Match([]string{"group-a", "group-b", "group-c"}))
 
-			resp, err := db.IsMember(ctx, "user:abc@def.com", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err := db.IsMember(ctx, "user:abc@def.com", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-			resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
+		resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
 
-			resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-c"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
+		resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-c"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
 
-			resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-d"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"group-d"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-			resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"another", "group-b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
+		resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"another", "group-b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
 
-			resp, err = db.IsMember(ctx, "user:another@def.com", []string{"group-b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err = db.IsMember(ctx, "user:another@def.com", []string{"group-b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-			resp, err = db.IsMember(ctx, "user:another@def.com", []string{"another", "group-b"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err = db.IsMember(ctx, "user:another@def.com", []string{"another", "group-b"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-			resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"another"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err = db.IsMember(ctx, "user:abc@def.com", []string{"another"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+	})
+
+	t.Run("Permission checks work", func(t *testing.T) {
+		db := setup(t)
+		resp, err := db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:realm", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
+
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:realm", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
+
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm3, "proj:realm", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:unknown", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+	})
+
+	t.Run("Conditional permission checks work", func(t *testing.T) {
+		db := setup(t)
+		resp, err := db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
+			"attr1": "val1",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
 
-		t.Run("Permission checks work", func(t *ftt.Test) {
-			resp, err := db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:realm", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:realm", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm3, "proj:realm", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:unknown", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
+			"attr1": "val2",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
 
-		t.Run("Conditional permission checks work", func(t *ftt.Test) {
-			resp, err := db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
-				"attr1": "val1",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
-				"attr1": "val2",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
-				"attr1": "val3",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
-				"unknown": "val1",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:cond", realms.Attrs{
-				"attr1": "val1",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
-
-			resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:cond", realms.Attrs{
-				"attr1": "val1",
-				"attr2": "val3",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
+			"attr1": "val3",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-		t.Run("QueryRealms works", func(t *ftt.Test) {
-			res, err := db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "", nil)
-			assert.Loosely(t, err, should.BeNil)
-			sort.Strings(res)
-			assert.Loosely(t, res, should.Match([]string{"another:realm", "proj:realm"}))
-
-			res, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "proj", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.Match([]string{"proj:realm"}))
-
-			res, err = db.QueryRealms(ctx, "user:zzz@def.com", testPerm1, "", nil)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, res, should.BeEmpty)
-
-			// Conditional bindings.
-			res, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "", realms.Attrs{
-				"attr1": "val1",
-			})
-			assert.Loosely(t, err, should.BeNil)
-			sort.Strings(res)
-			assert.Loosely(t, res, should.Match([]string{"another:realm", "proj:cond", "proj:realm"}))
-
-			// Unflagged permission.
-			_, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm2, "", nil)
-			assert.Loosely(t, err, should.ErrLike("permission testing.tests.perm2 cannot be used in QueryRealms"))
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:cond", realms.Attrs{
+			"unknown": "val1",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-		t.Run("FilterKnownGroups works", func(t *ftt.Test) {
-			known, err := db.FilterKnownGroups(ctx, []string{"missing", "group-b", "group-a", "group-c", "group-d", "group-a", "missing"})
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, known, should.Match([]string{
-				"group-b", "group-a", "group-c", "group-d", "group-a",
-			}))
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:cond", realms.Attrs{
+			"attr1": "val1",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
 
-		t.Run("GetRealmData works", func(t *ftt.Test) {
-			data, err := db.GetRealmData(ctx, "proj:some")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, data, should.Equal(dataSome))
-
-			// No automatic fallback to root happens, mock it yourself.
-			data, err = db.GetRealmData(ctx, "proj:zzz")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, data, should.BeNil)
+		resp, err = db.HasPermission(ctx, "user:abc@def.com", testPerm2, "proj:cond", realms.Attrs{
+			"attr1": "val1",
+			"attr2": "val3",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
+	})
 
-		t.Run("IP allowlist checks work", func(t *ftt.Test) {
-			resp, err := db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "allowlist")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeTrue)
+	t.Run("QueryRealms works", func(t *testing.T) {
+		db := setup(t)
+		res, err := db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "", nil)
+		assert.Loosely(t, err, should.BeNil)
+		sort.Strings(res)
+		assert.Loosely(t, res, should.Match([]string{"another:realm", "proj:realm"}))
 
-			resp, err = db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "another")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		res, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "proj", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.Match([]string{"proj:realm"}))
 
-			resp, err = db.IsAllowedIP(ctx, net.ParseIP("192.0.0.1"), "allowlist")
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, resp, should.BeFalse)
+		res, err = db.QueryRealms(ctx, "user:zzz@def.com", testPerm1, "", nil)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, res, should.BeEmpty)
+
+		// Conditional bindings.
+		res, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm1, "", realms.Attrs{
+			"attr1": "val1",
 		})
+		assert.Loosely(t, err, should.BeNil)
+		sort.Strings(res)
+		assert.Loosely(t, res, should.Match([]string{"another:realm", "proj:cond", "proj:realm"}))
 
-		t.Run("Error works", func(t *ftt.Test) {
-			mockedErr := errors.New("boom")
-			db.AddMocks(MockError(mockedErr))
+		// Unflagged permission.
+		_, err = db.QueryRealms(ctx, "user:abc@def.com", testPerm2, "", nil)
+		assert.Loosely(t, err, should.ErrLike("permission testing.tests.perm2 cannot be used in QueryRealms"))
+	})
 
-			_, err := db.IsMember(ctx, "user:abc@def.com", []string{"group-a"})
-			assert.Loosely(t, err, should.Equal(mockedErr))
+	t.Run("FilterKnownGroups works", func(t *testing.T) {
+		db := setup(t)
+		known, err := db.FilterKnownGroups(ctx, []string{"missing", "group-b", "group-a", "group-c", "group-d", "group-a", "missing"})
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, known, should.Match([]string{
+			"group-b", "group-a", "group-c", "group-d", "group-a",
+		}))
+	})
 
-			_, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:realm", nil)
-			assert.Loosely(t, err, should.Equal(mockedErr))
+	t.Run("GetRealmData works", func(t *testing.T) {
+		db := setup(t)
+		data, err := db.GetRealmData(ctx, "proj:some")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, data, should.Equal(dataSome))
 
-			_, err = db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "allowlist")
-			assert.Loosely(t, err, should.Equal(mockedErr))
+		// No automatic fallback to root happens, mock it yourself.
+		data, err = db.GetRealmData(ctx, "proj:zzz")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, data, should.BeNil)
+	})
 
-			_, err = db.FilterKnownGroups(ctx, []string{"a", "b"})
-			assert.Loosely(t, err, should.Equal(mockedErr))
-		})
+	t.Run("IP allowlist checks work", func(t *testing.T) {
+		db := setup(t)
+		resp, err := db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "allowlist")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeTrue)
+
+		resp, err = db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "another")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+
+		resp, err = db.IsAllowedIP(ctx, net.ParseIP("192.0.0.1"), "allowlist")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp, should.BeFalse)
+	})
+
+	t.Run("Error works", func(t *testing.T) {
+		db := setup(t)
+		mockedErr := errors.New("boom")
+		db.AddMocks(MockError(mockedErr))
+
+		_, err := db.IsMember(ctx, "user:abc@def.com", []string{"group-a"})
+		assert.Loosely(t, err, should.Equal(mockedErr))
+
+		_, err = db.HasPermission(ctx, "user:abc@def.com", testPerm1, "proj:realm", nil)
+		assert.Loosely(t, err, should.Equal(mockedErr))
+
+		_, err = db.IsAllowedIP(ctx, net.ParseIP("127.0.0.42"), "allowlist")
+		assert.Loosely(t, err, should.Equal(mockedErr))
+
+		_, err = db.FilterKnownGroups(ctx, []string{"a", "b"})
+		assert.Loosely(t, err, should.Equal(mockedErr))
 	})
 }

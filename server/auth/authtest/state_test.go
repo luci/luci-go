@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"go.chromium.org/luci/auth/identity"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -35,7 +34,7 @@ func TestFakeState(t *testing.T) {
 
 	ctx := context.Background()
 
-	ftt.Run("Default FakeState works", t, func(t *ftt.Test) {
+	t.Run("Default FakeState works", func(t *testing.T) {
 		state := FakeState{}
 		assert.Loosely(t, state.DB(), should.Resemble(&FakeDB{}))
 		assert.Loosely(t, state.Method(), should.NotBeNil)
@@ -44,7 +43,7 @@ func TestFakeState(t *testing.T) {
 		assert.Loosely(t, state.PeerIP().String(), should.Equal("127.0.0.1"))
 	})
 
-	ftt.Run("Non-default FakeState works", t, func(t *ftt.Test) {
+	t.Run("Non-default FakeState works", func(t *testing.T) {
 		state := FakeState{
 			Identity:       "user:abc@def.com",
 			IdentityGroups: []string{"abc"},
