@@ -289,6 +289,7 @@ export class StringListFilterCategory implements FilterCategory {
       | Record<string, boolean>
       | ((old: Record<string, boolean>) => Record<string, boolean>),
     silent = false,
+    insertUnknown = false,
   ): void {
     if (typeof newOptions === 'function') {
       return this.setOptions(
@@ -301,11 +302,23 @@ export class StringListFilterCategory implements FilterCategory {
           ),
         ),
         silent,
+        insertUnknown,
       );
     }
 
     for (const opt of Object.values(this.options)) {
       opt.isSelected = !!newOptions[opt.optionValue.value];
+    }
+    if (insertUnknown) {
+      for (const [key, isSelected] of Object.entries(newOptions)) {
+        if (isSelected && !this.options[key]) {
+          this.options[key] = {
+            optionValue: { label: key, value: key },
+            isSelected: true,
+          };
+        }
+      }
+      this.isExcluded = false;
     }
 
     if (!silent) {
@@ -368,12 +381,14 @@ export class StringListFilterCategory implements FilterCategory {
   public setSelectedOptions(
     selectedKeys: string[],
     silent = false,
+    allowUnknown = false,
   ): string | undefined {
     const selectionByValue = Object.fromEntries(
       selectedKeys.map((key) => [key, true]),
     );
-    this.setOptions(selectionByValue, silent);
+    this.setOptions(selectionByValue, silent, allowUnknown);
 
+    if (allowUnknown) return undefined;
     const invalidKey = selectedKeys.find((key) => !this.options[key]);
     return invalidKey ? `Invalid option: ${invalidKey}` : undefined;
   }

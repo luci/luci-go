@@ -603,4 +603,26 @@ describe('StringListFilterCategory', () => {
     expect(result.value.getSelectedOptions()).toEqual(['removed_pool']);
     expect(result.value.toAIP160()).toBe('(cluster = "removed_pool")');
   });
+
+  it('inserts unknown selected options and clears isExcluded when allowUnknown is true', () => {
+    const result = StringListFilterCategory.create(
+      'Run Target',
+      'run_target',
+      [{ value: 'board-a', label: 'board-a' }],
+      [],
+      () => {},
+      [],
+    );
+    expect(result.isError).toBe(false);
+    if (result.isError) return;
+    const category = result.value;
+
+    category.isExcluded = true;
+    expect(
+      category.setSelectedOptions(['historical-board'], true, true),
+    ).toBeUndefined();
+    expect(category.isExcluded).toBe(false);
+    expect(category.getSelectedOptions()).toEqual(['historical-board']);
+    expect(category.toAIP160()).toBe('(run_target = "historical-board")');
+  });
 });

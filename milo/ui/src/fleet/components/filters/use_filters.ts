@@ -30,7 +30,11 @@ export type FilterValuesFromBuilders<T> = {
 };
 
 interface SupportsBatchUpdate {
-  setSelectedOptions(values: string[], silent: boolean): void;
+  setSelectedOptions(
+    values: string[],
+    silent: boolean,
+    allowUnknown?: boolean,
+  ): void;
 }
 
 function supportsBatchUpdate(
@@ -240,7 +244,7 @@ export const useFilterState = <
       for (const [key, values] of Object.entries(updates)) {
         const f = newFilters[key];
         if (f && supportsBatchUpdate(f)) {
-          f.setSelectedOptions(values, true);
+          f.setSelectedOptions(values, true, true);
         }
       }
 

@@ -15,7 +15,6 @@
 import {
   Box,
   MenuItem,
-  Paper,
   Select,
   Skeleton,
   ToggleButton,
@@ -23,7 +22,7 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -35,12 +34,14 @@ import {
   YAxis,
 } from 'recharts';
 
-import { TRENDS_TOOLTIP_PAPER_SX } from '@/fleet/components/info_tooltip/info_tooltip_styles';
 import { HealthChip } from '@/fleet/pages/chromeos/health/health_chip';
 import { HealthTrendsCardShell } from '@/fleet/pages/chromeos/health/health_trends_card_shell';
 import { MultiSeriesTrendsChart } from '@/fleet/pages/chromeos/health/multi_series_trends_chart';
+import { HealthBreakdownPopoverContent } from '@/fleet/pages/chromeos/health/state_breakdown';
+import { formatStateCount } from '@/fleet/pages/chromeos/health/state_breakdown/breakdown_view_model';
 import {
   buildTimeAxisTicks,
+  parseUtcHourBucketMs,
   buildValueAxisTicks,
   CHART_HEIGHT,
   CHART_MARGIN,
@@ -59,24 +60,21 @@ import { getErrorMessage } from '@/fleet/utils/errors';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
 import {
   AndroidUtilizationGrouping,
-  AndroidUtilizationPoint,
   AndroidUtilizationSeries,
   TrendlinePoint,
   TrendlineSeries,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { buildAndroidHourBreakdownViewModel } from './android_health_breakdown';
 import { useAndroidUtilizationTrends } from './use_android_utilization_trends';
 import {
   buildOverallTimeline,
   computeDerivedMetric,
   DERIVED_METRICS,
   DerivedMetricId,
-  formatDeviceHours,
-  formatPercent,
   normalizeBreakdown,
   OverallTimelineBucket,
   sortCohortSeriesForRail,
-  summarizeSeriesPoints,
   UTILIZATION_BUCKETS,
   UtilizationBucketKey,
 } from './utilization_metrics';
@@ -152,87 +150,46 @@ const ISOLATED_DOT_RENDERERS = Object.fromEntries(
 
 const OVERALL_Y_TICKS = buildValueAxisTicks(1);
 
+interface OverallStackedTooltipProps extends TooltipProps<number, string> {
+  readonly workspace: AndroidPageWorkspace;
+}
+
 const OverallStackedTooltip = ({
   active,
   payload,
   label,
-}: TooltipProps<number, string>) => {
+  workspace,
+}: OverallStackedTooltipProps) => {
   if (!active || typeof label !== 'number' || !payload?.length) return null;
   const firstPayload = payload[0]?.payload as StackedAreaRow | undefined;
   const breakdown = firstPayload?.bucket.breakdown;
   if (!breakdown || breakdown.total <= 0) return null;
 
+  const viewModel = buildAndroidHourBreakdownViewModel(
+    workspace,
+    formatTooltipDate(label),
+    breakdown,
+  );
+
   return (
-    <Paper
-      elevation={3}
-      data-testid="overall-utilization-tooltip"
-      sx={{ ...TRENDS_TOOLTIP_PAPER_SX, width: 256 }}
-    >
-      <Typography
-        variant="caption"
-        sx={{
-          fontWeight: 'bold',
-          color: 'text.secondary',
-          display: 'block',
-          mb: 0.75,
-        }}
-      >
-        {formatTooltipDate(label)}
-      </Typography>
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-        {[...UTILIZATION_BUCKETS].reverse().map((bucket) => (
-          <Box
-            key={bucket.key}
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 1.25,
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <Box
-                sx={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  bgcolor: bucket.accentColor,
-                  flexShrink: 0,
-                }}
-              />
-              <Typography variant="caption" color="text.secondary">
-                {bucket.label}
-              </Typography>
-            </Box>
-            <Typography
-              variant="caption"
-              sx={{
-                fontWeight: 600,
-                fontVariantNumeric: 'tabular-nums',
-                color: 'text.primary',
-              }}
-            >
-              {formatPercent(breakdown[bucket.key] / breakdown.total)} (
-              {formatDeviceHours(breakdown[bucket.key])})
-            </Typography>
-          </Box>
-        ))}
-      </Box>
-    </Paper>
+    <HealthBreakdownPopoverContent
+      viewModel={viewModel}
+      testId="overall-utilization-tooltip"
+      compact
+    />
   );
 };
 
 interface OverallRechartsStackedChartProps {
-  readonly points: readonly AndroidUtilizationPoint[];
+  readonly workspace: AndroidPageWorkspace;
   readonly timeline: readonly OverallTimelineBucket[];
 }
 
 const OverallRechartsStackedChart = ({
-  points,
+  workspace,
   timeline,
 }: OverallRechartsStackedChartProps) => {
   const theme = useTheme();
-  const summary = useMemo(() => summarizeSeriesPoints(points), [points]);
 
   const rows: StackedAreaRow[] = useMemo(
     () =>
@@ -255,59 +212,8 @@ const OverallRechartsStackedChart = ({
   const xDomain = useMemo(() => computeTimeAxisDomain(rows), [rows]);
   const axisTickStyle = useMemo(() => getTrendsAxisTickStyle(theme), [theme]);
 
-  const summaryRatios = {
-    testing: summary.testingPct,
-    idle: summary.idlePct,
-    fleetTask: summary.fleetTaskPct,
-    broken: summary.brokenPct,
-  } as const;
-
   return (
     <Box data-testid="overall-stacked-area-chart">
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 2.5,
-          mb: 1.5,
-          px: 0.5,
-        }}
-      >
-        {UTILIZATION_BUCKETS.map((bucket) => (
-          <Box
-            key={bucket.key}
-            sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75 }}
-          >
-            <Box
-              sx={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                bgcolor: bucket.accentColor,
-                alignSelf: 'center',
-              }}
-            />
-            <Typography variant="caption" color="text.secondary">
-              {bucket.label}
-            </Typography>
-            <Typography
-              variant="body2"
-              sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
-            >
-              {formatPercent(summaryRatios[bucket.key])}
-            </Typography>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontVariantNumeric: 'tabular-nums' }}
-            >
-              ({formatDeviceHours(summary.totals[bucket.key])})
-            </Typography>
-          </Box>
-        ))}
-      </Box>
-
       <Box
         role="img"
         aria-label="Overall fleet 4-state utilization stacked area chart"
@@ -345,12 +251,14 @@ const OverallRechartsStackedChart = ({
             />
             <Tooltip
               isAnimationActive={false}
+              allowEscapeViewBox={{ x: false, y: true }}
+              wrapperStyle={{ zIndex: theme.zIndex.tooltip }}
               cursor={{
                 stroke: toneColors.neutral.accent,
                 strokeWidth: 1,
                 strokeDasharray: '3 3',
               }}
-              content={<OverallStackedTooltip />}
+              content={<OverallStackedTooltip workspace={workspace} />}
             />
             {UTILIZATION_BUCKETS.map((bucket) => (
               <Area
@@ -408,7 +316,7 @@ export const FleetUtilizationTrendsCard = ({
 }: FleetUtilizationTrendsCardProps) => {
   const [activeTab, setActiveTab] = useState<TrendsViewTab>('overall');
   const [selectedMetric, setSelectedMetric] =
-    useState<DerivedMetricId>('testing_pct');
+    useState<DerivedMetricId>('health_pct');
 
   // Derive effective tab synchronously so switching to Pixel never fires a
   // spurious HOST_GROUP RPC before an effect can reset state.
@@ -446,6 +354,29 @@ export const FleetUtilizationTrendsCard = ({
     [effectiveTab, series, selectedMetric],
   );
 
+  const cohortDeviceCountByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    if (effectiveTab === 'overall') return map;
+    for (const s of series) {
+      for (const p of s.points) {
+        if (!p.timestamp) continue;
+        const tsMs = parseUtcHourBucketMs(p.timestamp);
+        if (tsMs === undefined) continue;
+        const bd = normalizeBreakdown(p.breakdown);
+        if (bd.total > 0) {
+          map.set(`${s.name}|${tsMs}`, formatStateCount(Math.round(bd.total)));
+        }
+      }
+    }
+    return map;
+  }, [effectiveTab, series]);
+
+  const getCohortDeviceCount = useCallback(
+    (seriesName: string, timestampMs: number) =>
+      cohortDeviceCountByKey.get(`${seriesName}|${timestampMs}`),
+    [cohortDeviceCountByKey],
+  );
+
   const hasValidData =
     effectiveTab === 'overall'
       ? overallTimeline.some((b) => b.breakdown !== null)
@@ -458,6 +389,7 @@ export const FleetUtilizationTrendsCard = ({
   return (
     <HealthTrendsCardShell
       testId="fleet-utilization-trends-card"
+      overflow="visible"
       title="Fleet Utilization Trends"
       subtitle={TAB_SUBTITLES[effectiveTab]}
       chips={
@@ -507,18 +439,11 @@ export const FleetUtilizationTrendsCard = ({
       }
       isLoading={trendsQuery.isPending}
       loadingContent={
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Skeleton
-            variant="rounded"
-            height={32}
-            sx={{ borderRadius: radii.sm }}
-          />
-          <Skeleton
-            variant="rounded"
-            height={CHART_HEIGHT}
-            sx={{ borderRadius: radii.sm }}
-          />
-        </Box>
+        <Skeleton
+          variant="rounded"
+          height={CHART_HEIGHT}
+          sx={{ borderRadius: radii.sm }}
+        />
       }
       isError={trendsQuery.isError}
       errorMessage={
@@ -542,7 +467,7 @@ export const FleetUtilizationTrendsCard = ({
         </Box>
       ) : effectiveTab === 'overall' ? (
         <OverallRechartsStackedChart
-          points={overallPoints}
+          workspace={workspace}
           timeline={overallTimeline}
         />
       ) : (
@@ -553,6 +478,8 @@ export const FleetUtilizationTrendsCard = ({
             defaultVisibleCount={DEFAULT_VISIBLE_SERIES_MODEL}
             selectionResetKey={selectionResetKey}
             metricLabel={selectedMetricMeta.shortLabel}
+            getSecondaryValue={getCohortDeviceCount}
+            secondaryColumnLabel="Devices"
             ariaLabel="Cohort utilization trendlines chart"
             emptyMessage="No utilization data found for the current filters in the last 72 hours."
           />

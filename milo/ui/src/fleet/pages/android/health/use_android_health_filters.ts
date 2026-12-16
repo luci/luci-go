@@ -97,6 +97,9 @@ export const useAndroidHealthFilterBuilders = (
       builders[spec.key] = new StringListFilterCategoryBuilder()
         .setLabel(spec.label)
         .setOptions(values.map((v) => ({ label: v, value: v })))
+        .setAllowUnknownOptions(
+          spec.key === 'run_target' || spec.key === 'host_group',
+        )
         .setIsLoading(isLoading);
     }
 

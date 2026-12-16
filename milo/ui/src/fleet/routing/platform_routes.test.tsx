@@ -15,6 +15,8 @@
 import { render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 
+import { getFeatureFlagLocalStorageKey } from '@/common/feature_flags/context';
+import { enableAndroidHealth } from '@/fleet/features';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 import { platformRoutes } from './platform_routes';
@@ -23,6 +25,15 @@ jest.mock('@/fleet/pages/chromeos/health', () => ({
   __esModule: true,
   default: () => (
     <div data-testid="chromeos-health-page">ChromeOS Health Page</div>
+  ),
+}));
+
+jest.mock('@/fleet/pages/android/health', () => ({
+  __esModule: true,
+  default: ({ workspace }: { workspace: string }) => (
+    <div data-testid={`android-health-page-${workspace.toLowerCase()}`}>
+      {workspace} Health Page
+    </div>
   ),
 }));
 
@@ -173,6 +184,94 @@ describe('platformRoutes', () => {
       expect(screen.queryByText('Page not found')).not.toBeInTheDocument();
     });
 
+    it('renders Android and Pixel health pages when enabled', async () => {
+      window.localStorage.setItem(
+        getFeatureFlagLocalStorageKey(enableAndroidHealth),
+        'on',
+      );
+      try {
+        const { unmount } = render(
+          <FakeContextProvider
+            siblingRoutes={[
+              {
+                path: 'p/:platform',
+                children: platformRoutes,
+              },
+            ]}
+            routerOptions={{
+              initialEntries: ['/p/android/health'],
+            }}
+          >
+            <></>
+          </FakeContextProvider>,
+        );
+
+        expect(
+          await screen.findByTestId('android-health-page-android'),
+        ).toBeInTheDocument();
+        unmount();
+
+        render(
+          <FakeContextProvider
+            siblingRoutes={[
+              {
+                path: 'p/:platform',
+                children: platformRoutes,
+              },
+            ]}
+            routerOptions={{
+              initialEntries: ['/p/pixel/health'],
+            }}
+          >
+            <></>
+          </FakeContextProvider>,
+        );
+
+        expect(
+          await screen.findByTestId('android-health-page-pixel'),
+        ).toBeInTheDocument();
+      } finally {
+        window.localStorage.removeItem(
+          getFeatureFlagLocalStorageKey(enableAndroidHealth),
+        );
+      }
+    });
+
+    it('renders PlatformNotAvailable for Android health when flag is disabled', async () => {
+      window.localStorage.setItem(
+        getFeatureFlagLocalStorageKey(enableAndroidHealth),
+        'off',
+      );
+      try {
+        render(
+          <FakeContextProvider
+            siblingRoutes={[
+              {
+                path: 'p/:platform',
+                children: platformRoutes,
+              },
+            ]}
+            routerOptions={{
+              initialEntries: ['/p/android/health'],
+            }}
+          >
+            <></>
+          </FakeContextProvider>,
+        );
+
+        expect(
+          await screen.findByText('Platform not available'),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId('android-health-page-android'),
+        ).not.toBeInTheDocument();
+      } finally {
+        window.localStorage.removeItem(
+          getFeatureFlagLocalStorageKey(enableAndroidHealth),
+        );
+      }
+    });
+
     it('renders PlatformNotAvailable on unsupported platforms', async () => {
       render(
         <FakeContextProvider
@@ -183,7 +282,7 @@ describe('platformRoutes', () => {
             },
           ]}
           routerOptions={{
-            initialEntries: ['/p/android/health'],
+            initialEntries: ['/p/chromium/health'],
           }}
         >
           <></>

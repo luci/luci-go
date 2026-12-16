@@ -16,6 +16,8 @@
 import { lazy, ReactElement } from 'react';
 import { Navigate, RouteObject } from 'react-router';
 
+import { useFeatureFlag } from '@/common/feature_flags';
+import { enableAndroidHealth } from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { initiateSurvey } from '../utils/survey';
@@ -48,6 +50,8 @@ const AndroidWorkforceActivityPage = lazy(
 
 const ChromeOsHealthPage = lazy(() => import('@/fleet/pages/chromeos/health'));
 
+const AndroidHealthPage = lazy(() => import('@/fleet/pages/android/health'));
+
 const AndroidDeviceDetailsPage = lazy(() =>
   import(
     '@/fleet/pages/device_details_page/android/android_device_details_page'
@@ -77,6 +81,27 @@ const WorkforceRouteElement = () => {
         ),
         [Platform.PIXEL]: <AndroidWorkforceActivityPage workspace="Pixel" />,
         [Platform.CHROMEOS]: WorkforceActivityPage,
+      }}
+    />
+  );
+};
+
+const HealthRouteElement = () => {
+  const isAndroidHealthEnabled = useFeatureFlag(enableAndroidHealth);
+  return (
+    <PlatformDependentPage
+      pageComponentMap={{
+        [Platform.CHROMEOS]: ChromeOsHealthPage,
+        ...(isAndroidHealthEnabled
+          ? {
+              [Platform.ANDROID]: (
+                <AndroidHealthPage key="Android" workspace="Android" />
+              ),
+              [Platform.PIXEL]: (
+                <AndroidHealthPage key="Pixel" workspace="Pixel" />
+              ),
+            }
+          : {}),
       }}
     />
   );
@@ -178,12 +203,6 @@ export const platformRoutes: RouteObject[] = [
 
   {
     path: 'health',
-    element: (
-      <PlatformDependentPage
-        pageComponentMap={{
-          [Platform.CHROMEOS]: ChromeOsHealthPage,
-        }}
-      />
-    ),
+    element: <HealthRouteElement />,
   },
 ];
