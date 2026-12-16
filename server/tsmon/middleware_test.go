@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -39,113 +38,139 @@ var testMetric = metric.NewCounter("test_metric", "", nil)
 func TestMiddleware(t *testing.T) {
 	t.Parallel()
 
-	runMiddlware := func(c context.Context, state *State, cb func(*router.Context)) {
-		rec := httptest.NewRecorder()
-		router.RunMiddleware(
-			&router.Context{Writer: rec, Request: (&http.Request{}).WithContext(c)},
-			router.NewMiddlewareChain(state.Middleware),
-			cb,
-		)
-		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-	}
-
-	incrMetric := func(c *router.Context) {
-		assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeFalse)
-		tsmon.Store(c.Request.Context()).Incr(c.Request.Context(), testMetric, []any{}, int64(1))
-	}
-
 	readMetric := func(c context.Context) any {
 		return tsmon.Store(c).Get(c, testMetric, []any{})
 	}
 
-	ftt.Run("With fakes", t, func(t *ftt.Test) {
+	type fixture struct {
+		c            context.Context
+		clock        testclock.TestClock
+		state        *State
+		monitor      *monitor.Fake
+		allocator    *fakeNumAllocator
+		runMiddlware func(c context.Context, state *State, cb func(*router.Context))
+		incrMetric   func(c *router.Context)
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		c, clock := buildTestContext()
-		state, monitor, allocator := buildTestState()
+		state, mon, allocator := buildTestState()
 
-		t.Run("Pings TaskNumAllocator and waits for number", func(t *ftt.Test) {
-			assert.Loosely(t, allocator.instanceIDs, should.HaveLength(0))
-			allocator.taskNum = -1 // no number yet
+		runMiddlware := func(c context.Context, state *State, cb func(*router.Context)) {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			router.RunMiddleware(
+				&router.Context{Writer: rec, Request: (&http.Request{}).WithContext(c)},
+				router.NewMiddlewareChain(state.Middleware),
+				cb,
+			)
+			assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
+		}
 
-			// Do the flush.
-			state.nextFlush = clock.Now()
-			runMiddlware(c, state, incrMetric)
+		incrMetric := func(c *router.Context) {
+			assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeFalse)
+			tsmon.Store(c.Request.Context()).Incr(c.Request.Context(), testMetric, []any{}, int64(1))
+		}
 
-			// Called the allocator.
-			assert.Loosely(t, allocator.instanceIDs, should.HaveLength(1))
-			// Shouldn't flush since the instance entity doesn't have a task number yet.
-			assert.Loosely(t, monitor.Cells, should.HaveLength(0))
+		return &fixture{
+			c:            c,
+			clock:        clock,
+			state:        state,
+			monitor:      mon,
+			allocator:    allocator,
+			runMiddlware: runMiddlware,
+			incrMetric:   incrMetric,
+		}
+	}
 
-			// Wait until next expected flush.
-			clock.Add(time.Minute)
-			allocator.taskNum = 0 // got the number!
+	t.Run("Pings TaskNumAllocator and waits for number", func(t *testing.T) {
+		f := setup(t)
+		assert.Loosely(t, f.allocator.instanceIDs, should.HaveLength(0))
+		f.allocator.taskNum = -1 // no number yet
 
-			// Do the flush again.
-			state.nextFlush = clock.Now()
-			runMiddlware(c, state, incrMetric)
+		// Do the flush.
+		f.state.nextFlush = f.clock.Now()
+		f.runMiddlware(f.c, f.state, f.incrMetric)
 
-			// Flushed stuff this time.
-			assert.Loosely(t, monitor.Cells, should.HaveLength(1))
+		// Called the allocator.
+		assert.Loosely(t, f.allocator.instanceIDs, should.HaveLength(1))
+		// Shouldn't flush since the instance entity doesn't have a task number yet.
+		assert.Loosely(t, f.monitor.Cells, should.HaveLength(0))
 
-			// The value should still be set.
-			assert.Loosely(t, readMetric(c), should.Equal(int64(2)))
+		// Wait until next expected flush.
+		f.clock.Add(time.Minute)
+		f.allocator.taskNum = 0 // got the number!
+
+		// Do the flush again.
+		f.state.nextFlush = f.clock.Now()
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+
+		// Flushed stuff this time.
+		assert.Loosely(t, f.monitor.Cells, should.HaveLength(1))
+
+		// The value should still be set.
+		assert.Loosely(t, readMetric(f.c), should.Equal(int64(2)))
+	})
+
+	t.Run("Resets cumulative metrics", func(t *testing.T) {
+		f := setup(t)
+		// Do the flush.
+		f.state.nextFlush = f.clock.Now()
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+
+		// Flushed stuff.
+		assert.Loosely(t, f.monitor.Cells, should.HaveLength(1))
+		f.monitor.Cells = nil
+
+		// The value is set.
+		assert.Loosely(t, readMetric(f.c), should.Equal(int64(1)))
+
+		// Lost the task number.
+		f.allocator.taskNum = -1
+
+		// Do the flush again.
+		f.state.nextFlush = f.clock.Now()
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+
+		// No stuff is sent, and cumulative metrics are reset.
+		assert.Loosely(t, f.monitor.Cells, should.HaveLength(0))
+		assert.Loosely(t, readMetric(f.c), should.BeNil)
+	})
+
+	t.Run("Dynamic enable and disable works", func(t *testing.T) {
+		f := setup(t)
+		// Enabled. Store is not nil.
+		f.runMiddlware(f.c, f.state, func(c *router.Context) {
+			assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeFalse)
 		})
 
-		t.Run("Resets cumulative metrics", func(t *ftt.Test) {
-			// Do the flush.
-			state.nextFlush = clock.Now()
-			runMiddlware(c, state, incrMetric)
-
-			// Flushed stuff.
-			assert.Loosely(t, monitor.Cells, should.HaveLength(1))
-			monitor.Cells = nil
-
-			// The value is set.
-			assert.Loosely(t, readMetric(c), should.Equal(int64(1)))
-
-			// Lost the task number.
-			allocator.taskNum = -1
-
-			// Do the flush again.
-			state.nextFlush = clock.Now()
-			runMiddlware(c, state, incrMetric)
-
-			// No stuff is sent, and cumulative metrics are reset.
-			assert.Loosely(t, monitor.Cells, should.HaveLength(0))
-			assert.Loosely(t, readMetric(c), should.BeNil)
+		// Disabled. Store is nil.
+		f.state.Settings.Enabled = false
+		f.runMiddlware(f.c, f.state, func(c *router.Context) {
+			assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeTrue)
 		})
+	})
 
-		t.Run("Dynamic enable and disable works", func(t *ftt.Test) {
-			// Enabled. Store is not nil.
-			runMiddlware(c, state, func(c *router.Context) {
-				assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeFalse)
-			})
-
-			// Disabled. Store is nil.
-			state.Settings.Enabled = false
-			runMiddlware(c, state, func(c *router.Context) {
-				assert.Loosely(t, store.IsNilStore(tsmon.Store(c.Request.Context())), should.BeTrue)
-			})
-		})
-
-		t.Run("Check error backoff", func(t *ftt.Test) {
-			// Flush now.
-			state.nextFlush = clock.Now()
-			runMiddlware(c, state, incrMetric)
-			// Break the monitor.
-			monitor.SendErr = http.ErrServerClosed
-			clock.Add(time.Minute)
-			flushTime := clock.Now()
-			lastRetry := state.flushRetry
-			state.nextFlush = flushTime
-			runMiddlware(c, state, incrMetric)
-			// lastFlush should not have changed.
-			assert.Loosely(t, state.lastFlush, should.NotMatch(flushTime))
-			assert.Loosely(t, state.flushRetry, should.Equal(lastRetry*2))
-			clock.Add(time.Minute)
-			runMiddlware(c, state, incrMetric)
-			// Check retry is doubling.
-			assert.Loosely(t, state.flushRetry, should.Equal(lastRetry*4))
-		})
+	t.Run("Check error backoff", func(t *testing.T) {
+		f := setup(t)
+		// Flush now.
+		f.state.nextFlush = f.clock.Now()
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+		// Break the monitor.
+		f.monitor.SendErr = http.ErrServerClosed
+		f.clock.Add(time.Minute)
+		flushTime := f.clock.Now()
+		lastRetry := f.state.flushRetry
+		f.state.nextFlush = flushTime
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+		// lastFlush should not have changed.
+		assert.Loosely(t, f.state.lastFlush, should.NotMatch(flushTime))
+		assert.Loosely(t, f.state.flushRetry, should.Equal(lastRetry*2))
+		f.clock.Add(time.Minute)
+		f.runMiddlware(f.c, f.state, f.incrMetric)
+		// Check retry is doubling.
+		assert.Loosely(t, f.state.flushRetry, should.Equal(lastRetry*4))
 	})
 }
 

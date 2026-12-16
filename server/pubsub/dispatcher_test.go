@@ -31,7 +31,6 @@ import (
 
 	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -80,7 +79,16 @@ func validBodyMinimal(payload []byte) string {
 func TestDispatcher(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With dispatcher", t, func(t *ftt.Test) {
+	type fixture struct {
+		d          *Dispatcher
+		srv        *router.Router
+		call       func(path, body string) int
+		metric     func(m types.Metric, fieldVals ...any) any
+		metricDist func(m types.Metric, fieldVals ...any) int64
+	}
+
+	setup := func(t *testing.T, disableAuth bool) *fixture {
+		t.Helper()
 		ctx := context.Background()
 		ctx = gologger.StdConfig.Use(ctx)
 		ctx, _, _ = tsmon.WithFakes(ctx)
@@ -97,6 +105,7 @@ func TestDispatcher(t *testing.T) {
 		}
 
 		metricDist := func(m types.Metric, fieldVals ...any) (count int64) {
+			t.Helper()
 			val := metric(m, fieldVals...)
 			if val != nil {
 				assert.Loosely(t, val, should.HaveType[*distribution.Distribution])
@@ -105,8 +114,9 @@ func TestDispatcher(t *testing.T) {
 			return
 		}
 
-		d := &Dispatcher{}
+		d := &Dispatcher{DisableAuth: disableAuth}
 		srv := router.New()
+		d.InstallPubSubRoutes(srv, "/pubsub")
 
 		call := func(path, body string) int {
 			req := httptest.NewRequest("POST", path, strings.NewReader(body)).WithContext(ctx)
@@ -115,157 +125,181 @@ func TestDispatcher(t *testing.T) {
 			return rec.Result().StatusCode
 		}
 
-		t.Run("Auth required", func(t *ftt.Test) {
-			d.InstallPubSubRoutes(srv, "/pubsub")
+		return &fixture{
+			d:          d,
+			srv:        srv,
+			call:       call,
+			metric:     metric,
+			metricDist: metricDist,
+		}
+	}
 
-			called := false
-			d.RegisterHandler("somehandler", func(ctx context.Context, message Message) error {
-				called = true
-				return nil
-			})
-			assert.Loosely(t, call("/pubsub/somehandler", validBody), should.Equal(403))
-			assert.Loosely(t, called, should.BeFalse)
-			assert.Loosely(t, metric(callsCounter, "somehandler", "auth"), should.Equal(1))
+	t.Run("Auth required", func(t *testing.T) {
+		f := setup(t, false)
+
+		called := false
+		f.d.RegisterHandler("somehandler", func(ctx context.Context, message Message) error {
+			called = true
+			return nil
 		})
-		t.Run("With auth", func(t *ftt.Test) {
-			d.DisableAuth = true
-			d.InstallPubSubRoutes(srv, "/pubsub")
+		assert.Loosely(t, f.call("/pubsub/somehandler", validBody), should.Equal(403))
+		assert.Loosely(t, called, should.BeFalse)
+		assert.Loosely(t, f.metric(callsCounter, "somehandler", "auth"), should.Equal(1))
+	})
 
-			t.Run("Handler IDs", func(t *ftt.Test) {
-				d.RegisterHandler("h1", func(ctx context.Context, message Message) error { return nil })
-				d.RegisterHandler("h2", func(ctx context.Context, message Message) error { return nil })
-				assert.Loosely(t, d.handlerIDs(), should.Match([]string{"h1", "h2"}))
-			})
+	t.Run("With auth", func(t *testing.T) {
+		t.Run("Handler IDs", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("h1", func(ctx context.Context, message Message) error { return nil })
+			f.d.RegisterHandler("h2", func(ctx context.Context, message Message) error { return nil })
+			assert.Loosely(t, f.d.handlerIDs(), should.Match([]string{"h1", "h2"}))
+		})
 
-			t.Run("Works", func(t *ftt.Test) {
+		t.Run("Works", func(t *testing.T) {
+			setupOk := func(t *testing.T) (*fixture, *bool, *Message) {
+				t.Helper()
+				f := setup(t, true)
 				called := false
 				var message Message
-				d.RegisterHandler("ok", func(ctx context.Context, m Message) error {
+				f.d.RegisterHandler("ok", func(ctx context.Context, m Message) error {
 					called = true
 					message = m
 					return nil
 				})
-				t.Run("With maximal body", func(t *ftt.Test) {
-					assert.Loosely(t, call("/pubsub/ok?param1=1&param2=2", validBody), should.Equal(200))
-					assert.Loosely(t, called, should.BeTrue)
+				return f, &called, &message
+			}
 
-					assert.Loosely(t, message, should.Match(Message{
-						Data:         []byte("Hello Cloud Pub/Sub! Here is my message!"),
-						Subscription: "projects/myproject/subscriptions/mysubscription",
-						MessageID:    "2070443601311540",
-						PublishTime:  time.Date(2021, 2, 26, 19, 13, 55, 749000000, time.UTC),
-						Attributes:   map[string]string{"key": "value"},
-						Query: url.Values{
-							"param1": []string{"1"},
-							"param2": []string{"2"},
-						},
-					}))
-					assert.Loosely(t, metric(callsCounter, "ok", "OK"), should.Equal(1))
-					assert.Loosely(t, metricDist(callsDurationMS, "ok", "OK"), should.Equal(1))
-				})
-				t.Run("With minimal body", func(t *ftt.Test) {
-					payload := []byte("Hello Cloud Pub/Sub! Here is my message!")
-					assert.Loosely(t, call("/pubsub/ok", validBodyMinimal(payload)), should.Equal(200))
-					assert.Loosely(t, called, should.BeTrue)
-					assert.Loosely(t, message, should.Match(Message{
-						Data:         payload,
-						Subscription: "projects/myproject/subscriptions/mysubscription",
-						MessageID:    "2070443601311540",
-						PublishTime:  time.Date(2021, 2, 26, 19, 13, 55, 749000000, time.UTC),
-						Attributes:   map[string]string{},
-						Query:        url.Values{},
-					}))
-					assert.Loosely(t, metric(callsCounter, "ok", "OK"), should.Equal(1))
-					assert.Loosely(t, metricDist(callsDurationMS, "ok", "OK"), should.Equal(1))
-				})
-				t.Run("JSONPB handler", func(t *ftt.Test) {
-					original := timestamppb.New(time.Date(2044, time.April, 4, 4, 4, 4, 4, time.UTC))
-					payload, err := protojson.Marshal(original)
-					assert.Loosely(t, err, should.BeNil)
-					var called *timestamppb.Timestamp
-					d.RegisterHandler("json", JSONPB(func(ctx context.Context, m Message, pb *timestamppb.Timestamp) error {
-						called = pb
-						return nil
-					}))
-					assert.Loosely(t, call("/pubsub/json", validBodyMinimal(payload)), should.Equal(200))
-					assert.Loosely(t, called, should.Match(original))
-				})
-				t.Run("WirePB handler", func(t *ftt.Test) {
-					original := timestamppb.New(time.Date(2044, time.April, 4, 4, 4, 4, 4, time.UTC))
-					payload, err := proto.Marshal(original)
-					assert.Loosely(t, err, should.BeNil)
-					var called *timestamppb.Timestamp
-					d.RegisterHandler("wire", WirePB(func(ctx context.Context, m Message, pb *timestamppb.Timestamp) error {
-						called = pb
-						return nil
-					}))
-					assert.Loosely(t, call("/pubsub/wire", validBodyMinimal(payload)), should.Equal(200))
-					assert.Loosely(t, called, should.Match(original))
-				})
-			})
+			t.Run("With maximal body", func(t *testing.T) {
+				f, called, message := setupOk(t)
+				assert.Loosely(t, f.call("/pubsub/ok?param1=1&param2=2", validBody), should.Equal(200))
+				assert.Loosely(t, *called, should.BeTrue)
 
-			t.Run("Use of unwrapped messages", func(t *ftt.Test) {
-				d.RegisterHandler("unwrapped", func(ctx context.Context, message Message) error {
-					panic("Should never be reached")
-				})
-				// Unwrapped messages are not supported.
-				invalidBody := `{"field":"This is an unwrapped push subscription message."}`
-				assert.Loosely(t, call("/pubsub/unwrapped", invalidBody), should.Equal(202))
-				assert.Loosely(t, metric(callsCounter, "unwrapped", "fatal"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "unwrapped", "fatal"), should.Equal(1))
+				assert.Loosely(t, *message, should.Match(Message{
+					Data:         []byte("Hello Cloud Pub/Sub! Here is my message!"),
+					Subscription: "projects/myproject/subscriptions/mysubscription",
+					MessageID:    "2070443601311540",
+					PublishTime:  time.Date(2021, 2, 26, 19, 13, 55, 749000000, time.UTC),
+					Attributes:   map[string]string{"key": "value"},
+					Query: url.Values{
+						"param1": []string{"1"},
+						"param2": []string{"2"},
+					},
+				}))
+				assert.Loosely(t, f.metric(callsCounter, "ok", "OK"), should.Equal(1))
+				assert.Loosely(t, f.metricDist(callsDurationMS, "ok", "OK"), should.Equal(1))
 			})
+			t.Run("With minimal body", func(t *testing.T) {
+				f, called, message := setupOk(t)
+				payload := []byte("Hello Cloud Pub/Sub! Here is my message!")
+				assert.Loosely(t, f.call("/pubsub/ok", validBodyMinimal(payload)), should.Equal(200))
+				assert.Loosely(t, *called, should.BeTrue)
+				assert.Loosely(t, *message, should.Match(Message{
+					Data:         payload,
+					Subscription: "projects/myproject/subscriptions/mysubscription",
+					MessageID:    "2070443601311540",
+					PublishTime:  time.Date(2021, 2, 26, 19, 13, 55, 749000000, time.UTC),
+					Attributes:   map[string]string{},
+					Query:        url.Values{},
+				}))
+				assert.Loosely(t, f.metric(callsCounter, "ok", "OK"), should.Equal(1))
+				assert.Loosely(t, f.metricDist(callsDurationMS, "ok", "OK"), should.Equal(1))
+			})
+			t.Run("JSONPB handler", func(t *testing.T) {
+				f := setup(t, true)
+				original := timestamppb.New(time.Date(2044, time.April, 4, 4, 4, 4, 4, time.UTC))
+				payload, err := protojson.Marshal(original)
+				assert.Loosely(t, err, should.BeNil)
+				var called *timestamppb.Timestamp
+				f.d.RegisterHandler("json", JSONPB(func(ctx context.Context, m Message, pb *timestamppb.Timestamp) error {
+					called = pb
+					return nil
+				}))
+				assert.Loosely(t, f.call("/pubsub/json", validBodyMinimal(payload)), should.Equal(200))
+				assert.Loosely(t, called, should.Match(original))
+			})
+			t.Run("WirePB handler", func(t *testing.T) {
+				f := setup(t, true)
+				original := timestamppb.New(time.Date(2044, time.April, 4, 4, 4, 4, 4, time.UTC))
+				payload, err := proto.Marshal(original)
+				assert.Loosely(t, err, should.BeNil)
+				var called *timestamppb.Timestamp
+				f.d.RegisterHandler("wire", WirePB(func(ctx context.Context, m Message, pb *timestamppb.Timestamp) error {
+					called = pb
+					return nil
+				}))
+				assert.Loosely(t, f.call("/pubsub/wire", validBodyMinimal(payload)), should.Equal(200))
+				assert.Loosely(t, called, should.Match(original))
+			})
+		})
 
-			t.Run("Invalid message", func(t *ftt.Test) {
-				d.RegisterHandler("invalidcontent", func(ctx context.Context, message Message) error {
-					panic("Should never be reached")
-				})
-				// Cloud Pub/Sub sends an invalid message.
-				invalidBody := `// Invalid contents`
-				assert.Loosely(t, call("/pubsub/invalidcontent", invalidBody), should.Equal(202))
-				assert.Loosely(t, metric(callsCounter, "invalidcontent", "fatal"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "invalidcontent", "fatal"), should.Equal(1))
+		t.Run("Use of unwrapped messages", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("unwrapped", func(ctx context.Context, message Message) error {
+				panic("Should never be reached")
 			})
+			// Unwrapped messages are not supported.
+			invalidBody := `{"field":"This is an unwrapped push subscription message."}`
+			assert.Loosely(t, f.call("/pubsub/unwrapped", invalidBody), should.Equal(202))
+			assert.Loosely(t, f.metric(callsCounter, "unwrapped", "fatal"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "unwrapped", "fatal"), should.Equal(1))
+		})
 
-			t.Run("Fatal error in handler", func(t *ftt.Test) {
-				d.RegisterHandler("boom", func(ctx context.Context, message Message) error {
-					return errors.New("boom")
-				})
-				assert.Loosely(t, call("/pubsub/boom", validBody), should.Equal(202))
-				assert.Loosely(t, metric(callsCounter, "boom", "fatal"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "boom", "fatal"), should.Equal(1))
+		t.Run("Invalid message", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("invalidcontent", func(ctx context.Context, message Message) error {
+				panic("Should never be reached")
 			})
+			// Cloud Pub/Sub sends an invalid message.
+			invalidBody := `// Invalid contents`
+			assert.Loosely(t, f.call("/pubsub/invalidcontent", invalidBody), should.Equal(202))
+			assert.Loosely(t, f.metric(callsCounter, "invalidcontent", "fatal"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "invalidcontent", "fatal"), should.Equal(1))
+		})
 
-			t.Run("Transient error in handler", func(t *ftt.Test) {
-				d.RegisterHandler("smaller-boom", func(ctx context.Context, message Message) error {
-					return transient.Tag.Apply(errors.New("smaller boom"))
-				})
-				assert.Loosely(t, call("/pubsub/smaller-boom", validBody), should.Equal(500))
-				assert.Loosely(t, metric(callsCounter, "smaller-boom", "transient"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "smaller-boom", "transient"), should.Equal(1))
+		t.Run("Fatal error in handler", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("boom", func(ctx context.Context, message Message) error {
+				return errors.New("boom")
 			})
+			assert.Loosely(t, f.call("/pubsub/boom", validBody), should.Equal(202))
+			assert.Loosely(t, f.metric(callsCounter, "boom", "fatal"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "boom", "fatal"), should.Equal(1))
+		})
 
-			t.Run("Message ignored in handler", func(t *ftt.Test) {
-				d.RegisterHandler("ignore-all", func(ctx context.Context, message Message) error {
-					return Ignore.Apply(errors.New("message ignored"))
-				})
-				assert.Loosely(t, call("/pubsub/ignore-all", validBody), should.Equal(204))
-				assert.Loosely(t, metric(callsCounter, "ignore-all", "ignore"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "ignore-all", "ignore"), should.Equal(1))
+		t.Run("Transient error in handler", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("smaller-boom", func(ctx context.Context, message Message) error {
+				return transient.Tag.Apply(errors.New("smaller boom"))
 			})
+			assert.Loosely(t, f.call("/pubsub/smaller-boom", validBody), should.Equal(500))
+			assert.Loosely(t, f.metric(callsCounter, "smaller-boom", "transient"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "smaller-boom", "transient"), should.Equal(1))
+		})
 
-			t.Run("Unknown handler", func(t *ftt.Test) {
-				assert.Loosely(t, call("/pubsub/blerbplerp", validBody), should.Equal(202))
-				assert.Loosely(t, metric(callsCounter, "<unknown>", "no_handler"), should.Equal(1))
+		t.Run("Message ignored in handler", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("ignore-all", func(ctx context.Context, message Message) error {
+				return Ignore.Apply(errors.New("message ignored"))
 			})
+			assert.Loosely(t, f.call("/pubsub/ignore-all", validBody), should.Equal(204))
+			assert.Loosely(t, f.metric(callsCounter, "ignore-all", "ignore"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "ignore-all", "ignore"), should.Equal(1))
+		})
 
-			t.Run("Panic", func(t *ftt.Test) {
-				d.RegisterHandler("panic", func(ctx context.Context, message Message) error {
-					panic("boom")
-				})
-				assert.Loosely(t, func() { call("/pubsub/panic", validBody) }, should.Panic)
-				assert.Loosely(t, metric(callsCounter, "panic", "panic"), should.Equal(1))
-				assert.Loosely(t, metricDist(callsDurationMS, "panic", "panic"), should.Equal(1))
+		t.Run("Unknown handler", func(t *testing.T) {
+			f := setup(t, true)
+			assert.Loosely(t, f.call("/pubsub/blerbplerp", validBody), should.Equal(202))
+			assert.Loosely(t, f.metric(callsCounter, "<unknown>", "no_handler"), should.Equal(1))
+		})
+
+		t.Run("Panic", func(t *testing.T) {
+			f := setup(t, true)
+			f.d.RegisterHandler("panic", func(ctx context.Context, message Message) error {
+				panic("boom")
 			})
+			assert.Loosely(t, func() { f.call("/pubsub/panic", validBody) }, should.Panic)
+			assert.Loosely(t, f.metric(callsCounter, "panic", "panic"), should.Equal(1))
+			assert.Loosely(t, f.metricDist(callsDurationMS, "panic", "panic"), should.Equal(1))
 		})
 	})
 }

@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,14 +42,12 @@ content {{.arg1}} {{.arg2}}
 `,
 	}
 
-	ftt.Run("AssetsLoader works", t, func(t *ftt.Test) {
+	t.Run("AssetsLoader works", func(t *testing.T) {
 		loaderTest(t, AssetsLoader(assets))
 	})
 
-	ftt.Run("FileSystemLoader works", t, func(t *ftt.Test) {
-		dir, err := os.MkdirTemp("", "luci-go-templates")
-		assert.Loosely(t, err, should.BeNil)
-		defer os.RemoveAll(dir)
+	t.Run("FileSystemLoader works", func(t *testing.T) {
+		dir := t.TempDir()
 
 		for k, v := range assets {
 			path := filepath.Join(dir, filepath.FromSlash(k))

@@ -23,7 +23,6 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -72,35 +71,35 @@ func TestGenerate(t *testing.T) {
 		Version:    1,
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, nil, nil, 0)
 		assert.Loosely(t, token, should.NotEqual(""))
 		assert.Loosely(t, err, should.BeNil)
 	})
 
-	ftt.Run("Empty key", t, func(t *ftt.Test) {
+	t.Run("Empty key", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, nil, map[string]string{"": "v"}, 0)
 		assert.Loosely(t, token, should.BeEmpty)
 		assert.Loosely(t, err, should.ErrLike("empty key"))
 	})
 
-	ftt.Run("Forbidden key", t, func(t *ftt.Test) {
+	t.Run("Forbidden key", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, nil, map[string]string{"_x": "v"}, 0)
 		assert.Loosely(t, token, should.BeEmpty)
 		assert.Loosely(t, err, should.ErrLike("bad key"))
 	})
 
-	ftt.Run("Negative exp", t, func(t *ftt.Test) {
+	t.Run("Negative exp", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, nil, nil, -time.Minute)
 		assert.Loosely(t, token, should.BeEmpty)
 		assert.Loosely(t, err, should.ErrLike("expiration can't be negative"))
 	})
 
-	ftt.Run("Unknown algo", t, func(t *ftt.Test) {
+	t.Run("Unknown algo", func(t *testing.T) {
 		ctx := testContext()
 		k2 := kind
 		k2.Algo = "unknown"
@@ -118,7 +117,7 @@ func TestValidate(t *testing.T) {
 		Version:    1,
 	}
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, []byte("state"), map[string]string{
 			"key1": "value1",
@@ -157,7 +156,7 @@ func TestValidate(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("token expired"))
 	})
 
-	ftt.Run("Custom expiration time", t, func(t *ftt.Test) {
+	t.Run("Custom expiration time", func(t *testing.T) {
 		ctx := testContext()
 		token, err := kind.Generate(ctx, nil, nil, time.Minute)
 		assert.Loosely(t, err, should.BeNil)
@@ -173,7 +172,7 @@ func TestValidate(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("token expired"))
 	})
 
-	ftt.Run("Unknown algo", t, func(t *ftt.Test) {
+	t.Run("Unknown algo", func(t *testing.T) {
 		ctx := testContext()
 		k2 := kind
 		k2.Algo = "unknown"
@@ -181,7 +180,7 @@ func TestValidate(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("unknown algo"))
 	})
 
-	ftt.Run("Padding", t, func(t *ftt.Test) {
+	t.Run("Padding", func(t *testing.T) {
 		// Produce tokens of various length to ensure base64 padding stripping
 		// works.
 		ctx := testContext()

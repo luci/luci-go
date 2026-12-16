@@ -19,32 +19,29 @@ import (
 	"fmt"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestWorks(t *testing.T) {
-	ftt.Run("Works", t, func(t *ftt.Test) {
-		var called []string
+	var called []string
 
-		Register("1", func(context.Context) error {
-			called = append(called, "1")
-			return nil
-		})
-
-		Register("2", func(context.Context) error {
-			called = append(called, "2")
-			return fmt.Errorf("OMG 1")
-		})
-
-		Register("3", func(context.Context) error {
-			called = append(called, "3")
-			return fmt.Errorf("OMG 2")
-		})
-
-		err := Warmup(context.Background())
-		assert.Loosely(t, err.Error(), should.Equal("err[0]: OMG 1\nerr[1]: OMG 2"))
-		assert.Loosely(t, called, should.Match([]string{"1", "2", "3"}))
+	Register("1", func(context.Context) error {
+		called = append(called, "1")
+		return nil
 	})
+
+	Register("2", func(context.Context) error {
+		called = append(called, "2")
+		return fmt.Errorf("OMG 1")
+	})
+
+	Register("3", func(context.Context) error {
+		called = append(called, "3")
+		return fmt.Errorf("OMG 2")
+	})
+
+	err := Warmup(context.Background())
+	assert.Loosely(t, err.Error(), should.Equal("err[0]: OMG 1\nerr[1]: OMG 2"))
+	assert.Loosely(t, called, should.Match([]string{"1", "2", "3"}))
 }
