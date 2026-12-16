@@ -27,7 +27,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -41,7 +40,7 @@ import (
 func TestAuthenticate(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
+	t.Run("Happy path", func(t *testing.T) {
 		c := injectTestDB(context.Background(), &fakeDB{
 			allowedClientID: "some_client_id",
 		})
@@ -78,7 +77,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, extra, should.HaveLength(0))
 	})
 
-	ftt.Run("Custom EndUserIP implementation", t, func(t *ftt.Test) {
+	t.Run("Custom EndUserIP implementation", func(t *testing.T) {
 		req := makeRequest()
 		req.FakeHeader.Add("X-Custom-IP", "4.5.6.7")
 
@@ -96,7 +95,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, GetState(c).PeerIP().String(), should.Equal("4.5.6.7"))
 	})
 
-	ftt.Run("No methods given", t, func(t *ftt.Test) {
+	t.Run("No methods given", func(t *testing.T) {
 		c := injectTestDB(context.Background(), &fakeDB{
 			allowedClientID: "some_client_id",
 		})
@@ -105,7 +104,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrNotConfigured))
 	})
 
-	ftt.Run("IsAllowedOAuthClientID on default DB", t, func(t *ftt.Test) {
+	t.Run("IsAllowedOAuthClientID on default DB", func(t *testing.T) {
 		c := context.Background()
 		auth := Authenticator{
 			Methods: []Method{fakeAuthMethod{clientID: "some_client_id"}},
@@ -114,7 +113,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike("the library is not properly configured"))
 	})
 
-	ftt.Run("IsAllowedOAuthClientID with invalid client_id", t, func(t *ftt.Test) {
+	t.Run("IsAllowedOAuthClientID with invalid client_id", func(t *testing.T) {
 		c := injectTestDB(context.Background(), &fakeDB{
 			allowedClientID: "some_client_id",
 		})
@@ -126,7 +125,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, err, should.Equal(ErrBadClientID))
 	})
 
-	ftt.Run("IsAllowedOAuthClientID with frontend client_id", t, func(t *ftt.Test) {
+	t.Run("IsAllowedOAuthClientID with frontend client_id", func(t *testing.T) {
 		c := injectTestDB(context.Background(), &fakeDB{
 			allowedClientID: "some_client_id",
 		})
@@ -138,7 +137,7 @@ func TestAuthenticate(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil) // success!
 	})
 
-	ftt.Run("IP allowlist restriction works", t, func(t *ftt.Test) {
+	t.Run("IP allowlist restriction works", func(t *testing.T) {
 		db, err := authdb.NewSnapshotDB(&protocol.AuthDB{
 			IpWhitelistAssignments: []*protocol.AuthIPWhitelistAssignment{
 				{
@@ -159,7 +158,7 @@ func TestAuthenticate(t *testing.T) {
 
 		c := injectTestDB(context.Background(), db)
 
-		t.Run("User is using IP allowlist and IP is in the allowlist.", func(t *ftt.Test) {
+		t.Run("User is using IP allowlist and IP is in the allowlist.", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "abc@example.com"}},
 			}
@@ -170,7 +169,7 @@ func TestAuthenticate(t *testing.T) {
 			assert.Loosely(t, CurrentIdentity(c), should.Equal(identity.Identity("user:abc@example.com")))
 		})
 
-		t.Run("User is using IP allowlist and IP is NOT in the allowlist.", func(t *ftt.Test) {
+		t.Run("User is using IP allowlist and IP is NOT in the allowlist.", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "abc@example.com"}},
 			}
@@ -180,7 +179,7 @@ func TestAuthenticate(t *testing.T) {
 			assert.Loosely(t, err, should.Equal(ErrForbiddenIP))
 		})
 
-		t.Run("User is not using IP allowlist.", func(t *ftt.Test) {
+		t.Run("User is not using IP allowlist.", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "def@example.com"}},
 			}
@@ -192,14 +191,14 @@ func TestAuthenticate(t *testing.T) {
 		})
 	})
 
-	ftt.Run("X-Luci-Project works", t, func(t *ftt.Test) {
+	t.Run("X-Luci-Project works", func(t *testing.T) {
 		c := injectTestDB(context.Background(), &fakeDB{
 			groups: map[string][]identity.Identity{
 				InternalServicesGroup: {"user:allowed@example.com"},
 			},
 		})
 
-		t.Run("Allowed", func(t *ftt.Test) {
+		t.Run("Allowed", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "allowed@example.com"}},
 			}
@@ -218,7 +217,7 @@ func TestAuthenticate(t *testing.T) {
 			assert.Loosely(t, extra, should.Resemble(map[string]string{XLUCIProjectHeader: "test-proj"}))
 		})
 
-		t.Run("Forbidden", func(t *ftt.Test) {
+		t.Run("Forbidden", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "unknown@example.com"}},
 			}
@@ -228,7 +227,7 @@ func TestAuthenticate(t *testing.T) {
 			assert.Loosely(t, err, should.Equal(ErrProjectHeaderForbidden))
 		})
 
-		t.Run("Bad project ID", func(t *ftt.Test) {
+		t.Run("Bad project ID", func(t *testing.T) {
 			auth := Authenticator{
 				Methods: []Method{fakeAuthMethod{email: "allowed@example.com"}},
 			}
@@ -247,7 +246,8 @@ func TestMiddleware(t *testing.T) {
 		fmt.Fprintf(c.Writer, "%s", CurrentIdentity(c.Request.Context()))
 	}
 
-	call := func(a *Authenticator) *httptest.ResponseRecorder {
+	call := func(t *testing.T, a *Authenticator) *httptest.ResponseRecorder {
+		t.Helper()
 		req, err := http.NewRequest("GET", "http://example.com/foo", nil)
 		assert.Loosely(t, err, should.BeNil)
 		w := httptest.NewRecorder()
@@ -260,24 +260,24 @@ func TestMiddleware(t *testing.T) {
 		return w
 	}
 
-	ftt.Run("Happy path", t, func(t *ftt.Test) {
-		rr := call(&Authenticator{
+	t.Run("Happy path", func(t *testing.T) {
+		rr := call(t, &Authenticator{
 			Methods: []Method{fakeAuthMethod{clientID: "some_client_id"}},
 		})
 		assert.Loosely(t, rr.Code, should.Equal(200))
 		assert.Loosely(t, rr.Body.String(), should.Equal("user:abc@example.com"))
 	})
 
-	ftt.Run("Fatal error", t, func(t *ftt.Test) {
-		rr := call(&Authenticator{
+	t.Run("Fatal error", func(t *testing.T) {
+		rr := call(t, &Authenticator{
 			Methods: []Method{fakeAuthMethod{clientID: "another_client_id"}},
 		})
 		assert.Loosely(t, rr.Code, should.Equal(403))
 		assert.Loosely(t, rr.Body.String(), should.Equal(ErrBadClientID.Error()+"\n"))
 	})
 
-	ftt.Run("Transient error", t, func(t *ftt.Test) {
-		rr := call(&Authenticator{
+	t.Run("Transient error", func(t *testing.T) {
+		rr := call(t, &Authenticator{
 			Methods: []Method{fakeAuthMethod{err: errors.New("boo", transient.Tag)}},
 		})
 		assert.Loosely(t, rr.Code, should.Equal(500))

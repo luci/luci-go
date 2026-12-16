@@ -19,7 +19,6 @@ import (
 	"net"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,37 +26,35 @@ import (
 func TestParseRemoteIP(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run(`Test suites`, t, func(t *ftt.Test) {
-		for _, tc := range []struct {
-			v   string
-			exp string
-			err string
-		}{
-			{"", "0.0.0.0", ""},
-			{"1.2.3.4", "1.2.3.4", ""},
-			{"1.2.3.4:1337", "1.2.3.4", ""},
-			{"1::1", "1::1", ""},
-			{"[1::1]", "1::1", ""},
-			{"[1::1]:1337", "1::1", ""},
-			{"[abc:abc:abc:abc:abc:abc:abc:abc]:80", "abc:abc:abc:abc:abc:abc:abc:abc", ""},
-			{"[1.2.3.4]:1337", "1.2.3.4", ""},
-			{"[1::1:1337", "", "missing closing brace"},
-			{"[1.2.3.4", "", "missing closing brace"},
-			{"1.3.4:1337", "", "don't know how to parse"},
-			{"1:3:5:9:1337", "", "don't know how to parse"},
-		} {
-			if tc.err == "" {
-				t.Run(fmt.Sprintf(`Successfully parses %q into %q.`, tc.v, tc.exp), func(t *ftt.Test) {
-					ip, err := parseRemoteIP(tc.v)
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, ip, should.Match(net.ParseIP(tc.exp)))
-				})
-			} else {
-				t.Run(fmt.Sprintf(`Fails to parse %q with %q.`, tc.v, tc.err), func(t *ftt.Test) {
-					_, err := parseRemoteIP(tc.v)
-					assert.Loosely(t, err, should.ErrLike(tc.err))
-				})
-			}
+	for _, tc := range []struct {
+		v   string
+		exp string
+		err string
+	}{
+		{"", "0.0.0.0", ""},
+		{"1.2.3.4", "1.2.3.4", ""},
+		{"1.2.3.4:1337", "1.2.3.4", ""},
+		{"1::1", "1::1", ""},
+		{"[1::1]", "1::1", ""},
+		{"[1::1]:1337", "1::1", ""},
+		{"[abc:abc:abc:abc:abc:abc:abc:abc]:80", "abc:abc:abc:abc:abc:abc:abc:abc", ""},
+		{"[1.2.3.4]:1337", "1.2.3.4", ""},
+		{"[1::1:1337", "", "missing closing brace"},
+		{"[1.2.3.4", "", "missing closing brace"},
+		{"1.3.4:1337", "", "don't know how to parse"},
+		{"1:3:5:9:1337", "", "don't know how to parse"},
+	} {
+		if tc.err == "" {
+			t.Run(fmt.Sprintf(`Successfully parses %q into %q.`, tc.v, tc.exp), func(t *testing.T) {
+				ip, err := parseRemoteIP(tc.v)
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, ip, should.Match(net.ParseIP(tc.exp)))
+			})
+		} else {
+			t.Run(fmt.Sprintf(`Fails to parse %q with %q.`, tc.v, tc.err), func(t *testing.T) {
+				_, err := parseRemoteIP(tc.v)
+				assert.Loosely(t, err, should.ErrLike(tc.err))
+			})
 		}
-	})
+	}
 }

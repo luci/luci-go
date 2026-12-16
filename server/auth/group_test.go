@@ -17,7 +17,6 @@ package auth
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -25,9 +24,7 @@ import (
 func TestIsValidGroupName(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("IsValidGroupName", t, func(t *ftt.Test) {
-		assert.Loosely(t, IsValidGroupName("foo^"), should.BeFalse)
-		assert.Loosely(t, IsValidGroupName("mdb/foo"), should.BeTrue)
-		assert.Loosely(t, IsValidGroupName("foo-bar"), should.BeTrue)
-	})
+	assert.Loosely(t, IsValidGroupName("foo^"), should.BeFalse)
+	assert.Loosely(t, IsValidGroupName("mdb/foo"), should.BeTrue)
+	assert.Loosely(t, IsValidGroupName("foo-bar"), should.BeTrue)
 }
