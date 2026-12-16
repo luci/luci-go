@@ -31,6 +31,7 @@ import { PartialPhysicalSite } from '@/fleet/testing_tools/mock_api/fake_physica
 import {
   IrmIncident,
   PriorityRule,
+  QueueSuggestion,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 const setupRepairDashboardTest = () => {
@@ -40,6 +41,7 @@ const setupRepairDashboardTest = () => {
       DEFAULT_REPAIR_QUEUE_DIMENSIONS,
     );
     fakeFleetConsoleBackend.priorityRules.seed([]);
+    fakeFleetConsoleBackend.queueSuggestions.seed([]);
     fakeFleetConsoleBackend.irm.seed([]);
     fakeFleetConsoleBackend.physicalSites.seed([]);
   });
@@ -89,6 +91,10 @@ export const given = {
 
   priorityRulesError(grpcCode: number, message: string) {
     genericGiven.rpcError('ListPriorityRules', grpcCode, message);
+  },
+
+  queueSuggestions(suggestions: readonly QueueSuggestion[]) {
+    fakeFleetConsoleBackend.queueSuggestions.seed(suggestions);
   },
 
   storedRepairLab(lab: RepairLab) {

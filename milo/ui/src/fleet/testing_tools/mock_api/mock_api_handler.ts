@@ -89,6 +89,9 @@ export interface FleetConsoleMockFixtures {
   CreatePriorityRule: unknown;
   UpdatePriorityRule: unknown;
   DeletePriorityRule: unknown;
+  ListQueueSuggestions: unknown;
+  CreateQueueSuggestion: unknown;
+  DismissQueueSuggestion: unknown;
   ListAndroidRepairQueue: unknown;
   ClaimAndroidRepairTask: unknown;
   UnclaimAndroidRepairTask: unknown;
@@ -587,6 +590,19 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
   CreatePriorityRule: {
     priorityRule: {
       id: 'rule-001',
+    },
+  },
+  ListQueueSuggestions: {
+    suggestions: [],
+  },
+  CreateQueueSuggestion: {
+    suggestion: {
+      id: '1',
+    },
+  },
+  DismissQueueSuggestion: {
+    suggestion: {
+      id: '1',
     },
   },
   UpdatePriorityRule: {

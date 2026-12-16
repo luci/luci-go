@@ -18,7 +18,10 @@ import {
 } from '@/fleet/testing_tools/builders/android_repair_queue_item_builder';
 import { genericGiven } from '@/fleet/testing_tools/integration/fleet_integration_test';
 import { fakeFleetConsoleBackend } from '@/fleet/testing_tools/mock_api/fake_fleet_console_backend';
-import { AndroidPriorityRule } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  AndroidPriorityRule,
+  QueueSuggestion,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 const setupAndroidRepairDashboardTest = () => {
   beforeEach(() => {
@@ -27,6 +30,7 @@ const setupAndroidRepairDashboardTest = () => {
       DEFAULT_ANDROID_REPAIR_QUEUE_DIMENSIONS,
     );
     fakeFleetConsoleBackend.androidPriorityRules.seed([]);
+    fakeFleetConsoleBackend.queueSuggestions.seed([]);
   });
 };
 
@@ -66,5 +70,9 @@ export const given = {
 
   priorityRulesError(grpcCode: number, message: string) {
     genericGiven.rpcError('ListAndroidPriorityRules', grpcCode, message);
+  },
+
+  queueSuggestions(suggestions: readonly QueueSuggestion[]) {
+    fakeFleetConsoleBackend.queueSuggestions.seed(suggestions);
   },
 };

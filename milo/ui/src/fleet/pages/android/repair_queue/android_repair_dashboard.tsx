@@ -17,14 +17,20 @@ import { type ReactNode, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
+import { usePriorityRulesPermission } from '@/fleet/components/actions/shared/use_admin_task_permission';
+import { QueueSuggestionsBanner } from '@/fleet/components/repair_queue/queue_suggestions_banner';
 import { RepairSiteSelector } from '@/fleet/components/repair_queue/repair_site_selector';
+import { useQueueSuggestions } from '@/fleet/components/repair_queue/use_queue_suggestions';
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
 import { SITE_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { generateRepairsWorkforceURL } from '@/fleet/constants/paths';
 import { enableAndroidWorkforceActivity } from '@/fleet/features';
 import { actionRowSx, surfaceCardSx } from '@/fleet/theme/recipes';
 import { AndroidPageWorkspace, workspaces } from '@/fleet/workspaces';
-import { ListAndroidRepairQueueRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  ListAndroidRepairQueueRequest,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { AndroidMyRepairTasksActions } from './android_my_repair_tasks_actions';
 import { AndroidPriorityRulesPanel } from './android_priority_rules_panel';
@@ -56,6 +62,15 @@ export const AndroidRepairDashboard = ({
   );
   const { inProgressCount } = useAndroidRepairQueue(queueRequest, {
     enabled: isWorkforceEnabled && !st.isSitePending,
+  });
+  const { hasPermission } = usePriorityRulesPermission();
+  const canEdit = hasPermission === true;
+  const suggestionPlatform =
+    workspace === 'Pixel' ? Platform.PIXEL : Platform.ANDROID;
+  const { suggestions, dismissSuggestion } = useQueueSuggestions({
+    platform: suggestionPlatform,
+    siteId: st.siteId,
+    enabled: !st.isSitePending,
   });
 
   return (
@@ -115,6 +130,14 @@ export const AndroidRepairDashboard = ({
           </Box>
         )}
       </Box>
+
+      <QueueSuggestionsBanner
+        key={`${workspace}:${st.siteId}`}
+        suggestions={suggestions}
+        onDismiss={dismissSuggestion}
+        canDismiss={canEdit}
+        isPermissionLoading={hasPermission === null}
+      />
 
       <Box
         sx={{

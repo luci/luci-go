@@ -17,8 +17,11 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
+import { usePriorityRulesPermission } from '@/fleet/components/actions/shared/use_admin_task_permission';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { MyRepairTasksActions } from '@/fleet/components/repair_queue/my_repair_tasks_actions';
+import { QueueSuggestionsBanner } from '@/fleet/components/repair_queue/queue_suggestions_banner';
+import { useQueueSuggestions } from '@/fleet/components/repair_queue/use_queue_suggestions';
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
 import {
   CHROMEOS_PLATFORM,
@@ -29,7 +32,10 @@ import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
 import { surfaceCardSx } from '@/fleet/theme/recipes';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
-import { ListRepairQueueRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  ListRepairQueueRequest,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { ActiveIrmTable } from './active_irm_table';
 import { ChromeOSRepairTable } from './chromeos_repair_table';
@@ -56,6 +62,13 @@ export const ChromeOSRepairDashboard = () => {
   );
 
   const queueQuery = useRepairQueue(request, { enabled: !isPending });
+  const { hasPermission } = usePriorityRulesPermission();
+  const canEdit = hasPermission === true;
+  const { suggestions, dismissSuggestion } = useQueueSuggestions({
+    platform: Platform.CHROMEOS,
+    siteId: lab,
+    enabled: !isPending,
+  });
 
   const inProgressCount = queueQuery.data?.inProgressCount ?? 0;
 
@@ -107,6 +120,14 @@ export const ChromeOSRepairDashboard = () => {
           />
         </Box>
       </Box>
+
+      <QueueSuggestionsBanner
+        key={lab}
+        suggestions={suggestions}
+        onDismiss={dismissSuggestion}
+        canDismiss={canEdit}
+        isPermissionLoading={hasPermission === null}
+      />
 
       <Box
         sx={{

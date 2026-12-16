@@ -170,6 +170,19 @@ export function createMockUseFleetConsoleClient(
         },
       }),
       DeletePriorityRule: jest.fn().mockResolvedValue({}),
+      ListQueueSuggestions: {
+        query: jest.fn().mockReturnValue({
+          queryKey: ['ListQueueSuggestions'],
+          queryFn: jest.fn().mockResolvedValue({
+            suggestions: [],
+          }),
+          data: {
+            suggestions: [],
+          },
+          isPending: false,
+        }),
+      },
+      DismissQueueSuggestion: jest.fn().mockResolvedValue({}),
       ListAndroidRepairQueue: {
         query: jest.fn().mockReturnValue({
           queryKey: ['androidRepairQueue'],

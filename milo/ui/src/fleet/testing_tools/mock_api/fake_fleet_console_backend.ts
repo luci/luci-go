@@ -28,6 +28,7 @@ import {
   rpc,
   RpcJsonHandler,
 } from './fake_priority_rules';
+import { createQueueSuggestionsFake } from './fake_queue_suggestions';
 import { createRepairQueueFake } from './fake_repair_queue';
 import { FleetConsoleMockAPI } from './mock_api_handler';
 
@@ -37,6 +38,7 @@ export {
   createIrmFake,
   createPhysicalSitesFake,
   createPriorityRulesFake,
+  createQueueSuggestionsFake,
   createRepairQueueFake,
 };
 export type { Aip160Matcher, RpcJsonHandler };
@@ -107,6 +109,7 @@ export function createFakeFleetConsoleBackend(
   let nativeFetch: typeof globalThis.fetch | null = null;
 
   const priorityRules = createPriorityRulesFake(matchesFilter);
+  const queueSuggestions = createQueueSuggestionsFake();
   const physicalSites = createPhysicalSitesFake();
   const repairQueue = createRepairQueueFake({
     priorityRules,
@@ -135,6 +138,7 @@ export function createFakeFleetConsoleBackend(
 
   const endpoints: Record<string, RpcJsonHandler> = {
     ...priorityRules.handlers,
+    ...queueSuggestions.handlers,
     ...repairQueue.handlers,
     ...androidPriorityRules.handlers,
     ...androidRepairQueue.handlers,
@@ -146,6 +150,7 @@ export function createFakeFleetConsoleBackend(
   const reset = () => {
     authState = { ...DEFAULT_AUTH_STATE };
     priorityRules.seed([]);
+    queueSuggestions.seed([]);
     repairQueue.seed({
       repairQueueItems: [],
       totalSize: 0,
@@ -170,6 +175,7 @@ export function createFakeFleetConsoleBackend(
 
   return {
     priorityRules,
+    queueSuggestions,
     repairQueue,
     androidPriorityRules,
     androidRepairQueue,

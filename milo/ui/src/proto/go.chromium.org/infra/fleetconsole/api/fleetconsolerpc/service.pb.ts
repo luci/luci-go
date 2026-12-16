@@ -156,6 +156,14 @@ import {
   UpdatePhysicalSiteResponse,
 } from "./physicalsite.pb";
 import {
+  CreateQueueSuggestionRequest,
+  CreateQueueSuggestionResponse,
+  DismissQueueSuggestionRequest,
+  DismissQueueSuggestionResponse,
+  ListQueueSuggestionsRequest,
+  ListQueueSuggestionsResponse,
+} from "./queue_suggestions.pb";
+import {
   CountResourceRequestsRequest,
   CountResourceRequestsResponse,
   GetGceProductCatalogFilterValuesRequest,
@@ -477,6 +485,9 @@ export interface FleetConsole {
   CreatePriorityRule(request: CreatePriorityRuleRequest): Promise<CreatePriorityRuleResponse>;
   UpdatePriorityRule(request: UpdatePriorityRuleRequest): Promise<UpdatePriorityRuleResponse>;
   DeletePriorityRule(request: DeletePriorityRuleRequest): Promise<DeletePriorityRuleResponse>;
+  ListQueueSuggestions(request: ListQueueSuggestionsRequest): Promise<ListQueueSuggestionsResponse>;
+  CreateQueueSuggestion(request: CreateQueueSuggestionRequest): Promise<CreateQueueSuggestionResponse>;
+  DismissQueueSuggestion(request: DismissQueueSuggestionRequest): Promise<DismissQueueSuggestionResponse>;
   ListIrmIncidents(request: ListIrmIncidentsRequest): Promise<ListIrmIncidentsResponse>;
   UpdateIrmIncident(request: UpdateIrmIncidentRequest): Promise<UpdateIrmIncidentResponse>;
   ListCustomerSlos(request: ListCustomerSlosRequest): Promise<ListCustomerSlosResponse>;
@@ -588,6 +599,9 @@ export class FleetConsoleClientImpl implements FleetConsole {
     this.CreatePriorityRule = this.CreatePriorityRule.bind(this);
     this.UpdatePriorityRule = this.UpdatePriorityRule.bind(this);
     this.DeletePriorityRule = this.DeletePriorityRule.bind(this);
+    this.ListQueueSuggestions = this.ListQueueSuggestions.bind(this);
+    this.CreateQueueSuggestion = this.CreateQueueSuggestion.bind(this);
+    this.DismissQueueSuggestion = this.DismissQueueSuggestion.bind(this);
     this.ListIrmIncidents = this.ListIrmIncidents.bind(this);
     this.UpdateIrmIncident = this.UpdateIrmIncident.bind(this);
     this.ListCustomerSlos = this.ListCustomerSlos.bind(this);
@@ -938,6 +952,24 @@ export class FleetConsoleClientImpl implements FleetConsole {
     const data = DeletePriorityRuleRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "DeletePriorityRule", data);
     return promise.then((data) => DeletePriorityRuleResponse.fromJSON(data));
+  }
+
+  ListQueueSuggestions(request: ListQueueSuggestionsRequest): Promise<ListQueueSuggestionsResponse> {
+    const data = ListQueueSuggestionsRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "ListQueueSuggestions", data);
+    return promise.then((data) => ListQueueSuggestionsResponse.fromJSON(data));
+  }
+
+  CreateQueueSuggestion(request: CreateQueueSuggestionRequest): Promise<CreateQueueSuggestionResponse> {
+    const data = CreateQueueSuggestionRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "CreateQueueSuggestion", data);
+    return promise.then((data) => CreateQueueSuggestionResponse.fromJSON(data));
+  }
+
+  DismissQueueSuggestion(request: DismissQueueSuggestionRequest): Promise<DismissQueueSuggestionResponse> {
+    const data = DismissQueueSuggestionRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "DismissQueueSuggestion", data);
+    return promise.then((data) => DismissQueueSuggestionResponse.fromJSON(data));
   }
 
   ListIrmIncidents(request: ListIrmIncidentsRequest): Promise<ListIrmIncidentsResponse> {

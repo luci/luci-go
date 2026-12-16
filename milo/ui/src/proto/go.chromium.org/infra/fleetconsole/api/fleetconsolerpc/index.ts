@@ -18,6 +18,7 @@ export * from "./chromebrowser.pb";
 export * from "./chromeos.pb";
 export * from "./common_types.pb";
 export * from "./physicalsite.pb";
+export * from "./queue_suggestions.pb";
 export * from "./resourcedelivery.pb";
 export * from "./service.pb";
 export * from "./taskhistory.pb";
