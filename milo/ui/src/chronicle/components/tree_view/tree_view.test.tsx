@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 
 import { Check } from '@/proto/turboci/graph/orchestrator/v1/check.pb';
 import { CheckState } from '@/proto/turboci/graph/orchestrator/v1/check_state.pb';
@@ -67,6 +68,8 @@ const mockContext: ChronicleContextType = {
   setWorkflowType: jest.fn(),
   selectedNodeId: undefined,
   setSelectedNodeId: jest.fn(),
+  isWorkplanSelected: false,
+  setIsWorkplanSelected: jest.fn(),
   detecting: false,
   setDetecting: jest.fn(),
   detectionFailed: false,
@@ -157,6 +160,28 @@ function renderTreeView(
       </ChronicleContext.Provider>
     </FakeContextProvider>,
   );
+}
+
+function renderTreeViewWithWorkplanSelected(graph: WorkPlan) {
+  function Wrapper() {
+    const [isWorkplanSelected, setIsWorkplanSelected] = useState(true);
+    return (
+      <FakeContextProvider>
+        <ChronicleContext.Provider
+          value={{
+            ...mockContext,
+            graph,
+            valueDataMap: new Map(),
+            isWorkplanSelected,
+            setIsWorkplanSelected,
+          }}
+        >
+          <TreeView />
+        </ChronicleContext.Provider>
+      </FakeContextProvider>
+    );
+  }
+  return render(<Wrapper />);
 }
 
 describe('TreeView', () => {
@@ -289,5 +314,90 @@ describe('TreeView', () => {
     expect(
       screen.queryByText('No graph data available.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('shows Workplan Details when workplan is selected and unselects workplan when clicking a tree row', () => {
+    const graph = WorkPlan.fromPartial({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      workflowName: 'android_presubmit',
+      stages: [createNStage('stage-n-running', 20)],
+      checks: [],
+    });
+
+    renderTreeViewWithWorkplanSelected(graph);
+
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+    expect(screen.getByText('demo:android')).toBeInTheDocument();
+    expect(screen.getByText('android_presubmit')).toBeInTheDocument();
+
+    // Tree item should not be marked selected while workplan is selected.
+    const treeItem = screen.getByRole('treeitem');
+    expect(treeItem).toHaveAttribute('aria-selected', 'false');
+
+    // Clicking the tree item switches InspectorPanel to that stage.
+    fireEvent.click(screen.getByText('Stage: stage-n-running'));
+    expect(screen.queryByText('Workplan Details')).not.toBeInTheDocument();
+    expect(screen.getByText('Stage Details')).toBeInTheDocument();
+    expect(treeItem).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('closes InspectorPanel when closing Workplan Details without re-selecting a tree row', () => {
+    const graph = WorkPlan.fromPartial({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      stages: [createNStage('stage-n-running', 20)],
+      checks: [],
+    });
+
+    renderTreeViewWithWorkplanSelected(graph);
+
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'close inspector' }));
+    expect(screen.queryByText('Workplan Details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Stage Details')).not.toBeInTheDocument();
+  });
+
+  it('ignores non-navigation keys when no tree row is selected and selects first row on navigation key', () => {
+    const graph = WorkPlan.fromPartial({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      stages: [createNStage('stage-n-running', 20)],
+      checks: [],
+    });
+
+    renderTreeViewWithWorkplanSelected(graph);
+
+    const tree = screen.getByRole('tree');
+    const treeItem = screen.getByRole('treeitem');
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+    expect(treeItem).toHaveAttribute('aria-selected', 'false');
+
+    // Non-navigation keys must not dismiss Workplan Details or be prevented.
+    for (const key of ['Tab', 'Shift', 'Escape']) {
+      const notPrevented = fireEvent.keyDown(tree, { key });
+      expect(notPrevented).toBe(true);
+      expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+      expect(treeItem).toHaveAttribute('aria-selected', 'false');
+    }
+
+    // Pressing a navigation key selects the first row and replaces Workplan Details.
+    const jNotPrevented = fireEvent.keyDown(tree, { key: 'j' });
+    expect(jNotPrevented).toBe(false);
+    expect(screen.queryByText('Workplan Details')).not.toBeInTheDocument();
+    expect(screen.getByText('Stage Details')).toBeInTheDocument();
+    expect(treeItem).toHaveAttribute('aria-selected', 'true');
+
+    // After closing the inspector, non-navigation keys still do not reopen it,
+    // while ArrowDown selects the first row again.
+    fireEvent.click(screen.getByRole('button', { name: 'close inspector' }));
+    expect(screen.queryByText('Stage Details')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(tree, { key: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(tree, { key: 'Escape' })).toBe(true);
+    expect(screen.queryByText('Stage Details')).not.toBeInTheDocument();
+
+    expect(fireEvent.keyDown(tree, { key: 'ArrowDown' })).toBe(false);
+    expect(screen.getByText('Stage Details')).toBeInTheDocument();
   });
 });

@@ -12,13 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
   Alert,
   AlertTitle,
   Box,
   Button,
   CircularProgress,
+  Divider,
   Link,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { useContext, useMemo } from 'react';
@@ -39,36 +42,14 @@ import {
   ChronicleContext,
   DetectionErrorType,
   FailedEnvironment,
+  getWorkplanNodeId,
 } from '../components/context';
 import { EnvironmentSelectorDialog } from '../components/environment_selector_dialog';
 import { FailedEnvironmentsList } from '../components/failed_environments_list';
 import { ChronicleContextProvider } from '../components/provider';
 import { SemaphoreBanner } from '../components/semaphore_banner';
 import { isWorknodeStage } from '../utils/check_utils';
-import {
-  fromString,
-  getBaseNodeId,
-  root,
-  toString as idToString,
-  workplan,
-} from '../utils/id';
-
-function formatWorkplanUrlId(idStr: string): string {
-  try {
-    const parsed = fromString(idStr);
-    const wpId = root(parsed).wp?.id;
-    if (wpId) {
-      return idToString(workplan(wpId));
-    }
-  } catch {
-    // ignore
-  }
-  try {
-    return idToString(workplan(idStr));
-  } catch {
-    return idStr;
-  }
-}
+import { getBaseNodeId, toString as idToString } from '../utils/id';
 
 function CenteredContainer({ children }: { children: React.ReactNode }) {
   return (
@@ -126,6 +107,8 @@ function ChroniclePageContent() {
     workplanId,
     graph,
     selectedNodeId,
+    isWorkplanSelected,
+    setIsWorkplanSelected,
     detecting,
     setDetecting,
     detectionFailed,
@@ -154,7 +137,7 @@ function ChroniclePageContent() {
     failedEnvironments.length > 0 &&
     failedEnvironments.some((f) => f.errorType === DetectionErrorType.NoAccess);
 
-  const formattedWorkplanId = workplanId ? formatWorkplanUrlId(workplanId) : '';
+  const formattedWorkplanId = getWorkplanNodeId(workplanId);
   const activeEnvObj = TURBO_CI_ENVIRONMENTS.find(
     (e) => e.environment === activeEnvironment,
   );
@@ -305,22 +288,55 @@ function ChroniclePageContent() {
       <Box
         sx={{
           position: 'absolute',
-          top: '8px',
+          top: 0,
           right: '16px',
+          height: '36px',
           zIndex: 10,
           display: 'flex',
-          gap: 2,
+          alignItems: 'center',
+          gap: 1.5,
         }}
       >
         {workplanId && (
-          <Link
-            href={workplanViewerUrl}
-            target="_blank"
-            rel="noreferrer"
-            sx={{ fontSize: '0.875rem', fontWeight: 500 }}
-          >
-            Legacy Workplan Viewer
-          </Link>
+          <>
+            <Tooltip
+              title={
+                isWorkplanSelected
+                  ? 'Hide workplan details'
+                  : 'Show workplan details'
+              }
+            >
+              <span>
+                <Button
+                  size="small"
+                  variant={isWorkplanSelected ? 'contained' : 'outlined'}
+                  startIcon={<InfoOutlinedIcon sx={{ fontSize: 16 }} />}
+                  aria-pressed={isWorkplanSelected}
+                  disabled={!graph}
+                  onClick={() => setIsWorkplanSelected(!isWorkplanSelected)}
+                  sx={{
+                    py: 0.25,
+                    px: 1,
+                    minHeight: 0,
+                    lineHeight: 1.4,
+                    textTransform: 'none',
+                    fontSize: '0.8125rem',
+                  }}
+                >
+                  Workplan
+                </Button>
+              </span>
+            </Tooltip>
+            <Divider orientation="vertical" flexItem sx={{ my: 1 }} />
+            <Link
+              href={workplanViewerUrl}
+              target="_blank"
+              rel="noreferrer"
+              sx={{ fontSize: '0.875rem', fontWeight: 500 }}
+            >
+              Legacy Workplan Viewer
+            </Link>
+          </>
         )}
         <Link
           href="http://go/turbo-ci-bug"

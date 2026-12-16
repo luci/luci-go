@@ -27,28 +27,40 @@ import { ReactElement, useState } from 'react';
 import { Check } from '@/proto/turboci/graph/orchestrator/v1/check.pb';
 import { Stage } from '@/proto/turboci/graph/orchestrator/v1/stage.pb';
 import { ValueData } from '@/proto/turboci/graph/orchestrator/v1/value_data.pb';
+import { WorkPlan } from '@/proto/turboci/graph/orchestrator/v1/workplan.pb';
 
 import { CheckDetails } from './check_details';
 import { StageDetails } from './stage_details';
 import { RenderMode } from './types';
+import { WorkplanDetails } from './workplan_details';
+
+export type InspectorViewData = Check | Stage | WorkPlan;
 
 export interface InspectorPanelProps {
   nodeId: string;
   nodeLabel?: string;
-  viewData?: Check | Stage;
+  viewData?: InspectorViewData;
   valueDataMap?: Map<string, ValueData>;
   onClose: () => void;
 }
 
-// Type guards to discriminate between Check and Stage
-function isCheckView(view: Check | Stage): view is Check {
-  return (view as Check).kind !== undefined;
+// Type guards to discriminate between WorkPlan, Check, and Stage
+function isWorkPlanView(view: InspectorViewData): view is WorkPlan {
+  return (
+    Array.isArray((view as WorkPlan).checks) &&
+    Array.isArray((view as WorkPlan).stages)
+  );
 }
 
-function isStageView(view: Check | Stage): view is Stage {
+function isCheckView(view: InspectorViewData): view is Check {
+  return !isWorkPlanView(view) && (view as Check).kind !== undefined;
+}
+
+function isStageView(view: InspectorViewData): view is Stage {
   return (
-    (view as Stage).assignments !== undefined ||
-    (view as Stage).attempts !== undefined
+    !isWorkPlanView(view) &&
+    ((view as Stage).assignments !== undefined ||
+      (view as Stage).attempts !== undefined)
   );
 }
 
@@ -64,25 +76,32 @@ export function InspectorPanel({
   let title = '';
   let detailsComponent: ReactElement | undefined = undefined;
 
-  if (viewData && valueDataMap) {
-    if (isCheckView(viewData)) {
-      title = 'Check Details';
+  if (viewData) {
+    if (isWorkPlanView(viewData)) {
+      title = 'Workplan Details';
       detailsComponent = (
-        <CheckDetails
-          check={viewData}
-          valueDataMap={valueDataMap}
-          renderMode={renderMode}
-        />
+        <WorkplanDetails workplan={viewData} renderMode={renderMode} />
       );
-    } else if (isStageView(viewData)) {
-      title = 'Stage Details';
-      detailsComponent = (
-        <StageDetails
-          view={viewData}
-          valueDataMap={valueDataMap}
-          renderMode={renderMode}
-        />
-      );
+    } else if (valueDataMap) {
+      if (isCheckView(viewData)) {
+        title = 'Check Details';
+        detailsComponent = (
+          <CheckDetails
+            check={viewData}
+            valueDataMap={valueDataMap}
+            renderMode={renderMode}
+          />
+        );
+      } else if (isStageView(viewData)) {
+        title = 'Stage Details';
+        detailsComponent = (
+          <StageDetails
+            view={viewData}
+            valueDataMap={valueDataMap}
+            renderMode={renderMode}
+          />
+        );
+      }
     }
   }
 

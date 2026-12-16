@@ -19,9 +19,39 @@ import { ValueData } from '@/proto/turboci/graph/orchestrator/v1/value_data.pb';
 import { WorkPlan } from '@/proto/turboci/graph/orchestrator/v1/workplan.pb';
 
 import { WorkflowType } from '../fake_turboci_graph';
+import {
+  fromString,
+  root,
+  toString as idToString,
+  workplan,
+} from '../utils/id';
 
 export const DEMO_WORKPLAN_ID = 'demo';
 export const DEMO_ENVIRONMENT_NAME = 'demo';
+
+/**
+ * Returns the canonical TurboCI identifier string (e.g. `L12345`) used to
+ * represent selecting the WorkPlan itself in `selectedNodeId`.
+ */
+export function getWorkplanNodeId(workplanId: string): string {
+  if (!workplanId) {
+    return '';
+  }
+  try {
+    const parsed = fromString(workplanId);
+    const wpId = root(parsed).wp?.id;
+    if (wpId) {
+      return idToString(workplan(wpId));
+    }
+  } catch {
+    // Ignore parse errors for bare (unprefixed) workplan IDs.
+  }
+  try {
+    return idToString(workplan(workplanId));
+  } catch {
+    return `L${workplanId}`;
+  }
+}
 
 export enum DetectionErrorType {
   Timeout = 'timeout',
@@ -46,9 +76,15 @@ export interface ChronicleContextType {
   workflowType: WorkflowType;
   setWorkflowType: (type: WorkflowType) => void;
 
-  // Selected node ID from URL query param
+  // Selected Check/Stage node ID from URL query param `nodeId` (undefined while
+  // the WorkPlan itself is selected). Calling `setSelectedNodeId` replaces or
+  // clears workplan selection as well.
   selectedNodeId: string | undefined;
   setSelectedNodeId: (id: string | undefined) => void;
+
+  // Whether the WorkPlan itself is selected via the URL query param `nodeId`.
+  isWorkplanSelected: boolean;
+  setIsWorkplanSelected: (selected: boolean) => void;
 
   // Detection states
   detecting: boolean;
@@ -74,6 +110,8 @@ export const ChronicleContext = createContext<ChronicleContextType>({
   setWorkflowType: () => {},
   selectedNodeId: undefined,
   setSelectedNodeId: () => {},
+  isWorkplanSelected: false,
+  setIsWorkplanSelected: () => {},
   detecting: false,
   setDetecting: () => {},
   detectionFailed: false,

@@ -19,7 +19,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { WorkPlan } from '@/proto/turboci/graph/orchestrator/v1/workplan.pb';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
@@ -116,14 +116,28 @@ const mockNodes: ChronicleNode[] = [
 const mockGraph = WorkPlan.fromPartial({ stages: [], checks: [] });
 const mockValueDataMap = new Map();
 
-function TestWrapper() {
-  const [selectedNodeId, setSelectedNodeId] = useState<string | undefined>(
+function TestWrapper({
+  initialWorkplanSelected = false,
+  graph = mockGraph,
+}: {
+  initialWorkplanSelected?: boolean;
+  graph?: WorkPlan;
+} = {}) {
+  const [selectedNodeId, setSelectedNodeIdState] = useState<string | undefined>(
     undefined,
   );
+  const [isWorkplanSelected, setIsWorkplanSelected] = useState(
+    initialWorkplanSelected,
+  );
+
+  const setSelectedNodeId = useCallback((id: string | undefined) => {
+    setSelectedNodeIdState(id);
+    setIsWorkplanSelected(false);
+  }, []);
 
   const contextValue: ChronicleContextType = {
     workplanId: 'demo',
-    graph: mockGraph,
+    graph,
     valueDataMap: mockValueDataMap,
     activeEnvironment: '',
     setActiveEnvironment: jest.fn(),
@@ -131,6 +145,8 @@ function TestWrapper() {
     setWorkflowType: jest.fn(),
     selectedNodeId,
     setSelectedNodeId,
+    isWorkplanSelected,
+    setIsWorkplanSelected,
     detecting: false,
     setDetecting: jest.fn(),
     detectionFailed: false,
@@ -706,5 +722,58 @@ describe('GraphView filter match navigation', () => {
     fireEvent.click(nextButton);
     expect(selectedNodeId()).toHaveTextContent('stage-alpha-2');
     expect(matchDisplay()).toHaveTextContent('Match 2 of 3');
+  });
+
+  it('shows Workplan Details in InspectorPanel without node-not-found error when workplan is selected', async () => {
+    const workplanGraph = WorkPlan.fromPartial({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      workflowName: 'android_presubmit',
+      version: { ts: '2026-07-23T10:00:00Z' },
+      stages: [],
+      checks: [],
+    });
+
+    const { container } = render(
+      <TestWrapper initialWorkplanSelected graph={workplanGraph} />,
+    );
+
+    await screen.findByText('Alpha Stage 1');
+
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+    expect(screen.getByText('demo:android')).toBeInTheDocument();
+    expect(screen.getByText('android_presubmit')).toBeInTheDocument();
+    expect(screen.queryByText(/not found\./i)).not.toBeInTheDocument();
+
+    // No graph node should be highlighted as selected.
+    const node1 = container.querySelector('[data-id="stage-alpha-1"]');
+    expect(node1).not.toHaveStyle(
+      `border-top: ${SELECTED_NODE_STYLE.borderTop}`,
+    );
+
+    // Clicking a node switches selection away from the workplan.
+    fireEvent.click(screen.getByText('Alpha Stage 1'));
+    expect(screen.getByTestId('selected-node-id')).toHaveTextContent(
+      'stage-alpha-1',
+    );
+    expect(screen.queryByText('Workplan Details')).not.toBeInTheDocument();
+  });
+
+  it('clears workplan selection when closing Workplan Details inspector', async () => {
+    const workplanGraph = WorkPlan.fromPartial({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      stages: [],
+      checks: [],
+    });
+
+    render(<TestWrapper initialWorkplanSelected graph={workplanGraph} />);
+
+    await screen.findByText('Alpha Stage 1');
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'close inspector' }));
+    expect(screen.getByTestId('selected-node-id')).toHaveTextContent('none');
+    expect(screen.queryByText('Workplan Details')).not.toBeInTheDocument();
   });
 });

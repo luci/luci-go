@@ -51,7 +51,7 @@ import graphWorkerUrl from '../utils/graph_worker?worker&url';
 import { getBaseNodeId } from '../utils/id';
 import { getTrustedWorkerURL } from '../utils/worker_utils';
 
-import { ChronicleContext } from './context';
+import { ChronicleContext, getWorkplanNodeId } from './context';
 import { ContextMenu, ContextMenuState } from './context_menu';
 import { GraphControlPanel } from './graph_control_panel';
 import { GraphLegend } from './graph_legend';
@@ -90,11 +90,13 @@ const CONTROL_PANEL_BOTTOM_CLEARANCE_PX =
 
 function Graph() {
   const {
+    workplanId,
     graph,
     valueDataMap,
     workflowType,
     selectedNodeId,
     setSelectedNodeId,
+    isWorkplanSelected,
   } = useContext(ChronicleContext);
   const [nodes, setNodes, onNodesChange] = useNodesState<ChronicleNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -469,11 +471,13 @@ function Graph() {
   }, [baseNodesMap, effectiveSettledNodeId, selectedNode]);
 
   const inspectorPanelElement = useMemo(() => {
-    if (
-      !effectiveSettledNodeId ||
-      effectiveSettledNodeId.startsWith('collapsed-group') ||
-      !selectedNode
-    ) {
+    const showWorkplanInspector = isWorkplanSelected && !!graph;
+    const showNodeInspector =
+      !!effectiveSettledNodeId &&
+      !effectiveSettledNodeId.startsWith('collapsed-group') &&
+      !!selectedNode;
+
+    if (!showWorkplanInspector && !showNodeInspector) {
       return null;
     }
     return (
@@ -496,15 +500,27 @@ function Graph() {
         </PanelResizeHandle>
         <Panel defaultSize={30} minSize={20}>
           <InspectorPanel
-            nodeId={effectiveSettledNodeId}
-            viewData={selectedNode?.data?.view}
+            nodeId={
+              showWorkplanInspector
+                ? getWorkplanNodeId(workplanId)
+                : effectiveSettledNodeId!
+            }
+            viewData={showWorkplanInspector ? graph : selectedNode?.data?.view}
             valueDataMap={valueDataMap}
             onClose={onInspectorClose}
           />
         </Panel>
       </>
     );
-  }, [effectiveSettledNodeId, selectedNode, valueDataMap, onInspectorClose]);
+  }, [
+    isWorkplanSelected,
+    workplanId,
+    graph,
+    effectiveSettledNodeId,
+    selectedNode,
+    valueDataMap,
+    onInspectorClose,
+  ]);
 
   const reactFlowStaticChildren = useMemo(
     () => (

@@ -44,17 +44,24 @@ export function useKeyboardNavigation(
     (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
 
+      const isNav = isNavigationKey(e.key);
+      const isExp = isExpansionKey(e.key);
+      if (!isNav && !isExp) return;
+
       const currentIndex = visibleItems.findIndex(
         (item) => item.key === selectedKey,
       );
-      if (currentIndex === -1 && visibleItems.length > 0) {
-        setSelectedKey(visibleItems[0].key);
+      if (currentIndex === -1) {
+        if (visibleItems.length > 0) {
+          e.preventDefault();
+          setSelectedKey(visibleItems[0].key);
+        }
         return;
       }
 
       const currentItem = visibleItems[currentIndex];
 
-      if (isNavigationKey(e.key)) {
+      if (isNav) {
         e.preventDefault();
         handleNavigation(
           currentIndex,
@@ -64,7 +71,7 @@ export function useKeyboardNavigation(
           e.key,
           e.shiftKey,
         );
-      } else if (isExpansionKey(e.key)) {
+      } else {
         e.preventDefault();
         handleExpansion(
           e.key,

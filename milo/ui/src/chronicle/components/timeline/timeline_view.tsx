@@ -43,7 +43,7 @@ import { useDeclareTabId } from '@/generic_libs/components/routed_tabs/context';
 import { Stage } from '@/proto/turboci/graph/orchestrator/v1/stage.pb';
 import { StageState } from '@/proto/turboci/graph/orchestrator/v1/stage_state.pb';
 
-import { ChronicleContext } from '../context';
+import { ChronicleContext, getWorkplanNodeId } from '../context';
 import { InspectorPanel } from '../inspector_panel/inspector_panel';
 
 import { buildProgressSegments } from './segments';
@@ -71,8 +71,14 @@ function useContainerWidth() {
 function TimelineView() {
   useDeclareTabId('timeline');
 
-  const { graph, valueDataMap, selectedNodeId, setSelectedNodeId } =
-    useContext(ChronicleContext);
+  const {
+    workplanId,
+    graph,
+    valueDataMap,
+    selectedNodeId,
+    setSelectedNodeId,
+    isWorkplanSelected,
+  } = useContext(ChronicleContext);
 
   const [containerRef, containerWidth] = useContainerWidth();
 
@@ -168,6 +174,10 @@ function TimelineView() {
     [items, baseSelectedNodeId],
   );
 
+  const showWorkplanInspector = isWorkplanSelected && !!graph;
+  const showInspector =
+    showWorkplanInspector || (!!selectedNodeId && !!selectedItem);
+
   const onInspectorClose = useCallback(() => {
     setSelectedNodeId(undefined);
   }, [setSelectedNodeId]);
@@ -238,7 +248,7 @@ function TimelineView() {
           </Timeline>
         </Box>
       </Panel>
-      {selectedNodeId && selectedItem && (
+      {showInspector && (
         <>
           <PanelResizeHandle>
             <Box
@@ -263,8 +273,12 @@ function TimelineView() {
           >
             <Box sx={{ position: 'sticky', top: 0, height: '100vh' }}>
               <InspectorPanel
-                nodeId={selectedNodeId}
-                viewData={selectedItem.stage}
+                nodeId={
+                  showWorkplanInspector
+                    ? getWorkplanNodeId(workplanId)
+                    : selectedNodeId!
+                }
+                viewData={showWorkplanInspector ? graph : selectedItem?.stage}
                 valueDataMap={valueDataMap}
                 onClose={onInspectorClose}
               />

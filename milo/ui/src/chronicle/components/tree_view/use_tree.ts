@@ -25,6 +25,15 @@ export interface UseTreeProps {
   graph: Graph;
   defaultExpandedDepth?: number;
   valueDataMap?: ReadonlyMap<string, ValueData>;
+  /**
+   * When true, prevents auto-selecting the first visible item on initial load
+   * (e.g. when an external entity such as the WorkPlan itself is selected).
+   */
+  suppressAutoSelect?: boolean;
+  /**
+   * Called whenever keyboard navigation updates the selected tree item.
+   */
+  onKeyboardSelect?: (key: string | null) => void;
 }
 
 /**
@@ -36,6 +45,8 @@ export function useTree({
   graph,
   defaultExpandedDepth = 2,
   valueDataMap,
+  suppressAutoSelect = false,
+  onKeyboardSelect,
 }: UseTreeProps) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -90,21 +101,48 @@ export function useTree({
     directMatches,
   );
 
-  // Ensure initial selection matches something visible
+  const hasInitializedSelectionRef = useRef(false);
+
+  const updateSelectedKey = useCallback((key: string | null) => {
+    hasInitializedSelectionRef.current = true;
+    setSelectedKey(key);
+  }, []);
+
+  // Ensure initial selection matches something visible, and recover if a
+  // previously selected item disappears due to filtering.
   useEffect(() => {
-    // If selection is lost (e.g. due to filter), select the first visible item
-    if (
-      visibleItems.length > 0 &&
-      (!selectedKey || !visibleItems.some((i) => i.key === selectedKey))
-    ) {
-      setSelectedKey(visibleItems[0].key);
+    if (suppressAutoSelect) {
+      hasInitializedSelectionRef.current = true;
+      return;
     }
-  }, [visibleItems, selectedKey]);
+    if (visibleItems.length > 0) {
+      if (!hasInitializedSelectionRef.current) {
+        hasInitializedSelectionRef.current = true;
+        if (!selectedKey) {
+          setSelectedKey(visibleItems[0].key);
+        }
+      } else if (
+        selectedKey &&
+        !visibleItems.some((i) => i.key === selectedKey)
+      ) {
+        setSelectedKey(visibleItems[0].key);
+      }
+    }
+  }, [visibleItems, selectedKey, suppressAutoSelect]);
+
+  const handleKeyboardSelectKey = useCallback(
+    (key: string | null) => {
+      hasInitializedSelectionRef.current = true;
+      setSelectedKey(key);
+      onKeyboardSelect?.(key);
+    },
+    [onKeyboardSelect],
+  );
 
   const { handleKeyDown } = useKeyboardNavigation(
     visibleItems,
     selectedKey,
-    setSelectedKey,
+    handleKeyboardSelectKey,
     expandedIds,
     setExpandedIds,
     graph,
@@ -128,7 +166,7 @@ export function useTree({
   return {
     visibleItems,
     selectedKey,
-    setSelectedKey,
+    setSelectedKey: updateSelectedKey,
     expandedIds,
     toggleKey,
     handleKeyDown,

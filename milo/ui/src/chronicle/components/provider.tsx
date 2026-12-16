@@ -43,6 +43,7 @@ import {
   DEMO_ENVIRONMENT_NAME,
   DEMO_WORKPLAN_ID,
   DetectionErrorType,
+  getWorkplanNodeId,
 } from './context';
 
 const DEMO_ENVIRONMENT: TurboCIEnvironment = {
@@ -240,11 +241,15 @@ function compareEnvironments(
 }
 
 /**
- * Hook to sync node selection with the URL query parameter `nodeId`.
+ * Hook to sync node and workplan selection with the URL query parameter `nodeId`.
+ * Keeps `selectedNodeId` strictly for Check/Stage nodes (`undefined` while the
+ * workplan itself is selected).
  */
-function useNodeSelection() {
+function useNodeSelection(workplanNodeId: string) {
   const [searchParams, setSearchParams] = useSyncedSearchParams();
-  const selectedNodeId = searchParams.get('nodeId') || undefined;
+  const rawNodeId = searchParams.get('nodeId') || undefined;
+  const isWorkplanSelected = !!workplanNodeId && rawNodeId === workplanNodeId;
+  const selectedNodeId = isWorkplanSelected ? undefined : rawNodeId;
 
   const setSelectedNodeId = useCallback(
     (id: string | undefined) => {
@@ -264,7 +269,30 @@ function useNodeSelection() {
     [setSearchParams],
   );
 
-  return { selectedNodeId, setSelectedNodeId };
+  const setIsWorkplanSelected = useCallback(
+    (selected: boolean) => {
+      setSearchParams(
+        (prev: URLSearchParams) => {
+          const next = new URLSearchParams(prev);
+          if (selected && workplanNodeId) {
+            next.set('nodeId', workplanNodeId);
+          } else if (prev.get('nodeId') === workplanNodeId) {
+            next.delete('nodeId');
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams, workplanNodeId],
+  );
+
+  return {
+    selectedNodeId,
+    setSelectedNodeId,
+    isWorkplanSelected,
+    setIsWorkplanSelected,
+  };
 }
 
 export function ChronicleContextProvider({
@@ -276,16 +304,20 @@ export function ChronicleContextProvider({
   const [workflowType, setWorkflowType] = useState<WorkflowType>(
     WorkflowType.ANDROID,
   );
-  const { selectedNodeId, setSelectedNodeId } = useNodeSelection();
+  const normalizedWorkplanId =
+    workplanId && workplanId.startsWith('L') && workplanId.length > 1
+      ? workplanId.substring(1)
+      : workplanId || '';
+  const {
+    selectedNodeId,
+    setSelectedNodeId,
+    isWorkplanSelected,
+    setIsWorkplanSelected,
+  } = useNodeSelection(getWorkplanNodeId(normalizedWorkplanId));
 
   if (!workplanId) {
     throw new Error('Invalid URL: Missing workplanId parameter.');
   }
-
-  const normalizedWorkplanId =
-    workplanId.startsWith('L') && workplanId.length > 1
-      ? workplanId.substring(1)
-      : workplanId;
 
   const useFakeData = normalizedWorkplanId === DEMO_WORKPLAN_ID;
 
@@ -570,6 +602,8 @@ export function ChronicleContextProvider({
       setWorkflowType,
       selectedNodeId,
       setSelectedNodeId,
+      isWorkplanSelected,
+      setIsWorkplanSelected,
       detecting,
       setDetecting,
       detectionFailed,
@@ -592,6 +626,8 @@ export function ChronicleContextProvider({
       setWorkflowType,
       selectedNodeId,
       setSelectedNodeId,
+      isWorkplanSelected,
+      setIsWorkplanSelected,
       detecting,
       setDetecting,
       detectionFailed,

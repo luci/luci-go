@@ -28,6 +28,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   KeyboardEvent,
@@ -39,7 +40,7 @@ import { Check } from '@/proto/turboci/graph/orchestrator/v1/check.pb';
 import { Stage } from '@/proto/turboci/graph/orchestrator/v1/stage.pb';
 
 import { CheckResultStatus, StageResultStatus } from '../../utils/check_utils';
-import { ChronicleContext } from '../context';
+import { ChronicleContext, getWorkplanNodeId } from '../context';
 import { InspectorPanel } from '../inspector_panel/inspector_panel';
 
 import {
@@ -377,7 +378,13 @@ const StyledInput = styled('input', {
 function Tree() {
   useDeclareTabId('tree');
 
-  const { graph: turboCiGraph, valueDataMap } = useContext(ChronicleContext);
+  const {
+    workplanId,
+    graph: turboCiGraph,
+    valueDataMap,
+    isWorkplanSelected,
+    setIsWorkplanSelected,
+  } = useContext(ChronicleContext);
 
   const graph = useMemo(() => {
     if (!turboCiGraph) return { nodes: {}, roots: [] };
@@ -390,6 +397,15 @@ function Tree() {
 
   const treeContainerRef = useRef<HTMLDivElement>(null);
 
+  const handleKeyboardSelect = useCallback(
+    (key: string | null) => {
+      if (key !== null && isWorkplanSelected) {
+        setIsWorkplanSelected(false);
+      }
+    },
+    [isWorkplanSelected, setIsWorkplanSelected],
+  );
+
   const {
     visibleItems,
     selectedKey,
@@ -399,7 +415,28 @@ function Tree() {
     handleKeyDown,
     searchQuery,
     setSearchQuery,
-  } = useTree({ graph, valueDataMap });
+  } = useTree({
+    graph,
+    valueDataMap,
+    suppressAutoSelect: isWorkplanSelected,
+    onKeyboardSelect: handleKeyboardSelect,
+  });
+
+  useEffect(() => {
+    if (isWorkplanSelected) {
+      setSelectedKey(null);
+    }
+  }, [isWorkplanSelected, setSelectedKey]);
+
+  const handleSelectTreeKey = useCallback(
+    (key: string) => {
+      if (isWorkplanSelected) {
+        setIsWorkplanSelected(false);
+      }
+      setSelectedKey(key);
+    },
+    [isWorkplanSelected, setIsWorkplanSelected, setSelectedKey],
+  );
 
   // Virtualizes the flattened tree list so only nodes currently in (or near) the viewport are mounted into the DOM.
   const rowVirtualizer = useVirtualizer({
@@ -425,7 +462,13 @@ function Tree() {
 
   const onInspectorClose = useCallback(() => {
     setSelectedKey(null);
-  }, [setSelectedKey]);
+    if (isWorkplanSelected) {
+      setIsWorkplanSelected(false);
+    }
+  }, [setSelectedKey, isWorkplanSelected, setIsWorkplanSelected]);
+
+  const showWorkplanInspector = isWorkplanSelected && !!turboCiGraph;
+  const showInspector = showWorkplanInspector || !!selectedNode;
 
   const onTreeKeyDown = (e: KeyboardEvent) => {
     // '/' to focus search
@@ -594,13 +637,15 @@ function Tree() {
                       index={virtualRow.index}
                       item={item}
                       node={node}
-                      isSelected={selectedKey === item.key}
+                      isSelected={
+                        !isWorkplanSelected && selectedKey === item.key
+                      }
                       isExpanded={expandedIds.has(item.id)}
                       subtreeSizeForRepeat={size}
                       treeContainerRef={treeContainerRef}
-                      onClick={() => setSelectedKey(item.key)}
+                      onClick={() => handleSelectTreeKey(item.key)}
                       onToggle={() => {
-                        setSelectedKey(item.key);
+                        handleSelectTreeKey(item.key);
                         toggleKey(item.key);
                       }}
                     />
@@ -613,7 +658,7 @@ function Tree() {
       </Box>
 
       {/* Right Column: Floating Inspector Panel */}
-      {selectedNode && (
+      {showInspector && (
         <Box
           component="aside"
           aria-label="Inspector Panel"
@@ -627,8 +672,12 @@ function Tree() {
           }}
         >
           <InspectorPanel
-            nodeId={selectedNode.id}
-            viewData={selectedNode.raw}
+            nodeId={
+              showWorkplanInspector
+                ? getWorkplanNodeId(workplanId)
+                : selectedNode!.id
+            }
+            viewData={showWorkplanInspector ? turboCiGraph : selectedNode!.raw}
             valueDataMap={valueDataMap}
             onClose={onInspectorClose}
           />

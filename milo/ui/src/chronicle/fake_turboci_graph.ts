@@ -247,17 +247,25 @@ export class FakeGraphGenerator {
   public generate(): WorkplanValueMap {
     this.resetState();
 
+    let realm = 'demo:android';
+    let workflowName = 'android_presubmit';
+
     switch (this.config.workflowType) {
       case WorkflowType.ANDROID:
         this.generateAndroid();
         break;
       case WorkflowType.BROWSER:
+        realm = 'demo:chromium';
+        workflowName = 'chromium_try';
         this.generateBrowser();
         break;
       case WorkflowType.BROWSER_FUTURE:
+        realm = 'demo:chromium';
+        workflowName = 'chromium_future';
         this.generateBrowserFuture();
         break;
       case WorkflowType.ANDROID_GIGANTIC_POSTSUBMIT:
+        workflowName = 'android_postsubmit';
         this.generateAndroid(200, 60);
         break;
       default:
@@ -271,6 +279,8 @@ export class FakeGraphGenerator {
       workplan: {
         identifier: this.workPlanId,
         version: this.nextRevision(),
+        realm,
+        workflowName,
         checks: Object.values(this.checkViews),
         stages: Object.values(this.stageViews),
       },

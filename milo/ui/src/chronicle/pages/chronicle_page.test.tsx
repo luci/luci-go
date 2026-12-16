@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useParams } from 'react-router';
 
 import { ANONYMOUS_IDENTITY } from '@/common/api/auth_state';
@@ -266,5 +266,46 @@ describe('ChroniclePage login warning when failing to retrieve content', () => {
       expect(link).toBeInTheDocument();
       expect(link).toHaveAttribute('href', 'http://go/turbo-ci-bug');
     });
+  });
+
+  it('toggles workplan selection when clicking the Workplan button in the top bar', async () => {
+    mockUseParams.mockReturnValue({ workplanId: 'demo' });
+
+    render(
+      <FakeContextProvider
+        routerOptions={{ initialEntries: ['/?nodeId=C_some_check'] }}
+      >
+        <FakeAuthStateProvider
+          value={{
+            identity: 'user:loggedInUser@example.com',
+            email: 'loggedInUser@example.com',
+          }}
+        >
+          <ChroniclePage />
+        </FakeAuthStateProvider>
+      </FakeContextProvider>,
+    );
+
+    const workplanButton = await screen.findByRole('button', {
+      name: 'Workplan',
+    });
+    expect(workplanButton).toBeEnabled();
+    expect(workplanButton).toHaveAttribute('aria-pressed', 'false');
+
+    // Clicking Workplan replaces the check selection with the workplan itself.
+    fireEvent.click(workplanButton);
+    expect(workplanButton).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'Tree' })).toHaveAttribute(
+      'href',
+      '/tree?nodeId=Ldemo',
+    );
+
+    // Clicking Workplan again clears selection.
+    fireEvent.click(workplanButton);
+    expect(workplanButton).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('tab', { name: 'Tree' })).toHaveAttribute(
+      'href',
+      '/tree',
+    );
   });
 });

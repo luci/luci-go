@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ReactNode, useContext } from 'react';
 import { useParams } from 'react-router';
 
@@ -23,6 +29,7 @@ import {
   ChronicleContext,
   DEMO_ENVIRONMENT_NAME,
   DEMO_WORKPLAN_ID,
+  getWorkplanNodeId,
 } from './context';
 import { EnvironmentSelectorDialog } from './environment_selector_dialog';
 import { ChronicleContextProvider } from './provider';
@@ -648,5 +655,69 @@ describe('ChronicleContextProvider', () => {
     await waitFor(() => {
       expect(screen.getByTestId('failed-envs')).toHaveTextContent('');
     });
+  });
+});
+
+describe('workplan selection', () => {
+  it('formats canonical workplan node IDs from bare and L-prefixed IDs', () => {
+    expect(getWorkplanNodeId('12345')).toBe('L12345');
+    expect(getWorkplanNodeId('L12345')).toBe('L12345');
+    expect(getWorkplanNodeId('demo')).toBe('Ldemo');
+    expect(getWorkplanNodeId('')).toBe('');
+  });
+
+  it('keeps selectedNodeId and isWorkplanSelected mutually exclusive via nodeId param', () => {
+    mockUseParams.mockReturnValue({ workplanId: DEMO_WORKPLAN_ID });
+
+    function SelectionProbe() {
+      const {
+        selectedNodeId,
+        setSelectedNodeId,
+        isWorkplanSelected,
+        setIsWorkplanSelected,
+      } = useContext(ChronicleContext);
+      return (
+        <div>
+          <span data-testid="node">{selectedNodeId ?? 'none'}</span>
+          <span data-testid="wp">{String(isWorkplanSelected)}</span>
+          <button onClick={() => setIsWorkplanSelected(true)}>select-wp</button>
+          <button onClick={() => setIsWorkplanSelected(false)}>clear-wp</button>
+          <button onClick={() => setSelectedNodeId('C1')}>select-node</button>
+          <button onClick={() => setSelectedNodeId(undefined)}>
+            clear-node
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <FakeContextProvider
+        routerOptions={{ initialEntries: ['/?nodeId=Ldemo'] }}
+      >
+        <ChronicleContextProvider>
+          <SelectionProbe />
+        </ChronicleContextProvider>
+      </FakeContextProvider>,
+    );
+
+    // Workplan ID in URL exposes isWorkplanSelected=true and hides it from selectedNodeId.
+    expect(screen.getByTestId('wp')).toHaveTextContent('true');
+    expect(screen.getByTestId('node')).toHaveTextContent('none');
+
+    // Selecting a node clears isWorkplanSelected.
+    fireEvent.click(screen.getByText('select-node'));
+    expect(screen.getByTestId('wp')).toHaveTextContent('false');
+    expect(screen.getByTestId('node')).toHaveTextContent('C1');
+
+    // Clearing workplan selection leaves an active node selected.
+    fireEvent.click(screen.getByText('clear-wp'));
+    expect(screen.getByTestId('node')).toHaveTextContent('C1');
+
+    // Selecting the workplan replaces the node; clearing nodeId clears the workplan too.
+    fireEvent.click(screen.getByText('select-wp'));
+    expect(screen.getByTestId('wp')).toHaveTextContent('true');
+    expect(screen.getByTestId('node')).toHaveTextContent('none');
+    fireEvent.click(screen.getByText('clear-node'));
+    expect(screen.getByTestId('wp')).toHaveTextContent('false');
   });
 });

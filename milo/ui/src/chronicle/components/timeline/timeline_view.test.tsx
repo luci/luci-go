@@ -60,6 +60,8 @@ const mockContext: ChronicleContextType = {
   setWorkflowType: jest.fn(),
   selectedNodeId: undefined,
   setSelectedNodeId: jest.fn(),
+  isWorkplanSelected: false,
+  setIsWorkplanSelected: jest.fn(),
   detecting: false,
   setDetecting: jest.fn(),
   detectionFailed: false,
@@ -402,5 +404,51 @@ describe('TimelineView', () => {
     expect(titles).toContain(
       'Attempt 1: Build foo for node N1 compile (2 min)',
     );
+  });
+
+  it('renders Workplan Details in InspectorPanel with stages unselected when workplan is selected', () => {
+    const stage = createTestStage();
+    const valueDataMap = createTestValueDataMap();
+    const graph: WorkPlan = WorkPlan.create({
+      identifier: { id: 'demo' },
+      realm: 'demo:android',
+      workflowName: 'android_presubmit',
+      stages: [stage],
+      checks: [],
+    });
+    const setSelectedNodeId = jest.fn();
+
+    const { container } = render(
+      <FakeContextProvider>
+        <VirtuosoMockContext.Provider
+          value={{ viewportHeight: 800, itemHeight: 30 }}
+        >
+          <ChronicleContext.Provider
+            value={{
+              ...mockContext,
+              graph,
+              valueDataMap,
+              isWorkplanSelected: true,
+              setSelectedNodeId,
+            }}
+          >
+            <TimelineView />
+          </ChronicleContext.Provider>
+        </VirtuosoMockContext.Provider>
+      </FakeContextProvider>,
+    );
+
+    expect(screen.getByText('Workplan Details')).toBeInTheDocument();
+    expect(screen.getByText('demo:android')).toBeInTheDocument();
+    expect(screen.getByText('android_presubmit')).toBeInTheDocument();
+
+    // Stage row and bar should not use selected styles.
+    const rects = container.querySelectorAll('rect');
+    expect(rects[0]).not.toHaveAttribute('fill', SELECTED_BAR_STYLE.fill);
+    expect(rects[1]).not.toHaveAttribute('fill', SELECTED_BAR_STYLE.fill);
+
+    // Clicking a stage switches selection to that stage.
+    fireEvent.click(screen.getByText('build fastbuild'));
+    expect(setSelectedNodeId).toHaveBeenCalledWith('stage-uuid-1234');
   });
 });
