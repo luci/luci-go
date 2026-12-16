@@ -19,7 +19,6 @@ import (
 	"sort"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -58,7 +57,7 @@ func TestRealms(t *testing.T) {
 	registered := realms.RegisteredPermissions()
 	delete(registered, permIgnored)
 
-	ftt.Run("Works", t, func(t *ftt.Test) {
+	t.Run("Works", func(t *testing.T) {
 		r, err := Build(&protocol.Realms{
 			ApiVersion: ExpectedAPIVersion,
 			Permissions: []*protocol.Permission{
@@ -228,7 +227,7 @@ func TestRealms(t *testing.T) {
 		assert.Loosely(t, ok, should.BeFalse)
 	})
 
-	ftt.Run("Conditional bindings", t, func(t *ftt.Test) {
+	t.Run("Conditional bindings", func(t *testing.T) {
 		r, err := Build(&protocol.Realms{
 			ApiVersion: ExpectedAPIVersion,
 			Permissions: []*protocol.Permission{

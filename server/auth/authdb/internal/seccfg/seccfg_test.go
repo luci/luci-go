@@ -19,7 +19,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -27,13 +26,13 @@ import (
 )
 
 func TestSecurityConfig(t *testing.T) {
-	ftt.Run("Empty", t, func(t *ftt.Test) {
+	t.Run("Empty", func(t *testing.T) {
 		cfg, err := Parse(nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, cfg.IsInternalService("something.example.com"), should.BeFalse)
 	})
 
-	ftt.Run("IsInternalService works", t, func(t *ftt.Test) {
+	t.Run("IsInternalService works", func(t *testing.T) {
 		blob, _ := proto.Marshal(&protocol.SecurityConfig{
 			InternalServiceRegexp: []string{
 				`(.*-dot-)?i1\.example\.com`,
