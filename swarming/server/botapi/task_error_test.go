@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -42,14 +41,19 @@ import (
 func TestTaskError(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	const (
+		botID  = "bot-id"
+		taskID = "65aba3a3e6b99200"
+	)
+
+	setup := func(t *testing.T) func(req *TaskErrorRequest, clientError *tasks.ClientError) {
+		t.Helper()
+
 		now := time.Date(2044, time.February, 3, 4, 5, 0, 0, time.UTC)
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, now)
 		ctx, _ = tsmon.WithDummyInMemory(ctx)
 
-		botID := "bot-id"
-		taskID := "65aba3a3e6b99200"
 		reqKey, err := model.TaskIDToRequestKey(ctx, taskID)
 		assert.NoErr(t, err)
 
@@ -81,7 +85,8 @@ func TestTaskError(t *testing.T) {
 				}, nil)
 			},
 		}
-		call := func(req *TaskErrorRequest, clientError *tasks.ClientError) {
+		return func(req *TaskErrorRequest, clientError *tasks.ClientError) {
+			t.Helper()
 			srv.tasksManager = &tasks.MockedManager{
 				CompleteTxnMock: func(ctx context.Context, op *tasks.CompleteOp) (*tasks.CompleteTxnOutcome, error) {
 					assert.That(t, op.ClientError, should.Match(clientError))
@@ -104,36 +109,18 @@ func TestTaskError(t *testing.T) {
 			assert.NoErr(t, err)
 			assert.Loosely(t, resp, should.NotBeNil)
 		}
+	}
 
-		t.Run("with_client_error", func(t *ftt.Test) {
-			req := &TaskErrorRequest{
-				TaskID:  taskID,
-				Message: "boom",
-				ClientError: &ClientError{
-					MissingCAS: []CASReference{
-						{
-							Instance: "instance",
-							Digest:   "hash/3",
-						},
-					},
-					MissingCIPD: []model.CIPDPackage{
-						{
-							PackageName: "package",
-							Version:     "version",
-							Path:        "path",
-						},
-					},
-				},
-			}
-
-			clientError := &tasks.ClientError{
-				MissingCAS: []model.CASReference{
+	t.Run("with_client_error", func(t *testing.T) {
+		call := setup(t)
+		req := &TaskErrorRequest{
+			TaskID:  taskID,
+			Message: "boom",
+			ClientError: &ClientError{
+				MissingCAS: []CASReference{
 					{
-						CASInstance: "instance",
-						Digest: model.CASDigest{
-							Hash:      "hash",
-							SizeBytes: int64(3),
-						},
+						Instance: "instance",
+						Digest:   "hash/3",
 					},
 				},
 				MissingCIPD: []model.CIPDPackage{
@@ -143,22 +130,42 @@ func TestTaskError(t *testing.T) {
 						Path:        "path",
 					},
 				},
-			}
+			},
+		}
 
-			call(req, clientError)
-		})
-
-		t.Run("with_empty_client_error", func(t *ftt.Test) {
-			req := &TaskErrorRequest{
-				TaskID:  taskID,
-				Message: "boom",
-				ClientError: &ClientError{
-					MissingCAS:  []CASReference{},
-					MissingCIPD: []model.CIPDPackage{},
+		clientError := &tasks.ClientError{
+			MissingCAS: []model.CASReference{
+				{
+					CASInstance: "instance",
+					Digest: model.CASDigest{
+						Hash:      "hash",
+						SizeBytes: int64(3),
+					},
 				},
-			}
+			},
+			MissingCIPD: []model.CIPDPackage{
+				{
+					PackageName: "package",
+					Version:     "version",
+					Path:        "path",
+				},
+			},
+		}
 
-			call(req, nil)
-		})
+		call(req, clientError)
+	})
+
+	t.Run("with_empty_client_error", func(t *testing.T) {
+		call := setup(t)
+		req := &TaskErrorRequest{
+			TaskID:  taskID,
+			Message: "boom",
+			ClientError: &ClientError{
+				MissingCAS:  []CASReference{},
+				MissingCIPD: []model.CIPDPackage{},
+			},
+		}
+
+		call(req, nil)
 	})
 }

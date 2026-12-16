@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/common/tsmon"
@@ -280,7 +279,19 @@ func TestProcessTaskUpdate(t *testing.T) {
 		assert.That(t, complete.PerformanceStats, should.Match(perfStats))
 	})
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type mockFixture struct {
+		now    time.Time
+		ctx    context.Context
+		srv    *BotAPIServer
+		botID  string
+		taskID string
+		runID  string
+		call   func(req *TaskUpdateRequest, botLastSeen time.Time) (*TaskUpdateResponse, error)
+	}
+
+	setupMocks := func(t *testing.T) *mockFixture {
+		t.Helper()
+
 		now := time.Date(2044, time.February, 3, 4, 5, 0, 0, time.UTC)
 		ctx := memory.Use(context.Background())
 		ctx, _ = testclock.UseTime(ctx, now)
@@ -290,7 +301,7 @@ func TestProcessTaskUpdate(t *testing.T) {
 			Active: []byte("secret"),
 		})
 
-		srv := BotAPIServer{
+		srv := &BotAPIServer{
 			cfg:        cfgtest.MockConfigs(ctx, cfgtest.NewMockedConfigs()),
 			hmacSecret: secret,
 			version:    "server-ver",
@@ -328,176 +339,193 @@ func TestProcessTaskUpdate(t *testing.T) {
 			return resp.(*TaskUpdateResponse), nil
 		}
 
-		t.Run("completeTask", func(t *ftt.Test) {
-			reqKey, err := model.TaskIDToRequestKey(ctx, taskID)
-			assert.NoErr(t, err)
+		return &mockFixture{
+			now:    now,
+			ctx:    ctx,
+			srv:    srv,
+			botID:  botID,
+			taskID: taskID,
+			runID:  runID,
+			call:   call,
+		}
+	}
+
+	t.Run("completeTask", func(t *testing.T) {
+		setupComplete := func(t *testing.T, outcome *tasks.CompleteTxnOutcome, err error, proceed bool) *mockFixture {
+			t.Helper()
+			f := setupMocks(t)
+			reqKey, keyErr := model.TaskIDToRequestKey(f.ctx, f.taskID)
+			assert.NoErr(t, keyErr)
 			tr := &model.TaskRequest{
 				Key: reqKey,
 			}
-			assert.NoErr(t, datastore.Put(ctx, tr))
+			assert.NoErr(t, datastore.Put(f.ctx, tr))
 
-			submit := func(outcome *tasks.CompleteTxnOutcome, err error, proceed bool) {
-				srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
-					return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-						res, err := u.Prepare(ctx, &model.BotInfo{
-							Key: model.BotInfoKey(ctx, u.BotID),
-						})
-						if res != nil {
-							assert.That(t, res.Proceed, should.BeTrue)
-							assert.That(t, res.EventType, should.Equal(outcome.BotEventType))
-						}
-						return err
-					}, nil)
-				}
-
-				srv.tasksManager = &tasks.MockedManager{
-					CompleteTxnMock: func(ctx context.Context, op *tasks.CompleteOp) (*tasks.CompleteTxnOutcome, error) {
-						return outcome, err
-					},
-				}
+			f.srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
+				return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+					res, err := u.Prepare(ctx, &model.BotInfo{
+						Key: model.BotInfoKey(ctx, u.BotID),
+					})
+					if res != nil {
+						assert.That(t, res.Proceed, should.BeTrue)
+						assert.That(t, res.EventType, should.Equal(outcome.BotEventType))
+					}
+					return err
+				}, nil)
 			}
-			t.Run("normal-completion", func(t *ftt.Test) {
-				submit(&tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskCompleted}, nil, true)
-				req := &TaskUpdateRequest{
-					TaskID:      taskID,
-					ExitCode:    int64Ptr(1),
-					Duration:    float64Ptr(3600),
-					BotOverhead: float64Ptr(100),
-				}
-				resp, err := call(req, now.Add(-time.Second))
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeFalse)
-			})
-			t.Run("task-canceled", func(t *ftt.Test) {
-				submit(&tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskCompleted}, nil, true)
-				req := &TaskUpdateRequest{
-					TaskID:   taskID,
-					Canceled: true,
-				}
-				resp, err := call(req, now.Add(-time.Second))
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeFalse)
-			})
 
-			t.Run("task-killed", func(t *ftt.Test) {
-				submit(&tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskKilled}, nil, true)
-				req := &TaskUpdateRequest{
-					TaskID:      taskID,
-					ExitCode:    int64Ptr(1),
-					Duration:    float64Ptr(3600),
-					BotOverhead: float64Ptr(100),
-				}
-				resp, err := call(req, now.Add(-time.Second))
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeFalse)
-			})
+			f.srv.tasksManager = &tasks.MockedManager{
+				CompleteTxnMock: func(ctx context.Context, op *tasks.CompleteOp) (*tasks.CompleteTxnOutcome, error) {
+					return outcome, err
+				},
+			}
+			return f
+		}
 
-			t.Run("failed_to_complete", func(t *ftt.Test) {
-				submit(nil, status.Errorf(codes.InvalidArgument, "task %q is not running by bot %q", runID, botID), false)
-				req := &TaskUpdateRequest{
-					TaskID:      taskID,
-					ExitCode:    int64Ptr(1),
-					Duration:    float64Ptr(3600),
-					BotOverhead: float64Ptr(100),
-				}
-				_, err := call(req, now.Add(-time.Second))
-				assert.That(t, err, should.ErrLike(`task "65aba3a3e6b99201" is not running by bot "bot-id"`))
-				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-
-			t.Run("retry_on_normal_completion", func(t *ftt.Test) {
-				submit(&tasks.CompleteTxnOutcome{Updated: false}, nil, false)
-				req := &TaskUpdateRequest{
-					TaskID:      taskID,
-					ExitCode:    int64Ptr(1),
-					Duration:    float64Ptr(3600),
-					BotOverhead: float64Ptr(100),
-				}
-				resp, err := call(req, now.Add(-time.Second))
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeFalse)
-			})
+		t.Run("normal-completion", func(t *testing.T) {
+			f := setupComplete(t, &tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskCompleted}, nil, true)
+			req := &TaskUpdateRequest{
+				TaskID:      f.taskID,
+				ExitCode:    int64Ptr(1),
+				Duration:    float64Ptr(3600),
+				BotOverhead: float64Ptr(100),
+			}
+			resp, err := f.call(req, f.now.Add(-time.Second))
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeFalse)
+		})
+		t.Run("task-canceled", func(t *testing.T) {
+			f := setupComplete(t, &tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskCompleted}, nil, true)
+			req := &TaskUpdateRequest{
+				TaskID:   f.taskID,
+				Canceled: true,
+			}
+			resp, err := f.call(req, f.now.Add(-time.Second))
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeFalse)
 		})
 
-		t.Run("updateTask", func(t *ftt.Test) {
-			updateTask := func(outcome *tasks.UpdateTxnOutcome, err error) {
-				srv.tasksManager = &tasks.MockedManager{
-					UpdateTxnMock: func(ctx context.Context, op *tasks.UpdateOp) (*tasks.UpdateTxnOutcome, error) {
-						return outcome, err
-					},
-				}
+		t.Run("task-killed", func(t *testing.T) {
+			f := setupComplete(t, &tasks.CompleteTxnOutcome{Updated: true, BotEventType: model.BotEventTaskKilled}, nil, true)
+			req := &TaskUpdateRequest{
+				TaskID:      f.taskID,
+				ExitCode:    int64Ptr(1),
+				Duration:    float64Ptr(3600),
+				BotOverhead: float64Ptr(100),
+			}
+			resp, err := f.call(req, f.now.Add(-time.Second))
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeFalse)
+		})
+
+		t.Run("failed_to_complete", func(t *testing.T) {
+			f := setupComplete(t, nil, status.Errorf(codes.InvalidArgument, "task %q is not running by bot %q", "65aba3a3e6b99201", "bot-id"), false)
+			req := &TaskUpdateRequest{
+				TaskID:      f.taskID,
+				ExitCode:    int64Ptr(1),
+				Duration:    float64Ptr(3600),
+				BotOverhead: float64Ptr(100),
+			}
+			_, err := f.call(req, f.now.Add(-time.Second))
+			assert.That(t, err, should.ErrLike(`task "65aba3a3e6b99201" is not running by bot "bot-id"`))
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("retry_on_normal_completion", func(t *testing.T) {
+			f := setupComplete(t, &tasks.CompleteTxnOutcome{Updated: false}, nil, false)
+			req := &TaskUpdateRequest{
+				TaskID:      f.taskID,
+				ExitCode:    int64Ptr(1),
+				Duration:    float64Ptr(3600),
+				BotOverhead: float64Ptr(100),
+			}
+			resp, err := f.call(req, f.now.Add(-time.Second))
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeFalse)
+		})
+	})
+
+	t.Run("updateTask", func(t *testing.T) {
+		setupUpdate := func(t *testing.T, outcome *tasks.UpdateTxnOutcome, err error) *mockFixture {
+			t.Helper()
+			f := setupMocks(t)
+			f.srv.tasksManager = &tasks.MockedManager{
+				UpdateTxnMock: func(ctx context.Context, op *tasks.UpdateOp) (*tasks.UpdateTxnOutcome, error) {
+					return outcome, err
+				},
+			}
+			return f
+		}
+
+		t.Run("fail_to_update_task", func(t *testing.T) {
+			f := setupUpdate(t, nil, status.Errorf(codes.InvalidArgument, "task %q is not running by bot %q", "65aba3a3e6b99201", "bot-id"))
+			req := &TaskUpdateRequest{
+				TaskID: f.taskID,
+			}
+			_, err := f.call(req, f.now.Add(-time.Second))
+			assert.That(t, err, should.ErrLike(`task "65aba3a3e6b99201" is not running by bot "bot-id"`))
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+		t.Run("OK_update_bot_last_seen", func(t *testing.T) {
+			f := setupUpdate(t, &tasks.UpdateTxnOutcome{MustStop: false}, nil)
+			f.srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
+				return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
+					botInfo := &model.BotInfo{
+						Key: model.BotInfoKey(ctx, u.BotID),
+					}
+					assert.NoErr(t, datastore.Get(ctx, botInfo))
+					botInfo.LastSeen.Set(f.now)
+					assert.NoErr(t, datastore.Put(ctx, botInfo))
+					return nil
+				}, nil)
 			}
 
-			t.Run("fail_to_update_task", func(t *ftt.Test) {
-				updateTask(nil, status.Errorf(codes.InvalidArgument, "task %q is not running by bot %q", runID, botID))
-				req := &TaskUpdateRequest{
-					TaskID: taskID,
-				}
-				_, err := call(req, now.Add(-time.Second))
-				assert.That(t, err, should.ErrLike(`task "65aba3a3e6b99201" is not running by bot "bot-id"`))
-				assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
-			})
-			t.Run("OK_update_bot_last_seen", func(t *ftt.Test) {
-				updateTask(&tasks.UpdateTxnOutcome{MustStop: false}, nil)
-				srv.submitUpdate = func(ctx context.Context, u *botinfo.Update) error {
-					return datastore.RunInTransaction(ctx, func(ctx context.Context) error {
-						botInfo := &model.BotInfo{
-							Key: model.BotInfoKey(ctx, u.BotID),
-						}
-						assert.NoErr(t, datastore.Get(ctx, botInfo))
-						botInfo.LastSeen.Set(now)
-						assert.NoErr(t, datastore.Put(ctx, botInfo))
-						return nil
-					}, nil)
-				}
+			lastSeen := f.now.Add(-time.Minute)
+			botInfo := &model.BotInfo{
+				Key: model.BotInfoKey(f.ctx, f.botID),
+				BotCommon: model.BotCommon{
+					LastSeen: datastore.NewUnindexedOptional(lastSeen),
+				},
+			}
+			assert.NoErr(t, datastore.Put(f.ctx, botInfo))
+			req := &TaskUpdateRequest{
+				TaskID: f.taskID,
+			}
+			resp, err := f.call(req, lastSeen)
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeFalse)
 
-				lastSeen := now.Add(-time.Minute)
-				botInfo := &model.BotInfo{
-					Key: model.BotInfoKey(ctx, botID),
-					BotCommon: model.BotCommon{
-						LastSeen: datastore.NewUnindexedOptional(lastSeen),
-					},
-				}
-				assert.NoErr(t, datastore.Put(ctx, botInfo))
-				req := &TaskUpdateRequest{
-					TaskID: taskID,
-				}
-				resp, err := call(req, lastSeen)
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeFalse)
+			assert.NoErr(t, datastore.Get(f.ctx, botInfo))
+			assert.That(t, botInfo.LastSeen.Get(), should.Match(f.now))
+		})
 
-				assert.NoErr(t, datastore.Get(ctx, botInfo))
-				assert.That(t, botInfo.LastSeen.Get(), should.Match(now))
-			})
+		t.Run("OK_skip_update_bot_last_seen", func(t *testing.T) {
+			f := setupUpdate(t, &tasks.UpdateTxnOutcome{MustStop: true, StopReason: "Killing task"}, nil)
+			// srv.submitUpdate is not called.
+			lastSeen := f.now.Add(-10 * time.Second)
+			botInfo := &model.BotInfo{
+				Key: model.BotInfoKey(f.ctx, f.botID),
+				BotCommon: model.BotCommon{
+					LastSeen: datastore.NewUnindexedOptional(lastSeen),
+				},
+			}
+			assert.NoErr(t, datastore.Put(f.ctx, botInfo))
+			req := &TaskUpdateRequest{
+				TaskID: f.taskID,
+			}
+			resp, err := f.call(req, lastSeen)
+			assert.NoErr(t, err)
+			assert.That(t, resp.OK, should.BeTrue)
+			assert.That(t, resp.MustStop, should.BeTrue)
+			assert.That(t, resp.StopReason, should.Equal("Killing task"))
 
-			t.Run("OK_skip_update_bot_last_seen", func(t *ftt.Test) {
-				updateTask(&tasks.UpdateTxnOutcome{MustStop: true, StopReason: "Killing task"}, nil)
-				// srv.submitUpdate is not called.
-				lastSeen := now.Add(-10 * time.Second)
-				botInfo := &model.BotInfo{
-					Key: model.BotInfoKey(ctx, botID),
-					BotCommon: model.BotCommon{
-						LastSeen: datastore.NewUnindexedOptional(lastSeen),
-					},
-				}
-				assert.NoErr(t, datastore.Put(ctx, botInfo))
-				req := &TaskUpdateRequest{
-					TaskID: taskID,
-				}
-				resp, err := call(req, lastSeen)
-				assert.NoErr(t, err)
-				assert.That(t, resp.OK, should.BeTrue)
-				assert.That(t, resp.MustStop, should.BeTrue)
-				assert.That(t, resp.StopReason, should.Equal("Killing task"))
-
-				assert.NoErr(t, datastore.Get(ctx, botInfo))
-				assert.That(t, botInfo.LastSeen.Get(), should.Match(lastSeen))
-			})
+			assert.NoErr(t, datastore.Get(f.ctx, botInfo))
+			assert.That(t, botInfo.LastSeen.Get(), should.Match(lastSeen))
 		})
 	})
 }

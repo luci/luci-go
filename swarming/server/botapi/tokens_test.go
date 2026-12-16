@@ -31,7 +31,6 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/data/rand/cryptorand"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -62,7 +61,16 @@ func TestTaskTokens(t *testing.T) {
 
 	var testTokenExpiry = time.Date(2044, time.February, 3, 4, 5, 0, 0, time.UTC)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type taskFixture struct {
+		ctx          context.Context
+		srv          *BotAPIServer
+		mockedMinter *mockedMinter
+		mockTask     func(serviceAccount, realm string) string
+	}
+
+	setup := func(t *testing.T) *taskFixture {
+		t.Helper()
+
 		ctx := memory.Use(context.Background())
 		ctx = auth.WithState(ctx, &authtest.FakeState{
 			Identity: identity.AnonymousIdentity,
@@ -72,7 +80,7 @@ func TestTaskTokens(t *testing.T) {
 		})
 		ctx = cryptorand.MockForTest(ctx, 1) // for generating task IDs
 
-		mockedMinter := &mockedMinter{
+		minter := &mockedMinter{
 			tokenValue:  testToken,
 			tokenExpiry: testTokenExpiry,
 		}
@@ -83,11 +91,12 @@ func TestTaskTokens(t *testing.T) {
 			version: "swarming-ver",
 			tokenServerClient: func(ctx context.Context, realm string) (minterpb.TokenMinterClient, error) {
 				assert.That(t, realm, should.Equal(testTaskRealm))
-				return mockedMinter, nil
+				return minter, nil
 			},
 		}
 
 		mockTask := func(serviceAccount, realm string) string {
+			t.Helper()
 			ent := &model.TaskRequest{
 				Key:            model.NewTaskRequestKey(ctx),
 				ServiceAccount: serviceAccount,
@@ -98,225 +107,244 @@ func TestTaskTokens(t *testing.T) {
 			return model.RequestKeyToTaskID(ent.Key, model.AsRunResult)
 		}
 
-		t.Run("OAuth token", func(t *ftt.Test) {
-			call := func(currentTaskID string, req *TokenRequest) (*TokenResponse, error) {
-				r, err := srv.OAuthToken(ctx, req, &botsrv.Request{
-					Session: &internalspb.Session{
-						BotId: testBotID,
-					},
-					CurrentTaskID: currentTaskID,
-				})
-				if err != nil {
-					return nil, err
-				}
-				return r.(*TokenResponse), nil
-			}
+		return &taskFixture{
+			ctx:          ctx,
+			srv:          srv,
+			mockedMinter: minter,
+			mockTask:     mockTask,
+		}
+	}
 
-			t.Run("OK: empty, bot, none", func(t *ftt.Test) {
-				for _, acc := range []string{"", "bot", "none"} {
-					taskID := mockTask(acc, testTaskRealm)
-					r, err := call(taskID, &TokenRequest{
-						AccountID: "task",
-						TaskID:    taskID,
-						Scopes:    []string{"some-scope"},
-					})
-					assert.NoErr(t, err)
-
-					expected := acc
-					if expected == "" {
-						expected = "none"
-					}
-					assert.That(t, r, should.Match(&TokenResponse{
-						ServiceAccount: expected,
-					}))
-				}
+	t.Run("OAuth token", func(t *testing.T) {
+		call := func(f *taskFixture, currentTaskID string, req *TokenRequest) (*TokenResponse, error) {
+			r, err := f.srv.OAuthToken(f.ctx, req, &botsrv.Request{
+				Session: &internalspb.Session{
+					BotId: testBotID,
+				},
+				CurrentTaskID: currentTaskID,
 			})
+			if err != nil {
+				return nil, err
+			}
+			return r.(*TokenResponse), nil
+		}
 
-			t.Run("OK: actual account", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				r, err := call(taskID, &TokenRequest{
+		t.Run("OK: empty, bot, none", func(t *testing.T) {
+			f := setup(t)
+			for _, acc := range []string{"", "bot", "none"} {
+				taskID := f.mockTask(acc, testTaskRealm)
+				r, err := call(f, taskID, &TokenRequest{
 					AccountID: "task",
 					TaskID:    taskID,
-					Scopes:    []string{"some-scope1", "some-scope2"},
+					Scopes:    []string{"some-scope"},
 				})
 				assert.NoErr(t, err)
 
+				expected := acc
+				if expected == "" {
+					expected = "none"
+				}
 				assert.That(t, r, should.Match(&TokenResponse{
-					ServiceAccount: testTaskSA,
-					AccessToken:    testToken,
-					Expiry:         testTokenExpiry.Unix(),
+					ServiceAccount: expected,
 				}))
-
-				assert.That(t, mockedMinter.req, should.Match(&minterpb.MintServiceAccountTokenRequest{
-					TokenKind:           minterpb.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
-					ServiceAccount:      testTaskSA,
-					Realm:               testTaskRealm,
-					OauthScope:          []string{"some-scope1", "some-scope2"},
-					MinValidityDuration: int64(minTokenTTL.Seconds()),
-					AuditTags: []string{
-						"swarming:bot_id:" + testBotID,
-						"swarming:task_id:" + taskID,
-						"swarming:task_name:" + testTaskName,
-						"swarming:trace_id:00000000000000000000000000000000",
-						"swarming:service_version:swarming-proj/swarming-ver",
-					},
-				}))
-			})
-
-			t.Run("No scopes", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"scopes" are required`))
-			})
-
-			t.Run("Unexpected audience", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-					Scopes:    []string{"some-scope"},
-					Audience:  "huh",
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"audience" must not be used`))
-			})
-
-			t.Run("Unrecognized account ID", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "huh",
-					TaskID:    taskID,
-					Scopes:    []string{"some-scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"account_id" must be either "system" or "task"`))
-			})
-
-			t.Run("No task ID", func(t *ftt.Test) {
-				_, err := call(testTaskSA, &TokenRequest{
-					AccountID: "task",
-					Scopes:    []string{"some-scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"task_id" is required`))
-			})
-
-			t.Run("Malformed task ID", func(t *ftt.Test) {
-				_, err := call(testTaskSA, &TokenRequest{
-					AccountID: "task",
-					TaskID:    "huh",
-					Scopes:    []string{"some-scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`bad task ID`))
-			})
-
-			t.Run("Wrong task ID", func(t *ftt.Test) {
-				taskID1 := mockTask(testTaskSA, testTaskRealm)
-				taskID2 := mockTask(testTaskSA, testTaskRealm)
-
-				_, err := call(taskID1, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID2,
-					Scopes:    []string{"some-scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`the bot is not executing this task`))
-			})
-
-			t.Run("Revoked permission", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, "some:unknown-realm")
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-					Scopes:    []string{"some-scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.PermissionDenied))
-				assert.That(t, err, should.ErrLike(`the service account "task-sa@example.com" doesn't have permission "swarming.tasks.actAs" in the realm "some:unknown-realm"`))
-			})
+			}
 		})
 
-		t.Run("ID token", func(t *ftt.Test) {
-			call := func(currentTaskID string, req *TokenRequest) (*TokenResponse, error) {
-				r, err := srv.IDToken(ctx, req, &botsrv.Request{
-					Session: &internalspb.Session{
-						BotId: testBotID,
-					},
-					CurrentTaskID: currentTaskID,
-				})
-				if err != nil {
-					return nil, err
-				}
-				return r.(*TokenResponse), nil
+		t.Run("OK: actual account", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			r, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+				Scopes:    []string{"some-scope1", "some-scope2"},
+			})
+			assert.NoErr(t, err)
+
+			assert.That(t, r, should.Match(&TokenResponse{
+				ServiceAccount: testTaskSA,
+				AccessToken:    testToken,
+				Expiry:         testTokenExpiry.Unix(),
+			}))
+
+			assert.That(t, f.mockedMinter.req, should.Match(&minterpb.MintServiceAccountTokenRequest{
+				TokenKind:           minterpb.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ACCESS_TOKEN,
+				ServiceAccount:      testTaskSA,
+				Realm:               testTaskRealm,
+				OauthScope:          []string{"some-scope1", "some-scope2"},
+				MinValidityDuration: int64(minTokenTTL.Seconds()),
+				AuditTags: []string{
+					"swarming:bot_id:" + testBotID,
+					"swarming:task_id:" + taskID,
+					"swarming:task_name:" + testTaskName,
+					"swarming:trace_id:00000000000000000000000000000000",
+					"swarming:service_version:swarming-proj/swarming-ver",
+				},
+			}))
+		})
+
+		t.Run("No scopes", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"scopes" are required`))
+		})
+
+		t.Run("Unexpected audience", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+				Scopes:    []string{"some-scope"},
+				Audience:  "huh",
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"audience" must not be used`))
+		})
+
+		t.Run("Unrecognized account ID", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "huh",
+				TaskID:    taskID,
+				Scopes:    []string{"some-scope"},
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"account_id" must be either "system" or "task"`))
+		})
+
+		t.Run("No task ID", func(t *testing.T) {
+			f := setup(t)
+			_, err := call(f, testTaskSA, &TokenRequest{
+				AccountID: "task",
+				Scopes:    []string{"some-scope"},
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"task_id" is required`))
+		})
+
+		t.Run("Malformed task ID", func(t *testing.T) {
+			f := setup(t)
+			_, err := call(f, testTaskSA, &TokenRequest{
+				AccountID: "task",
+				TaskID:    "huh",
+				Scopes:    []string{"some-scope"},
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`bad task ID`))
+		})
+
+		t.Run("Wrong task ID", func(t *testing.T) {
+			f := setup(t)
+			taskID1 := f.mockTask(testTaskSA, testTaskRealm)
+			taskID2 := f.mockTask(testTaskSA, testTaskRealm)
+
+			_, err := call(f, taskID1, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID2,
+				Scopes:    []string{"some-scope"},
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`the bot is not executing this task`))
+		})
+
+		t.Run("Revoked permission", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, "some:unknown-realm")
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+				Scopes:    []string{"some-scope"},
+			})
+
+			assert.That(t, status.Code(err), should.Equal(codes.PermissionDenied))
+			assert.That(t, err, should.ErrLike(`the service account "task-sa@example.com" doesn't have permission "swarming.tasks.actAs" in the realm "some:unknown-realm"`))
+		})
+	})
+
+	t.Run("ID token", func(t *testing.T) {
+		call := func(f *taskFixture, currentTaskID string, req *TokenRequest) (*TokenResponse, error) {
+			r, err := f.srv.IDToken(f.ctx, req, &botsrv.Request{
+				Session: &internalspb.Session{
+					BotId: testBotID,
+				},
+				CurrentTaskID: currentTaskID,
+			})
+			if err != nil {
+				return nil, err
 			}
+			return r.(*TokenResponse), nil
+		}
 
-			// Only test code paths which are different from the OAuth token case.
+		// Only test code paths which are different from the OAuth token case.
 
-			t.Run("OK: actual account", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				r, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-					Audience:  "audience",
-				})
-				assert.NoErr(t, err)
+		t.Run("OK: actual account", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			r, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+				Audience:  "audience",
+			})
+			assert.NoErr(t, err)
 
-				assert.That(t, r, should.Match(&TokenResponse{
-					ServiceAccount: testTaskSA,
-					IDToken:        testToken,
-					Expiry:         testTokenExpiry.Unix(),
-				}))
+			assert.That(t, r, should.Match(&TokenResponse{
+				ServiceAccount: testTaskSA,
+				IDToken:        testToken,
+				Expiry:         testTokenExpiry.Unix(),
+			}))
 
-				assert.That(t, mockedMinter.req, should.Match(&minterpb.MintServiceAccountTokenRequest{
-					TokenKind:           minterpb.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
-					ServiceAccount:      testTaskSA,
-					Realm:               testTaskRealm,
-					IdTokenAudience:     "audience",
-					MinValidityDuration: int64(minTokenTTL.Seconds()),
-					AuditTags: []string{
-						"swarming:bot_id:" + testBotID,
-						"swarming:task_id:" + taskID,
-						"swarming:task_name:" + testTaskName,
-						"swarming:trace_id:00000000000000000000000000000000",
-						"swarming:service_version:swarming-proj/swarming-ver",
-					},
-				}))
+			assert.That(t, f.mockedMinter.req, should.Match(&minterpb.MintServiceAccountTokenRequest{
+				TokenKind:           minterpb.ServiceAccountTokenKind_SERVICE_ACCOUNT_TOKEN_ID_TOKEN,
+				ServiceAccount:      testTaskSA,
+				Realm:               testTaskRealm,
+				IdTokenAudience:     "audience",
+				MinValidityDuration: int64(minTokenTTL.Seconds()),
+				AuditTags: []string{
+					"swarming:bot_id:" + testBotID,
+					"swarming:task_id:" + taskID,
+					"swarming:task_name:" + testTaskName,
+					"swarming:trace_id:00000000000000000000000000000000",
+					"swarming:service_version:swarming-proj/swarming-ver",
+				},
+			}))
+		})
+
+		t.Run("No audience", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
 			})
 
-			t.Run("No audience", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-				})
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"audience" is required`))
+		})
 
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"audience" is required`))
+		t.Run("Unexpected scopes", func(t *testing.T) {
+			f := setup(t)
+			taskID := f.mockTask(testTaskSA, testTaskRealm)
+			_, err := call(f, taskID, &TokenRequest{
+				AccountID: "task",
+				TaskID:    taskID,
+				Audience:  "audience",
+				Scopes:    []string{"scope"},
 			})
 
-			t.Run("Unexpected scopes", func(t *ftt.Test) {
-				taskID := mockTask(testTaskSA, testTaskRealm)
-				_, err := call(taskID, &TokenRequest{
-					AccountID: "task",
-					TaskID:    taskID,
-					Audience:  "audience",
-					Scopes:    []string{"scope"},
-				})
-
-				assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
-				assert.That(t, err, should.ErrLike(`"scopes" must not be used`))
-			})
+			assert.That(t, status.Code(err), should.Equal(codes.InvalidArgument))
+			assert.That(t, err, should.ErrLike(`"scopes" must not be used`))
 		})
 	})
 }
@@ -337,110 +365,125 @@ func TestSystemTokens(t *testing.T) {
 		testTokenExpiry = testTime.Add(time.Hour)
 	)
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
+	type systemFixture struct {
+		ctx                 context.Context
+		srv                 *BotAPIServer
+		mockedTokenProvider *mockedTokenProvider
+	}
+
+	setup := func(t *testing.T) *systemFixture {
+		t.Helper()
+
 		ctx := context.Background()
 		ctx = caching.WithEmptyProcessCache(ctx)
 		ctx, _ = testclock.UseTime(ctx, testTime)
 
-		mockedTokenProvider := &mockedTokenProvider{
+		provider := &mockedTokenProvider{
 			accessToken: testAccessToken,
 			expiry:      testTokenExpiry,
 		}
 
 		ctx = auth.ModifyConfig(ctx, func(cfg auth.Config) auth.Config {
-			cfg.ActorTokensProvider = mockedTokenProvider
+			cfg.ActorTokensProvider = provider
 			return cfg
 		})
 
-		srv := &BotAPIServer{}
+		return &systemFixture{
+			ctx:                 ctx,
+			srv:                 &BotAPIServer{},
+			mockedTokenProvider: provider,
+		}
+	}
 
-		t.Run("OAuth token", func(t *ftt.Test) {
-			call := func(systemAccount string, req *TokenRequest) (*TokenResponse, error) {
-				r, err := srv.OAuthToken(ctx, req, &botsrv.Request{
-					Session: &internalspb.Session{
-						BotId: testBotID,
-						BotConfig: &internalspb.BotConfig{
-							SystemServiceAccount: systemAccount,
-						},
+	t.Run("OAuth token", func(t *testing.T) {
+		call := func(f *systemFixture, systemAccount string, req *TokenRequest) (*TokenResponse, error) {
+			r, err := f.srv.OAuthToken(f.ctx, req, &botsrv.Request{
+				Session: &internalspb.Session{
+					BotId: testBotID,
+					BotConfig: &internalspb.BotConfig{
+						SystemServiceAccount: systemAccount,
 					},
-				})
-				if err != nil {
-					return nil, err
-				}
-				return r.(*TokenResponse), nil
-			}
-
-			t.Run("OK: empty, bot, none", func(t *ftt.Test) {
-				for _, acc := range []string{"", "bot", "none"} {
-					r, err := call(acc, &TokenRequest{
-						AccountID: "system",
-						Scopes:    []string{"some-scope"},
-					})
-					assert.NoErr(t, err)
-
-					expected := acc
-					if expected == "" {
-						expected = "none"
-					}
-					assert.That(t, r, should.Match(&TokenResponse{
-						ServiceAccount: expected,
-					}))
-				}
+				},
 			})
+			if err != nil {
+				return nil, err
+			}
+			return r.(*TokenResponse), nil
+		}
 
-			t.Run("OK: actual account", func(t *ftt.Test) {
-				r, err := call(testSystemSA, &TokenRequest{
+		t.Run("OK: empty, bot, none", func(t *testing.T) {
+			f := setup(t)
+			for _, acc := range []string{"", "bot", "none"} {
+				r, err := call(f, acc, &TokenRequest{
 					AccountID: "system",
-					Scopes:    []string{"scope1", "scope2"},
+					Scopes:    []string{"some-scope"},
 				})
 				assert.NoErr(t, err)
 
+				expected := acc
+				if expected == "" {
+					expected = "none"
+				}
 				assert.That(t, r, should.Match(&TokenResponse{
-					ServiceAccount: testSystemSA,
-					AccessToken:    testAccessToken,
-					Expiry:         testTokenExpiry.Unix(),
+					ServiceAccount: expected,
 				}))
-
-				assert.That(t, mockedTokenProvider.serviceAccount, should.Equal(testSystemSA))
-				assert.That(t, mockedTokenProvider.scopes, should.Match([]string{"scope1", "scope2"}))
-				assert.That(t, mockedTokenProvider.audience, should.Equal(""))
-				assert.That(t, mockedTokenProvider.delegates, should.Match([]string(nil)))
-			})
+			}
 		})
 
-		t.Run("ID token", func(t *ftt.Test) {
-			call := func(systemAccount string, req *TokenRequest) (*TokenResponse, error) {
-				r, err := srv.IDToken(ctx, req, &botsrv.Request{
-					Session: &internalspb.Session{
-						BotId: testBotID,
-						BotConfig: &internalspb.BotConfig{
-							SystemServiceAccount: systemAccount,
-						},
-					},
-				})
-				if err != nil {
-					return nil, err
-				}
-				return r.(*TokenResponse), nil
-			}
-
-			r, err := call(testSystemSA, &TokenRequest{
+		t.Run("OK: actual account", func(t *testing.T) {
+			f := setup(t)
+			r, err := call(f, testSystemSA, &TokenRequest{
 				AccountID: "system",
-				Audience:  "audience",
+				Scopes:    []string{"scope1", "scope2"},
 			})
 			assert.NoErr(t, err)
 
 			assert.That(t, r, should.Match(&TokenResponse{
 				ServiceAccount: testSystemSA,
-				IDToken:        mockedTokenProvider.idToken, // generated
+				AccessToken:    testAccessToken,
 				Expiry:         testTokenExpiry.Unix(),
 			}))
 
-			assert.That(t, mockedTokenProvider.serviceAccount, should.Equal(testSystemSA))
-			assert.That(t, mockedTokenProvider.scopes, should.Match([]string(nil)))
-			assert.That(t, mockedTokenProvider.audience, should.Equal("audience"))
-			assert.That(t, mockedTokenProvider.delegates, should.Match([]string(nil)))
+			assert.That(t, f.mockedTokenProvider.serviceAccount, should.Equal(testSystemSA))
+			assert.That(t, f.mockedTokenProvider.scopes, should.Match([]string{"scope1", "scope2"}))
+			assert.That(t, f.mockedTokenProvider.audience, should.Equal(""))
+			assert.That(t, f.mockedTokenProvider.delegates, should.Match([]string(nil)))
 		})
+	})
+
+	t.Run("ID token", func(t *testing.T) {
+		f := setup(t)
+		call := func(systemAccount string, req *TokenRequest) (*TokenResponse, error) {
+			r, err := f.srv.IDToken(f.ctx, req, &botsrv.Request{
+				Session: &internalspb.Session{
+					BotId: testBotID,
+					BotConfig: &internalspb.BotConfig{
+						SystemServiceAccount: systemAccount,
+					},
+				},
+			})
+			if err != nil {
+				return nil, err
+			}
+			return r.(*TokenResponse), nil
+		}
+
+		r, err := call(testSystemSA, &TokenRequest{
+			AccountID: "system",
+			Audience:  "audience",
+		})
+		assert.NoErr(t, err)
+
+		assert.That(t, r, should.Match(&TokenResponse{
+			ServiceAccount: testSystemSA,
+			IDToken:        f.mockedTokenProvider.idToken, // generated
+			Expiry:         testTokenExpiry.Unix(),
+		}))
+
+		assert.That(t, f.mockedTokenProvider.serviceAccount, should.Equal(testSystemSA))
+		assert.That(t, f.mockedTokenProvider.scopes, should.Match([]string(nil)))
+		assert.That(t, f.mockedTokenProvider.audience, should.Equal("audience"))
+		assert.That(t, f.mockedTokenProvider.delegates, should.Match([]string(nil)))
 	})
 }
 
