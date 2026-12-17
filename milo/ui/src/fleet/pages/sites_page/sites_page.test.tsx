@@ -14,6 +14,7 @@
 
 import { enableAndroidRepairQueue } from '@/fleet/features';
 import {
+  CountDevicesRequest,
   HostingType,
   Platform,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
@@ -771,5 +772,55 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       'Browser health definition is TBD (b/570719011)',
     );
     await when.userUnhovers(browserTbd);
+  });
+
+  describe('dialog typing stability', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('does not re-render platform filter metrics while typing in Add or Edit site dialogs', async () => {
+      given.platformCounts({
+        chromeos: { total: 120, ready: 108 },
+      });
+      given.sites([
+        {
+          id: 'MTV',
+          name: 'Mountain View MTV',
+          platformFilters: [
+            {
+              platform: Platform.CHROMEOS,
+              filter: '(labels."zone" = "ZONE_SFO36_OS")',
+            },
+          ],
+        },
+      ]);
+
+      when.pageIsRendered();
+      await then.siteCardIsVisible('Mountain View MTV', 'MTV');
+
+      await when.userOpensAddSiteDialog();
+      await then.textIsVisible('Add physical site');
+
+      const countReqSpy = jest.spyOn(CountDevicesRequest, 'fromPartial');
+
+      await when.userFillsSiteForm({
+        id: 'EM99',
+        name: 'Palo Alto Building 99',
+      });
+      expect(countReqSpy).not.toHaveBeenCalled();
+
+      await when.userClicksButton('Cancel');
+
+      await when.userOpensEditSiteDialog('Mountain View MTV');
+      await then.textIsVisible('Edit physical site');
+      countReqSpy.mockClear();
+
+      await when.userFillsSiteForm({ name: 'Mountain View Main' });
+      expect(countReqSpy).not.toHaveBeenCalled();
+
+      await when.userSubmitsSiteForm();
+      await then.siteCardIsVisible('Mountain View Main', 'MTV');
+    });
   });
 });

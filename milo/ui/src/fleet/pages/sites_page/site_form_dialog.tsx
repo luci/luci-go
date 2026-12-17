@@ -29,7 +29,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { KeyboardEvent, useState } from 'react';
+import { KeyboardEvent, useCallback, useState } from 'react';
 
 import { actionRowSx, iconButtonSx } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
@@ -161,11 +161,13 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
     setPhotoInput('');
   };
 
-  const handleChangeDraft = (
-    plat: Platform,
-    patch: Partial<sh.SitePlatformFilterDraft>,
-  ) =>
-    setDraftByPlatform((prev) => sh.applyPlatformDraftPatch(prev, plat, patch));
+  const handleChangeDraft = useCallback(
+    (plat: Platform, patch: Partial<sh.SitePlatformFilterDraft>) =>
+      setDraftByPlatform((prev) =>
+        sh.applyPlatformDraftPatch(prev, plat, patch),
+      ),
+    [],
+  );
 
   const handleSave = () => {
     if (!canSave) return;

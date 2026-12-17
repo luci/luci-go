@@ -1461,4 +1461,44 @@ describe('FilterBar', () => {
     // Sub-menu search scopes the parent search bar to the open category.
     expect(getSearchBarInput()).toHaveValue('Option 1:Other Value');
   });
+
+  describe('when onApply is omitted', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('does not re-scan category isActive on rerender or while typing', async () => {
+      const built = new StringListFilterCategoryBuilder()
+        .setLabel('Option 1')
+        .setOptions([{ label: 'Value 1', value: 'Value 1' }])
+        .build('option-1', () => {}, []);
+      if (built.isError) {
+        throw new Error(built.error);
+      }
+      const categories: FilterCategory[] = [built.value];
+      const isActiveSpy = jest.spyOn(built.value, 'isActive');
+
+      const { rerender } = render(
+        <FakeContextProvider>
+          <ShortcutProvider>
+            <FilterBar filterCategoryDatas={categories} disableShortcut />
+          </ShortcutProvider>
+        </FakeContextProvider>,
+      );
+
+      isActiveSpy.mockClear();
+      rerender(
+        <FakeContextProvider>
+          <ShortcutProvider>
+            <FilterBar filterCategoryDatas={categories} disableShortcut />
+          </ShortcutProvider>
+        </FakeContextProvider>,
+      );
+      expect(isActiveSpy).not.toHaveBeenCalled();
+
+      const user = userEvent.setup();
+      await user.type(getSearchBarInput(), 'Opt');
+      expect(isActiveSpy).not.toHaveBeenCalled();
+    });
+  });
 });

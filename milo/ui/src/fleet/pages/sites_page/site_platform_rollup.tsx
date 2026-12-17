@@ -15,7 +15,7 @@
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Box, Link, Tooltip, Typography } from '@mui/material';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
@@ -489,7 +489,9 @@ interface FilterBarRowProps {
   ) => void;
 }
 
-const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
+const SitePlatformFilterBarRow = memo(function SitePlatformFilterBarRow(
+  p: FilterBarRowProps,
+) {
   const { cfg, draft, row, onChange } = p;
   const fSt = ps.useSitePlatformFilterState(cfg.platform, draft.filter, (n) =>
     onChange(cfg.platform, { filter: n }),
@@ -558,7 +560,7 @@ const SitePlatformFilterBarRow = (p: FilterBarRowProps) => {
       )}
     </Box>
   );
-};
+});
 
 export interface SitePlatformFilterEditorProps {
   readonly draftByPlatform: Partial<
@@ -570,7 +572,9 @@ export interface SitePlatformFilterEditorProps {
   ) => void;
 }
 
-export const SitePlatformFilterEditor = (p: SitePlatformFilterEditorProps) => {
+export const SitePlatformFilterEditor = memo(function SitePlatformFilterEditor(
+  p: SitePlatformFilterEditorProps,
+) {
   const { draftByPlatform, onChangeDraft } = p;
   const draft = useMemo(
     () => sh.buildPlatformFilters(draftByPlatform),
@@ -609,4 +613,4 @@ export const SitePlatformFilterEditor = (p: SitePlatformFilterEditorProps) => {
       ))}
     </Box>
   );
-};
+});

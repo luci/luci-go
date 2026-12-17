@@ -22,6 +22,8 @@ import { FilterCategory } from '../filters/use_filters';
 import { FilterDropdown, FilterDropdownHandle } from './filter_dropdown';
 import { SearchBar } from './search_bar';
 
+const NOOP = () => {};
+
 interface FilterBarProps {
   filterCategoryDatas: FilterCategory[];
   onApply?: () => void;
@@ -80,7 +82,7 @@ export function FilterBar({
         onChangeDropdownOpen={setIsDropdownOpen}
         isLoading={isLoading}
         ref={searchBarRef}
-        onChipEditApplied={onApply ?? (() => {})}
+        onChipEditApplied={onApply ?? NOOP}
         placeholder={searchPlaceholder}
       />
       <FilterDropdown
