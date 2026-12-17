@@ -37,6 +37,9 @@ func NewFakeFactory() *FakeFactory {
 
 // MakeClient implements Factory.
 func (f *FakeFactory) MakeClient(ctx context.Context, host, luciProject string) (Client, error) {
+	if err := validateMakeClientArgs(host, luciProject); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

@@ -16,7 +16,10 @@ package gitiles
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"google.golang.org/grpc"
 
@@ -26,6 +29,16 @@ import (
 	"go.chromium.org/luci/server/auth"
 )
 
+func validateMakeClientArgs(host, luciProject string) error {
+	if luciProject == "" {
+		return errors.New("luciProject is empty")
+	}
+	if strings.ContainsAny(luciProject, "./\\") {
+		return fmt.Errorf("invalid luciProject %q", luciProject)
+	}
+	return gitilesapi.ValidateRepoHost(host)
+}
+
 // Client defines a subset of the Gitiles API used by CV.
 type Client interface {
 	// Log retrieves commit log.
@@ -33,6 +46,8 @@ type Client interface {
 }
 
 // Factory creates Client tied to Gitiles host and LUCI project.
+//
+// Callers must pass only trusted, config- or CL-derived hosts.
 type Factory interface {
 	MakeClient(ctx context.Context, host, luciProject string) (Client, error)
 }
@@ -46,15 +61,18 @@ type prodFactory struct{}
 
 // MakeClient implements Factory.
 func (prodFactory) MakeClient(ctx context.Context, host, luciProject string) (Client, error) {
-	// Use AsProject to act on behalf of the LUCI project.
+	if err := validateMakeClientArgs(host, luciProject); err != nil {
+		return nil, err
+	}
+	// Use AsProject with WithProjectNoFallback so a missing PSSA fails closed
+	// rather than falling back to CV's global service account.
 	rt, err := auth.GetRPCTransport(ctx, auth.AsProject,
-		auth.WithProject(luciProject),
+		auth.WithProjectNoFallback(luciProject),
 		auth.WithScopes(scopes.GerritScopeSet()...),
 	)
 	if err != nil {
 		return nil, err
 	}
-	httpClient := &http.Client{Transport: rt}
 	// We pass true for auth because we want to make authenticated calls.
-	return gitilesapi.NewRESTClient(httpClient, host, true)
+	return gitilesapi.NewRESTClient(&http.Client{Transport: rt}, host, true)
 }
