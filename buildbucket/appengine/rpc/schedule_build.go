@@ -59,6 +59,12 @@ import (
 )
 
 const (
+	// maxGerritChanges is the maximum number of Gerrit changes of a build.
+	//
+	// A build has a "buildset" tag for each of its Gerrit changes, and Swarming
+	// doesn't accept tasks with more than 256 tags.
+	maxGerritChanges = 256
+
 	// maxGerritProjectLen is the maximum length of GerritChange.project, in
 	// bytes.
 	maxGerritProjectLen = 1024
@@ -188,6 +194,9 @@ func validateGerritChange(ch *pb.GerritChange) error {
 
 // validateGerritChanges validates the given gerrit changes.
 func validateGerritChanges(changes []*pb.GerritChange) error {
+	if len(changes) > maxGerritChanges {
+		return errors.Fmt("must not have more than %d changes", maxGerritChanges)
+	}
 	for i, ch := range changes {
 		if err := validateGerritChange(ch); err != nil {
 			return errors.Fmt("[%d]: %w", i, err)

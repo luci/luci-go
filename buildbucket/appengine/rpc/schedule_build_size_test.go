@@ -64,6 +64,19 @@ func TestValidateScheduleSizeLimits(t *testing.T) {
 		}}
 	}
 
+	gerritChanges := func(n int) []*pb.GerritChange {
+		changes := make([]*pb.GerritChange, n)
+		for i := range changes {
+			changes[i] = &pb.GerritChange{
+				Host:     "example-review.googlesource.com",
+				Project:  "project",
+				Change:   int64(i + 1),
+				Patchset: 1,
+			}
+		}
+		return changes
+	}
+
 	cases := []struct {
 		name string
 		req  func(t *testing.T) *pb.ScheduleBuildRequest
@@ -104,6 +117,23 @@ func TestValidateScheduleSizeLimits(t *testing.T) {
 				}
 			},
 			wantErr: "gerrit_changes: [0]: project must not exceed 1024 bytes",
+		},
+		{
+			name: "gerrit changes at the count limit",
+			req: func(t *testing.T) *pb.ScheduleBuildRequest {
+				return &pb.ScheduleBuildRequest{
+					GerritChanges: gerritChanges(maxGerritChanges),
+				}
+			},
+		},
+		{
+			name: "gerrit changes over the count limit",
+			req: func(t *testing.T) *pb.ScheduleBuildRequest {
+				return &pb.ScheduleBuildRequest{
+					GerritChanges: gerritChanges(maxGerritChanges + 1),
+				}
+			},
+			wantErr: "gerrit_changes: must not have more than 256 changes",
 		},
 	}
 	for _, tc := range cases {
