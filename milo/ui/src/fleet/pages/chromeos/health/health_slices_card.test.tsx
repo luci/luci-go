@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { DateTime } from 'luxon';
 import { useState } from 'react';
 
@@ -960,5 +961,84 @@ describe('HealthSlicesCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /save slice/i }));
 
     expect(screen.getByTestId('slice-pct-1')).toHaveTextContent('—');
+  });
+
+  it('shows a hover tooltip on slice titles only when the title overflows', async () => {
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      const onSelectSlice = jest.fn();
+
+      render(
+        <FakeContextProvider>
+          <ShortcutProvider>
+            <HealthSlicesCard onSelectSlice={onSelectSlice} />
+          </ShortcutProvider>
+        </FakeContextProvider>,
+      );
+
+      for (const name of ['All Fleet', 'Very Long ChromeOS Slice Title']) {
+        fireEvent.click(screen.getByRole('button', { name: /add slice/i }));
+        fireEvent.change(screen.getByLabelText('Slice Title'), {
+          target: { value: name },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /save slice/i }));
+      }
+
+      const setWidthMetrics = (
+        el: HTMLElement,
+        scrollWidth: number,
+        clientWidth: number,
+      ) => {
+        Object.defineProperty(el, 'scrollWidth', {
+          configurable: true,
+          value: scrollWidth,
+        });
+        Object.defineProperty(el, 'clientWidth', {
+          configurable: true,
+          value: clientWidth,
+        });
+      };
+
+      const shortTitle = screen.getByText('All Fleet');
+      setWidthMetrics(shortTitle, 100, 100);
+      setWidthMetrics(shortTitle.parentElement!, 100, 100);
+      await user.hover(shortTitle);
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      expect(shortTitle).not.toHaveAttribute('title');
+      expect(shortTitle.parentElement).not.toHaveAttribute('title');
+
+      await user.click(shortTitle);
+      expect(onSelectSlice).toHaveBeenCalledWith(
+        expect.objectContaining<Partial<HealthSlice>>({ name: 'All Fleet' }),
+      );
+      await user.unhover(shortTitle);
+
+      const longTitle = screen.getByText('Very Long ChromeOS Slice Title');
+      setWidthMetrics(longTitle, 240, 100);
+      setWidthMetrics(longTitle.parentElement!, 100, 100);
+      await user.hover(longTitle);
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Very Long ChromeOS Slice Title',
+      );
+
+      await user.unhover(longTitle);
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

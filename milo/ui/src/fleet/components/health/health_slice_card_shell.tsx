@@ -18,13 +18,7 @@ import {
   MoreVert,
   OpenInNew,
 } from '@mui/icons-material';
-import {
-  Box,
-  IconButton,
-  LinearProgress,
-  Tooltip,
-  Typography,
-} from '@mui/material';
+import { Box, IconButton, LinearProgress, Typography } from '@mui/material';
 import {
   DragEvent,
   KeyboardEvent,
@@ -35,6 +29,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
+import { EllipsisTooltip } from '@/fleet/components/ellipsis_tooltip';
 import { focusRingSx, subMetricRowSx } from '@/fleet/theme/recipes';
 import {
   elevations,
@@ -184,6 +179,7 @@ export const HealthSliceCardShell = <T extends SavedHealthSliceLike>({
         flexDirection: 'column',
         justifyContent: 'space-between',
         width: '100%',
+        minWidth: 0,
         minHeight: 128,
         height: 128,
         boxSizing: 'border-box',
@@ -256,10 +252,11 @@ export const HealthSliceCardShell = <T extends SavedHealthSliceLike>({
                 }}
               />
             )}
-            <Tooltip title={slice.name}>
+            <EllipsisTooltip tooltip={slice.name}>
               <Typography
                 component="span"
                 sx={{
+                  display: 'block',
                   fontWeight: 700,
                   fontSize: 14,
                   lineHeight: 1.3,
@@ -268,16 +265,14 @@ export const HealthSliceCardShell = <T extends SavedHealthSliceLike>({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  minWidth: 0,
-                  flexShrink: 1,
-                  '&:hover': {
-                    textDecoration: 'underline',
-                  },
+                  '&:hover': onSelect
+                    ? { textDecoration: 'underline' }
+                    : undefined,
                 }}
               >
                 {slice.name}
               </Typography>
-            </Tooltip>
+            </EllipsisTooltip>
 
             {titleBadge && (
               <Box sx={{ flexShrink: 0, ml: '2px' }}>{titleBadge}</Box>
