@@ -14,9 +14,11 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
+import { mockVirtualizedListDomProperties } from '@/fleet/testing_tools/dom_mocks';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 import { ResourceRequestTable } from './resource_requests_table';
@@ -124,7 +126,10 @@ describe('<ResourceRequestTable />', () => {
     resourceGroups: [],
   };
 
+  let cleanupDomMocks: (() => void) | undefined;
+
   beforeEach(() => {
+    cleanupDomMocks = mockVirtualizedListDomProperties();
     (useQuery as jest.Mock).mockImplementation((options) => {
       if (options?.queryKey?.[0] === 'filters') {
         return {
@@ -155,7 +160,10 @@ describe('<ResourceRequestTable />', () => {
   });
 
   afterEach(() => {
+    cleanupDomMocks?.();
+    cleanupDomMocks = undefined;
     jest.clearAllMocks();
+    localStorage.clear();
   });
 
   it('renders data rows', async () => {
@@ -195,5 +203,61 @@ describe('<ResourceRequestTable />', () => {
     );
 
     expect(screen.getAllByRole('progressbar').length).toBeGreaterThan(0);
+  });
+
+  it('renders Columns toolbar button before table controls and toggles columns', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <FakeContextProvider>
+        <ShortcutProvider>
+          <SettingsProvider>
+            <TestWrapper />
+          </SettingsProvider>
+        </ShortcutProvider>
+      </FakeContextProvider>,
+    );
+
+    const columnsButton = screen.getByRole('button', { name: 'Columns' });
+    const densityButton = screen.getByRole('button', {
+      name: 'Toggle density',
+    });
+    const fullScreenButton = screen.getByRole('button', {
+      name: 'Toggle full screen',
+    });
+
+    expect(columnsButton).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /copy/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      columnsButton.compareDocumentPosition(densityButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      densityButton.compareDocumentPosition(fullScreenButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('columnheader', { name: /customer/i }),
+    ).toBeVisible();
+
+    await user.click(columnsButton);
+    expect(await screen.findByPlaceholderText(/search/i)).toBeVisible();
+
+    const customerCheckbox = await screen.findByRole('checkbox', {
+      name: 'Customer',
+    });
+    expect(customerCheckbox).toBeChecked();
+
+    await user.click(customerCheckbox);
+    expect(
+      screen.queryByRole('columnheader', { name: /customer/i }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reset defaults' }));
+    expect(
+      screen.getByRole('columnheader', { name: /customer/i }),
+    ).toBeVisible();
   });
 });

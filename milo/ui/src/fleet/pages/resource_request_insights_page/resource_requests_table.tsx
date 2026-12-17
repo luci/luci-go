@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import ViewColumnOutlined from '@mui/icons-material/ViewColumnOutlined';
-import { Box, Button, TablePagination } from '@mui/material';
+import { Box, TablePagination } from '@mui/material';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { MaterialReactTable, MRT_PaginationState } from 'material-react-table';
 import { useMemo } from 'react';
@@ -24,9 +23,8 @@ import {
   prevPageTokenUpdater,
   usePagerContext,
 } from '@/common/components/params_pager';
-import { ColumnsButton } from '@/fleet/components/columns/columns_button';
 import { MrtColumnManager } from '@/fleet/components/columns/use_mrt_column_management';
-import { FCDataTableCopy } from '@/fleet/components/fc_data_table/fc_data_table_copy';
+import { FleetTopToolbar } from '@/fleet/components/fc_data_table/fleet_top_toolbar';
 import {
   FC_ColumnDef,
   useFCDataTable,
@@ -116,35 +114,14 @@ export const ResourceRequestTable = ({
         : undefined,
     enableRowSelection: false,
     renderTopToolbarCustomActions: ({ table }) => (
-      <div
-        css={{
-          width: '100%',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-        }}
-      >
-        <FCDataTableCopy table={table} />
-        <ColumnsButton
-          allColumns={mrtColumnManager.allColumns}
-          visibleColumns={mrtColumnManager.visibleColumnIds}
-          onToggleColumn={mrtColumnManager.onToggleColumn}
-          selectOnlyColumn={mrtColumnManager.selectOnlyColumn}
-          resetDefaultColumns={mrtColumnManager.resetDefaultColumns}
-          renderTrigger={({ onClick }, ref) => (
-            <Button
-              ref={ref}
-              variant="toolbar"
-              startIcon={<ViewColumnOutlined />}
-              onClick={onClick}
-              color="inherit"
-            >
-              Columns
-            </Button>
-          )}
-        />
-      </div>
+      <FleetTopToolbar
+        table={table}
+        availableColumns={mrtColumnManager.allColumns}
+        visibleColumnIds={mrtColumnManager.visibleColumnIds}
+        onToggleColumn={mrtColumnManager.onToggleColumn}
+        selectOnlyColumn={mrtColumnManager.selectOnlyColumn}
+        resetDefaultColumns={mrtColumnManager.resetDefaultColumns}
+      />
     ),
     data: query.data?.resourceRequests.map((rr) => getRow(rr)) ?? [],
     getRowId: (row) => row.id,
