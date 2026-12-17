@@ -13,3 +13,4 @@
 // limitations under the License.
 
 export * from './dashboard_page';
+export * from './dashboard_view';
