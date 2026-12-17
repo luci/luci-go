@@ -216,6 +216,15 @@ func TestValidateCreateBuildRequest(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 	})
 
+	t.Run("properties over the ScheduleBuild size limit", func(t *testing.T) {
+		// The limit on the properties of a ScheduleBuild request doesn't apply.
+		ctx, wellknownExps, req := setup(t)
+		req.Build.Input.Properties = propertiesOfSize(t, maxRequestedPropertiesSize+1)
+		req.Build.Infra.Buildbucket.RequestedProperties = propertiesOfSize(t, maxRequestedPropertiesSize+1)
+		_, err := validateCreateBuildRequest(ctx, wellknownExps, req)
+		assert.NoErr(t, err)
+	})
+
 	t.Run("mask", func(t *testing.T) {
 		ctx, wellknownExps, req := setup(t)
 		req.Mask = &pb.BuildMask{

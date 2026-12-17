@@ -58,6 +58,31 @@ import (
 	"go.chromium.org/luci/buildbucket/protoutil"
 )
 
+const (
+	// maxGerritProjectLen is the maximum length of GerritChange.project, in
+	// bytes.
+	maxGerritProjectLen = 1024
+
+	// maxRequestedPropertiesSize is the maximum size of the properties in a
+	// ScheduleBuild request, in bytes of their binary encoding.
+	//
+	// The properties of a request are stored with the build twice: merged into
+	// input.properties, and as is in infra.buildbucket.requested_properties.
+	// Both are returned by read RPCs, e.g. for every build on a page of
+	// SearchBuilds, so their size has to be bounded.
+	//
+	// This doesn't apply to the properties a builder defines in its config, nor
+	// to the properties copied from a template build. It doesn't apply to
+	// CreateBuild either, whose callers give the whole build, including its
+	// input.properties.
+	//
+	// BuildInputProperties and BuildInfra are currently stored uncompressed in
+	// Datastore (1 MiB entity limit), so 1 MiB won't reject any request that
+	// succeeds today while returning InvalidArgument cleanly and keeping a cap
+	// in place if those entities are ever compressed or chunked.
+	maxRequestedPropertiesSize = 1024 * 1024
+)
+
 // Allow hostnames permitted by
 // https://www.rfc-editor.org/rfc/rfc1123#page-13. (Note that
 // the 255 character limit must be seperately applied.)
@@ -154,6 +179,8 @@ func validateGerritChange(ch *pb.GerritChange) error {
 		return errors.New("patchset must be specified")
 	case ch.Project == "":
 		return errors.New("project must be specified")
+	case len(ch.Project) > maxGerritProjectLen:
+		return errors.Fmt("project must not exceed %d bytes", maxGerritProjectLen)
 	default:
 		return nil
 	}
@@ -256,6 +283,14 @@ func validateProperties(p *structpb.Struct) error {
 	return nil
 }
 
+// validateRequestedProperties validates properties of a ScheduleBuild request.
+func validateRequestedProperties(p *structpb.Struct) error {
+	if size := proto.Size(p); size > maxRequestedPropertiesSize {
+		return errors.Fmt("too big to accept (%d > %d bytes)", size, maxRequestedPropertiesSize)
+	}
+	return validateProperties(p)
+}
+
 // validateRequestID validates request_id format.
 //
 // If allowInternal is false, will reject request_ids that start with some
@@ -292,7 +327,7 @@ func validateSchedule(ctx context.Context, req *pb.ScheduleBuildRequest, wellKno
 		return errors.Fmt("notify: %w", err)
 	case req.Priority < 0 || req.Priority > 255:
 		return errors.New("priority must be in [0, 255]")
-	case req.Properties != nil && teeErr(validateProperties(req.Properties), &err) != nil:
+	case req.Properties != nil && teeErr(validateRequestedProperties(req.Properties), &err) != nil:
 		return errors.Fmt("properties: %w", err)
 	case parent == nil && req.CanOutliveParent != pb.Trinary_UNSET:
 		return errors.New("can_outlive_parent is specified without parent")
