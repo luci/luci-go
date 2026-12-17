@@ -74,10 +74,15 @@ func (*WindowsStrategy) autostart(c context.Context, path, user string, python s
 	return nil
 }
 
-// chown modifies the given path to be owned by the given user.
+// chownFile modifies the given path to be owned by the given user without
+// following symbolic links on the final path component.
 // Implements PlatformStrategy.
-func (*WindowsStrategy) chown(c context.Context, path, username string) error {
-	if err := exec.Command("icacls", path, "/setowner", username).Run(); err != nil {
+//
+// TODO(b/597410932): Switch to handle-based ownership (e.g. SetSecurityInfo)
+// so icacls does not re-resolve path after OpenFile/Open when dir is
+// controlled by the bot user.
+func (*WindowsStrategy) chownFile(c context.Context, f *os.File, path, username string) error {
+	if err := exec.Command("icacls", path, "/setowner", username, "/L").Run(); err != nil {
 		return errors.Fmt("failed to set owner: %s: %w", path, err)
 	}
 	return nil

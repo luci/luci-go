@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"os"
 )
 
 // PlatformStrategy is a platform-specific strategy.
@@ -24,6 +25,10 @@ type PlatformStrategy interface {
 	// the given python on startup for the given user, then starts
 	// the Swarming bot process.
 	autostart(context.Context, string, string, string) error
-	// chown modifies the given path to be owned by the given user.
-	chown(context.Context, string, string) error
+	// chownFile modifies the given open file or directory to be owned by the
+	// given user without following symbolic links. On Windows, WindowsStrategy
+	// currently falls back to path-based icacls /L, which still has a TOCTOU
+	// window if the target directory is controlled by an untrusted user; see
+	// the TODO in windows.go.
+	chownFile(context.Context, *os.File, string, string) error
 }

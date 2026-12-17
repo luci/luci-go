@@ -28,9 +28,10 @@ import (
 type LinuxStrategy struct {
 }
 
-// chown modifies the given path to be owned by the given user.
+// chownFile modifies the given open file or directory to be owned by the given
+// user.
 // Implements PlatformStrategy.
-func (*LinuxStrategy) chown(c context.Context, path, username string) error {
+func (*LinuxStrategy) chownFile(c context.Context, f *os.File, path, username string) error {
 	u, err := user.Lookup(username)
 	if err != nil {
 		return errors.Fmt("failed to look up local user %q: %w", username, err)
@@ -43,5 +44,5 @@ func (*LinuxStrategy) chown(c context.Context, path, username string) error {
 	if err != nil {
 		return errors.Fmt("failed to get gid for user %q: %w", username, err)
 	}
-	return os.Chown(path, uid, gid)
+	return f.Chown(uid, gid)
 }
