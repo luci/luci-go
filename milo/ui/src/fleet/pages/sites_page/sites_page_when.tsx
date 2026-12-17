@@ -213,4 +213,22 @@ export const when = {
     }
     return wasDefaultPrevented;
   },
+
+  async userHoversDialogHealthIndicator(
+    target: 'total' | 'chromeos' | 'android' | 'chromium',
+    text: string,
+  ) {
+    const dialog = await screen.findByRole('dialog');
+    const container =
+      target === 'total'
+        ? within(dialog).getByText(/^Total:/).parentElement!
+        : within(dialog).getByTestId(`site-filter-bar-${target}`);
+    const indicator = await within(container).findByText(text);
+    await getUser().hover(indicator);
+    return indicator;
+  },
+
+  async userUnhovers(el: HTMLElement) {
+    await getUser().unhover(el);
+  },
 };

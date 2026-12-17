@@ -699,4 +699,77 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       '—',
     );
   });
+
+  it('shows accurate metric tooltips on hover for health percentages in the site form dialog', async () => {
+    given.platformCounts({
+      chromeos: { total: 300, ready: 255, needRepair: 15 },
+      android: { totalDevices: 100, inService: 70 },
+      browser: { total: 50 },
+    });
+    given.sites([
+      {
+        id: 'US-PAO-EM25',
+        name: 'Palo Alto EM25',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_SFO36_OS")',
+          },
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "sjc-mdpt9")',
+          },
+          {
+            platform: Platform.CHROMIUM,
+            filter: '(ufs_zone = "SFO36_BROWSER")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+    await then.siteCardIsVisible('Palo Alto EM25', 'US-PAO-EM25');
+
+    await when.userOpensEditSiteDialog('Palo Alto EM25');
+    const crosPct = await when.userHoversDialogHealthIndicator(
+      'chromeos',
+      '90.0%',
+    );
+    then.isKeyboardFocusable(crosPct);
+    await then.tooltipIsVisible(
+      '90.0% healthy · 270 / 300 devices (ready or recovering)',
+    );
+    await when.userUnhovers(crosPct);
+    await then.tooltipIsHidden();
+
+    const androidPct = await when.userHoversDialogHealthIndicator(
+      'android',
+      '70.0%',
+    );
+    await then.tooltipIsVisible('70.0% in service · 70 / 100 devices');
+    await when.userUnhovers(androidPct);
+    await then.tooltipIsHidden();
+
+    const totalPct = await when.userHoversDialogHealthIndicator(
+      'total',
+      '85.0%',
+    );
+    then.isKeyboardFocusable(totalPct);
+    await then.tooltipIsVisible(
+      '85.0% healthy or in service · 340 / 400 devices ' +
+        '(ChromeOS ready or recovering, Android in service) · ' +
+        'excludes Browser (health TBD)',
+    );
+    await when.userUnhovers(totalPct);
+    await then.tooltipIsHidden();
+
+    const browserTbd = await when.userHoversDialogHealthIndicator(
+      'chromium',
+      'TBD',
+    );
+    await then.tooltipIsVisible(
+      'Browser health definition is TBD (b/570719011)',
+    );
+    await when.userUnhovers(browserTbd);
+  });
 });

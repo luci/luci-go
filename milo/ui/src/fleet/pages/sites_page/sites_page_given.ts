@@ -45,7 +45,12 @@ export const given = {
   },
 
   platformCounts(counts: {
-    chromeos?: { total: number; ready: number };
+    chromeos?: {
+      total: number;
+      ready: number;
+      needRepair?: number;
+      repairFailed?: number;
+    };
     android?: {
       totalDevices: number;
       inService: number;
@@ -54,13 +59,21 @@ export const given = {
     browser?: { total: number };
   }) {
     if (counts.chromeos) {
+      const needRepair = counts.chromeos.needRepair ?? 0;
+      const repairFailed = counts.chromeos.repairFailed ?? 0;
       genericGiven.rpcResponse('CountDevices', {
         total: counts.chromeos.total,
         deviceState: {
           ready: counts.chromeos.ready,
-          needRepair: 0,
-          repairFailed: 0,
-          needManualRepair: counts.chromeos.total - counts.chromeos.ready,
+          needRepair,
+          repairFailed,
+          needManualRepair: Math.max(
+            0,
+            counts.chromeos.total -
+              counts.chromeos.ready -
+              needRepair -
+              repairFailed,
+          ),
         },
       });
     }

@@ -225,6 +225,39 @@ export function formatHealthyPercentage(pct: number): string {
   return `${(Math.round(Math.min(Math.max(pct, 0), 100) * 10) / 10).toFixed(1)}%`;
 }
 
+const clampHealthyCount = (healthy: number, total: number) =>
+  Math.min(Math.max(healthy, 0), total);
+
+const isTrackableHealthRow = <
+  T extends {
+    readonly isHealthTbd?: boolean;
+    readonly total: number | null;
+    readonly healthyCount: number | null;
+  },
+>(
+  row: T,
+): row is T & { readonly total: number; readonly healthyCount: number } =>
+  !row.isHealthTbd &&
+  row.total !== null &&
+  row.total > 0 &&
+  row.healthyCount !== null;
+
+function summarizeRollupHealth<
+  T extends {
+    readonly isHealthTbd?: boolean;
+    readonly total: number | null;
+    readonly healthyCount: number | null;
+  },
+>(rows: readonly T[]) {
+  const trackedRows = rows.filter(isTrackableHealthRow);
+  const total = trackedRows.reduce((s, r) => s + r.total, 0);
+  const healthy = trackedRows.reduce(
+    (s, r) => s + clampHealthyCount(r.healthyCount, r.total),
+    0,
+  );
+  return { trackedRows, healthy, total };
+}
+
 export function computeSitePlatformRollup(
   inputs: readonly RawPlatformCountInput[],
   siteId = '',
@@ -249,19 +282,12 @@ export function computeSitePlatformRollup(
     isComplete && bRows.length
       ? bRows.reduce((s, r) => s + (r.brokenCount ?? 0), 0)
       : null;
-  const hRows = valid.filter(
-    (i) => !i.isHealthTbd && i.total && i.healthyCount !== null,
-  );
-  const hDen = hRows.reduce((s, r) => s + r.total!, 0);
-  const hNum = hRows.reduce(
-    (s, r) => s + Math.min(r.healthyCount!, r.total!),
-    0,
-  );
+  const { healthy: hNum, total: hDen } = summarizeRollupHealth(valid);
   const pct = (n: number, d: number) => Math.min((n / d) * 100, 100);
   return {
     rows: valid.map((i) => {
       const hasS = valid.length >= 2 && tot && i.total !== null;
-      const hasH = !i.isHealthTbd && i.total && i.healthyCount !== null;
+      const hasH = isTrackableHealthRow(i);
       return {
         ...i,
         brokenCount: i.brokenCount ?? null,
@@ -471,6 +497,88 @@ export function findPhysicalSiteById(
 }
 
 export type SitePlatformRollupRow = SitePlatformRollupSummary['rows'][number];
+export type HealthTooltipState = Partial<
+  SitePlatformRollupSummary & SitePlatformRollupRow
+>;
+
+function formatHealthyMetric(
+  percent: number,
+  healthy: number,
+  total: number,
+  platforms: readonly Platform[],
+): string {
+  const pctText = formatHealthyPercentage(percent);
+  const unit = total === 1 ? 'device' : 'devices';
+  const counts = `${healthy.toLocaleString()} / ${total.toLocaleString()} ${unit}`;
+  const hasCros = platforms.includes(P.CHROMEOS);
+  const hasAndroid = platforms.includes(P.ANDROID);
+  const hasOther = platforms.some((p) => p !== P.CHROMEOS && p !== P.ANDROID);
+  if (hasCros && !hasAndroid && !hasOther) {
+    return `${pctText} healthy · ${counts} (ready or recovering)`;
+  }
+  if (hasAndroid && !hasCros && !hasOther) {
+    return `${pctText} in service · ${counts}`;
+  }
+  if (hasCros && hasAndroid && !hasOther) {
+    return `${pctText} healthy or in service · ${counts} (ChromeOS ready or recovering, Android in service)`;
+  }
+  return `${pctText} ${hasAndroid ? 'healthy or in service' : 'healthy'} · ${counts}`;
+}
+
+/**
+ * Formats a hover/focus tooltip explaining what a numeric site health
+ * percentage measures and the exact counts behind it, or `null` when the state
+ * lacks platform/count context (or is loading, errored, or TBD).
+ */
+export function formatHealthTooltip(state: HealthTooltipState): string | null {
+  if (state.healthyPercent !== null && state.healthyPercent !== undefined) {
+    if (
+      state.isLoading ||
+      state.isError ||
+      state.isHealthTbd ||
+      state.platform === undefined ||
+      state.total === null ||
+      state.total === undefined ||
+      state.total <= 0 ||
+      state.healthyCount === null ||
+      state.healthyCount === undefined
+    ) {
+      return null;
+    }
+    const healthy = clampHealthyCount(state.healthyCount, state.total);
+    return formatHealthyMetric(state.healthyPercent, healthy, state.total, [
+      state.platform,
+    ]);
+  }
+  if (
+    state.overallHealthyPercent !== null &&
+    state.overallHealthyPercent !== undefined
+  ) {
+    if (
+      state.isAnyLoading ||
+      state.isAnyError ||
+      state.isAllHealthTbd ||
+      !state.rows
+    ) {
+      return null;
+    }
+    const { trackedRows, healthy, total } = summarizeRollupHealth(state.rows);
+    if (total <= 0) return null;
+    const base = formatHealthyMetric(
+      state.overallHealthyPercent,
+      healthy,
+      total,
+      trackedRows.map((r) => r.platform),
+    );
+    const excluded = Array.from(
+      new Set(state.rows.filter((r) => r.isHealthTbd).map((r) => r.label)),
+    );
+    return excluded.length > 0
+      ? `${base} · excludes ${excluded.join(', ')} (health TBD)`
+      : base;
+  }
+  return null;
+}
 
 interface PlatformOverviewBreakdown {
   readonly healthyLabel: string;

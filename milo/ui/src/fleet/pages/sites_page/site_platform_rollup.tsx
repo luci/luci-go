@@ -42,7 +42,7 @@ import {
 import * as ps from './use_physical_sites';
 
 type RollupRow = sh.SitePlatformRollupSummary['rows'][number];
-export type HealthStateLike = Partial<sh.SitePlatformRollupSummary & RollupRow>;
+export type HealthStateLike = sh.HealthTooltipState;
 
 const c = tk.fleetColors;
 const bdr = tk.borders.divider;
@@ -151,6 +151,12 @@ const pillChevronSx = {
   ml: -0.5,
   mr: -0.5,
 } as const;
+const healthTooltipTriggerSx = {
+  ...focusRingSx,
+  display: 'inline-flex',
+  cursor: 'help',
+  borderRadius: tk.radii.sm,
+} as const;
 const emptyRowSx = { ...betweenSx, minHeight: 30, py: 0.375 } as const;
 const filterCardSx = { ...colSx, py: 0.5, gap: 0.75 } as const;
 
@@ -188,12 +194,14 @@ export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
   }
   if (isTbd) return <BrowserHealthTbdLink />;
   const t = pct! >= 85 ? st.success : pct! >= 70 ? st.warning : st.error;
+  const tooltip = sh.formatHealthTooltip(state);
   const sx = {
     ...inlineSx,
     justifyContent: 'flex-end',
     gap: 0.5,
     ...linkSx,
     color: t.fg,
+    ...(tooltip ? healthTooltipTriggerSx : {}),
   };
   const dotSx = {
     width: 6,
@@ -201,11 +209,18 @@ export const HealthIndicator = ({ state }: { state: HealthStateLike }) => {
     borderRadius: tk.radii.pill,
     bgcolor: t.dot,
   };
-  return (
-    <Box component="span" sx={sx}>
-      <Box component="span" sx={dotSx} />
+  const indicator = (
+    <Box component="span" tabIndex={tooltip ? 0 : undefined} sx={sx}>
+      <Box component="span" aria-hidden="true" sx={dotSx} />
       {sh.formatHealthyPercentage(pct!)}
     </Box>
+  );
+  return tooltip ? (
+    <Tooltip title={tooltip} placement="top" disableInteractive>
+      {indicator}
+    </Tooltip>
+  ) : (
+    indicator
   );
 };
 

@@ -25,6 +25,7 @@ import {
   computeSitePlatformRollup,
   filterAndSortSites,
   findPhysicalSiteById,
+  formatHealthTooltip,
   formatHealthyPercentage,
   formatHostingBadge,
   formatSiteUpdatedAt,
@@ -190,6 +191,145 @@ describe('site_helpers', () => {
     expect(partialLoading.totalDevices).toBeNull();
     expect(partialLoading.totalBroken).toBeNull();
     expect(partialLoading.overallHealthyPercent).toBeNull();
+  });
+
+  it('formats accurate health tooltips for single platforms, rollups, and edge cases', () => {
+    const rollup = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "ZONE_SFO36_OS"',
+        total: 19477,
+        healthyCount: 17714,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.ANDROID,
+        filter: 'lab_name = "sjc-mdpt9"',
+        total: 100,
+        healthyCount: 70,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.CHROMIUM,
+        filter: 'ufs_zone = "SFO36_BROWSER"',
+        total: 6685,
+        healthyCount: null,
+        isHealthTbd: true,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+
+    expect(formatHealthTooltip(rollup.rows[0])).toBe(
+      '90.9% healthy · 17,714 / 19,477 devices (ready or recovering)',
+    );
+    expect(formatHealthTooltip(rollup.rows[1])).toBe(
+      '70.0% in service · 70 / 100 devices',
+    );
+    expect(formatHealthTooltip(rollup.rows[2])).toBeNull();
+    expect(formatHealthTooltip(rollup)).toBe(
+      '90.8% healthy or in service · 17,784 / 19,577 devices ' +
+        '(ChromeOS ready or recovering, Android in service) · ' +
+        'excludes Browser (health TBD)',
+    );
+
+    const crosAndBrowser = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "ZONE_A"',
+        total: 15409,
+        healthyCount: 13976,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.CHROMIUM,
+        filter: 'ufs_zone = "ZONE_B"',
+        total: 6685,
+        healthyCount: null,
+        isHealthTbd: true,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    expect(formatHealthTooltip(crosAndBrowser)).toBe(
+      '90.7% healthy · 13,976 / 15,409 devices (ready or recovering) · excludes Browser (health TBD)',
+    );
+
+    const singleDevice = computeSitePlatformRollup([
+      {
+        platform: Platform.ANDROID,
+        filter: 'lab_name = "tiny"',
+        total: 1,
+        healthyCount: 1,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    expect(formatHealthTooltip(singleDevice)).toBe(
+      '100.0% in service · 1 / 1 device',
+    );
+
+    const zeroHealthy = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "DOWN"',
+        total: 10,
+        healthyCount: 0,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    expect(formatHealthTooltip(zeroHealthy.rows[0])).toBe(
+      '0.0% healthy · 0 / 10 devices (ready or recovering)',
+    );
+
+    const clamped = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "OVER"',
+        total: 100,
+        healthyCount: 120,
+        isLoading: false,
+        isError: false,
+      },
+      {
+        platform: Platform.ANDROID,
+        filter: 'lab_name = "UNDER"',
+        total: 100,
+        healthyCount: -5,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    expect(formatHealthTooltip(clamped.rows[0])).toBe(
+      '100.0% healthy · 100 / 100 devices (ready or recovering)',
+    );
+    expect(formatHealthTooltip(clamped.rows[1])).toBe(
+      '0.0% in service · 0 / 100 devices',
+    );
+    expect(formatHealthTooltip(clamped)).toBe(
+      '50.0% healthy or in service · 100 / 200 devices (ChromeOS ready or recovering, Android in service)',
+    );
+
+    const zeroTotal = computeSitePlatformRollup([
+      {
+        platform: Platform.CHROMEOS,
+        filter: 'labels.zone = "EMPTY"',
+        total: 0,
+        healthyCount: 0,
+        isLoading: false,
+        isError: false,
+      },
+    ]);
+    expect(formatHealthTooltip(zeroTotal.rows[0])).toBeNull();
+    expect(formatHealthTooltip(zeroTotal)).toBeNull();
+
+    // Missing platform/count context (e.g. breakdown table cell) returns null.
+    expect(formatHealthTooltip({ healthyPercent: 90.9 })).toBeNull();
+    expect(formatHealthTooltip({})).toBeNull();
   });
 
   it('round-trips non-empty platformFilters in canonical platform order', () => {

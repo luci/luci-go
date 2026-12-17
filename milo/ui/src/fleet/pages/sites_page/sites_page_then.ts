@@ -252,4 +252,18 @@ export const then = {
       expected.name,
     );
   },
+
+  isKeyboardFocusable(el: HTMLElement) {
+    expect(el).toHaveAttribute('tabindex', '0');
+  },
+
+  async tooltipIsVisible(expectedText: string) {
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(expectedText);
+  },
+
+  async tooltipIsHidden() {
+    await waitFor(() => {
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+  },
 };
