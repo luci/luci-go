@@ -14,8 +14,13 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FilterEditor } from '@/crystal_ball/components';
 import { useTopBarConfig } from '@/crystal_ball/components/layout/top_bar_context';
-import { COMMON_MESSAGES } from '@/crystal_ball/constants';
+import {
+  COMMON_MESSAGES,
+  GLOBAL_TIME_RANGE_COLUMN,
+  GLOBAL_TIME_RANGE_FILTER_ID,
+} from '@/crystal_ball/constants';
 import { ToastProvider } from '@/crystal_ball/context';
 import * as useDashboardStateApi from '@/crystal_ball/hooks/use_dashboard_state_api';
 import { DashboardPage } from '@/crystal_ball/pages/dashboard_page';
@@ -31,7 +36,9 @@ import {
   DeleteDashboardStateRequest,
   ListMeasurementFilterColumnsResponse,
   MeasurementFilterColumn,
+  MeasurementFilterColumn_FilterScope,
   PerfChartWidget,
+  PerfFilterDefault_FilterOperator,
   PerfXAxisConfig,
   PerfChartSeries,
   UpdateDashboardStateRequest,
@@ -172,7 +179,7 @@ jest.mock('@/crystal_ball/components', () => {
     ),
     MarkdownWidget: jest.fn(() => <>MarkdownWidget Mock</>),
     DashboardTimeRangeSelector: () => <>DashboardTimeRangeSelector Mock</>,
-    FilterEditor: () => <>FilterEditor Mock</>,
+    FilterEditor: jest.fn(() => <>FilterEditor Mock</>),
     ShareDashboardDialog: jest.fn(() => <>ShareDashboardDialog Mock</>),
     SummarizeDialog: jest.fn(({ open, onClose, title, onSummarize, mode }) =>
       open ? (
@@ -1037,5 +1044,68 @@ describe('<DashboardPage />', () => {
         }),
       );
     });
+  });
+
+  it('passes global time range filter to global FilterEditor for autocomplete scoping', () => {
+    const timeRangeFilter = {
+      id: GLOBAL_TIME_RANGE_FILTER_ID,
+      column: GLOBAL_TIME_RANGE_COLUMN,
+      range: {
+        defaultValue: {
+          values: ['100d'],
+          filterOperator: PerfFilterDefault_FilterOperator.IN_PAST,
+        },
+      },
+    };
+    const testNameFilter = {
+      id: 'test-name-filter',
+      column: 'test_name',
+      textInput: {
+        defaultValue: {
+          values: [],
+          filterOperator: PerfFilterDefault_FilterOperator.IN,
+        },
+      },
+    };
+    const dashboardWithFilters = DashboardState.fromPartial({
+      ...mockDashboard,
+      dashboardContent: {
+        globalFilters: [timeRangeFilter, testNameFilter],
+        widgets: [],
+      },
+    });
+
+    mockUseListMeasurementFilterColumns.mockReturnValue({
+      data: ListMeasurementFilterColumnsResponse.fromPartial({
+        measurementFilterColumns: [
+          {
+            applicableScopes: [MeasurementFilterColumn_FilterScope.GLOBAL],
+            column: 'test_name',
+          },
+        ].map((c) => MeasurementFilterColumn.fromPartial(c)),
+      }),
+      isLoading: false,
+    });
+
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(dashboardWithFilters));
+
+    renderDashboard();
+
+    const lastCall = jest.mocked(useTopBarConfig).mock.calls.at(-1);
+    const subHeader = lastCall?.[3];
+    expect(subHeader).not.toBeNull();
+    render(<ToastProvider>{subHeader}</ToastProvider>);
+
+    const filterEditorMock = jest.mocked(FilterEditor);
+    expect(filterEditorMock).toHaveBeenCalled();
+    const lastFilterEditorProps = filterEditorMock.mock.calls.at(-1)?.[0];
+    expect(lastFilterEditorProps?.filters).toHaveLength(1);
+    expect(lastFilterEditorProps?.filters[0].id).toBe('test-name-filter');
+    expect(lastFilterEditorProps?.globalFilters).toHaveLength(1);
+    expect(lastFilterEditorProps?.globalFilters?.[0].id).toBe(
+      GLOBAL_TIME_RANGE_FILTER_ID,
+    );
   });
 });

@@ -1353,9 +1353,14 @@ export function DashboardPage() {
     if (!isLoadingFilterColumns && globalFilterColumns.length === 0)
       return null;
 
-    const activeGlobalFilters = (
-      localDashboardState?.dashboardContent?.globalFilters ?? []
-    ).filter((f) => f.id !== GLOBAL_TIME_RANGE_FILTER_ID);
+    const allGlobalFilters =
+      localDashboardState?.dashboardContent?.globalFilters ?? [];
+    const activeGlobalFilters = allGlobalFilters.filter(
+      (f) => f.id !== GLOBAL_TIME_RANGE_FILTER_ID,
+    );
+    const globalTimeRangeFilter = allGlobalFilters.find(
+      (f) => f.id === GLOBAL_TIME_RANGE_FILTER_ID,
+    );
 
     return (
       <Box
@@ -1369,6 +1374,9 @@ export function DashboardPage() {
           title="Global Filters"
           titleTooltip={COMMON_MESSAGES.SUGGESTIONS_CACHE_WARNING}
           filters={activeGlobalFilters}
+          globalFilters={
+            globalTimeRangeFilter ? [globalTimeRangeFilter] : undefined
+          }
           onUpdateFilters={handleUpdateGlobalFilters}
           dataSpecId={DATA_SPEC_ID}
           availableColumns={globalFilterColumns}
