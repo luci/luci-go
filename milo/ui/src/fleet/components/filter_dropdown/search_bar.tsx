@@ -12,12 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import SearchIcon from '@mui/icons-material/Search';
 import { TextField } from '@mui/material';
 import { forwardRef, useCallback, useMemo, useRef } from 'react';
 
 import { pillInputSx } from '@/fleet/theme/recipes';
-import { fleetColors, iconSizes } from '@/fleet/theme/tokens';
 import { keyboardListNavigationHandler } from '@/fleet/utils';
 
 import { normalizeFilterKey, unquote } from '../filters/normalize_filter_key';
@@ -78,7 +76,7 @@ const SEARCH_BAR_INPUT_SX = {
   display: 'inline-flex',
   flexWrap: 'wrap',
   alignItems: 'center',
-  padding: '3px 12px 3px 36px',
+  padding: '3px 12px 3px 4px',
   '& input': {
     marginLeft: '6px',
     minWidth: '100px',
@@ -286,31 +284,18 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
           input: {
             sx: SEARCH_BAR_INPUT_SX,
             startAdornment: (
-              <>
-                <SearchIcon
-                  sx={{
-                    fontSize: iconSizes.inline,
-                    color: fleetColors.textTertiary,
-                    position: 'absolute',
-                    left: 14,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    pointerEvents: 'none',
-                  }}
-                />
-                {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  style={{ display: 'contents' }}
-                >
-                  {renderedChips}
-                  {/*
-                       spacer, aligned to the input, allows for correct ref positioning in situations
-                       where the input is moved to next line due to wrapping. There might be a cleaner
-                       way to do it though */}
-                  <div css={{ display: 'inline' }} />
-                </div>
-              </>
+              /* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ display: 'contents' }}
+              >
+                {renderedChips}
+                {/*
+                     spacer, aligned to the input, allows for correct ref positioning in situations
+                     where the input is moved to next line due to wrapping. There might be a cleaner
+                     way to do it though */}
+                <div css={{ display: 'inline' }} />
+              </div>
             ),
           },
         }}
