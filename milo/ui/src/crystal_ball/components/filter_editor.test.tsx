@@ -421,6 +421,205 @@ describe('FilterEditor', () => {
     );
   });
 
+  /**
+   * Opens the operator dropdown of the only filter and picks `optionName`.
+   */
+  const selectOperator = async (optionName: string) => {
+    fireEvent.click(screen.getByText('Filters')); // Expand
+    await waitFor(() => {
+      expect(
+        screen.getByLabelText(COMMON_MESSAGES.OPERATOR),
+      ).toBeInTheDocument();
+    });
+    fireEvent.mouseDown(screen.getByLabelText(COMMON_MESSAGES.OPERATOR));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('option', { name: optionName }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('option', { name: optionName }));
+  };
+
+  it('keeps only the first value when switching from IN to =', async () => {
+    const initialFilters: PerfFilter[] = [
+      {
+        id: 'filter-1',
+        column: 'test_name',
+        dataSpecId: 'test-spec-id',
+        displayName: 'Test Name',
+        textInput: {
+          defaultValue: {
+            values: ['a', 'b', 'c'],
+            filterOperator: PerfFilterDefault_FilterOperator.IN,
+          },
+        },
+      },
+    ];
+    wrapWithProviders(
+      <FilterEditor {...defaultProps} filters={initialFilters} />,
+    );
+
+    await selectOperator('=');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].textInput.defaultValue).toEqual({
+      values: ['a'],
+      filterOperator: PerfFilterDefault_FilterOperator.EQUAL,
+    });
+  });
+
+  it('drops hidden values of a saved = filter when switching to IN', async () => {
+    const initialFilters: PerfFilter[] = [
+      {
+        id: 'filter-1',
+        column: 'test_name',
+        dataSpecId: 'test-spec-id',
+        displayName: 'Test Name',
+        textInput: {
+          defaultValue: {
+            values: ['a', 'b', 'c'],
+            filterOperator: PerfFilterDefault_FilterOperator.EQUAL,
+          },
+        },
+      },
+    ];
+    wrapWithProviders(
+      <FilterEditor {...defaultProps} filters={initialFilters} />,
+    );
+
+    await selectOperator('in');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].textInput.defaultValue).toEqual({
+      values: ['a'],
+      filterOperator: PerfFilterDefault_FilterOperator.IN,
+    });
+  });
+
+  it('drops all values when switching to an operator that takes no value', async () => {
+    const initialFilters: PerfFilter[] = [
+      {
+        id: 'filter-1',
+        column: 'test_name',
+        dataSpecId: 'test-spec-id',
+        displayName: 'Test Name',
+        textInput: {
+          defaultValue: {
+            values: ['a'],
+            filterOperator: PerfFilterDefault_FilterOperator.EQUAL,
+          },
+        },
+      },
+    ];
+    wrapWithProviders(
+      <FilterEditor {...defaultProps} filters={initialFilters} />,
+    );
+
+    await selectOperator('is empty');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].textInput.defaultValue).toEqual({
+      values: [],
+      filterOperator: PerfFilterDefault_FilterOperator.IS_EMPTY,
+    });
+  });
+
+  it('trims a saved filter whose operator is a proto3 JSON enum string', async () => {
+    // Dashboards come from the API as raw proto3 JSON, where enums are
+    // strings rather than numbers.
+    const initialFilters: PerfFilter[] = JSON.parse(`[{
+      "id": "filter-1",
+      "column": "test_name",
+      "dataSpecId": "test-spec-id",
+      "displayName": "Test Name",
+      "textInput": {
+        "defaultValue": {"values": ["a", "b", "c"], "filterOperator": "EQUAL"}
+      }
+    }]`);
+    wrapWithProviders(
+      <FilterEditor {...defaultProps} filters={initialFilters} />,
+    );
+
+    await selectOperator('in');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].textInput.defaultValue).toEqual({
+      values: ['a'],
+      filterOperator: PerfFilterDefault_FilterOperator.IN,
+    });
+  });
+
+  it('handles a saved filter with omitted values and operator', async () => {
+    // Raw proto3 JSON omits empty repeated fields and default enum values.
+    const initialFilters: PerfFilter[] = JSON.parse(`[{
+      "id": "filter-1",
+      "column": "test_name",
+      "dataSpecId": "test-spec-id",
+      "displayName": "Test Name",
+      "textInput": {"defaultValue": {}}
+    }]`);
+    wrapWithProviders(
+      <FilterEditor {...defaultProps} filters={initialFilters} />,
+    );
+
+    await selectOperator('in');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].textInput.defaultValue).toEqual({
+      values: [],
+      filterOperator: PerfFilterDefault_FilterOperator.IN,
+    });
+  });
+
+  it('trims number filter values when switching to a single-value operator', async () => {
+    const initialFilters: PerfFilter[] = [
+      {
+        id: 'filter-1',
+        column: 'build_number',
+        dataSpecId: 'test-spec-id',
+        displayName: 'Build Number',
+        numberInput: {
+          defaultValue: {
+            values: ['1', '2'],
+            filterOperator: PerfFilterDefault_FilterOperator.IN,
+          },
+        },
+      },
+    ];
+    wrapWithProviders(
+      <FilterEditor
+        {...defaultProps}
+        availableColumns={[
+          ...defaultProps.availableColumns,
+          {
+            column: 'build_number',
+            displayName: 'Build Number',
+            primary: true,
+            dataType: MeasurementFilterColumn_ColumnDataType.INT64,
+            sampleValues: [],
+            isMetricKey: false,
+            applicableScopes: [],
+          },
+        ]}
+        filters={initialFilters}
+      />,
+    );
+
+    await selectOperator('>');
+
+    expect(defaultProps.onUpdateFilters).toHaveBeenCalledTimes(1);
+    const updatedFilters = defaultProps.onUpdateFilters.mock.calls[0][0];
+    expect(updatedFilters[0].numberInput.defaultValue).toEqual({
+      values: ['1'],
+      filterOperator: PerfFilterDefault_FilterOperator.GREATER_THAN,
+    });
+  });
+
   it('updates filter value only onBlur', async () => {
     const initialFilters: PerfFilter[] = [
       {

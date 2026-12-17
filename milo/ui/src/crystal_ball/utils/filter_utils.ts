@@ -501,3 +501,36 @@ export const getDimensionLabel = (
   }
   return formatColumnNameFallback(rawCol);
 };
+
+/**
+ * Returns the values that `operator` actually uses: all of them for IN and
+ * NOT_IN, the first two for BETWEEN, none for operators that take no value
+ * (IS_EMPTY, IS_NOT_EMPTY, IS_NULL, IS_NOT_NULL, IS_TRUE, IS_FALSE; see
+ * NO_VALUE_OPERATORS in the backend), and only the first one otherwise.
+ *
+ * Use this whenever a filter's operator changes so that the filter never
+ * stores values that its editor does not show and the backend ignores.
+ * `values` defaults to an empty list because raw proto3 JSON omits empty
+ * repeated fields.
+ */
+export const trimValuesForOperator = (
+  operator: PerfFilterDefault_FilterOperator,
+  values: readonly string[] = [],
+): string[] => {
+  switch (operator) {
+    case PerfFilterDefault_FilterOperator.IN:
+    case PerfFilterDefault_FilterOperator.NOT_IN:
+      return [...values];
+    case PerfFilterDefault_FilterOperator.BETWEEN:
+      return values.slice(0, 2);
+    case PerfFilterDefault_FilterOperator.IS_EMPTY:
+    case PerfFilterDefault_FilterOperator.IS_FALSE:
+    case PerfFilterDefault_FilterOperator.IS_NOT_EMPTY:
+    case PerfFilterDefault_FilterOperator.IS_NOT_NULL:
+    case PerfFilterDefault_FilterOperator.IS_NULL:
+    case PerfFilterDefault_FilterOperator.IS_TRUE:
+      return [];
+    default:
+      return values.slice(0, 1);
+  }
+};

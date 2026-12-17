@@ -62,6 +62,7 @@ import {
   getColumnDisplayName,
   getColumnDisplayNameMap,
   getFilterLabel,
+  trimValuesForOperator,
 } from '@/crystal_ball/utils';
 import {
   MeasurementFilterColumn,
@@ -70,6 +71,7 @@ import {
   PerfFilter,
   PerfFilterDefault,
   PerfFilterDefault_FilterOperator,
+  perfFilterDefault_FilterOperatorFromJSON,
 } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
 
 import { FilterEditorRow } from './filter_editor_row';
@@ -425,10 +427,9 @@ export function FilterEditor({
     });
   };
 
-  const handleDefaultValueChange = <K extends keyof PerfFilterDefault>(
+  const updateDefaultValue = (
     index: number,
-    key: K,
-    value: PerfFilterDefault[K],
+    update: Partial<PerfFilterDefault>,
   ) => {
     const updatedFilters = [...displayFilters];
     const currentFilter = updatedFilters[index];
@@ -440,7 +441,7 @@ export function FilterEditor({
           ...currentFilter.numberInput,
           defaultValue: {
             ...currentFilter.numberInput.defaultValue,
-            [key]: value,
+            ...update,
           },
         },
       };
@@ -452,12 +453,46 @@ export function FilterEditor({
           ...currentFilter.textInput,
           defaultValue: {
             ...currentFilter.textInput.defaultValue,
-            [key]: value,
+            ...update,
           },
         },
       };
       handleUpdateDisplayFilters(updatedFilters);
     }
+  };
+
+  /**
+   * Changes the operator and drops the values the new operator does not use.
+   * Values are first trimmed for the current operator too, so a saved filter
+   * that has more values than its operator uses (e.g. = with several values,
+   * of which the editor shows and the backend applies only the first) does
+   * not bring the hidden values back when switched to IN.
+   */
+  const handleOperatorChange = (
+    index: number,
+    operator: PerfFilterDefault_FilterOperator,
+  ) => {
+    const currentDefault =
+      displayFilters[index].numberInput?.defaultValue ??
+      displayFilters[index].textInput?.defaultValue;
+    if (!currentDefault) {
+      return;
+    }
+    // Raw proto3 JSON omits the default operator (shown as = by
+    // FilterEditorRow) and empty value lists.
+    const currentOperator =
+      currentDefault.filterOperator !== undefined
+        ? perfFilterDefault_FilterOperatorFromJSON(
+            currentDefault.filterOperator,
+          )
+        : PerfFilterDefault_FilterOperator.EQUAL;
+    updateDefaultValue(index, {
+      filterOperator: operator,
+      values: trimValuesForOperator(
+        operator,
+        trimValuesForOperator(currentOperator, currentDefault.values),
+      ),
+    });
   };
 
   const primaryColumns = useMemo(
@@ -544,10 +579,10 @@ export function FilterEditor({
                 isCheckboxFilter={CHECKBOX_FILTERS.includes(filter.column)}
                 onUpdateColumn={(column) => handleColumnChange(index, column)}
                 onUpdateOperator={(operator) =>
-                  handleDefaultValueChange(index, 'filterOperator', operator)
+                  handleOperatorChange(index, operator)
                 }
                 onUpdateValue={(values) =>
-                  handleDefaultValueChange(index, 'values', values)
+                  updateDefaultValue(index, { values })
                 }
                 onRemove={() => handleRemoveFilter(index)}
                 onDragStart={() => handleDragStart(index)}

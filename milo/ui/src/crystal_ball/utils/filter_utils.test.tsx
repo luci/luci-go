@@ -26,6 +26,7 @@ import {
   getColumnDisplayNameMap,
   getDimensionLabel,
   getFilterableColumns,
+  trimValuesForOperator,
 } from './filter_utils';
 
 describe('buildFilterString', () => {
@@ -598,5 +599,61 @@ describe('getFilterableColumns', () => {
       'build_target',
       'dim.device_id',
     ]);
+  });
+});
+
+describe('trimValuesForOperator', () => {
+  const values = ['a', 'b', 'c'];
+
+  it('keeps all values for IN', () => {
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.IN, values),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps all values for NOT_IN', () => {
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.NOT_IN, values),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the first two values for BETWEEN', () => {
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.BETWEEN, values),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('keeps only the first value for single-value operators', () => {
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.EQUAL, values),
+    ).toEqual(['a']);
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.CONTAINS, values),
+    ).toEqual(['a']);
+  });
+
+  it('leaves an empty list empty', () => {
+    expect(
+      trimValuesForOperator(PerfFilterDefault_FilterOperator.EQUAL, []),
+    ).toEqual([]);
+  });
+
+  it('drops all values for operators that take no value', () => {
+    for (const operator of [
+      PerfFilterDefault_FilterOperator.IS_EMPTY,
+      PerfFilterDefault_FilterOperator.IS_FALSE,
+      PerfFilterDefault_FilterOperator.IS_NOT_EMPTY,
+      PerfFilterDefault_FilterOperator.IS_NOT_NULL,
+      PerfFilterDefault_FilterOperator.IS_NULL,
+      PerfFilterDefault_FilterOperator.IS_TRUE,
+    ]) {
+      expect(trimValuesForOperator(operator, values)).toEqual([]);
+    }
+  });
+
+  it('treats missing values as an empty list', () => {
+    expect(trimValuesForOperator(PerfFilterDefault_FilterOperator.IN)).toEqual(
+      [],
+    );
   });
 });
