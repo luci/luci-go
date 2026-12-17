@@ -154,7 +154,7 @@ export const enableAndroidHealth = createFleetFeatureFlag({
     prod: 0,
   },
   trackingBug: '525089400',
-  allowedEnvironments: ['dev'],
+  allowedEnvironments: ['dev', 'prod'],
 });
 
 export const enableProductCatalogRevamp = createFleetFeatureFlag({
