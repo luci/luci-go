@@ -24,7 +24,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"go.chromium.org/luci/cipd/client/cipd"
@@ -82,11 +81,6 @@ const (
 	// vpython bypass.
 	BypassSentinel = "manually managed python not supported by chrome operations"
 )
-
-// defaultVpythonRoot stores the active VpythonRoot directory configured by
-// Application.ParseArgs so package-level lockfile compilation and spec upgrade
-// helpers can materialize on-demand CIPD tools into the same cipkg store.
-var defaultVpythonRoot atomic.Value
 
 // Application contains the basic configuration for the application framework.
 type Application struct {
@@ -154,9 +148,9 @@ type Application struct {
 	PythonCommandLine *python.CommandLine
 	PythonExecutable  string
 
-	// RuntimePins configures the default CPython, uv, and virtualenv CIPD pins
-	// used by Application.SyncLockfile and Application.UpgradeSpecs. If nil,
-	// legacy hardcoded defaults in standard and application are used.
+	// RuntimePins configures the CPython, uv, and virtualenv CIPD pins used by
+	// Application.SyncLockfile and Application.UpgradeSpecs. Callers must set
+	// RuntimePins before compiling lockfiles or materializing CIPD runtimes.
 	RuntimePins *standard.RuntimePins
 
 	// Testing mock functions.
@@ -289,7 +283,6 @@ func (a *Application) ParseArgs(ctx context.Context) (err error) {
 	if a.VpythonRoot, err = filepath.Abs(a.VpythonRoot); err != nil {
 		return errors.Fmt("failed to get absolute vpython root path: %w", err)
 	}
-	defaultVpythonRoot.Store(a.VpythonRoot)
 
 	// Set CIPD CacheDIR
 	if a.CIPDCacheDir == "" {

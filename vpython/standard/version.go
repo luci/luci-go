@@ -22,24 +22,6 @@ import (
 	"strings"
 )
 
-// DefaultPythonVersion is the default CPython major.minor version targeted when
-// a spec's requires-python constraint is empty or satisfied by the default interpreter.
-const DefaultPythonVersion = "3.11"
-
-// DefaultUVVersion is the pinned CIPD version tag for on-demand uv
-// ("infra/3pp/tools/uv/${platform}") when uv is unbundled from vpython3.
-// Built from https://chromium.googlesource.com/infra/infra/+/HEAD/3pp/uv/3pp.pb.
-const DefaultUVVersion = "version:3@0.10.9.prebuilt"
-
-// Default pinned CIPD version tags for on-demand CPython 3.8, 3.11, and 3.14
-// ("infra/3pp/tools/cpython3/${platform}") when unbundled from vpython3.
-// Built from https://chromium.googlesource.com/infra/infra/+/HEAD/3pp/cpython3/3pp.pb.
-const (
-	DefaultCPython38Version  = "version:3@3.8.10.chromium.37"
-	DefaultCPython311Version = "version:3@3.11.9.chromium.41"
-	DefaultCPython314Version = "version:3@3.14.11.chromium.7"
-)
-
 // pep440Regex is a prefix-only PEP 440 regular expression.
 // By matching only the leading release and optional pre-release blocks without a trailing anchor ($),
 // we naturally skip/ignore any trailing post-releases, dev-releases, or Google's custom LTS/build suffixes
@@ -49,23 +31,10 @@ var pep440Regex = regexp.MustCompile(`^([1-9]\d*!)?(0|[1-9]\d*)(\.(0|[1-9]\d*))*
 // baseReleaseRegex extracts the leading major.minor.patch release digits blocks sequence.
 var baseReleaseRegex = regexp.MustCompile(`^v?(\d+(?:\.\d+){0,2})`)
 
-// defaultSupportedTracks lists the legacy default CPython major.minor tracks
-// accepted by ParseChromiumBuild when no RuntimePins config is supplied.
-var defaultSupportedTracks = []string{"3.8", "3.11", "3.14"}
-
 // chromiumBuildRegex matches an exact 3pp CPython build constraint or version
 // string such as "3.14.8.chromium.1", "==3.14.8.chromium.1", or
 // "2@3.11.8.chromium.35".
 var chromiumBuildRegex = regexp.MustCompile(`^\s*(?:===|==)?\s*v?(?:([1-9]\d*)[@!])?((\d+\.\d+)\.\d+\.chromium\.\d+)\s*$`)
-
-// ParseChromiumBuild extracts the major.minor track, normalized build version,
-// and CIPD version tag from an exact 3pp CPython build string or equality
-// constraint (e.g. "==3.14.8.chromium.1" or "3.11.9.chromium.35"). Only the
-// default 3.8, 3.11, and 3.14 tracks are accepted; use
-// ParseChromiumBuildForTracks to validate against an arbitrary track list.
-func ParseChromiumBuild(s string) (track, build, cipdVersion string, ok bool) {
-	return ParseChromiumBuildForTracks(s, defaultSupportedTracks)
-}
 
 // ParseChromiumBuildForTracks extracts the major.minor track, normalized build
 // version, and CIPD version tag from an exact 3pp CPython build string or

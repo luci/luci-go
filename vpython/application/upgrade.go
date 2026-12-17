@@ -48,16 +48,6 @@ type specUpgrader struct {
 }
 
 // UpgradeSpecs converts legacy specs in target path to standard formats,
-// or force-regenerates lockfiles for standard specs.
-//
-// Deprecated: Prefer (*Application).UpgradeSpecs with Application.RuntimePins.
-func UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allMode bool) error {
-	return (&specUpgrader{
-		vpythonRoot: loadDefaultVpythonRoot(),
-	}).upgradeSpecs(ctx, path, keepLegacy, legacyMode, allMode)
-}
-
-// UpgradeSpecs converts legacy specs in target path to standard formats,
 // or force-regenerates lockfiles for standard specs, using a.RuntimePins.
 func (a *Application) UpgradeSpecs(ctx context.Context, path string, keepLegacy, legacyMode, allMode bool) error {
 	return (&specUpgrader{
@@ -716,13 +706,6 @@ func isStandardSpecTOML(base string) bool {
 	return base == "vpython.toml" || strings.HasSuffix(base, ".vpython.toml")
 }
 
-func loadDefaultVpythonRoot() string {
-	if root, ok := defaultVpythonRoot.Load().(string); ok {
-		return root
-	}
-	return ""
-}
-
 // resolveUpgradeUVBin locates the uv executable for lockfile compilation and
 // spec upgrades. It checks VPYTHON_UV_BIN first, then probes for a bundled uv
 // binary relative to the running vpython3 executable, materializes the pinned
@@ -744,19 +727,16 @@ func resolveUpgradeUVBin(ctx context.Context, pins *standard.RuntimePins, vpytho
 	}
 	var cipdErr error
 	if vpythonRoot != "" {
-		uvVer := standard.DefaultUVVersion
-		if pins != nil {
-			uvVer, cipdErr = pins.ResolveUV(platform.CurrentPlatform())
-		}
-		if cipdErr == nil {
-			pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.UVFromCIPD(uvVer))
-			if err == nil {
-				candidate := filepath.Join(pkg.Handler.OutputDirectory(), uvExe)
-				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-					return candidate, nil
-				}
-			} else {
-				cipdErr = err
+		if pins == nil {
+			cipdErr = errors.New("RuntimePins is required to resolve CIPD uv")
+		} else if uvVer, err := pins.ResolveUV(platform.CurrentPlatform()); err != nil {
+			cipdErr = err
+		} else if pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.UVFromCIPD(uvVer)); err != nil {
+			cipdErr = err
+		} else {
+			candidate := filepath.Join(pkg.Handler.OutputDirectory(), uvExe)
+			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+				return candidate, nil
 			}
 		}
 	}
@@ -773,44 +753,32 @@ func resolveUpgradeUVBin(ctx context.Context, pins *standard.RuntimePins, vpytho
 // --python to `uv pip compile`, ensuring lockfile compilation succeeds
 // hermetically even on hosts without a system Python installed on PATH. It
 // probes for a bundled CPython matching targetVer (or the default track)
-// first, and otherwise materializes the default CPython CIPD package for
+// first, and otherwise materializes the pinned CPython CIPD package for
 // targetVer into the active vpython root store.
 func resolveUpgradePythonBin(ctx context.Context, targetVer string, pins *standard.RuntimePins, vpythonRoot string) string {
-	defaultTrack := standard.DefaultPythonVersion
-	if pins != nil {
-		defaultTrack = pins.DefaultPythonTrack()
-	}
 	if execDir, err := python.FindExecutableDir(); err == nil {
-		for _, ver := range []string{targetVer, defaultTrack} {
+		candidates := []string{targetVer}
+		if pins != nil && pins.DefaultPythonTrack() != targetVer {
+			candidates = append(candidates, pins.DefaultPythonTrack())
+		}
+		for _, ver := range candidates {
 			cand := common.Python(filepath.Join(execDir, common.DefaultBundleDir(ver)), "python3")
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				return cand
 			}
 		}
 	}
-	if vpythonRoot == "" {
+	if vpythonRoot == "" || pins == nil {
 		return ""
 	}
-	var cipdVer string
-	if pins != nil {
-		rt, err := pins.ResolvePythonRuntime(targetVer, platform.CurrentPlatform())
-		if err != nil {
-			logging.Debugf(ctx, "Failed to resolve CIPD CPython for %s: %v", targetVer, err)
-			return ""
-		}
-		cipdVer = rt.CIPDVersion
-	} else {
-		cipdVer = standard.DefaultCPython311Version
-		switch targetVer {
-		case "3.8":
-			cipdVer = standard.DefaultCPython38Version
-		case "3.14":
-			cipdVer = standard.DefaultCPython314Version
-		}
-	}
-	pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.CPython3FromCIPD(cipdVer))
+	rt, err := pins.ResolvePythonRuntime(targetVer, platform.CurrentPlatform())
 	if err != nil {
-		logging.Debugf(ctx, "Failed to materialize CIPD CPython for %s (%s): %v", targetVer, cipdVer, err)
+		logging.Debugf(ctx, "Failed to resolve CIPD CPython for %s: %v", targetVer, err)
+		return ""
+	}
+	pkg, _, err := buildPackage(ctx, vpythonRoot, nil, nil, python.CPython3FromCIPD(rt.CIPDVersion))
+	if err != nil {
+		logging.Debugf(ctx, "Failed to materialize CIPD CPython for %s (%s): %v", targetVer, rt.CIPDVersion, err)
 		return ""
 	}
 	cand := common.Python(pkg.Handler.OutputDirectory(), "python3")

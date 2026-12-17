@@ -33,14 +33,6 @@ import (
 )
 
 // SyncLockfile ensures the attached <specPath>.uv.lock file is synchronized
-// with the spec source and exports the frozen dependencies to the runtime.
-//
-// Deprecated: Prefer (*Application).SyncLockfile with Application.RuntimePins.
-func SyncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot bool, spec *standard.ProjectSpec) error {
-	return syncLockfile(ctx, specPath, uvBin, pythonBin, isBot, spec, nil, loadDefaultVpythonRoot())
-}
-
-// SyncLockfile ensures the attached <specPath>.uv.lock file is synchronized
 // with the spec source using a.RuntimePins and exports the frozen dependencies
 // to the runtime.
 func (a *Application) SyncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot bool, spec *standard.ProjectSpec) error {
@@ -114,24 +106,18 @@ func syncLockfile(ctx context.Context, specPath, uvBin, pythonBin string, isBot 
 	return nil
 }
 
-// DefaultSupportedPythonVersions lists the CPython major.minor versions supported by vpython3.
-var DefaultSupportedPythonVersions = []string{"3.8", "3.11", "3.14"}
-
 // compileLockfile invokes `uv pip compile` to resolve universal dependencies
 // bounded to the target Python version from spec.RequiresPython, and writes
 // the resulting lockfile to lockPath.
 func compileLockfile(ctx context.Context, specPath, lockPath, uvBin, pythonBin string, spec *standard.ProjectSpec, pins *standard.RuntimePins, vpythonRoot string) ([]byte, error) {
-	defaultVer := standard.DefaultPythonVersion
-	tracks := DefaultSupportedPythonVersions
-	if pins != nil {
-		defaultVer = pins.DefaultPythonTrack()
-		tracks = pins.SupportedPythonTracks()
+	if pins == nil {
+		return nil, errors.New("RuntimePins is required to compile lockfiles")
 	}
-	targetVer, err := standard.ResolveTargetVersion(spec.RequiresPython, defaultVer, tracks)
+	targetVer, err := pins.ResolveTargetVersion(spec.RequiresPython)
 	if err != nil {
 		return nil, errors.Fmt("failed to resolve compatible Python interpreter for constraint %q: %w", spec.RequiresPython, err)
 	}
-	if track, _, _, ok := standard.ParseChromiumBuildForTracks(targetVer, tracks); ok {
+	if track, _, _, ok := pins.ParseChromiumBuild(targetVer); ok {
 		targetVer = track
 	}
 	if uvBin == "" {

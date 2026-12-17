@@ -70,9 +70,6 @@ func getPythonEnvironment(ver string) *python.Environment {
 func setupApp(ctx context.Context, t testing.TB, app *Application) context.Context {
 	t.Helper()
 	t.Setenv(cipd.EnvCacheDir, os.Getenv(cipd.EnvCacheDir))
-	t.Cleanup(func() {
-		defaultVpythonRoot.Store("")
-	})
 	if app.VpythonRoot == "" {
 		app.VpythonRoot = testStorageDir
 	}
@@ -249,7 +246,7 @@ func TestPythonUpgradeCompanionPrecedence(t *testing.T) {
 	assert.Loosely(t, os.WriteFile(scriptPath+".vpython", []byte(`python_version: "2.7"`), 0644), should.BeNil)
 	assert.Loosely(t, os.WriteFile(scriptPath+".vpython3", []byte(`python_version: "3.11"`), 0644), should.BeNil)
 
-	assert.Loosely(t, UpgradeSpecs(ctx, dir, false, true, true), should.BeNil)
+	assert.Loosely(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, dir, false, true, true), should.BeNil)
 
 	res, err := ResolveFlow(ctx, python.ScriptTarget{Path: scriptPath}, "", "", ".vpython3", dir)
 	assert.Loosely(t, err, should.BeNil)
@@ -289,7 +286,7 @@ func TestPythonSyncLockfilePEP508(t *testing.T) {
 	assert.Loosely(t, res.Flow, should.Equal(FlowUV))
 	assert.Loosely(t, res.StandardSpec, should.NotBeNil)
 
-	assert.Loosely(t, SyncLockfile(ctx, res.SpecPath, "uv", "", true, res.StandardSpec), should.BeNil)
+	assert.Loosely(t, (&Application{}).SyncLockfile(ctx, res.SpecPath, "uv", "", true, res.StandardSpec), should.BeNil)
 	assert.Loosely(t, len(res.StandardSpec.Dependencies), should.Equal(3))
 
 	resolvedVer, err := standard.MatchInterpreter(res.StandardSpec.RequiresPython, []string{"3.8", "3.11"})

@@ -34,9 +34,6 @@ import (
 
 func TestParseArguments(t *testing.T) {
 	t.Setenv(cipd.EnvCacheDir, os.Getenv(cipd.EnvCacheDir))
-	t.Cleanup(func() {
-		defaultVpythonRoot.Store("")
-	})
 
 	setup := func(t *testing.T) (context.Context, *Application, func(...string) error) {
 		t.Helper()

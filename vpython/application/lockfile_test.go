@@ -41,7 +41,6 @@ func TestIsStandardSpecTOML(t *testing.T) {
 }
 
 func TestParseArgsSetsCIPDCacheDirEnv(t *testing.T) {
-	t.Cleanup(func() { defaultVpythonRoot.Store("") })
 	tempRoot := t.TempDir()
 	t.Setenv(cipd.EnvCacheDir, "")
 
@@ -86,6 +85,8 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 		return tempDir, mockUV, argsLog, envLog, pyprojectLog
 	}
 
+	app := &Application{RuntimePins: testAppRuntimePins(t)}
+
 	t.Run("Bounds Python 3.11 spec to python_version == '3.11'", func(t *testing.T) {
 		tempDir, mockUV, argsLog, envLog, pyprojectLog := setupMockUV(t)
 
@@ -99,7 +100,7 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 			Dependencies:   []string{"ruff==0.15.4"},
 		}
 
-		err := SyncLockfile(ctx, specPath, mockUV, "", false, spec)
+		err := app.SyncLockfile(ctx, specPath, mockUV, "", false, spec)
 		assert.NoErr(t, err)
 
 		argsData, err := os.ReadFile(argsLog)
@@ -125,7 +126,7 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 		assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.8,<3.9'\ndependencies = ['ruff==0.15.4']\n"), 0644))
 
 		t.Setenv("VPYTHON_UV_BIN", mockUV)
-		err := UpgradeSpecs(ctx, specPath, false, false, true)
+		err := app.UpgradeSpecs(ctx, specPath, false, false, true)
 		assert.NoErr(t, err)
 
 		argsData, err := os.ReadFile(argsLog)
@@ -149,7 +150,7 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 			Dependencies:   []string{"ruff==0.15.4"},
 		}
 
-		assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "", false, spec))
+		assert.NoErr(t, app.SyncLockfile(ctx, specPath, mockUV, "", false, spec))
 
 		argsData, err := os.ReadFile(argsLog)
 		assert.NoErr(t, err)
@@ -172,7 +173,7 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 			Dependencies:   []string{"ruff==0.15.4"},
 		}
 
-		assert.NoErr(t, SyncLockfile(ctx, specPath, mockUV, "/opt/cipd/bin/python3", false, spec))
+		assert.NoErr(t, app.SyncLockfile(ctx, specPath, mockUV, "/opt/cipd/bin/python3", false, spec))
 
 		argsData, err := os.ReadFile(argsLog)
 		assert.NoErr(t, err)
@@ -184,54 +185,13 @@ func TestCompileLockfileBoundsPythonVersion(t *testing.T) {
 	})
 
 	t.Run("uses_injected_runtime_pins", func(t *testing.T) {
-		pins, err := standard.NewRuntimePins(&vpythonAPI.RuntimePins{
-			DefaultPythonTrack:       "3.11",
-			LegacyDefaultPythonTrack: "3.8",
-			Uv: &vpythonAPI.CIPDPlatformPin{
-				Tag:       "version:3@0.10.9.prebuilt",
-				Instances: map[string]string{"linux-amd64": testAppSHA256IID("a")},
-			},
-			PythonTracks: []*vpythonAPI.PythonTrack{
-				{
-					Version: "3.8",
-					Cpython: &vpythonAPI.CIPDPlatformPin{
-						Tag:       "version:3@3.8.10.chromium.37",
-						Instances: map[string]string{"linux-amd64": testAppSHA256IID("b")},
-					},
-					Virtualenv: &vpythonAPI.CIPDPin{
-						Tag:      "version:2@16.7.12.chromium.7",
-						Instance: testAppSHA256IID("c"),
-					},
-				},
-				{
-					Version: "3.11",
-					Cpython: &vpythonAPI.CIPDPlatformPin{
-						Tag:       "version:3@3.11.9.chromium.41",
-						Instances: map[string]string{"linux-amd64": testAppSHA256IID("d")},
-					},
-					Virtualenv: &vpythonAPI.CIPDPin{
-						Tag:      "version:2@20.25.1.chromium.8",
-						Instance: testAppSHA256IID("e"),
-					},
-				},
-				{
-					Version: "3.14",
-					Cpython: &vpythonAPI.CIPDPlatformPin{
-						Tag:       "version:3@3.14.11.chromium.7",
-						Instances: map[string]string{"linux-amd64": testAppSHA256IID("f")},
-					},
-				},
-				{
-					Version: "3.15",
-					Cpython: &vpythonAPI.CIPDPlatformPin{
-						Tag:       "version:3@3.15.0.chromium.1",
-						Instances: map[string]string{"linux-amd64": testAppSHA256IID("1")},
-					},
-				},
+		pins := testAppRuntimePins(t, &vpythonAPI.PythonTrack{
+			Version: "3.15",
+			Cpython: &vpythonAPI.CIPDPlatformPin{
+				Tag:       "version:3@3.15.0.chromium.1",
+				Instances: map[string]string{"linux-amd64": testAppSHA256IID("1")},
 			},
 		})
-		assert.NoErr(t, err)
-
 		app := &Application{RuntimePins: pins}
 
 		// SyncLockfile resolves a custom declared 3.15 track via RuntimePins.
@@ -274,6 +234,53 @@ func testAppSHA256IID(hexChar string) string {
 	})
 }
 
+func testAppRuntimePins(t testing.TB, extraTracks ...*vpythonAPI.PythonTrack) *standard.RuntimePins {
+	t.Helper()
+	tracks := []*vpythonAPI.PythonTrack{
+		{
+			Version: "3.8",
+			Cpython: &vpythonAPI.CIPDPlatformPin{
+				Tag:       "version:3@3.8.10.chromium.37",
+				Instances: map[string]string{"linux-amd64": testAppSHA256IID("b")},
+			},
+			Virtualenv: &vpythonAPI.CIPDPin{
+				Tag:      "version:2@16.7.12.chromium.7",
+				Instance: testAppSHA256IID("c"),
+			},
+		},
+		{
+			Version: "3.11",
+			Cpython: &vpythonAPI.CIPDPlatformPin{
+				Tag:       "version:3@3.11.9.chromium.41",
+				Instances: map[string]string{"linux-amd64": testAppSHA256IID("d")},
+			},
+			Virtualenv: &vpythonAPI.CIPDPin{
+				Tag:      "version:2@20.25.1.chromium.8",
+				Instance: testAppSHA256IID("e"),
+			},
+		},
+		{
+			Version: "3.14",
+			Cpython: &vpythonAPI.CIPDPlatformPin{
+				Tag:       "version:3@3.14.11.chromium.7",
+				Instances: map[string]string{"linux-amd64": testAppSHA256IID("f")},
+			},
+		},
+	}
+	tracks = append(tracks, extraTracks...)
+	pins, err := standard.NewRuntimePins(&vpythonAPI.RuntimePins{
+		DefaultPythonTrack:       "3.11",
+		LegacyDefaultPythonTrack: "3.8",
+		Uv: &vpythonAPI.CIPDPlatformPin{
+			Tag:       "version:3@0.10.9.prebuilt",
+			Instances: map[string]string{"linux-amd64": testAppSHA256IID("a")},
+		},
+		PythonTracks: tracks,
+	})
+	assert.NoErr(t, err)
+	return pins
+}
+
 func TestResolveUpgradeBinsWithRuntimePins(t *testing.T) {
 	unpinnedPins, err := standard.NewRuntimePins(&vpythonAPI.RuntimePins{
 		DefaultPythonTrack:       "3.11",
@@ -311,8 +318,22 @@ func TestResolveUpgradeBinsWithRuntimePins(t *testing.T) {
 	_, err = resolveUpgradeUVBin(t.Context(), unpinnedPins, t.TempDir())
 	assert.ErrIsLike(t, err, "no pinned uv runtime for platform")
 
-	// Unpinned platform CPython resolution returns empty without calling CIPD.
+	// Missing RuntimePins fails closed when CIPD fallback is needed.
+	_, err = resolveUpgradeUVBin(t.Context(), nil, t.TempDir())
+	assert.ErrIsLike(t, err, "RuntimePins is required")
+
+	// Unpinned platform or nil RuntimePins CPython resolution returns empty without calling CIPD.
 	assert.That(t, resolveUpgradePythonBin(t.Context(), "3.11", unpinnedPins, t.TempDir()), should.Equal(""))
+	assert.That(t, resolveUpgradePythonBin(t.Context(), "3.11", nil, t.TempDir()), should.Equal(""))
+
+	// Compiling a missing lockfile requires RuntimePins.
+	specPath := filepath.Join(t.TempDir(), "vpython.toml")
+	assert.NoErr(t, os.WriteFile(specPath, []byte("requires-python = '>=3.11'\ndependencies = ['six==1.17.0']\n"), 0644))
+	err = (&Application{}).SyncLockfile(t.Context(), specPath, "uv", "", false, &standard.ProjectSpec{
+		RequiresPython: ">=3.11",
+		Dependencies:   []string{"six==1.17.0"},
+	})
+	assert.ErrIsLike(t, err, "RuntimePins is required")
 }
 
 func TestSyncLockfile_PEP508AndPEP503Normalization(t *testing.T) {
@@ -340,7 +361,7 @@ func TestSyncLockfile_PEP508AndPEP503Normalization(t *testing.T) {
 		},
 	}
 
-	err := SyncLockfile(ctx, specPath, "uv", "", true, spec)
+	err := (&Application{}).SyncLockfile(ctx, specPath, "uv", "", true, spec)
 	assert.NoErr(t, err)
 	assert.Loosely(t, len(spec.Dependencies), should.Equal(3))
 }
@@ -383,7 +404,7 @@ func TestSyncLockfile_VersionChange(t *testing.T) {
 			assert.NoErr(t, os.WriteFile(specPath+".uv.lock", []byte(tc.lock), 0644))
 
 			spec := &standard.ProjectSpec{Dependencies: tc.deps}
-			err := SyncLockfile(t.Context(), specPath, "uv", "", true, spec)
+			err := (&Application{}).SyncLockfile(t.Context(), specPath, "uv", "", true, spec)
 			if tc.wantErr != "" {
 				assert.Loosely(t, err, should.ErrLike(tc.wantErr))
 				return
@@ -429,8 +450,9 @@ certifi==2019.11.28
 		},
 	}
 
+	app := &Application{}
 	for b.Loop() {
-		err := SyncLockfile(ctx, specPath, "uv", "python", true, spec)
+		err := app.SyncLockfile(ctx, specPath, "uv", "python", true, spec)
 		if err != nil {
 			b.Fatalf("SyncLockfile failed: %v", err)
 		}

@@ -50,7 +50,7 @@ wheel {
 		err := os.WriteFile(srcPath, []byte(strings.TrimSpace(legacyContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, srcPath, false, true, true) // keepLegacy = false
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, false, true, true) // keepLegacy = false
 		assert.NoErr(t, err)
 
 		// Verify original legacy file was deleted
@@ -97,7 +97,7 @@ wheel {
 		err = os.WriteFile(srcPath, []byte(strings.TrimSpace(legacyMultipleContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, srcPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, false, true, true)
 		assert.NoErr(t, err)
 
 		tomlPath := filepath.Join(subDir, "vpython.toml")
@@ -124,7 +124,7 @@ dependencies = [
 		tomlPath := filepath.Join(tempDir, "vpython.toml")
 		_ = os.Remove(tomlPath)
 
-		err = UpgradeSpecs(ctx, srcPath, true, true, true) // keepLegacy = true
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, true, true, true) // keepLegacy = true
 		assert.NoErr(t, err)
 
 		// Verify original legacy file still exists
@@ -159,7 +159,7 @@ print("OK")
 		err := os.WriteFile(scriptPath, []byte(strings.TrimSpace(scriptContent)), 0755)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, scriptPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, scriptPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Read script and verify content replacement
@@ -196,7 +196,7 @@ print("OK")
 
 		mctx := memlogger.Use(ctx)
 
-		err = UpgradeSpecs(mctx, scriptPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(mctx, scriptPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Verify script remains untouched
@@ -231,7 +231,7 @@ print("OK")
 		err := os.WriteFile(scriptPath, []byte(strings.TrimSpace(scriptContent)), 0755)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, scriptPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, scriptPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Read script and verify content replacement
@@ -281,7 +281,7 @@ print("OK")
 		hiddenSpecPath := filepath.Join(hidden, "hidden.vpython3")
 		assert.NoErr(t, os.WriteFile(hiddenSpecPath, []byte(specContent), 0644))
 
-		err := UpgradeSpecs(ctx, tempDir, false, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 		assert.NoErr(t, err)
 
 		// 1. Verify standalone spec inside sub1 was migrated and original was deleted
@@ -321,7 +321,7 @@ print("broken")
 		assert.NoErr(t, os.WriteFile(corruptScriptPath, []byte(strings.TrimSpace(corruptContent)), 0755))
 
 		// Run recursive UpgradeSpecs on the root tempDir!
-		err := UpgradeSpecs(ctx, tempDir, false, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 		assert.Loosely(t, err, should.NotBeNil) // Must report the collected error at the end!
 		assert.Loosely(t, err.Error(), should.ContainSubstring("contains mismatched inline spec guards"))
 
@@ -362,7 +362,7 @@ wheel {
 		err = os.WriteFile(specPath, []byte(strings.TrimSpace(specContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, specPath, false, true, true) // keepLegacy = false
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, specPath, false, true, true) // keepLegacy = false
 		assert.NoErr(t, err)
 
 		// Verify original companion spec file was deleted
@@ -395,7 +395,7 @@ print("OK")`
 		err = os.WriteFile(specPath, []byte(strings.TrimSpace(specContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, specPath, true, true, true) // keepLegacy = true
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, specPath, true, true, true) // keepLegacy = true
 		assert.NoErr(t, err)
 
 		// Verify original companion spec file still exists
@@ -435,7 +435,7 @@ venv = "normal"
 		err = os.WriteFile(srcPath, []byte(strings.TrimSpace(legacyContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, srcPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, false, true, true)
 		assert.NoErr(t, err)
 
 		data, err := os.ReadFile(tomlPath)
@@ -461,7 +461,7 @@ func TestUpgradeSpecs_Python2(t *testing.T) {
 		err := os.WriteFile(srcPath, []byte(content), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, srcPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Verify legacy .vpython was deleted
@@ -487,7 +487,7 @@ print "OK"
 		err := os.WriteFile(scriptPath, []byte(strings.TrimSpace(scriptContent)), 0755)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, scriptPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, scriptPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Verify script remains completely untouched
@@ -510,7 +510,7 @@ func TestUpgradeSpecs_Standalone_Precedence(t *testing.T) {
 		tomlPath := filepath.Join(tempDir, "vpython.toml")
 		_ = os.Remove(tomlPath)
 
-		err := UpgradeSpecs(ctx, tempDir, false, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 		assert.NoErr(t, err)
 
 		// 1. Verify that .vpython3 was successfully migrated and deleted
@@ -537,7 +537,7 @@ func TestUpgradeSpecs_Standalone_Precedence(t *testing.T) {
 		tomlPath := filepath.Join(tempDir, "vpython.toml")
 		_ = os.Remove(tomlPath)
 
-		err := UpgradeSpecs(ctx, tempDir, true, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, true, true, true)
 		assert.NoErr(t, err)
 
 		// Verify both files still exist!
@@ -560,7 +560,7 @@ func TestUpgradeSpecs_UnsupportedTarget(t *testing.T) {
 	mctx := memlogger.Use(ctx)
 
 	// Execute UpgradeSpecs directly on the custom script!
-	err = UpgradeSpecs(mctx, scriptPath, false, true, true)
+	err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(mctx, scriptPath, false, true, true)
 	assert.NoErr(t, err)
 
 	// Verify custom script was NOT deleted!
@@ -590,7 +590,7 @@ print("OK")
 	assert.NoErr(t, err)
 
 	// Execute UpgradeSpecs directly and verify it returns a mismatched guards error!
-	err = UpgradeSpecs(ctx, scriptPath, false, true, true)
+	err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, scriptPath, false, true, true)
 	assert.Loosely(t, err, should.NotBeNil)
 	assert.Loosely(t, err.Error(), should.ContainSubstring("contains mismatched inline spec guards"))
 	assert.Loosely(t, err.Error(), should.ContainSubstring("begin index: 0, end index: -1"))
@@ -623,7 +623,7 @@ print("OK")
 	assert.NoErr(t, err)
 
 	// Run UpgradeSpecs on the folder containing both!
-	err = UpgradeSpecs(ctx, tempDir, false, true, true)
+	err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 	assert.NoErr(t, err)
 
 	// 1. Verify that the companion spec file was successfully merged and deleted!
@@ -651,7 +651,7 @@ python_version: "3.8"
 		err := os.WriteFile(srcPath, []byte(strings.TrimSpace(legacyContent)), 0644)
 		assert.NoErr(t, err)
 
-		err = UpgradeSpecs(ctx, srcPath, false, true, true)
+		err = (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, srcPath, false, true, true)
 		assert.NoErr(t, err)
 
 		// Verify original custom legacy spec was deleted
@@ -686,7 +686,7 @@ func TestUpgradeSpecs_CompanionSpec_Vpython3Precedence(t *testing.T) {
 		assert.NoErr(t, os.WriteFile(py2SpecPath, []byte(`python_version: "2.7"`), 0644))
 		assert.NoErr(t, os.WriteFile(py3SpecPath, []byte(`python_version: "3.11"`), 0644))
 
-		err := UpgradeSpecs(ctx, tempDir, false, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 		assert.NoErr(t, err)
 
 		// Both companion spec files should be removed after migration.
@@ -713,7 +713,7 @@ func TestUpgradeSpecs_CompanionSpec_Vpython3Precedence(t *testing.T) {
 		assert.NoErr(t, os.WriteFile(py2SpecPath, []byte(`python_version: "2.7"`), 0644))
 		assert.NoErr(t, os.WriteFile(py3SpecPath, []byte(`python_version: "3.11"`), 0644))
 
-		err := UpgradeSpecs(ctx, tempDir, true, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, true, true, true)
 		assert.NoErr(t, err)
 
 		_, err = os.Stat(py2SpecPath)
@@ -735,7 +735,7 @@ func TestUpgradeSpecs_CompanionSpec_Vpython3Precedence(t *testing.T) {
 		assert.NoErr(t, os.WriteFile(py2SpecPath, []byte(`python_version: "2.7"`), 0644))
 		assert.NoErr(t, os.WriteFile(py3SpecPath, []byte(`python_version: "3.11"`), 0644))
 
-		err := UpgradeSpecs(ctx, tempDir, false, true, true)
+		err := (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, tempDir, false, true, true)
 		assert.NoErr(t, err)
 
 		_, err = os.Stat(py2SpecPath)
@@ -806,7 +806,7 @@ func TestUpgradeSpecs_Symlinks(t *testing.T) {
 		link := f.symlink("wrapper.py", "tool")
 		specPath := f.write("tool.vpython3", specContent)
 
-		assert.NoErr(t, UpgradeSpecs(ctx, specPath, false, true, true))
+		assert.NoErr(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, specPath, false, true, true))
 
 		assertSymlink(t, link)
 		assertContent(t, specPath, specContent)
@@ -819,7 +819,7 @@ func TestUpgradeSpecs_Symlinks(t *testing.T) {
 		module := f.write("run_tests.py", "print(\"module\")\n")
 		specPath := f.write("run_tests.vpython3", specContent)
 
-		assert.NoErr(t, UpgradeSpecs(ctx, specPath, false, true, true))
+		assert.NoErr(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, specPath, false, true, true))
 
 		assertSymlink(t, link)
 		assertContent(t, specPath, specContent)
@@ -831,7 +831,7 @@ func TestUpgradeSpecs_Symlinks(t *testing.T) {
 		link := f.symlink("wrapper.py", "other.py")
 		specPath := f.write("other.vpython3", specContent)
 
-		assert.NoErr(t, UpgradeSpecs(ctx, specPath, false, true, true))
+		assert.NoErr(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, specPath, false, true, true))
 
 		assertSymlink(t, link)
 		assertContent(t, specPath, specContent)
@@ -844,7 +844,7 @@ func TestUpgradeSpecs_Symlinks(t *testing.T) {
 		shared := f.write("shared.vpython3", specContent)
 		link := f.symlink("shared.vpython3", "docs.vpython3")
 
-		assert.NoErr(t, UpgradeSpecs(ctx, link, false, true, true))
+		assert.NoErr(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, link, false, true, true))
 
 		assertSymlink(t, link)
 		assertContent(t, shared, specContent)
@@ -857,7 +857,7 @@ func TestUpgradeSpecs_Symlinks(t *testing.T) {
 		f.write("pep723.py", pep723Content)
 		link := f.symlink("pep723.py", "pep723-link")
 
-		assert.NoErr(t, UpgradeSpecs(ctx, link, false, false, true))
+		assert.NoErr(t, (&Application{RuntimePins: testAppRuntimePins(t)}).UpgradeSpecs(ctx, link, false, false, true))
 
 		_, err := os.Lstat(link + ".uv.lock")
 		assert.Loosely(t, errors.Is(err, os.ErrNotExist), should.BeTrue)

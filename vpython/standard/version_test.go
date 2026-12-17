@@ -181,61 +181,63 @@ func TestVersionParsingAndMatching(t *testing.T) {
 		})
 
 		t.Run("ResolveTargetVersion prefers defaultVer when satisfied", func(t *testing.T) {
+			const defaultVer = "3.11"
 			multiAvailable := []string{"3.8", "3.11", "3.14"}
 
 			for _, constraint := range []string{"", ">=3.8", ">=3.11", ">=3.11,<3.12", "~=3.11.0"} {
-				matched, err := ResolveTargetVersion(constraint, DefaultPythonVersion, multiAvailable)
+				matched, err := ResolveTargetVersion(constraint, defaultVer, multiAvailable)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, matched, should.Equal("3.11"))
 			}
 
 			for _, constraint := range []string{">=3.8,<3.9", "==3.8.*", "~=3.8.0"} {
-				matched, err := ResolveTargetVersion(constraint, DefaultPythonVersion, multiAvailable)
+				matched, err := ResolveTargetVersion(constraint, defaultVer, multiAvailable)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, matched, should.Equal("3.8"))
 			}
 
 			for _, constraint := range []string{">=3.14", ">=3.14,<3.15", "==3.14.*", "~=3.14.0"} {
-				matched, err := ResolveTargetVersion(constraint, DefaultPythonVersion, multiAvailable)
+				matched, err := ResolveTargetVersion(constraint, defaultVer, multiAvailable)
 				assert.Loosely(t, err, should.BeNil)
 				assert.Loosely(t, matched, should.Equal("3.14"))
 			}
 
-			_, err := ResolveTargetVersion(">=3.12,<3.14", DefaultPythonVersion, multiAvailable)
+			_, err := ResolveTargetVersion(">=3.12,<3.14", defaultVer, multiAvailable)
 			assert.Loosely(t, err, should.NotBeNil)
 
-			_, err = ResolveTargetVersion(">=abc", DefaultPythonVersion, multiAvailable)
+			_, err = ResolveTargetVersion(">=abc", defaultVer, multiAvailable)
 			assert.Loosely(t, err, should.NotBeNil)
 
 			_, err = ResolveTargetVersion("", "abc", []string{"abc", "3.11"})
 			assert.Loosely(t, err, should.NotBeNil)
 
-			matched, err := ResolveTargetVersion("==3.14.8.chromium.1", DefaultPythonVersion, multiAvailable)
+			matched, err := ResolveTargetVersion("==3.14.8.chromium.1", defaultVer, multiAvailable)
 			assert.NoErr(t, err)
 			assert.That(t, matched, should.Equal("3.14.8.chromium.1"))
 
-			matched, err = ResolveTargetVersion("==2@3.11.8.chromium.35", DefaultPythonVersion, multiAvailable)
+			matched, err = ResolveTargetVersion("==2@3.11.8.chromium.35", defaultVer, multiAvailable)
 			assert.NoErr(t, err)
 			assert.That(t, matched, should.Equal("2@3.11.8.chromium.35"))
 
-			_, err = ResolveTargetVersion("==3.12.9.chromium.38", DefaultPythonVersion, multiAvailable)
+			_, err = ResolveTargetVersion("==3.12.9.chromium.38", defaultVer, multiAvailable)
 			assert.That(t, err != nil, should.BeTrue)
 
-			_, err = ResolveTargetVersion("==3.13.3.chromium.1", DefaultPythonVersion, multiAvailable)
+			_, err = ResolveTargetVersion("==3.13.3.chromium.1", defaultVer, multiAvailable)
 			assert.That(t, err != nil, should.BeTrue)
 		})
 
 		t.Run("ResolveTargetVersion anchors fallback around defaultVer", func(t *testing.T) {
+			const defaultVer = "3.11"
 			availableWith315 := []string{"3.15", "3.14", "3.11", "3.8"}
 
 			// Above default: pick lowest matching track >= default so >=3.14 stays on 3.14.
-			matched, err := ResolveTargetVersion(">=3.14", DefaultPythonVersion, availableWith315)
+			matched, err := ResolveTargetVersion(">=3.14", defaultVer, availableWith315)
 			assert.NoErr(t, err)
 			assert.That(t, matched, should.Equal("3.14"))
 
 			// Excluding default: prefer lowest track above default rather than downgrading to 3.8.
 			for _, constraint := range []string{"!=3.11", ">=3.8,!=3.11"} {
-				matched, err := ResolveTargetVersion(constraint, DefaultPythonVersion, availableWith315)
+				matched, err := ResolveTargetVersion(constraint, defaultVer, availableWith315)
 				assert.NoErr(t, err)
 				assert.That(t, matched, should.Equal("3.14"))
 			}
@@ -258,24 +260,26 @@ func TestVersionParsingAndMatching(t *testing.T) {
 			assert.That(t, matched, should.Equal("3.14"))
 
 			for _, constraint := range []string{">=3.15,<3.16", "~=3.15.0", "==3.15.*"} {
-				matched, err := ResolveTargetVersion(constraint, DefaultPythonVersion, availableWith315)
+				matched, err := ResolveTargetVersion(constraint, defaultVer, availableWith315)
 				assert.NoErr(t, err)
 				assert.That(t, matched, should.Equal("3.15"))
 			}
 
-			matched, err = ResolveTargetVersion("==3.15.0.chromium.1", DefaultPythonVersion, availableWith315)
+			matched, err = ResolveTargetVersion("==3.15.0.chromium.1", defaultVer, availableWith315)
 			assert.NoErr(t, err)
 			assert.That(t, matched, should.Equal("3.15.0.chromium.1"))
 		})
 	})
 }
 
-func TestParseChromiumBuild(t *testing.T) {
+func TestParseChromiumBuildForTracks(t *testing.T) {
 	t.Parallel()
 
+	defaultTracks := []string{"3.8", "3.11", "3.14"}
 	tests := []struct {
 		name        string
 		input       string
+		tracks      []string
 		wantTrack   string
 		wantBuild   string
 		wantCIPDVer string
@@ -284,6 +288,7 @@ func TestParseChromiumBuild(t *testing.T) {
 		{
 			name:        "default_epoch_3_equality",
 			input:       "==3.14.8.chromium.1",
+			tracks:      defaultTracks,
 			wantTrack:   "3.14",
 			wantBuild:   "3.14.8.chromium.1",
 			wantCIPDVer: "version:3@3.14.8.chromium.1",
@@ -292,6 +297,7 @@ func TestParseChromiumBuild(t *testing.T) {
 		{
 			name:        "explicit_epoch_3_stripped_from_build",
 			input:       "3@3.11.9.chromium.39",
+			tracks:      defaultTracks,
 			wantTrack:   "3.11",
 			wantBuild:   "3.11.9.chromium.39",
 			wantCIPDVer: "version:3@3.11.9.chromium.39",
@@ -300,6 +306,7 @@ func TestParseChromiumBuild(t *testing.T) {
 		{
 			name:        "epoch_2_at_preserved",
 			input:       "==2@3.8.10.chromium.34",
+			tracks:      defaultTracks,
 			wantTrack:   "3.8",
 			wantBuild:   "2@3.8.10.chromium.34",
 			wantCIPDVer: "version:2@3.8.10.chromium.34",
@@ -308,19 +315,37 @@ func TestParseChromiumBuild(t *testing.T) {
 		{
 			name:        "epoch_2_pep440_bang_normalized",
 			input:       "===2!3.11.8.chromium.35",
+			tracks:      defaultTracks,
 			wantTrack:   "3.11",
 			wantBuild:   "2@3.11.8.chromium.35",
 			wantCIPDVer: "version:2@3.11.8.chromium.35",
 			wantOK:      true,
 		},
 		{
+			name:        "custom_track_3_15_accepted",
+			input:       "==3.15.0.chromium.1",
+			tracks:      []string{"3.11", "3.14", "3.15"},
+			wantTrack:   "3.15",
+			wantBuild:   "3.15.0.chromium.1",
+			wantCIPDVer: "version:3@3.15.0.chromium.1",
+			wantOK:      true,
+		},
+		{
+			name:   "undeclared_track_3_15_rejected",
+			input:  "==3.15.0.chromium.1",
+			tracks: []string{"3.11", "3.14"},
+			wantOK: false,
+		},
+		{
 			name:   "unsupported_track_3_12_rejected",
 			input:  "==3.12.9.chromium.38",
+			tracks: defaultTracks,
 			wantOK: false,
 		},
 		{
 			name:   "range_operator_rejected",
 			input:  ">=3.11.9.chromium.39",
+			tracks: defaultTracks,
 			wantOK: false,
 		},
 	}
@@ -328,26 +353,13 @@ func TestParseChromiumBuild(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			track, build, cipdVer, ok := ParseChromiumBuild(tc.input)
+			track, build, cipdVer, ok := ParseChromiumBuildForTracks(tc.input, tc.tracks)
 			assert.That(t, ok, should.Equal(tc.wantOK))
 			assert.That(t, track, should.Equal(tc.wantTrack))
 			assert.That(t, build, should.Equal(tc.wantBuild))
 			assert.That(t, cipdVer, should.Equal(tc.wantCIPDVer))
 		})
 	}
-}
-
-func TestParseChromiumBuildForTracks(t *testing.T) {
-	t.Parallel()
-
-	track, build, cipdVer, ok := ParseChromiumBuildForTracks("==3.15.0.chromium.1", []string{"3.11", "3.14", "3.15"})
-	assert.That(t, ok, should.BeTrue)
-	assert.That(t, track, should.Equal("3.15"))
-	assert.That(t, build, should.Equal("3.15.0.chromium.1"))
-	assert.That(t, cipdVer, should.Equal("version:3@3.15.0.chromium.1"))
-
-	_, _, _, ok = ParseChromiumBuildForTracks("==3.15.0.chromium.1", []string{"3.11", "3.14"})
-	assert.That(t, ok, should.BeFalse)
 }
 
 func TestRequirementSatisfied(t *testing.T) {
