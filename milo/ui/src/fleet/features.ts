@@ -126,11 +126,11 @@ export const enableChromeOsRepairActions = createFleetFeatureFlag({
     'Displays the claim-gated Repair Actions column and modal in the ChromeOS Manual Repair Queue.',
   name: 'chromeos-repair-actions',
   percentage: {
-    dev: 0,
-    prod: 0,
+    dev: 100,
+    prod: 100,
   },
   trackingBug: '581803566',
-  allowedEnvironments: ['dev'],
+  allowedEnvironments: ['dev', 'prod'],
 });
 
 export const enableAndroidWorkforceActivity = createFleetFeatureFlag({

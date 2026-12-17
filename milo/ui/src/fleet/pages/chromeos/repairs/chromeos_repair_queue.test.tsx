@@ -76,6 +76,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       'State',
       'Active IRM',
       'Assignee',
+      'Repair Actions',
       'Peripherals',
       'Pool / Model Health',
       'Priority Score',
