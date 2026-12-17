@@ -12,30 +12,37 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
+import NotesIcon from '@mui/icons-material/Notes';
 import { Box, ButtonBase, IconButton, Tooltip } from '@mui/material';
 import { MouseEvent, useMemo, useState } from 'react';
 
 import { focusRingSx } from '@/fleet/theme/recipes';
 import {
+  borders,
   controlHeights,
   elevations,
   fleetColors,
+  fontFamilies,
+  fontSizes,
   iconSizes,
   radii,
   toneColors,
 } from '@/fleet/theme/tokens';
 import {
   RepairActionEntry,
-  RepairActionType,
   RepairQueueItem,
   UpdateRepairActionsRequest,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { RepairActionIcon } from './repair_action_icon';
 import { REPAIR_ACTION_BY_TYPE } from './repair_actions';
-import { RepairActionsDialog } from './repair_actions_dialog';
+import {
+  RepairActionsDialog,
+  RepairActionsUpdate,
+} from './repair_actions_dialog';
 import { isClaimedByCurrentUser } from './utils';
 
 export interface RepairActionsCellProps {
@@ -50,9 +57,10 @@ interface ClaimedRepairActionsTriggerProps {
   readonly deviceId: string;
   readonly hostLabel: string;
   readonly actions: readonly RepairActionEntry[];
+  readonly durationMinutes?: number;
+  readonly notes: string;
   readonly isPending: boolean;
-  readonly onAddAction: (actionType: RepairActionType) => void;
-  readonly onRemoveAt: (index: number) => void;
+  readonly onUpdate: (update: RepairActionsUpdate) => void;
 }
 
 const ClaimedRepairActionsTrigger = ({
@@ -60,9 +68,10 @@ const ClaimedRepairActionsTrigger = ({
   deviceId,
   hostLabel,
   actions,
+  durationMinutes,
+  notes,
   isPending,
-  onAddAction,
-  onRemoveAt,
+  onUpdate,
 }: ClaimedRepairActionsTriggerProps) => {
   const [open, setOpen] = useState(false);
 
@@ -112,9 +121,10 @@ const ClaimedRepairActionsTrigger = ({
           deviceId={deviceId}
           hostLabel={hostLabel}
           actions={actions}
+          durationMinutes={durationMinutes}
+          notes={notes}
           isPending={isPending}
-          onAddAction={onAddAction}
-          onRemoveAt={onRemoveAt}
+          onUpdate={onUpdate}
           onClose={handleClose}
         />
       )}
@@ -139,35 +149,35 @@ export const RepairActionsCell = ({
   isPending = false,
 }: RepairActionsCellProps) => {
   const actions = useMemo(() => row.repairActions ?? [], [row.repairActions]);
+  const durationMinutes = row.repairDurationMinutes;
+  const notes = row.repairNotes ?? '';
 
   const isMine = isClaimedByCurrentUser(row.claimedBy, currentUser);
-  if (!isMine && actions.length === 0) {
+  const hasMetadata = durationMinutes !== undefined || notes.trim().length > 0;
+  if (!isMine && actions.length === 0 && !hasMetadata) {
     return null;
   }
 
   const deviceId = (row.deviceId ?? '').trim();
   const hostLabel = deviceId || row.dutId || row.taskId;
 
-  const emitActions = (nextActions: RepairActionEntry[]) => {
+  const handleUpdate = (update: RepairActionsUpdate) => {
     onUpdateActions?.(
       UpdateRepairActionsRequest.fromPartial({
         taskId: row.taskId,
-        repairActions: nextActions,
+        repairActions: update.repairActions,
+        repairDurationMinutes: update.repairDurationMinutes,
+        repairNotes: update.repairNotes,
       }),
     );
   };
 
-  const handleAddAction = (actionType: RepairActionType) => {
-    const nextActions: RepairActionEntry[] = [
-      ...actions,
-      RepairActionEntry.fromPartial({ actionType }),
-    ];
-    emitActions(nextActions);
-  };
-
   const handleRemoveAt = (index: number) => {
-    const nextActions = actions.filter((_, idx) => idx !== index);
-    emitActions(nextActions);
+    handleUpdate({
+      repairActions: actions.filter((_, idx) => idx !== index),
+      repairDurationMinutes: durationMinutes,
+      repairNotes: notes,
+    });
   };
 
   return (
@@ -265,15 +275,70 @@ export const RepairActionsCell = ({
         );
       })}
 
+      {durationMinutes !== undefined && (
+        <Tooltip title={`Time spent: ${durationMinutes} min`} arrow>
+          <Box
+            component="span"
+            data-testid={`row-repair-duration-${row.taskId}`}
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.4,
+              px: 0.85,
+              height: controlHeights.chip,
+              borderRadius: radii.pill,
+              backgroundColor: fleetColors.surfaceTonal,
+              border: borders.default,
+              color: fleetColors.textSecondary,
+              fontFamily: fontFamilies.mono,
+              fontSize: fontSizes.caption,
+              fontWeight: 600,
+              flexShrink: 0,
+            }}
+          >
+            <AccessTimeIcon sx={{ fontSize: iconSizes.control }} />
+            <span>{durationMinutes}m</span>
+          </Box>
+        </Tooltip>
+      )}
+
+      {notes.trim().length > 0 && (
+        <Tooltip title={notes.trim()} arrow>
+          <Box
+            component="span"
+            tabIndex={0}
+            role="img"
+            data-testid={`row-repair-notes-${row.taskId}`}
+            aria-label={`Repair note: ${notes.trim()}`}
+            sx={{
+              ...focusRingSx,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: controlHeights.button,
+              height: controlHeights.button,
+              borderRadius: radii.sm,
+              backgroundColor: fleetColors.surfaceTonal,
+              border: borders.default,
+              color: fleetColors.textSecondary,
+              flexShrink: 0,
+            }}
+          >
+            <NotesIcon sx={{ fontSize: iconSizes.inline }} />
+          </Box>
+        </Tooltip>
+      )}
+
       {isMine && (
         <ClaimedRepairActionsTrigger
           taskId={row.taskId}
           deviceId={deviceId}
           hostLabel={hostLabel}
           actions={actions}
+          durationMinutes={durationMinutes}
+          notes={notes}
           isPending={isPending}
-          onAddAction={handleAddAction}
-          onRemoveAt={handleRemoveAt}
+          onUpdate={handleUpdate}
         />
       )}
     </Box>

@@ -149,6 +149,16 @@ export class RepairQueueItemBuilder {
     return this;
   }
 
+  withRepairDurationMinutes(minutes: number) {
+    this.item.repairDurationMinutes = minutes;
+    return this;
+  }
+
+  withRepairNotes(notes: string) {
+    this.item.repairNotes = notes;
+    return this;
+  }
+
   build(): RepairQueueItem {
     return { ...this.item };
   }

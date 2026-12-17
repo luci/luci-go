@@ -747,4 +747,24 @@ export const then = {
       ).not.toBeInTheDocument();
     });
   },
+
+  async rowShowsRepairDuration(dutId: string, expectedLabel: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    expect(
+      await within(cell).findByTestId(/^row-repair-duration-/),
+    ).toHaveTextContent(expectedLabel);
+  },
+
+  async rowShowsRepairNote(dutId: string, expectedNote: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    const noteBadge = await within(cell).findByTestId(/^row-repair-notes-/);
+    expect(noteBadge).toHaveAttribute('role', 'img');
+    expect(noteBadge).toHaveAttribute('tabindex', '0');
+    expect(noteBadge).toHaveAttribute(
+      'aria-label',
+      `Repair note: ${expectedNote}`,
+    );
+  },
 };

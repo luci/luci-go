@@ -208,6 +208,8 @@ export function createRepairQueueFake(deps: {
           updated = RepairQueueItem.create({
             ...item,
             repairActions: normalizedActions,
+            repairDurationMinutes: req.repairDurationMinutes,
+            repairNotes: req.repairNotes ?? '',
           });
           return updated;
         }
@@ -219,6 +221,8 @@ export function createRepairQueueFake(deps: {
           RepairQueueItem.create({
             taskId: req.taskId,
             repairActions: normalizedActions,
+            repairDurationMinutes: req.repairDurationMinutes,
+            repairNotes: req.repairNotes ?? '',
           }),
       });
     },

@@ -21,6 +21,8 @@ export interface OptimisticRepairQueueItem {
   readonly claimedAt?: string;
   readonly etag?: string;
   readonly repairActions?: readonly unknown[];
+  readonly repairDurationMinutes?: number | undefined;
+  readonly repairNotes?: string;
 }
 
 /** Mutation response shape carrying the updated repair queue item and fresh ETag. */
@@ -150,6 +152,12 @@ export const useRepairQueueOptimisticMutation = <
                 : {}),
               ...(returnedItem.repairActions !== undefined
                 ? { repairActions: returnedItem.repairActions }
+                : {}),
+              ...('repairDurationMinutes' in returnedItem
+                ? { repairDurationMinutes: returnedItem.repairDurationMinutes }
+                : {}),
+              ...(returnedItem.repairNotes !== undefined
+                ? { repairNotes: returnedItem.repairNotes }
                 : {}),
             };
           });

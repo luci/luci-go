@@ -359,10 +359,17 @@ export const when = {
     );
   },
 
-  async userClosesRepairActionsModal() {
+  async userSavesRepairActionsModal() {
     const dialog = await screen.findByTestId('repair-actions-modal');
     await getUser().click(
-      within(dialog).getByTestId('repair-actions-close-btn'),
+      within(dialog).getByTestId('repair-actions-save-btn'),
+    );
+  },
+
+  async userCancelsRepairActionsModal() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await getUser().click(
+      within(dialog).getByTestId('repair-actions-cancel-btn'),
     );
   },
 
@@ -390,5 +397,34 @@ export const when = {
       .getByTestId(new RegExp(`^row-repair-action-.*-${stepIndex}$`));
     await waitFor(() => expect(btn).toBeEnabled());
     await getUser().click(btn);
+  },
+
+  async userSelectsRepairDurationPreset(minutes: number) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const preset = await within(dialog).findByTestId(
+      `repair-duration-preset-${minutes}`,
+    );
+    await waitFor(() => expect(preset).toBeEnabled());
+    await getUser().click(preset);
+  },
+
+  async userTypesCustomRepairDuration(minutes: string) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const input = await within(dialog).findByTestId(
+      'repair-duration-custom-input',
+    );
+    await getUser().clear(input);
+    await getUser().type(input, minutes);
+  },
+
+  async userTypesRepairNotes(notes: string) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const input = await within(dialog).findByTestId(
+      'repair-actions-notes-input',
+    );
+    await getUser().clear(input);
+    if (notes) {
+      await getUser().type(input, notes);
+    }
   },
 };

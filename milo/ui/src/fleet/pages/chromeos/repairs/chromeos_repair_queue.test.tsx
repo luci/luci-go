@@ -744,7 +744,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
       await then.repairActionsModalIsOpen('chromeos15-row2-rack3-host6');
 
-      await when.userClosesRepairActionsModal();
+      await when.userCancelsRepairActionsModal();
       await then.repairActionsModalIsClosed();
     });
 
@@ -783,7 +783,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
         1,
       );
 
-      await when.userClosesRepairActionsModal();
+      await when.userSavesRepairActionsModal();
       await then.repairActionsModalIsClosed();
       await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', [
         'Cycle DUT',
@@ -796,7 +796,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       ]);
     });
 
-    it('optimistically logs an action and rolls back when UpdateRepairActions fails', async () => {
+    it('optimistically saves repair actions on Save and rolls back when UpdateRepairActions fails', async () => {
       given.authenticatedAs('user:tech@google.com', 'tech@google.com');
       given.repairActionsEnabled();
       const updateRpc = given.deferredRpc('UpdateRepairActions');
@@ -811,11 +811,120 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       await when.userClicksRepairActionTile(
         RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
       );
-
       await then.modalDoneStepsAre(['Cycle DUT']);
 
+      await when.userSavesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', [
+        'Cycle DUT',
+      ]);
+
       await updateRpc.rejectWithError(7, 'Permission denied');
-      await then.modalHasNoDoneSteps();
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', []);
+    });
+
+    it('discards unsaved modal edits on Cancel without calling UpdateRepairActions', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+      );
+      await when.userSelectsRepairDurationPreset(30);
+      await when.userTypesRepairNotes('Unsaved draft note');
+      await then.modalDoneStepsAre(['Cycle DUT']);
+
+      await when.userCancelsRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', []);
+    });
+
+    it('persists custom multi-digit minutes (150, 25) and shift-handoff notes without wiping or blurring', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host5')
+          .unclaimed()
+          .withRepairDurationMinutes(30)
+          .withRepairNotes('Left waiting on replacement battery'),
+        aRepairQueueItem(2)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+      await then.rowShowsRepairDuration('chromeos15-row2-rack3-host5', '30m');
+      await then.rowShowsRepairNote(
+        'chromeos15-row2-rack3-host5',
+        'Left waiting on replacement battery',
+      );
+
+      // Typing "150" passes through preset "15" on the second keystroke and
+      // must not wipe the input or lose focus mid-typing.
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userTypesCustomRepairDuration('150{Enter}');
+      await when.userSavesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+      await then.rowShowsRepairDuration('chromeos15-row2-rack3-host6', '150m');
+
+      // Non-preset multi-digit value ("25") must also survive without blurring.
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userTypesCustomRepairDuration('25');
+      await when.userTypesRepairNotes('Swapped servo');
+      await when.userSavesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+
+      await then.rowShowsRepairDuration('chromeos15-row2-rack3-host6', '25m');
+      await then.rowShowsRepairNote(
+        'chromeos15-row2-rack3-host6',
+        'Swapped servo',
+      );
+
+      // Invalid custom duration characters (e.g. "25e") must not silently wipe
+      // the saved duration.
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userTypesCustomRepairDuration('25e');
+      await when.userSavesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+      await then.rowShowsRepairDuration('chromeos15-row2-rack3-host6', '25m');
+    });
+
+    it('commits notes atomically when clicking a preset and action tile right after editing', async () => {
+      given.authenticatedAs('user:tech@google.com', 'tech@google.com');
+      given.repairActionsEnabled();
+      given.repairQueue([
+        aRepairQueueItem(1)
+          .withDutId('chromeos15-row2-rack3-host6')
+          .claimedBy('tech@google.com'),
+      ]);
+
+      when.dashboardIsRendered();
+      await when.userOpensRepairActionsModal('chromeos15-row2-rack3-host6');
+      await when.userTypesRepairNotes('Fixed USB-C');
+      await when.userSelectsRepairDurationPreset(15);
+      await when.userClicksRepairActionTile(
+        RepairActionType.REPAIR_ACTION_TYPE_POWER_CYCLE_DUT_MANUAL,
+      );
+      await then.modalDoneStepsAre(['Cycle DUT']);
+      await when.userSavesRepairActionsModal();
+      await then.repairActionsModalIsClosed();
+
+      await then.rowShowsRepairDuration('chromeos15-row2-rack3-host6', '15m');
+      await then.rowShowsRepairNote(
+        'chromeos15-row2-rack3-host6',
+        'Fixed USB-C',
+      );
+      await then.rowHasEditableRepairActions('chromeos15-row2-rack3-host6', [
+        'Cycle DUT',
+      ]);
     });
   });
 });

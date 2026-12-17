@@ -1044,6 +1044,10 @@ export interface RepairQueueItem {
   readonly rank?: number | undefined;
   /** Ordered repair actions logged by technicians for this task. */
   readonly repairActions?: readonly RepairActionEntry[];
+  /** Optional hands-on repair duration in minutes reported by the technician (1..1440). */
+  readonly repairDurationMinutes?: number | undefined;
+  /** Optional free-form shift-handoff notes recorded by the technician (max 500 chars). */
+  readonly repairNotes?: string;
 }
 
 export interface RepairActionEntry {
@@ -1062,6 +1066,10 @@ export interface UpdateRepairActionsRequest {
    * Requires the task to be open and currently claimed by the caller.
    */
   readonly repairActions: readonly RepairActionEntry[];
+  /** Optional hands-on repair duration in minutes (1..1440). Omit to clear. */
+  readonly repairDurationMinutes?: number | undefined;
+  /** Optional free-form shift-handoff notes (max 500 chars). Empty string clears. */
+  readonly repairNotes: string;
 }
 
 export interface UpdateRepairActionsResponse {
@@ -7436,6 +7444,8 @@ function createBaseRepairQueueItem(): RepairQueueItem {
     activeIrmIds: [],
     rank: 0,
     repairActions: [],
+    repairDurationMinutes: undefined,
+    repairNotes: "",
   };
 }
 
@@ -7511,6 +7521,12 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     }
     for (const v of message.repairActions ?? []) {
       RepairActionEntry.encode(v!, writer.uint32(186).fork()).join();
+    }
+    if (message.repairDurationMinutes !== undefined) {
+      writer.uint32(192).int32(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== undefined && message.repairNotes !== "") {
+      writer.uint32(202).string(message.repairNotes);
     }
     return writer;
   },
@@ -7722,6 +7738,22 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
             message.repairActions.push(RepairActionEntry.decode(reader, reader.uint32()));
             continue;
           }
+          case 24: {
+            if (tag !== 192) {
+              break;
+            }
+
+            message.repairDurationMinutes = reader.int32();
+            continue;
+          }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.repairNotes = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7829,6 +7861,16 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
         : globalThis.Array.isArray(object?.repair_actions)
         ? object.repair_actions.map((e: any) => RepairActionEntry.fromJSON(e))
         : [],
+      repairDurationMinutes: isSet(object.repairDurationMinutes)
+        ? globalThis.Number(object.repairDurationMinutes)
+        : isSet(object.repair_duration_minutes)
+        ? globalThis.Number(object.repair_duration_minutes)
+        : undefined,
+      repairNotes: isSet(object.repairNotes)
+        ? globalThis.String(object.repairNotes)
+        : isSet(object.repair_notes)
+        ? globalThis.String(object.repair_notes)
+        : "",
     };
   },
 
@@ -7903,6 +7945,12 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     if (message.repairActions?.length) {
       obj.repairActions = message.repairActions.map((e) => RepairActionEntry.toJSON(e));
     }
+    if (message.repairDurationMinutes !== undefined) {
+      obj.repairDurationMinutes = Math.round(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== undefined && message.repairNotes !== "") {
+      obj.repairNotes = message.repairNotes;
+    }
     return obj;
   },
 
@@ -7934,6 +7982,8 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     message.activeIrmIds = object.activeIrmIds?.map((e) => e) || [];
     message.rank = object.rank ?? 0;
     message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
+    message.repairDurationMinutes = object.repairDurationMinutes ?? undefined;
+    message.repairNotes = object.repairNotes ?? "";
     return message;
   },
 };
@@ -8032,7 +8082,7 @@ export const RepairActionEntry: MessageFns<RepairActionEntry> = {
 };
 
 function createBaseUpdateRepairActionsRequest(): UpdateRepairActionsRequest {
-  return { taskId: "0", repairActions: [] };
+  return { taskId: "0", repairActions: [], repairDurationMinutes: undefined, repairNotes: "" };
 }
 
 export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> = {
@@ -8042,6 +8092,12 @@ export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> 
     }
     for (const v of message.repairActions) {
       RepairActionEntry.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.repairDurationMinutes !== undefined) {
+      writer.uint32(24).int32(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== "") {
+      writer.uint32(34).string(message.repairNotes);
     }
     return writer;
   },
@@ -8075,6 +8131,22 @@ export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> 
             message.repairActions.push(RepairActionEntry.decode(reader, reader.uint32()));
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.repairDurationMinutes = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.repairNotes = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8099,6 +8171,16 @@ export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> 
         : globalThis.Array.isArray(object?.repair_actions)
         ? object.repair_actions.map((e: any) => RepairActionEntry.fromJSON(e))
         : [],
+      repairDurationMinutes: isSet(object.repairDurationMinutes)
+        ? globalThis.Number(object.repairDurationMinutes)
+        : isSet(object.repair_duration_minutes)
+        ? globalThis.Number(object.repair_duration_minutes)
+        : undefined,
+      repairNotes: isSet(object.repairNotes)
+        ? globalThis.String(object.repairNotes)
+        : isSet(object.repair_notes)
+        ? globalThis.String(object.repair_notes)
+        : "",
     };
   },
 
@@ -8110,6 +8192,12 @@ export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> 
     if (message.repairActions?.length) {
       obj.repairActions = message.repairActions.map((e) => RepairActionEntry.toJSON(e));
     }
+    if (message.repairDurationMinutes !== undefined) {
+      obj.repairDurationMinutes = Math.round(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== "") {
+      obj.repairNotes = message.repairNotes;
+    }
     return obj;
   },
 
@@ -8120,6 +8208,8 @@ export const UpdateRepairActionsRequest: MessageFns<UpdateRepairActionsRequest> 
     const message = createBaseUpdateRepairActionsRequest() as any;
     message.taskId = object.taskId ?? "0";
     message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
+    message.repairDurationMinutes = object.repairDurationMinutes ?? undefined;
+    message.repairNotes = object.repairNotes ?? "";
     return message;
   },
 };

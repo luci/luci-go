@@ -21,11 +21,13 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  InputAdornment,
   Link,
+  TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
-import { useMemo } from 'react';
+import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { generateChromeOsDeviceDetailsURL } from '@/fleet/constants/paths';
 import { focusRingSx } from '@/fleet/theme/recipes';
@@ -51,39 +53,176 @@ import {
   REPAIR_ACTION_SECTIONS,
 } from './repair_actions';
 
+const DURATION_PRESET_MINUTES = [5, 10, 15, 30, 60] as const;
+const MAX_DURATION_MINUTES = 1440;
+const MAX_NOTES_LENGTH = 500;
+
+const isPresetDuration = (minutes: number): boolean =>
+  DURATION_PRESET_MINUTES.includes(
+    minutes as (typeof DURATION_PRESET_MINUTES)[number],
+  );
+
+const formatCustomDuration = (minutes?: number): string =>
+  minutes !== undefined && !isPresetDuration(minutes) ? String(minutes) : '';
+
+const parseCustomDuration = (raw: string): number | undefined | 'invalid' => {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return 'invalid';
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (parsed <= 0) {
+    return 'invalid';
+  }
+  return Math.min(parsed, MAX_DURATION_MINUTES);
+};
+
+const actionsEqual = (
+  a: readonly RepairActionEntry[],
+  b: readonly RepairActionEntry[],
+): boolean =>
+  a.length === b.length &&
+  a.every(
+    (entry, idx) =>
+      entry.actionType === b[idx].actionType &&
+      entry.recordedAt === b[idx].recordedAt,
+  );
+
+export interface RepairActionsUpdate {
+  readonly repairActions: readonly RepairActionEntry[];
+  readonly repairDurationMinutes?: number;
+  readonly repairNotes: string;
+}
+
 export interface RepairActionsDialogProps {
   readonly open: boolean;
   readonly deviceId: string;
   readonly hostLabel: string;
   readonly actions: readonly RepairActionEntry[];
+  readonly durationMinutes?: number;
+  readonly notes?: string;
   readonly isPending: boolean;
-  readonly onAddAction: (actionType: RepairActionType) => void;
-  readonly onRemoveAt: (index: number) => void;
+  readonly onUpdate: (update: RepairActionsUpdate) => void;
   readonly onClose: () => void;
 }
 
 /**
  * Modal for recording and undoing manual ChromeOS repair actions on a claimed
  * repair task. Displays the ordered Done sequence strip above the 8-section
- * action tile grid.
+ * action tile grid, plus optional hands-on time and shift-handoff notes.
  */
 export const RepairActionsDialog = ({
   open,
   deviceId,
   hostLabel,
   actions,
+  durationMinutes,
+  notes = '',
   isPending,
-  onAddAction,
-  onRemoveAt,
+  onUpdate,
   onClose,
 }: RepairActionsDialogProps) => {
+  const [actionsDraft, setActionsDraft] =
+    useState<readonly RepairActionEntry[]>(actions);
+  const [durationMinutesDraft, setDurationMinutesDraft] = useState<
+    number | undefined
+  >(durationMinutes);
+  const [customDurationDraft, setCustomDurationDraft] = useState(() =>
+    formatCustomDuration(durationMinutes),
+  );
+  const [notesDraft, setNotesDraft] = useState(notes);
+  const prevOpenRef = useRef(open);
+
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setActionsDraft(actions);
+      setDurationMinutesDraft(durationMinutes);
+      setCustomDurationDraft(formatCustomDuration(durationMinutes));
+      setNotesDraft(notes);
+    }
+    prevOpenRef.current = open;
+  }, [open, actions, durationMinutes, notes]);
+
   const countsByType = useMemo(() => {
     const counts = new Map<RepairActionType, number>();
-    for (const entry of actions) {
+    for (const entry of actionsDraft) {
       counts.set(entry.actionType, (counts.get(entry.actionType) ?? 0) + 1);
     }
     return counts;
-  }, [actions]);
+  }, [actionsDraft]);
+
+  const resolveEffectiveDuration = (): number | undefined => {
+    const parsed = parseCustomDuration(customDurationDraft);
+    if (parsed === undefined) {
+      return durationMinutesDraft !== undefined &&
+        isPresetDuration(durationMinutesDraft)
+        ? durationMinutesDraft
+        : undefined;
+    }
+    if (parsed === 'invalid') {
+      return durationMinutesDraft;
+    }
+    return parsed;
+  };
+
+  const normalizeCustomDuration = () => {
+    const nextDuration = resolveEffectiveDuration();
+    setDurationMinutesDraft(nextDuration);
+    setCustomDurationDraft(formatCustomDuration(nextDuration));
+    return nextDuration;
+  };
+
+  const handleAddAction = (actionType: RepairActionType) => {
+    setActionsDraft((prev) => [
+      ...prev,
+      RepairActionEntry.fromPartial({
+        actionType,
+        recordedAt: new Date().toISOString(),
+      }),
+    ]);
+  };
+
+  const handleRemoveAt = (index: number) => {
+    setActionsDraft((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleTogglePreset = (minutes: number) => {
+    const current = resolveEffectiveDuration();
+    const nextDuration = current === minutes ? undefined : minutes;
+    setDurationMinutesDraft(nextDuration);
+    setCustomDurationDraft('');
+  };
+
+  const handleCustomDurationKeyDown = (
+    event: KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      normalizeCustomDuration();
+    }
+  };
+
+  const handleSave = () => {
+    const nextDuration = resolveEffectiveDuration();
+    const hasChanges =
+      !actionsEqual(actionsDraft, actions) ||
+      nextDuration !== durationMinutes ||
+      notesDraft !== notes;
+
+    if (hasChanges) {
+      onUpdate({
+        repairActions: actionsDraft,
+        repairDurationMinutes: nextDuration,
+        repairNotes: notesDraft,
+      });
+    }
+    onClose();
+  };
+
+  const effectiveDuration = resolveEffectiveDuration();
 
   return (
     <Dialog
@@ -186,7 +325,7 @@ export const RepairActionsDialog = ({
             Done
           </Typography>
 
-          {actions.length === 0 ? (
+          {actionsDraft.length === 0 ? (
             <Typography
               variant="body2"
               data-testid="repair-actions-done-empty"
@@ -208,7 +347,7 @@ export const RepairActionsDialog = ({
                 gap: 1.25,
               }}
             >
-              {actions.map((entry, idx) => {
+              {actionsDraft.map((entry, idx) => {
                 const def = REPAIR_ACTION_BY_TYPE[entry.actionType];
                 if (!def) {
                   return null;
@@ -221,8 +360,7 @@ export const RepairActionsDialog = ({
                   >
                     <span>
                       <ButtonBase
-                        disabled={isPending}
-                        onClick={() => onRemoveAt(idx)}
+                        onClick={() => handleRemoveAt(idx)}
                         aria-label={`Undo step ${idx + 1}: ${def.shortTitle}`}
                         data-testid={`repair-action-done-step-${idx}`}
                         sx={{
@@ -365,13 +503,12 @@ export const RepairActionsDialog = ({
                   return (
                     <Tooltip
                       key={action.actionType}
-                      title={`${action.label} — Click to append as Step #${actions.length + 1}`}
+                      title={`${action.label} — Click to append as Step #${actionsDraft.length + 1}`}
                       arrow
                     >
                       <Box component="span" sx={{ display: 'flex' }}>
                         <ButtonBase
-                          disabled={isPending}
-                          onClick={() => onAddAction(action.actionType)}
+                          onClick={() => handleAddAction(action.actionType)}
                           aria-label={action.shortTitle}
                           data-testid={`repair-action-tile-${action.actionType}`}
                           sx={{
@@ -440,6 +577,191 @@ export const RepairActionsDialog = ({
             </Box>
           ))}
         </Box>
+
+        {/* Bottom Metadata Bar: Time Spent (Presets + Custom) & Shift-Handoff Notes */}
+        <Box
+          data-testid="repair-actions-metadata-bar"
+          sx={{
+            p: 1.5,
+            borderRadius: radii.md,
+            backgroundColor: fleetColors.surfaceTonal,
+            display: 'flex',
+            flexDirection: { xs: 'column', lg: 'row' },
+            alignItems: { xs: 'stretch', lg: 'center' },
+            gap: 2,
+          }}
+        >
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 0.75,
+              flexShrink: 0,
+            }}
+          >
+            <Typography
+              variant="caption"
+              sx={{
+                fontSize: fontSizes.caption,
+                fontWeight: 600,
+                color: fleetColors.textTertiary,
+                mr: 0.5,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Time spent
+            </Typography>
+            {DURATION_PRESET_MINUTES.map((minutes) => {
+              const selected = effectiveDuration === minutes;
+              return (
+                <ButtonBase
+                  key={minutes}
+                  onClick={() => handleTogglePreset(minutes)}
+                  data-testid={`repair-duration-preset-${minutes}`}
+                  aria-pressed={selected}
+                  sx={{
+                    ...focusRingSx,
+                    px: 1.25,
+                    py: 0.45,
+                    borderRadius: radii.pill,
+                    fontSize: fontSizes.caption,
+                    fontWeight: 600,
+                    backgroundColor: selected
+                      ? fleetColors.primary
+                      : fleetColors.surface,
+                    color: selected
+                      ? fleetColors.onPrimary
+                      : fleetColors.textPrimary,
+                    border: selected
+                      ? `1px solid ${fleetColors.primary}`
+                      : borders.default,
+                    '&:hover': {
+                      borderColor: fleetColors.primary,
+                    },
+                  }}
+                >
+                  {minutes}m
+                </ButtonBase>
+              );
+            })}
+            <TextField
+              size="small"
+              type="text"
+              placeholder="Custom"
+              value={customDurationDraft}
+              onChange={(e) => setCustomDurationDraft(e.target.value)}
+              onKeyDown={handleCustomDurationKeyDown}
+              onBlur={normalizeCustomDuration}
+              inputProps={{
+                inputMode: 'numeric',
+                pattern: '[0-9]*',
+                'aria-label': 'Custom time spent in minutes',
+                'data-testid': 'repair-duration-custom-input',
+              }}
+              InputProps={{
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: fontSizes.caption,
+                        color: fleetColors.textTertiary,
+                      }}
+                    >
+                      min
+                    </Typography>
+                  </InputAdornment>
+                ),
+              }}
+              sx={{
+                width: 112,
+                ml: 0.5,
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: radii.sm,
+                  backgroundColor: fleetColors.surface,
+                  fontSize: fontSizes.caption,
+                },
+                '& .MuiOutlinedInput-input': {
+                  py: 0.65,
+                  px: 1,
+                },
+              }}
+            />
+          </Box>
+
+          <Box
+            sx={{
+              display: { xs: 'none', lg: 'block' },
+              width: '1px',
+              height: 28,
+              backgroundColor: fleetColors.divider,
+              flexShrink: 0,
+            }}
+          />
+
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              component="label"
+              htmlFor="repair-actions-notes-input"
+              variant="caption"
+              sx={{
+                fontSize: fontSizes.caption,
+                fontWeight: 600,
+                color: fleetColors.textTertiary,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Notes
+            </Typography>
+            <TextField
+              id="repair-actions-notes-input"
+              size="small"
+              fullWidth
+              value={notesDraft}
+              placeholder="Optional notes for shift handoff (e.g. swapped servo_v4p1, cable frayed)..."
+              onChange={(e) => setNotesDraft(e.target.value)}
+              inputProps={{
+                maxLength: MAX_NOTES_LENGTH,
+                'data-testid': 'repair-actions-notes-input',
+              }}
+              InputProps={{
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: fontSizes.caption,
+                        color: fleetColors.textTertiary,
+                        fontFamily: fontFamilies.mono,
+                      }}
+                    >
+                      {notesDraft.length}/{MAX_NOTES_LENGTH}
+                    </Typography>
+                  </InputAdornment>
+                ),
+              }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: radii.sm,
+                  backgroundColor: fleetColors.surface,
+                  fontSize: fontSizes.label,
+                },
+                '& .MuiOutlinedInput-input': {
+                  py: 0.65,
+                },
+              }}
+            />
+          </Box>
+        </Box>
       </DialogContent>
 
       <DialogActions
@@ -450,13 +772,21 @@ export const RepairActionsDialog = ({
         }}
       >
         <Button
-          disableElevation
-          variant="contained"
           onClick={onClose}
-          data-testid="repair-actions-close-btn"
+          data-testid="repair-actions-cancel-btn"
           sx={{ textTransform: 'none' }}
         >
-          Done
+          Cancel
+        </Button>
+        <Button
+          disableElevation
+          variant="contained"
+          disabled={isPending}
+          onClick={handleSave}
+          data-testid="repair-actions-save-btn"
+          sx={{ textTransform: 'none' }}
+        >
+          Save
         </Button>
       </DialogActions>
     </Dialog>

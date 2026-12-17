@@ -100,6 +100,8 @@ export const useUpdateRepairActions = (
     updateItem: (item, req) => ({
       ...item,
       repairActions: req.repairActions,
+      repairDurationMinutes: req.repairDurationMinutes,
+      repairNotes: req.repairNotes,
     }),
     onError: options?.onError,
   });
