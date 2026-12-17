@@ -160,3 +160,29 @@ func TestIsLegacyInvocation(t *testing.T) {
 		assert.Loosely(t, IsLegacyInvocation(ctx, mock, "build-123"), should.BeFalse)
 	})
 }
+
+func TestNewLogDogClient(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	af := newTestAuthFlags(t)
+
+	// Without Parse(), NewLogDogClient returns an error.
+	_, err := af.NewLogDogClient(ctx, "logs.chromium.org")
+	assert.Loosely(t, err, should.NotBeNil)
+
+	assert.Loosely(t, af.Parse(), should.BeNil)
+
+	// Empty host returns an error.
+	_, err = af.NewLogDogClient(ctx, "")
+	assert.Loosely(t, err, should.NotBeNil)
+
+	// Valid host and host:port return a client.
+	c, err := af.NewLogDogClient(ctx, "logs.chromium.org")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, c, should.NotBeNil)
+
+	c, err = af.NewLogDogClient(ctx, "127.0.0.1:8080")
+	assert.Loosely(t, err, should.BeNil)
+	assert.Loosely(t, c, should.NotBeNil)
+}

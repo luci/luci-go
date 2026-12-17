@@ -16,6 +16,7 @@ package base
 
 import (
 	"context"
+	"net"
 	"net/http"
 
 	"google.golang.org/grpc/codes"
@@ -81,11 +82,29 @@ func (af *AuthFlags) NewGerritClient(ctx context.Context, host string) (gerritpb
 	return gerrit.NewRESTClient(httpClient, host, true)
 }
 
-// NewLogDogClient creates an authenticated LogDog Logs pRPC client.
+// NewLogDogClient creates an authenticated LogDog Logs pRPC client restricted
+// to host so OAuth credentials are never sent to another host.
 func (af *AuthFlags) NewLogDogClient(ctx context.Context, host string) (logdog.LogsClient, error) {
-	prpcClient, _, err := af.newPRPCClient(ctx, host)
+	if af.ParsedOpts == nil {
+		return nil, errors.New("AuthFlags.Parse() must be called")
+	}
+	hostname := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		hostname = h
+	}
+	if hostname == "" {
+		return nil, errors.New("LogDog host must be non-empty")
+	}
+	opts := *af.ParsedOpts
+	opts.RestrictToHosts = []string{hostname}
+	httpClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, opts).Client()
 	if err != nil {
-		return nil, err
+		return nil, errors.Fmt("failed to create http client: %w", err)
+	}
+	prpcClient := &prpc.Client{
+		C:       httpClient,
+		Host:    host,
+		Options: prpc.DefaultOptions(),
 	}
 	return logdog.NewLogsClient(prpcClient), nil
 }

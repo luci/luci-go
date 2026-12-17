@@ -257,6 +257,11 @@ func TestBuildLogRun(t *testing.T) {
 		t.Helper()
 		sampleBuild := &pb.Build{
 			Id: 8738491827364512345,
+			Infra: &pb.BuildInfra{
+				Logdog: &pb.BuildInfra_LogDog{
+					Hostname: "logs.chromium.org",
+				},
+			},
 			Steps: []*pb.Step{
 				{
 					Name:   "compile",
@@ -683,6 +688,11 @@ func TestBuildLogRun(t *testing.T) {
 	t.Run(`build log get enforces default 9.5 KB cap with bounded ByteCount, UTF-8 safety, and overrides`, func(t *testing.T) {
 		multiStepBuild := &pb.Build{
 			Id: 8738491827364512345,
+			Infra: &pb.BuildInfra{
+				Logdog: &pb.BuildInfra_LogDog{
+					Hostname: "logs.chromium.org",
+				},
+			},
 			Output: &pb.Build_Output{
 				Logs: []*pb.Log{
 					{
@@ -982,5 +992,91 @@ func TestBuildLogRun(t *testing.T) {
 		assert.Loosely(t, bytesRun.Run(nil, bytesRun.Flags.Args(), nil), should.Equal(0))
 		assert.Loosely(t, bytesOut.String(), should.ContainSubstring(strings.Repeat("a", 100)))
 		assert.Loosely(t, bytesOut.String(), should.NotContainSubstring("output capped at 9.5 KB"))
+	})
+
+	t.Run(`Rejects Log.url host not matching infra.logdog.hostname`, func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			buildHost  string
+			logURL     string
+			wantCode   int
+			wantCalled bool
+		}{
+			{
+				name:       "untrusted host",
+				buildHost:  "logs.chromium.org",
+				logURL:     "logdog://attacker.example/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout",
+				wantCode:   1,
+				wantCalled: false,
+			},
+			{
+				name:       "different trusted host",
+				buildHost:  "luci-logdog-dev.appspot.com",
+				logURL:     "logdog://logs.chromium.org/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout",
+				wantCode:   1,
+				wantCalled: false,
+			},
+			{
+				name:       "missing infra.logdog.hostname",
+				buildHost:  "",
+				logURL:     "logdog://logs.chromium.org/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout",
+				wantCode:   1,
+				wantCalled: false,
+			},
+			{
+				name:       "case-insensitive match",
+				buildHost:  "logs.chromium.org",
+				logURL:     "logdog://LOGS.CHROMIUM.ORG/chromium/buildbucket/cr-buildbucket/8738491827364512345/+/u/compile/stdout",
+				wantCode:   0,
+				wantCalled: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var sawMaskPaths []string
+				bb := &mockBuildsClient{
+					getBuild: func(ctx context.Context, in *pb.GetBuildRequest, opts ...grpc.CallOption) (*pb.Build, error) {
+						sawMaskPaths = in.GetMask().GetFields().GetPaths()
+						return &pb.Build{
+							Id: 8738491827364512345,
+							Infra: &pb.BuildInfra{
+								Logdog: &pb.BuildInfra_LogDog{
+									Hostname: tc.buildHost,
+								},
+							},
+							Steps: []*pb.Step{
+								{
+									Name:   "compile",
+									Status: pb.Status_FAILURE,
+									Logs: []*pb.Log{
+										{
+											Name: "stdout",
+											Url:  tc.logURL,
+										},
+									},
+								},
+							},
+						}, nil
+					},
+				}
+				logsCalled := false
+				ld := &mockLogsClient{
+					tail: func(ctx context.Context, in *logdog.TailRequest, opts ...grpc.CallOption) (*logdog.GetResponse, error) {
+						logsCalled = true
+						return &logdog.GetResponse{
+							Logs: []*logpb.LogEntry{makeTextEntry(0, "ok")},
+						}, nil
+					},
+				}
+				var out bytes.Buffer
+				run := LogTailCmd(base.NewAuthFlags()).CommandRun().(*buildLogRun)
+				run.buildsClient = bb
+				run.logsClient = ld
+				run.out = &out
+				assert.Loosely(t, run.Flags.Parse([]string{"-buildid", "8738491827364512345", "-step", "compile", "-log", "stdout"}), should.BeNil)
+				assert.Loosely(t, run.Run(nil, run.Flags.Args(), nil), should.Equal(tc.wantCode))
+				assert.Loosely(t, sawMaskPaths, should.Contain("infra.logdog.hostname"))
+				assert.Loosely(t, logsCalled, should.Equal(tc.wantCalled))
+			})
+		}
 	})
 }

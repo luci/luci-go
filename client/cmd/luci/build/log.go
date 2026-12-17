@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/maruel/subcommands"
 	"google.golang.org/genproto/protobuf/field_mask"
@@ -298,7 +299,7 @@ func (r *buildLogRun) resolveStreamAddr(ctx context.Context, standalone bool) (*
 		Id: r.id,
 		Mask: &pb.BuildMask{
 			Fields: &field_mask.FieldMask{
-				Paths: []string{"id", "steps", "output.logs"},
+				Paths: []string{"id", "steps", "output.logs", "infra.logdog.hostname"},
 			},
 		},
 	}
@@ -323,6 +324,16 @@ func (r *buildLogRun) resolveStreamAddr(ctx context.Context, standalone bool) (*
 	addr, err := types.ParseURL(targetLog.Url)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "log %q has invalid LogDog URL %q: %s\n", targetLog.Name, targetLog.Url, err)
+		return nil, "", false
+	}
+
+	buildHost := b.GetInfra().GetLogdog().GetHostname()
+	if buildHost == "" {
+		fmt.Fprintf(os.Stderr, "build %d does not have a logdog hostname\n", b.Id)
+		return nil, "", false
+	}
+	if !strings.EqualFold(addr.Host, buildHost) {
+		fmt.Fprintf(os.Stderr, "log %q has host %q which does not match build logdog host %q\n", targetLog.Name, addr.Host, buildHost)
 		return nil, "", false
 	}
 	return addr, targetLog.Name, true
