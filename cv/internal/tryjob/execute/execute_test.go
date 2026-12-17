@@ -771,6 +771,11 @@ func TestExecutePlan(t *testing.T) {
 			})
 
 			t.Run("Tryjob reused with commit-distance window", func(t *ftt.Test) {
+				runCL.Detail.GetGerrit().Host = "chromium-review.googlesource.com"
+				runCL.Detail.GetGerrit().GetInfo().Project = "chromium/src"
+				runCL.Detail.GetGerrit().GetInfo().Ref = "refs/heads/main"
+				assert.NoErr(t, datastore.Put(ctx, runCL))
+
 				defWithDistance := proto.Clone(def).(*tryjob.Definition)
 				defWithDistance.ReuseWindow = &cfgpb.ReuseWindow{
 					MaxCommitDistance: 800,

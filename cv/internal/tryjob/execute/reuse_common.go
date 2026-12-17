@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 
+	bbpb "go.chromium.org/luci/buildbucket/proto"
+	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/git/footer"
@@ -166,11 +168,50 @@ func (w *worker) evaluateReuseWindow(ctx context.Context, tj *tryjob.Tryjob, def
 			w.reportReuseEvaluation(ctx, reuseWindowCommitPosition, reusable)
 			return reusable
 		}
-		logging.Warningf(ctx, "Commit distance verification failed for tryjob %d: %s; falling back to time-based reuse window", tj.ID, err)
+		logging.Warningf(ctx, "Commit distance verification failed for tryjob %d (%s): %s; falling back to time-based reuse window", tj.ID, tj.ExternalID, err)
 	}
 	reusable := !isTryjobStale(ctx, tj, maxReuseAge(def))
 	w.reportReuseEvaluation(ctx, reuseWindowTime, reusable)
 	return reusable
+}
+
+// gitilesHostFromGerritHost derives the Gitiles host corresponding to a GoB
+// Gerrit host (e.g. "chromium-review.googlesource.com" -> "chromium.googlesource.com").
+func gitilesHostFromGerritHost(gerritHost string) (string, bool) {
+	prefix, ok := strings.CutSuffix(gerritHost, "-review.googlesource.com")
+	if !ok {
+		return "", false
+	}
+	gitilesHost := prefix + ".googlesource.com"
+	if err := gitilesapi.ValidateRepoHost(gitilesHost); err != nil {
+		return "", false
+	}
+	return gitilesHost, true
+}
+
+// matchRunCLCommit verifies that gc's (host, project, ref) matches a CL in the
+// current Run, returning the trusted CL-derived values so untrusted Buildbucket
+// output never drives Gitiles requests, cache keys, or metric labels.
+func (w *worker) matchRunCLCommit(gc *bbpb.GitilesCommit) (host, project, ref string, ok bool) {
+	for _, cl := range w.cls {
+		if cl == nil {
+			continue
+		}
+		g := cl.Detail.GetGerrit()
+		clHost, ok := gitilesHostFromGerritHost(g.GetHost())
+		if !ok {
+			continue
+		}
+		clProject := g.GetInfo().GetProject()
+		clRef := g.GetInfo().GetRef()
+		if clProject == "" || clRef == "" {
+			continue
+		}
+		if gc.GetHost() == clHost && gc.GetProject() == clProject && gc.GetRef() == clRef {
+			return clHost, clProject, clRef, true
+		}
+	}
+	return "", "", "", false
 }
 
 func (w *worker) verifyCommitDistance(ctx context.Context, tj *tryjob.Tryjob, maxDist uint32) (bool, error) {
@@ -184,15 +225,20 @@ func (w *worker) verifyCommitDistance(ctx context.Context, tj *tryjob.Tryjob, ma
 		return false, errors.New("missing complete OutputGitilesCommit metadata")
 	}
 
-	if w == nil || w.gitilesFactory == nil || w.run == nil {
+	if w == nil || w.gitilesFactory == nil || w.run == nil || w.run.ID == "" {
 		logging.Warningf(ctx, "branch tip resolver is nil for tryjob %d", tj.ID)
 		return false, errors.New("branch tip resolver is nil")
 	}
 
+	host, project, ref, ok := w.matchRunCLCommit(gc)
+	if !ok {
+		return false, errors.New("OutputGitilesCommit does not match any CL in Run")
+	}
+
 	luciProject := w.run.ID.LUCIProject()
-	tipPos, err := resolveBranchTip(ctx, w.gitilesFactory, gc.GetHost(), gc.GetProject(), gc.GetRef(), luciProject)
+	tipPos, err := resolveBranchTip(ctx, w.gitilesFactory, host, project, ref, luciProject)
 	if err != nil {
-		logging.Infof(ctx, "failed to resolve branch tip for tryjob %d (%s/%s/%s): %s", tj.ID, gc.GetHost(), gc.GetProject(), gc.GetRef(), err)
+		logging.Infof(ctx, "failed to resolve branch tip for tryjob %d (%s/%s/%s): %s", tj.ID, host, project, ref, err)
 		return false, fmt.Errorf("failed to resolve branch tip: %w", err)
 	}
 
@@ -281,6 +327,10 @@ var gitilesTipCache = layered.RegisterCache(layered.Parameters[int64]{
 
 // resolveBranchTip resolves the target branch tip commit position integer.
 //
+// Callers must pass only trusted, config- or CL-derived (host, project, ref)
+// values (ValidateRepoHost alone does not bound tsmon cardinality across all
+// *.googlesource.com subdomains).
+//
 // Cached in-memory via gitilesTipCache for gitilesTipCacheTTL. On cache misses,
 // it delegates to fetchTipCommitPosition to query Gitiles via RPC. Telemetry is
 // recorded to TryjobReuseGitilesResolutionDuration across cache hits, RPC
@@ -293,12 +343,21 @@ var gitilesTipCache = layered.RegisterCache(layered.Parameters[int64]{
 // return an error, safely falling back to the time-based window until the
 // first new commit lands on the branch.
 func resolveBranchTip(ctx context.Context, gf gitiles.Factory, host, project, ref, luciProject string) (pos int64, err error) {
-	var cacheHit bool
+	if gf == nil {
+		return 0, errors.New("gitiles factory is nil")
+	}
+	if luciProject == "" || project == "" || ref == "" {
+		return 0, errors.New("missing required Gitiles resolution parameter")
+	}
+	if err := gitilesapi.ValidateRepoHost(host); err != nil {
+		// Return a static error to avoid echoing untrusted host strings into logs.
+		return 0, errors.New("invalid Gitiles host")
+	}
+
+	var cacheMiss bool
 	startTime := clock.Now(ctx)
 	defer func() {
-		if luciProject == "" {
-			return
-		}
+		cacheHit := !cacheMiss && err == nil
 		if err != nil {
 			metrics.Internal.TryjobReuseGitilesResolutionDuration.Add(
 				ctx, float64(clock.Since(ctx, startTime).Milliseconds()), luciProject, host, cacheHit, "error")
@@ -308,14 +367,9 @@ func resolveBranchTip(ctx context.Context, gf gitiles.Factory, host, project, re
 		}
 	}()
 
-	if gf == nil {
-		return 0, errors.New("gitiles factory is nil")
-	}
-
 	cacheKey := fmt.Sprintf("%s/%s/%s/%s", luciProject, host, url.PathEscape(project), url.PathEscape(ref))
-	cacheHit = true
 	return gitilesTipCache.GetOrCreate(ctx, cacheKey, func() (int64, time.Duration, error) {
-		cacheHit = false
+		cacheMiss = true
 		pos, err := fetchTipCommitPosition(ctx, gf, host, project, ref, luciProject)
 		if err != nil {
 			return 0, 0, err

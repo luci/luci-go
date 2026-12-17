@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	bbpb "go.chromium.org/luci/buildbucket/proto"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
@@ -174,6 +175,7 @@ func TestCanReuse(t *testing.T) {
 			host := "chromium.googlesource.com"
 			project := "chromium/src"
 			ref := "refs/heads/main"
+			w.cls = []*run.RunCL{makeTestRunCL("chromium-review.googlesource.com", project, ref)}
 			ct.GitilesFake.SetRepository(host, project, map[string]string{
 				ref: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
 			}, []*git.Commit{
@@ -222,18 +224,57 @@ func TestCanReuse(t *testing.T) {
 			})
 
 			t.Run("ref mismatch falls back to time-based window", func(t *ftt.Test) {
-				t.Run("fresh tryjob (< 24h)", func(t *ftt.Test) {
-					tj := makeGitilesTryjob(950, 12*time.Hour)
-					tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = "refs/branch-heads/7922"
-					assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseAllowed))
-					assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, true), should.Equal(1))
+				t.Run("build ref differs from CL ref", func(t *ftt.Test) {
+					t.Run("fresh tryjob (< 24h)", func(t *ftt.Test) {
+						tj := makeGitilesTryjob(950, 12*time.Hour)
+						tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = "refs/branch-heads/7922"
+						assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseAllowed))
+						assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, true), should.Equal(1))
+						assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "error"), should.BeNil)
+						assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "success"), should.BeNil)
+					})
+
+					t.Run("stale tryjob (> 24h)", func(t *ftt.Test) {
+						tj := makeGitilesTryjob(950, 26*time.Hour)
+						tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = "refs/branch-heads/7922"
+						assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseDenied))
+						assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, false), should.Equal(1))
+						assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "error"), should.BeNil)
+						assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "success"), should.BeNil)
+					})
 				})
 
-				t.Run("stale tryjob (> 24h)", func(t *ftt.Test) {
-					tj := makeGitilesTryjob(950, 26*time.Hour)
-					tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = "refs/branch-heads/7922"
-					assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseDenied))
-					assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, false), should.Equal(1))
+				t.Run("newly cut branch with parent footer", func(t *ftt.Test) {
+					const branchRef = "refs/branch-heads/7922"
+					w.cls = []*run.RunCL{makeTestRunCL("chromium-review.googlesource.com", project, branchRef)}
+					ct.GitilesFake.SetRepository(host, project, map[string]string{
+						branchRef: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+					}, []*git.Commit{
+						{
+							Id:      "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+							Message: "Commit message\n\nCr-Commit-Position: refs/heads/main@{#1000}",
+						},
+					})
+
+					t.Run("fresh tryjob (< 24h)", func(t *ftt.Test) {
+						tj := makeGitilesTryjob(950, 12*time.Hour)
+						tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = branchRef
+						assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseAllowed))
+						assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, true), should.Equal(1))
+						d := ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "error")
+						assert.Loosely(t, d, should.NotBeNil)
+						assert.That(t, d.Count(), should.Equal(int64(1)))
+					})
+
+					t.Run("stale tryjob (> 24h)", func(t *ftt.Test) {
+						tj := makeGitilesTryjob(950, 26*time.Hour)
+						tj.Result.GetBuildbucket().OutputGitilesCommit.Ref = branchRef
+						assert.Loosely(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseDenied))
+						assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, false), should.Equal(1))
+						d := ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, host, false, "error")
+						assert.Loosely(t, d, should.NotBeNil)
+						assert.That(t, d.Count(), should.Equal(int64(1)))
+					})
 				})
 			})
 
@@ -266,6 +307,7 @@ func TestCanReuse(t *testing.T) {
 			t.Run("gitiles error falls back to time-based window", func(t *ftt.Test) {
 				wFail := &worker{
 					run:            w.run,
+					cls:            w.cls,
 					gitilesFactory: failFactory{},
 				}
 				t.Run("fresh tryjob (< 24h)", func(t *ftt.Test) {
@@ -313,6 +355,7 @@ func TestCanReuse(t *testing.T) {
 			t.Run("nil gitilesFactory falls back to time-based window", func(t *ftt.Test) {
 				wNil := &worker{
 					run:            w.run,
+					cls:            w.cls,
 					gitilesFactory: nil,
 				}
 				t.Run("fresh tryjob (< 24h)", func(t *ftt.Test) {
@@ -742,6 +785,23 @@ func TestResolveBranchTip(t *testing.T) {
 			_, err := resolveBranchTip(canceledCtx, ct.GitilesFactory(), host, project, ref, "chromium")
 			assert.That(t, err, should.ErrLike("context canceled"))
 		})
+
+		t.Run("invalid arguments", func(t *ftt.Test) {
+			cf := &countingFactory{}
+			for _, tc := range []struct {
+				h, p, r, lp, errLike string
+			}{
+				{"fake-googlesource.com", project, ref, "chromium", "invalid Gitiles host"},
+				{host, project, ref, "", "missing required Gitiles resolution parameter"},
+				{host, "", ref, "chromium", "missing required Gitiles resolution parameter"},
+				{host, project, "", "chromium", "missing required Gitiles resolution parameter"},
+			} {
+				_, err := resolveBranchTip(ctx, cf, tc.h, tc.p, tc.r, tc.lp)
+				assert.ErrIsLike(t, err, tc.errLike)
+				assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, tc.lp, tc.h, false, "error"), should.BeNil)
+			}
+			assert.That(t, cf.calls, should.Equal(0))
+		})
 	})
 }
 
@@ -749,4 +809,149 @@ type failFactory struct{}
 
 func (failFactory) MakeClient(ctx context.Context, host, luciProject string) (gitiles.Client, error) {
 	return nil, fmt.Errorf("injected MakeClient error")
+}
+
+type countingFactory struct {
+	calls int
+}
+
+func (f *countingFactory) MakeClient(ctx context.Context, host, luciProject string) (gitiles.Client, error) {
+	f.calls++
+	return nil, fmt.Errorf("unexpected MakeClient(%q, %q)", host, luciProject)
+}
+
+func makeTestRunCL(gerritHost, project, ref string) *run.RunCL {
+	return &run.RunCL{
+		ID: 1,
+		Detail: &changelist.Snapshot{
+			Kind: &changelist.Snapshot_Gerrit{
+				Gerrit: &changelist.Gerrit{
+					Host: gerritHost,
+					Info: &gerritpb.ChangeInfo{
+						Project: project,
+						Ref:     ref,
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestCanReuseCommitDistanceRunCLMatching(t *testing.T) {
+	t.Parallel()
+
+	const (
+		lProject    = "chromium"
+		configGroup = "cq"
+	)
+
+	def := &tryjob.Definition{
+		ReuseWindow: &cfgpb.ReuseWindow{
+			MaxCommitDistance: 100,
+		},
+	}
+	chromiumCL := makeTestRunCL("chromium-review.googlesource.com", "chromium/src", "refs/heads/main")
+	internalCL := makeTestRunCL("chrome-internal-review.googlesource.com", "chrome/src-internal", "refs/heads/main")
+
+	rejectionCases := []struct {
+		name            string
+		cls             []*run.RunCL
+		host, proj, ref string
+	}{
+		{"mismatched host", []*run.RunCL{chromiumCL}, "fake-googlesource.com", "chromium/src", "refs/heads/main"},
+		{"mismatched project", []*run.RunCL{chromiumCL}, "chromium.googlesource.com", "other/repo", "refs/heads/main"},
+		{"mismatched ref", []*run.RunCL{chromiumCL}, "chromium.googlesource.com", "chromium/src", "refs/heads/frozen"},
+		{"multi-CL matching none", []*run.RunCL{chromiumCL, internalCL}, "chromium.googlesource.com", "v8/v8", "refs/heads/main"},
+		{"non-review Gerrit host", []*run.RunCL{makeTestRunCL("chromium.googlesource.com", "chromium/src", "refs/heads/main")}, "chromium.googlesource.com", "chromium/src", "refs/heads/main"},
+		{"look-alike Gerrit host", []*run.RunCL{makeTestRunCL("fake-review-googlesource.com", "chromium/src", "refs/heads/main")}, "fake.googlesource.com", "chromium/src", "refs/heads/main"},
+		{"multi-label Gerrit host", []*run.RunCL{makeTestRunCL("a.b-review.googlesource.com", "chromium/src", "refs/heads/main")}, "a.b.googlesource.com", "chromium/src", "refs/heads/main"},
+		{"Gerrit host with port", []*run.RunCL{makeTestRunCL("chromium-review.googlesource.com:443", "chromium/src", "refs/heads/main")}, "chromium.googlesource.com", "chromium/src", "refs/heads/main"},
+		{"empty and incomplete CLs", []*run.RunCL{nil, {}, {Detail: &changelist.Snapshot{}}}, "chromium.googlesource.com", "chromium/src", "refs/heads/main"},
+	}
+
+	for _, tc := range rejectionCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ct := cvtesting.Test{}
+			ctx := ct.SetUp(t)
+
+			cf := &countingFactory{}
+			w := &worker{
+				run: &run.Run{
+					ID:            common.MakeRunID(lProject, ct.Clock.Now().Add(-1*time.Hour), 1, []byte("abcd")),
+					ConfigGroupID: "deadbeef/cq",
+				},
+				cls:            tc.cls,
+				gitilesFactory: cf,
+			}
+			tj := &tryjob.Tryjob{
+				ExternalID: tryjob.MustBuildbucketID("cr-buildbucket.appspot.com", 100001),
+				Status:     tryjob.Status_ENDED,
+				Result: &tryjob.Result{
+					CreateTime: timestamppb.New(ct.Clock.Now().Add(-26 * time.Hour)),
+					Status:     tryjob.Result_SUCCEEDED,
+					Backend: &tryjob.Result_Buildbucket_{
+						Buildbucket: &tryjob.Result_Buildbucket{
+							OutputGitilesCommit: &bbpb.GitilesCommit{
+								Host:     tc.host,
+								Project:  tc.proj,
+								Ref:      tc.ref,
+								Position: 950,
+							},
+						},
+					},
+				},
+			}
+
+			// Stale (>24h) tryjob must fall back to time-based window and be denied.
+			assert.That(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseDenied))
+			assert.That(t, cf.calls, should.Equal(0))
+			assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, tc.host, false, "error"), should.BeNil)
+			assert.Loosely(t, ct.TSMonSentDistr(ctx, metrics.Internal.TryjobReuseGitilesResolutionDuration, lProject, tc.host, false, "success"), should.BeNil)
+			assert.Loosely(t, ct.TSMonSentValue(ctx, metrics.Public.TryjobReuseEvaluated, lProject, configGroup, reuseWindowTime, false), should.Equal(1))
+		})
+	}
+
+	t.Run("multi-CL Run matches any CL in w.cls", func(t *testing.T) {
+		t.Parallel()
+		ct := cvtesting.Test{}
+		ctx := ct.SetUp(t)
+
+		ct.GitilesFake.SetRepository("chrome-internal.googlesource.com", "chrome/src-internal", map[string]string{
+			"refs/heads/main": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+		}, []*git.Commit{
+			{
+				Id:      "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+				Message: "Tip\n\nCr-Commit-Position: refs/heads/main@{#1000}",
+			},
+		})
+		w := &worker{
+			run: &run.Run{
+				ID:            common.MakeRunID(lProject, ct.Clock.Now().Add(-1*time.Hour), 1, []byte("abcd")),
+				ConfigGroupID: "deadbeef/cq",
+			},
+			cls:            []*run.RunCL{chromiumCL, internalCL},
+			gitilesFactory: ct.GitilesFactory(),
+		}
+		tj := &tryjob.Tryjob{
+			ExternalID: tryjob.MustBuildbucketID("cr-buildbucket.appspot.com", 100002),
+			Status:     tryjob.Status_ENDED,
+			Result: &tryjob.Result{
+				CreateTime: timestamppb.New(ct.Clock.Now().Add(-26 * time.Hour)),
+				Status:     tryjob.Result_SUCCEEDED,
+				Backend: &tryjob.Result_Buildbucket_{
+					Buildbucket: &tryjob.Result_Buildbucket{
+						OutputGitilesCommit: &bbpb.GitilesCommit{
+							Host:     "chrome-internal.googlesource.com",
+							Project:  "chrome/src-internal",
+							Ref:      "refs/heads/main",
+							Position: 950,
+						},
+					},
+				},
+			},
+		}
+		assert.That(t, w.canReuseTryjob(ctx, tj, run.FullRun, def), should.Equal(reuseAllowed))
+		assert.That(t, w.reusedCommitDistances[tj.ExternalID], should.Equal(int64(50)))
+	})
 }

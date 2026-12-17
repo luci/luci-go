@@ -265,6 +265,9 @@ func TestFindReuseInBackend(t *testing.T) {
 			host := "chromium.googlesource.com"
 			project := "chromium/src"
 			ref := "refs/heads/main"
+			w.cls[0].Detail.GetGerrit().Host = "chromium-review.googlesource.com"
+			w.cls[0].Detail.GetGerrit().GetInfo().Project = project
+			w.cls[0].Detail.GetGerrit().GetInfo().Ref = ref
 			ct.GitilesFake.SetRepository(host, project, map[string]string{
 				ref: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
 			}, []*git.Commit{
@@ -275,6 +278,8 @@ func TestFindReuseInBackend(t *testing.T) {
 			})
 			w.gitilesFactory = ct.GitilesFactory()
 			build = ct.BuildbucketFake.MutateBuild(ctx, bbHost, build.GetId(), func(build *bbpb.Build) {
+				build.Input.GerritChanges[0].Host = "chromium-review.googlesource.com"
+				build.Input.GerritChanges[0].Project = project
 				build.Output = &bbpb.Build_Output{
 					GitilesCommit: &bbpb.GitilesCommit{
 						Host:     host,
