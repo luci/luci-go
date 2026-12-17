@@ -37,6 +37,7 @@ import {
   FilterCategory,
   FilterCategoryBuilder,
 } from '@/fleet/components/filters/use_filters';
+import { InfoTooltip } from '@/fleet/components/info_tooltip/info_tooltip';
 import { COMPACT_TOOLTIP_SLOT_PROPS } from '@/fleet/components/info_tooltip/info_tooltip_styles';
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { borders, radii } from '@/fleet/theme/tokens';
@@ -407,9 +408,29 @@ export const ActiveIrmTable = ({
 
   return (
     <Box sx={{ width: '100%' }}>
-      <Typography variant="h6" sx={{ mb: 2 }}>
-        Active IRM Bugs
-      </Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.75,
+          mb: 2,
+        }}
+      >
+        <Typography variant="h6">Active IRM Bugs</Typography>
+        <InfoTooltip
+          role="img"
+          aria-label="How IRM bugs are categorized by platform"
+          infoCss={{ cursor: 'help' }}
+          paperCss={{ maxWidth: 320 }}
+        >
+          <Typography variant="body2">
+            Grouped by the Buganizer <b>Platform</b> custom field, or inferred
+            from the bug title when blank. Unmatched bugs stay visible here. If
+            a bug is missing or in the wrong view, set its <b>Platform</b> field
+            in Buganizer.
+          </Typography>
+        </InfoTooltip>
+      </Box>
 
       {mutationError && (
         <Alert
