@@ -18,7 +18,10 @@ import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_fil
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import { BLANK_VALUE } from '@/fleet/constants/filters';
 import * as UseDeviceDimensionsModule from '@/fleet/pages/device_list_page/common/use_device_dimensions';
-import { GetDeviceDimensionsResponse } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  GetDeviceDimensionsResponse,
+  IrmIncident,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 import { useIrmIncidentFilterBuilders } from './use_irm_incident_filter_builders';
@@ -279,27 +282,27 @@ describe('useRepairQueueFilterBuilders', () => {
     mockIrmIncidents({
       data: {
         irmIncidents: [
-          {
+          IrmIncident.create({
             id: '1',
             masterBugId: '12345678',
             title: 'Volteer issue',
             expressionsAip160: [],
             affectedDevicesCount: 0,
-          },
-          {
+          }),
+          IrmIncident.create({
             id: '2',
             masterBugId: '  12345678  ',
             title: 'Duplicate bug',
             expressionsAip160: [],
             affectedDevicesCount: 0,
-          },
-          {
+          }),
+          IrmIncident.create({
             id: '3',
             masterBugId: '87654321',
             title: 'Second issue',
             expressionsAip160: [],
             affectedDevicesCount: 0,
-          },
+          }),
         ],
       },
     });

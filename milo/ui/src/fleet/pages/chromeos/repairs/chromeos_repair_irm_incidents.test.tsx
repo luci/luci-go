@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { aRepairQueueItem } from '@/fleet/testing_tools/builders/repair_queue_item_builder';
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { given } from './chromeos_repair_dashboard_given';
 import { then } from './chromeos_repair_dashboard_then';
@@ -256,5 +257,110 @@ describe('<ChromeOSRepairDashboard /> (Active IRM Incidents)', () => {
     await then.irmIncidentIsSyncing('458449804');
     await irmRpc.rejectWithError(3, 'Invalid IRM filter expression');
     await then.irmMutationErrorIsVisible(/Invalid IRM filter expression/i);
+  });
+
+  it('requests ChromeOS IRM incidents, hides other platforms, and shows Auto-matched pill only for heuristic matches', async () => {
+    given.irmIncidents([
+      {
+        id: 'irm-explicit-cros',
+        masterBugId: '700001',
+        title: '[ChromeOS] Explicit platform outage',
+        platform: Platform.CHROMEOS,
+        heuristicPlatform: Platform.CHROMEOS,
+        expressionsAip160: [],
+        affectedDevicesCount: 5,
+      },
+      {
+        id: 'irm-heuristic-cros',
+        masterBugId: '700002',
+        title: '[CrOS] Labstation servo outage',
+        platform: Platform.UNSPECIFIED,
+        heuristicPlatform: Platform.CHROMEOS,
+        expressionsAip160: [],
+        affectedDevicesCount: 8,
+      },
+      {
+        id: 'irm-unclassified',
+        masterBugId: '700003',
+        title: '[Chrome][ALP65] Entire site offline',
+        platform: Platform.UNSPECIFIED,
+        heuristicPlatform: Platform.UNSPECIFIED,
+        expressionsAip160: [],
+        affectedDevicesCount: 3,
+      },
+      {
+        id: 'irm-heuristic-android',
+        masterBugId: '700004',
+        title: '[Android] Devices entering bootloop after fastboot recovery',
+        platform: Platform.UNSPECIFIED,
+        heuristicPlatform: Platform.ANDROID,
+        expressionsAip160: [],
+        affectedDevicesCount: 0,
+      },
+      {
+        id: 'irm-explicit-chromium',
+        masterBugId: '700005',
+        title: '[Browser] Bots offline',
+        platform: Platform.CHROMIUM,
+        heuristicPlatform: Platform.CHROMIUM,
+        expressionsAip160: [],
+        affectedDevicesCount: 0,
+      },
+      {
+        id: 'irm-heuristic-pixel',
+        masterBugId: '700006',
+        title: '[Pixel] Lab devices offline',
+        platform: Platform.UNSPECIFIED,
+        heuristicPlatform: Platform.PIXEL,
+        expressionsAip160: [],
+        affectedDevicesCount: 0,
+      },
+    ]);
+    given.repairQueue([
+      aRepairQueueItem(1).withDutId('chromeos6-row1-rack2-host3'),
+    ]);
+
+    when.dashboardIsRendered();
+
+    await then.irmIncidentIsVisible(
+      '700001',
+      '[ChromeOS] Explicit platform outage',
+      { affectedCount: 5, isHeuristicPlatform: false },
+    );
+    await then.irmIncidentIsVisible(
+      '700002',
+      '[CrOS] Labstation servo outage',
+      { affectedCount: 8, isHeuristicPlatform: true },
+    );
+    await then.irmIncidentIsVisible(
+      '700003',
+      '[Chrome][ALP65] Entire site offline',
+      { affectedCount: 3, isHeuristicPlatform: false },
+    );
+
+    await then.irmIncidentIsNotVisible('700004');
+    await then.irmIncidentIsNotVisible('700005');
+    await then.irmIncidentIsNotVisible('700006');
+
+    then.everyRpcCallPayloadIs('ListIrmIncidents', {
+      platform: 'CHROMEOS',
+    });
+
+    await when.userHoversIrmHeuristicPlatformBadge('700002');
+    await then.irmHeuristicPlatformTooltipIsVisible('700002');
+
+    // Saving a filter update preserves heuristicPlatform and the Auto-matched pill.
+    await when.userOpensIrmFilterDialog('700002');
+    await when.userClicksIrmMatchAllDevices();
+    await when.userClicksIrmDialogSave();
+    await then.irmIncidentIsVisible(
+      '700002',
+      '[CrOS] Labstation servo outage',
+      {
+        filterLabel: 'All devices',
+        affectedCount: 8,
+        isHeuristicPlatform: true,
+      },
+    );
   });
 });

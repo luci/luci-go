@@ -1150,9 +1150,12 @@ export interface IrmIncident {
   readonly title: string;
   readonly expressionsAip160: readonly string[];
   readonly affectedDevicesCount: number;
+  readonly platform: Platform;
+  readonly heuristicPlatform: Platform;
 }
 
 export interface ListIrmIncidentsRequest {
+  readonly platform: Platform;
 }
 
 export interface ListIrmIncidentsResponse {
@@ -9430,7 +9433,15 @@ export const DeletePriorityRuleResponse: MessageFns<DeletePriorityRuleResponse> 
 };
 
 function createBaseIrmIncident(): IrmIncident {
-  return { id: "0", masterBugId: "", title: "", expressionsAip160: [], affectedDevicesCount: 0 };
+  return {
+    id: "0",
+    masterBugId: "",
+    title: "",
+    expressionsAip160: [],
+    affectedDevicesCount: 0,
+    platform: 0,
+    heuristicPlatform: 0,
+  };
 }
 
 export const IrmIncident: MessageFns<IrmIncident> = {
@@ -9449,6 +9460,12 @@ export const IrmIncident: MessageFns<IrmIncident> = {
     }
     if (message.affectedDevicesCount !== 0) {
       writer.uint32(40).int32(message.affectedDevicesCount);
+    }
+    if (message.platform !== 0) {
+      writer.uint32(48).int32(message.platform);
+    }
+    if (message.heuristicPlatform !== 0) {
+      writer.uint32(56).int32(message.heuristicPlatform);
     }
     return writer;
   },
@@ -9506,6 +9523,22 @@ export const IrmIncident: MessageFns<IrmIncident> = {
             message.affectedDevicesCount = reader.int32();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.platform = reader.int32() as any;
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.heuristicPlatform = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -9531,6 +9564,12 @@ export const IrmIncident: MessageFns<IrmIncident> = {
         ? object.expressionsAip160.map((e: any) => globalThis.String(e))
         : [],
       affectedDevicesCount: isSet(object.affectedDevicesCount) ? globalThis.Number(object.affectedDevicesCount) : 0,
+      platform: isSet(object.platform) ? platformFromJSON(object.platform) : 0,
+      heuristicPlatform: isSet(object.heuristicPlatform)
+        ? platformFromJSON(object.heuristicPlatform)
+        : isSet(object.heuristic_platform)
+        ? platformFromJSON(object.heuristic_platform)
+        : 0,
     };
   },
 
@@ -9551,6 +9590,12 @@ export const IrmIncident: MessageFns<IrmIncident> = {
     if (message.affectedDevicesCount !== 0) {
       obj.affectedDevicesCount = Math.round(message.affectedDevicesCount);
     }
+    if (message.platform !== 0) {
+      obj.platform = platformToJSON(message.platform);
+    }
+    if (message.heuristicPlatform !== 0) {
+      obj.heuristicPlatform = platformToJSON(message.heuristicPlatform);
+    }
     return obj;
   },
 
@@ -9564,16 +9609,21 @@ export const IrmIncident: MessageFns<IrmIncident> = {
     message.title = object.title ?? "";
     message.expressionsAip160 = object.expressionsAip160?.map((e) => e) || [];
     message.affectedDevicesCount = object.affectedDevicesCount ?? 0;
+    message.platform = object.platform ?? 0;
+    message.heuristicPlatform = object.heuristicPlatform ?? 0;
     return message;
   },
 };
 
 function createBaseListIrmIncidentsRequest(): ListIrmIncidentsRequest {
-  return {};
+  return { platform: 0 };
 }
 
 export const ListIrmIncidentsRequest: MessageFns<ListIrmIncidentsRequest> = {
-  encode(_: ListIrmIncidentsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ListIrmIncidentsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.platform !== 0) {
+      writer.uint32(8).int32(message.platform);
+    }
     return writer;
   },
 
@@ -9590,6 +9640,14 @@ export const ListIrmIncidentsRequest: MessageFns<ListIrmIncidentsRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.platform = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -9602,20 +9660,24 @@ export const ListIrmIncidentsRequest: MessageFns<ListIrmIncidentsRequest> = {
     }
   },
 
-  fromJSON(_: any): ListIrmIncidentsRequest {
-    return {};
+  fromJSON(object: any): ListIrmIncidentsRequest {
+    return { platform: isSet(object.platform) ? platformFromJSON(object.platform) : 0 };
   },
 
-  toJSON(_: ListIrmIncidentsRequest): unknown {
+  toJSON(message: ListIrmIncidentsRequest): unknown {
     const obj: any = {};
+    if (message.platform !== 0) {
+      obj.platform = platformToJSON(message.platform);
+    }
     return obj;
   },
 
   create(base?: DeepPartial<ListIrmIncidentsRequest>): ListIrmIncidentsRequest {
     return ListIrmIncidentsRequest.fromPartial(base ?? {});
   },
-  fromPartial(_: DeepPartial<ListIrmIncidentsRequest>): ListIrmIncidentsRequest {
+  fromPartial(object: DeepPartial<ListIrmIncidentsRequest>): ListIrmIncidentsRequest {
     const message = createBaseListIrmIncidentsRequest() as any;
+    message.platform = object.platform ?? 0;
     return message;
   },
 };

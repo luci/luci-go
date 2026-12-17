@@ -20,6 +20,7 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Link,
   Table,
   TableBody,
   TableCell,
@@ -36,8 +37,11 @@ import {
   FilterCategory,
   FilterCategoryBuilder,
 } from '@/fleet/components/filters/use_filters';
-import { borders } from '@/fleet/theme/tokens';
+import { COMPACT_TOOLTIP_SLOT_PROPS } from '@/fleet/components/info_tooltip/info_tooltip_styles';
+import { StatusPill } from '@/fleet/components/status_pill/status_pill';
+import { borders, radii } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { IrmFilterDialog } from './irm_filter_dialog';
 import { getBugUrl, isAllDevicesFilter } from './utils';
@@ -52,6 +56,8 @@ export interface RepairIrmIncident {
   readonly title?: string;
   readonly expressionsAip160?: readonly string[];
   readonly affectedDevicesCount?: number;
+  readonly platform?: Platform;
+  readonly heuristicPlatform?: Platform;
 }
 
 export interface ActiveIrmTableProps {
@@ -111,6 +117,11 @@ const ActiveIrmRow = ({
     ? []
     : rawExpressions.map((e) => e.trim()).filter(Boolean);
   const affectedCount = incident.affectedDevicesCount ?? 0;
+  const explicitPlatform = incident.platform ?? Platform.UNSPECIFIED;
+  const heuristicPlatform = incident.heuristicPlatform ?? Platform.UNSPECIFIED;
+  const isHeuristicPlatform =
+    explicitPlatform === Platform.UNSPECIFIED &&
+    heuristicPlatform !== Platform.UNSPECIFIED;
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
@@ -185,11 +196,80 @@ const ActiveIrmRow = ({
           overflow: 'hidden',
         }}
       >
-        <EllipsisTooltip tooltip={title}>
-          <Typography variant="body2" noWrap>
-            {title}
-          </Typography>
-        </EllipsisTooltip>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.75,
+            minWidth: 0,
+          }}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <EllipsisTooltip tooltip={title}>
+              <Typography variant="body2" noWrap>
+                {title}
+              </Typography>
+            </EllipsisTooltip>
+          </Box>
+          {isHeuristicPlatform && (
+            <Tooltip
+              arrow
+              enterDelay={50}
+              leaveDelay={200}
+              slotProps={COMPACT_TOOLTIP_SLOT_PROPS}
+              title={
+                <Box sx={{ p: 0.5 }}>
+                  <Typography
+                    variant="caption"
+                    display="block"
+                    sx={{ fontWeight: 'bold', mb: 0.5 }}
+                  >
+                    Auto-matched platform
+                  </Typography>
+                  <Typography variant="caption" display="block">
+                    Inferred from the bug title. Set the <b>Platform</b> custom
+                    field on{' '}
+                    {bugId ? (
+                      <Link
+                        href={getBugUrl(bugId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        underline="hover"
+                      >
+                        b/{bugId}
+                      </Link>
+                    ) : (
+                      'the bug'
+                    )}{' '}
+                    for an exact match.
+                  </Typography>
+                </Box>
+              }
+            >
+              <Box
+                component="span"
+                tabIndex={0}
+                data-testid="irm-heuristic-platform-badge"
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  flexShrink: 0,
+                  cursor: 'help',
+                  borderRadius: radii.pill,
+                  '&:focus-visible': {
+                    outline: '2px solid',
+                    outlineColor: 'primary.main',
+                    outlineOffset: '1px',
+                  },
+                }}
+              >
+                <StatusPill tone="warning" dot={false} size="compact">
+                  Auto-matched
+                </StatusPill>
+              </Box>
+            </Tooltip>
+          )}
+        </Box>
       </TableCell>
       <TableCell
         sx={{

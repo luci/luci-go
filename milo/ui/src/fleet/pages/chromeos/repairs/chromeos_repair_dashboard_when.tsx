@@ -274,7 +274,10 @@ export const when = {
 
   async userOpensIrmFilterDialog(bugId: string) {
     const user = getUser();
-    const link = await screen.findByRole('link', { name: `b/${bugId}` });
+    const table = await screen.findByTestId('active-irm-table-container');
+    const link = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
     const row = link.closest('tr');
     if (!row) {
       throw new Error(`Could not locate table row for IRM bug b/${bugId}`);
@@ -284,12 +287,29 @@ export const when = {
   },
 
   async userHoversIrmFilterBadge(bugId: string) {
-    const link = await screen.findByRole('link', { name: `b/${bugId}` });
+    const table = await screen.findByTestId('active-irm-table-container');
+    const link = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
     const row = link.closest('tr');
     if (!row) {
       throw new Error(`Could not locate table row for IRM bug b/${bugId}`);
     }
     await getUser().hover(within(row).getByTestId('irm-filters-btn'));
+  },
+
+  async userHoversIrmHeuristicPlatformBadge(bugId: string) {
+    const table = await screen.findByTestId('active-irm-table-container');
+    const link = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
+    const row = link.closest('tr');
+    if (!row) {
+      throw new Error(`Could not locate table row for IRM bug b/${bugId}`);
+    }
+    await getUser().hover(
+      within(row).getByTestId('irm-heuristic-platform-badge'),
+    );
   },
 
   async userClicksIrmAddFilterRow() {

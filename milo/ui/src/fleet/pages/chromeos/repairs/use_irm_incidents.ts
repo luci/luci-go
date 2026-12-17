@@ -19,6 +19,7 @@ import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 import {
   ListIrmIncidentsRequest,
   ListIrmIncidentsResponse,
+  Platform,
   UpdateIrmIncidentRequest,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
@@ -26,7 +27,8 @@ import { REPAIR_QUEUE_QUERY_KEY } from './use_repair_queue';
 
 export const IRM_INCIDENTS_QUERY_KEY = ['ListIrmIncidents'] as const;
 
-const DEFAULT_LIST_REQUEST: ListIrmIncidentsRequest = {};
+const DEFAULT_LIST_REQUEST: ListIrmIncidentsRequest =
+  ListIrmIncidentsRequest.create({ platform: Platform.CHROMEOS });
 
 export const useIrmIncidents = (
   request: ListIrmIncidentsRequest = DEFAULT_LIST_REQUEST,

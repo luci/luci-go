@@ -327,14 +327,21 @@ export const then = {
   async irmIncidentIsVisible(
     bugId: string,
     title: string,
-    options?: { filterLabel?: string | RegExp; affectedCount?: number },
+    options?: {
+      filterLabel?: string | RegExp;
+      affectedCount?: number;
+      isHeuristicPlatform?: boolean;
+    },
   ) {
-    const chip = await screen.findByRole('link', { name: `b/${bugId}` });
+    const table = await screen.findByTestId('active-irm-table-container');
+    const chip = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
     expect(chip).toHaveAttribute(
       'href',
       `https://b.corp.google.com/issues/${bugId}`,
     );
-    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(await within(table).findByText(title)).toBeInTheDocument();
     const row = chip.closest('tr');
     if (row && options?.filterLabel !== undefined) {
       expect(within(row).getByTestId('irm-filters-btn')).toHaveTextContent(
@@ -346,6 +353,43 @@ export const then = {
         String(options.affectedCount),
       );
     }
+    if (row && options?.isHeuristicPlatform !== undefined) {
+      const badge = within(row).queryByTestId('irm-heuristic-platform-badge');
+      if (options.isHeuristicPlatform) {
+        expect(badge).toBeInTheDocument();
+        expect(badge).toHaveTextContent('Auto-matched');
+      } else {
+        expect(badge).not.toBeInTheDocument();
+      }
+    }
+  },
+
+  async irmIncidentIsNotVisible(bugId: string) {
+    const table = await screen.findByTestId('active-irm-table-container');
+    await waitFor(() => {
+      expect(
+        within(table).queryByRole('link', { name: `b/${bugId}` }),
+      ).not.toBeInTheDocument();
+    });
+  },
+
+  async irmHeuristicPlatformTooltipIsVisible(bugId: string) {
+    await waitFor(() => {
+      const tooltips = screen.getAllByRole('tooltip');
+      const matching = tooltips.find((t) =>
+        t.textContent?.includes('Auto-matched platform'),
+      );
+      expect(matching).toBeDefined();
+      expect(matching).toHaveTextContent(/Inferred from the bug title/i);
+      expect(matching).toHaveTextContent(/Platform/i);
+      const bugLink = within(matching!).getByRole('link', {
+        name: `b/${bugId}`,
+      });
+      expect(bugLink).toHaveAttribute(
+        'href',
+        `https://b.corp.google.com/issues/${bugId}`,
+      );
+    });
   },
 
   async selectedLabIs(lab: RepairLab) {
@@ -442,7 +486,10 @@ export const then = {
   },
 
   async irmIncidentIsSyncing(bugId: string) {
-    const link = await screen.findByRole('link', { name: `b/${bugId}` });
+    const table = await screen.findByTestId('active-irm-table-container');
+    const link = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
     const row = link.closest('tr');
     if (!row) {
       throw new Error(`Could not locate table row for IRM bug b/${bugId}`);
@@ -478,7 +525,10 @@ export const then = {
   },
 
   async irmIncidentHasNoFiltersReadOnly(bugId: string) {
-    const link = await screen.findByRole('link', { name: `b/${bugId}` });
+    const table = await screen.findByTestId('active-irm-table-container');
+    const link = await within(table).findByRole('link', {
+      name: `b/${bugId}`,
+    });
     const row = link.closest('tr');
     if (!row) {
       throw new Error(`Could not locate table row for IRM bug b/${bugId}`);

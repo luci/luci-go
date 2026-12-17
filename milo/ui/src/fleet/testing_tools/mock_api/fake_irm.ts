@@ -17,20 +17,35 @@ import {
   IrmIncident,
   ListIrmIncidentsRequest,
   ListIrmIncidentsResponse,
+  Platform,
   UpdateIrmIncidentRequest,
   UpdateIrmIncidentResponse,
 } from '../../../proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { rpc, RpcJsonHandler } from './fake_priority_rules';
 
+function effectivePlatform(inc: IrmIncident): Platform {
+  return inc.platform !== Platform.UNSPECIFIED
+    ? inc.platform
+    : inc.heuristicPlatform;
+}
+
 export function createIrmFake() {
   const incidents = new Map<string, IrmIncident>();
 
   const service: Pick<FleetConsole, 'ListIrmIncidents' | 'UpdateIrmIncident'> =
     {
-      async ListIrmIncidents(_req: ListIrmIncidentsRequest) {
+      async ListIrmIncidents(req: ListIrmIncidentsRequest) {
+        const filterPlatform = req.platform ?? Platform.UNSPECIFIED;
+        const matched = Array.from(incidents.values()).filter((inc) => {
+          if (filterPlatform === Platform.UNSPECIFIED) {
+            return true;
+          }
+          const eff = effectivePlatform(inc);
+          return eff === Platform.UNSPECIFIED || eff === filterPlatform;
+        });
         return ListIrmIncidentsResponse.create({
-          irmIncidents: Array.from(incidents.values()),
+          irmIncidents: matched,
         });
       },
 
@@ -42,6 +57,9 @@ export function createIrmFake() {
           title: existing?.title ?? '',
           expressionsAip160: [...(req.expressionsAip160 ?? [])],
           affectedDevicesCount: existing?.affectedDevicesCount ?? 0,
+          platform: existing?.platform ?? Platform.UNSPECIFIED,
+          heuristicPlatform:
+            existing?.heuristicPlatform ?? Platform.UNSPECIFIED,
         });
         incidents.set(updated.id, updated);
         return UpdateIrmIncidentResponse.create({ irmIncident: updated });
