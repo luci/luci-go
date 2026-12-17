@@ -22,7 +22,7 @@ import { fakeUseSyncedSearchParams } from '@/fleet/testing_tools/mocks/fake_sear
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import { GetResourceRequestsMultiselectFilterValuesResponse } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { useRriFilters } from './use_rri_filters';
+import { getFilterBuilders, useRriFilters } from './use_rri_filters';
 
 const MOCK_FILTER_VALUES =
   GetResourceRequestsMultiselectFilterValuesResponse.fromPartial({
@@ -222,5 +222,27 @@ describe('useRriFilters', () => {
     });
 
     expect(result.current.aipString).toEqual('(gce_vm = "Yes")');
+  });
+
+  it('exposes canonical ResourceRequest_Status options for stage status filters', () => {
+    const builders = getFilterBuilders(
+      GetResourceRequestsMultiselectFilterValuesResponse.fromPartial({
+        buildStatus: ['COMPLETE', 'IN_PROGRESS', 'NOT STARTED', 'NOT_STARTED'],
+        qaStatus: [],
+      }),
+    );
+
+    for (const key of [
+      'material_sourcing_status',
+      'build_status',
+      'qa_status',
+      'config_status',
+    ] as const) {
+      expect(builders[key]().options).toEqual([
+        { label: 'Not Started', value: 'NOT_STARTED' },
+        { label: 'In Progress', value: 'IN_PROGRESS' },
+        { label: 'Complete', value: 'COMPLETE' },
+      ]);
+    }
   });
 });

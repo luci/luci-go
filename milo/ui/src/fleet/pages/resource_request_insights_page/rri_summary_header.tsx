@@ -21,6 +21,13 @@ import { ResourceRequest_Status } from '@/proto/go.chromium.org/infra/fleetconso
 
 import { useRriFilters } from './use_rri_filters';
 
+type StatusFilterKey =
+  | 'fulfillment_status'
+  | 'material_sourcing_status'
+  | 'build_status'
+  | 'qa_status'
+  | 'config_status';
+
 export function RriSummaryHeader() {
   const client = useFleetConsoleClient();
 
@@ -35,6 +42,14 @@ export function RriSummaryHeader() {
   if (isError) {
     return <Typography variant="h4">Error</Typography>; // TODO: b/397421370 improve this
   }
+
+  const applyStatusFilter =
+    (key: StatusFilterKey, status: ResourceRequest_Status) => () => {
+      const filter = filterValues?.[key];
+      if (!filter) return;
+      filter.isExcluded = false;
+      filter.setSelectedOptions([ResourceRequest_Status[status]]);
+    };
 
   return (
     <MetricsContainer>
@@ -53,46 +68,60 @@ export function RriSummaryHeader() {
             value={data?.inProgress}
             total={data?.total}
             loading={isLoading}
-            handleClick={() =>
-              filterValues?.['fulfillment_status'].setSelectedOptions([
-                ResourceRequest_Status[ResourceRequest_Status.IN_PROGRESS],
-              ])
-            }
+            handleClick={applyStatusFilter(
+              'fulfillment_status',
+              ResourceRequest_Status.IN_PROGRESS,
+            )}
           />
           <SingleMetric
             name="Completed"
             value={data?.completed}
             total={data?.total}
             loading={isLoading}
-            handleClick={() =>
-              filterValues?.['fulfillment_status'].setSelectedOptions([
-                ResourceRequest_Status[ResourceRequest_Status.COMPLETE],
-              ])
-            }
+            handleClick={applyStatusFilter(
+              'fulfillment_status',
+              ResourceRequest_Status.COMPLETE,
+            )}
           />
           <SingleMetric
             name="Material Sourcing"
             value={data?.materialSourcing}
             total={data?.total}
             loading={isLoading}
+            handleClick={applyStatusFilter(
+              'material_sourcing_status',
+              ResourceRequest_Status.IN_PROGRESS,
+            )}
           />
           <SingleMetric
             name="Build"
             value={data?.build}
             total={data?.total}
             loading={isLoading}
+            handleClick={applyStatusFilter(
+              'build_status',
+              ResourceRequest_Status.IN_PROGRESS,
+            )}
           />
           <SingleMetric
             name="QA"
             value={data?.qa}
             total={data?.total}
             loading={isLoading}
+            handleClick={applyStatusFilter(
+              'qa_status',
+              ResourceRequest_Status.IN_PROGRESS,
+            )}
           />
           <SingleMetric
             name="Config"
             value={data?.config}
             total={data?.total}
             loading={isLoading}
+            handleClick={applyStatusFilter(
+              'config_status',
+              ResourceRequest_Status.IN_PROGRESS,
+            )}
           />
         </div>
       </div>

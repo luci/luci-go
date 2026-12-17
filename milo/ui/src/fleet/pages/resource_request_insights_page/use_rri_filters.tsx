@@ -30,6 +30,7 @@ import { FilterType } from '@/fleet/types';
 import { GetResourceRequestsMultiselectFilterValuesResponse } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 import type { DateOnly } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc/common_types.pb';
 
+import { fulfillmentStatusDisplayValueMap } from './fulfillment_status';
 import { COLUMNS } from './rri_columns';
 
 export type DateFilterData = {
@@ -60,6 +61,15 @@ const makeStringListFilter =
       .setComparator(comparator)
       .setOptions(mapToOptions(elements ?? []));
 
+const STATUS_OPTIONS = Object.entries(fulfillmentStatusDisplayValueMap).map(
+  ([value, label]) => ({ label, value }),
+);
+
+const makeStatusFilter = (label: string) => () =>
+  new StringListFilterCategoryBuilder()
+    .setLabel(label)
+    .setOptions(STATUS_OPTIONS);
+
 const makeDateFilter = (label: string) => () =>
   new DateFilterCategoryDataBuilder().setLabel(label).setIsDateOnly(true);
 
@@ -74,14 +84,11 @@ export const getFilterBuilders = (
     COLUMNS.resource_details.header,
     data?.resourceDetails,
   ),
-  fulfillment_status: () =>
-    new StringListFilterCategoryBuilder()
-      .setLabel(COLUMNS.fulfillment_status.header)
-      .setOptions([
-        { label: 'Not Started', value: 'NOT_STARTED' },
-        { label: 'In Progress', value: 'IN_PROGRESS' },
-        { label: 'Complete', value: 'COMPLETE' },
-      ]),
+  fulfillment_status: makeStatusFilter(COLUMNS.fulfillment_status.header),
+  material_sourcing_status: makeStatusFilter('Material Sourcing Status'),
+  build_status: makeStatusFilter('Build Status'),
+  qa_status: makeStatusFilter('QA Status'),
+  config_status: makeStatusFilter('Config Status'),
   resource_request_target_delivery_date: makeDateFilter(
     COLUMNS.resource_request_target_delivery_date.header,
   ),
