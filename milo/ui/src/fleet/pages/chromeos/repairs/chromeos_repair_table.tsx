@@ -56,6 +56,7 @@ export const ChromeOSRepairTable = ({
 }: ChromeOSRepairTableProps) => {
   const { lab: contextLab, isPending: isLabPending } = useRepairLab();
   const lab = labProp ?? contextLab;
+  const isSitePending = labProp === undefined && isLabPending;
 
   const pagerCtx = usePagerContext({
     pageSizeOptions: [10, 25, 50, 100],
@@ -80,7 +81,7 @@ export const ChromeOSRepairTable = ({
   );
 
   const queueQuery = useRepairQueue(request, {
-    enabled: labProp !== undefined || !isLabPending,
+    enabled: !isSitePending,
   });
 
   const {
@@ -140,8 +141,10 @@ export const ChromeOSRepairTable = ({
         sorting,
         columnSizing,
         columnOrder: columns.map((col) => col.id || ''),
-        isLoading: queueQuery.isPending && !queueQuery.isPlaceholderData,
-        showProgressBars: queueQuery.isFetching,
+        isLoading:
+          isSitePending ||
+          (queueQuery.isPending && !queueQuery.isPlaceholderData),
+        showProgressBars: isSitePending || queueQuery.isFetching,
       },
       manualFiltering: true,
       manualPagination: true,
@@ -162,6 +165,7 @@ export const ChromeOSRepairTable = ({
       onSortingChange,
       sorting,
       columnSizing,
+      isSitePending,
       queueQuery.isPending,
       queueQuery.isPlaceholderData,
       queueQuery.isFetching,

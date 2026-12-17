@@ -70,7 +70,13 @@ export const ChromeOSRepairDashboard = () => {
     enabled: !isPending,
   });
 
-  const inProgressCount = queueQuery.data?.inProgressCount ?? 0;
+  const inProgressCount =
+    !isPending &&
+    !queueQuery.isError &&
+    !queueQuery.isPlaceholderData &&
+    queueQuery.data
+      ? queueQuery.data.inProgressCount
+      : null;
 
   return (
     <div
@@ -181,7 +187,7 @@ export const ChromeOSRepairDashboard = () => {
           </Typography>
         </div>
         <MyRepairTasksActions
-          items={queueQuery.data?.repairQueueItems}
+          items={isPending ? undefined : queueQuery.data?.repairQueueItems}
           platformBaseUrl={CHROMEOS_PLATFORM}
         />
       </Box>

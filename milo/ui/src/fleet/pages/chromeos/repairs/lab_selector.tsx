@@ -34,18 +34,17 @@ export const LabSelector = ({
     lab: contextLab,
     setLab: contextSetLab,
     isPhysicalSitesMode,
-    isLegacyFallback,
   } = useRepairLab();
   const siteOptions = useRepairLabOptions(isPhysicalSitesMode);
 
   return (
     <RepairSiteSelector
       value={propValue ?? contextLab}
-      options={isLegacyFallback ? LEGACY_REPAIR_LAB_OPTIONS : siteOptions}
+      options={isPhysicalSitesMode ? siteOptions : LEGACY_REPAIR_LAB_OPTIONS}
       onChange={propOnChange ?? contextSetLab}
       selectedPrefix="Lab"
       tooltip="Switch lab"
-      includeAllSites={!isLegacyFallback}
+      includeAllSites={isPhysicalSitesMode}
       showManageSitesLink={isPhysicalSitesMode}
       triggerTestId="repair-lab-select"
       optionTestIdPrefix="repair-lab-option"

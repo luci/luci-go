@@ -33,10 +33,15 @@ interface UseRepairTaskMutationOptions {
   onError?: (err: Error) => void;
 }
 
-export const useClaimRepairTask = (options?: UseRepairTaskMutationOptions) => {
+interface UseClaimRepairTaskOptions extends UseRepairTaskMutationOptions {
+  siteId?: string;
+}
+
+export const useClaimRepairTask = (options?: UseClaimRepairTaskOptions) => {
   const client = useFleetConsoleClient();
   const currentUser = useCurrentUserEmail();
-  const { lab: siteId } = useRepairLab();
+  const { lab: contextSiteId } = useRepairLab();
+  const siteId = options?.siteId ?? contextSiteId;
 
   return useRepairQueueOptimisticMutation<
     ClaimRepairTaskResponse,

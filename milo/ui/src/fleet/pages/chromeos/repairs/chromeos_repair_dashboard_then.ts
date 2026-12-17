@@ -485,6 +485,15 @@ export const then = {
     ).toBeInTheDocument();
   },
 
+  workforceActivityHasNoInProgressPill() {
+    const activityBtn = screen.getByRole('button', {
+      name: /Workforce Activity/i,
+    });
+    expect(
+      within(activityBtn).queryByText(/In-Progress/i),
+    ).not.toBeInTheDocument();
+  },
+
   async irmIncidentIsSyncing(bugId: string) {
     const table = await screen.findByTestId('active-irm-table-container');
     const link = await within(table).findByRole('link', {

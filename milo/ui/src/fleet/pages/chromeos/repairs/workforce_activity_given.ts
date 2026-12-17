@@ -60,6 +60,10 @@ export const aTechnicianActivity = (
   ...overrides,
 });
 
+beforeEach(() => {
+  genericGiven.featureFlag(enablePhysicalSites, false);
+});
+
 export const given = {
   ...genericGiven,
 

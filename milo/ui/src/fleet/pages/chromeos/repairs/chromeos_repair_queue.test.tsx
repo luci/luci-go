@@ -17,6 +17,7 @@ import {
   aRepairQueueItem,
 } from '@/fleet/testing_tools/builders/repair_queue_item_builder';
 import {
+  PhysicalSite,
   Platform,
   RepairActionType,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
@@ -166,6 +167,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
     await then.repairQueueShowsError();
     await then.priorityRulesShowsError();
     await then.irmTableShowsError();
+    then.workforceActivityHasNoInProgressPill();
   });
 
   it('navigates from Page 1 to Page 2 via user pagination action and displays global ranks (51, 52)', async () => {
@@ -477,7 +479,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
     await then.repairTaskIsPinnedWithRank('host-1', 2);
   });
 
-  it('forwards explicit lab prop on ChromeOSRepairTable to both ListRepairQueue and ListPriorityRules', async () => {
+  it('forwards explicit lab prop on ChromeOSRepairTable to ListRepairQueue, ListPriorityRules, and ClaimRepairTask', async () => {
     given.initialUrl('/?lab=IAD65');
     given.priorityRules([
       aPriorityRule('rule-em25', 'model = "volteer"', '80', 'EM25'),
@@ -485,7 +487,8 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
     given.repairQueue([
       aRepairQueueItem(1)
         .withDutId('chromeos6-row1-rack2-host3')
-        .withModel('volteer'),
+        .withModel('volteer')
+        .unclaimed(),
     ]);
 
     when.repairTableIsRenderedWithLab('EM25');
@@ -493,8 +496,8 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       rank: 1,
       score: '+80 pts',
     });
-    then.rpcWasCalledWith('ListRepairQueue', { lab: 'EM25' });
-    then.rpcWasCalledWith('ListPriorityRules', { lab: 'EM25' });
+    then.rpcWasCalledWith('ListRepairQueue', { lab: 'EM25', siteId: 'EM25' });
+    then.rpcWasCalledWith('ListPriorityRules', { lab: 'EM25', siteId: 'EM25' });
 
     await when.userHoversScoreCell('chromeos6-row1-rack2-host3');
     await then.scoreBreakdownShowsRule(
@@ -502,6 +505,10 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       /1 rule matched/i,
       /volteer/i,
     );
+
+    await when.userClaimsTask('chromeos6-row1-rack2-host3');
+    await then.repairTaskIsClaimed('chromeos6-row1-rack2-host3');
+    then.rpcWasCalledWith('ClaimRepairTask', { siteId: 'EM25' });
   });
 
   describe('PhysicalSites scoping', () => {
@@ -577,7 +584,8 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       then.searchParamIs('lab', null);
     });
 
-    it('defaults to All sites, sorts sites by broken count in LabSelector, and isolates rules when switching', async () => {
+    it('defaults to All sites without touching localStorage, sorts sites by broken count, and isolates rules when switching', async () => {
+      given.storedRepairLab('MTV');
       given.physicalSites(MOCK_SITES);
       given.siteBrokenCounts({ [ALPHA_FILTER]: 2, [BETA_FILTER]: 12 });
       given.priorityRules([
@@ -609,7 +617,7 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       await then.selectedLabIs('SITE-ALPHA');
       then.searchParamIs('site', 'SITE-ALPHA');
       then.searchParamIs('lab', null);
-      then.storedRepairLabIs('SITE-ALPHA');
+      then.storedRepairLabIs('MTV');
       await then.repairTaskMatches('demo-dut-alpha-1', {
         rank: 1,
         score: '+300 pts',
@@ -620,12 +628,46 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       await then.selectedLabIs('');
       then.searchParamIs('site', null);
       then.searchParamIs('lab', null);
-      then.storedRepairLabIs('');
+      then.storedRepairLabIs('MTV');
       await then.repairTaskMatches('demo-dut-alpha-1', {
         rank: 1,
         score: '+50 pts',
       });
       await then.repairTaskMatches('demo-dut-beta-1', { rank: 2 });
+    });
+
+    it('loads default All sites without waterfall and stays on All sites when no ChromeOS sites exist', async () => {
+      const sitesRpc = given.deferredPhysicalSites();
+      given.repairQueue(mockQueueItems());
+
+      when.dashboardIsRendered();
+
+      await then.repairTaskMatches('demo-dut-alpha-1', { rank: 1 });
+      await sitesRpc.resolveWith({ physicalSites: [] });
+
+      await then.selectedLabIs('');
+      await when.userOpensLabSelector();
+      await then.labOptionsAre([{ id: '', label: 'All sites' }]);
+    });
+
+    it('holds downstream RPCs and hides In-Progress pill while resolving deep-linked ?site=', async () => {
+      given.initialUrl('/?site=site-alpha');
+      const sitesRpc = given.deferredPhysicalSites();
+      given.repairQueue(mockQueueItems());
+
+      when.dashboardIsRendered();
+
+      then.workforceActivityHasNoInProgressPill();
+      then.rpcWasNotCalled('ListRepairQueue');
+      then.rpcWasNotCalled('ListPriorityRules');
+
+      await sitesRpc.resolveWith({
+        physicalSites: MOCK_SITES.map((s) =>
+          PhysicalSite.toJSON(PhysicalSite.fromPartial(s)),
+        ),
+      });
+      await then.selectedLabIs('SITE-ALPHA');
+      await then.repairTaskMatches('demo-dut-alpha-1', { rank: 1 });
     });
 
     it('preserves URL site param when ListPhysicalSites fails instead of falling back to MTV', async () => {
@@ -654,41 +696,6 @@ describe('<ChromeOSRepairDashboard /> (Repair Queue & Claiming)', () => {
       await when.userOpensLabSelector();
       await then.labOptionsAre([{ id: '', label: 'All sites' }]);
       await then.manageSitesLinkPointsTo('/ui/fleet/sites');
-    });
-
-    it('switches to All sites from a stored lab when URL has no site param', async () => {
-      given.storedRepairLab('SITE-ALPHA');
-      given.physicalSites(MOCK_SITES);
-      given.priorityRules([
-        aPriorityRule('rule-all', BETA_FILTER, '50', ''),
-        aPriorityRule('rule-alpha', ALPHA_FILTER, '300', 'SITE-ALPHA'),
-      ]);
-      given.repairQueue(mockQueueItems());
-
-      when.dashboardIsRendered();
-
-      await then.selectedLabIs('SITE-ALPHA');
-      await then.repairTaskMatches('demo-dut-alpha-1', {
-        rank: 1,
-        score: '+300 pts',
-      });
-      then.textIsNotVisible('demo-dut-beta-1');
-      then.searchParamIs('site', null);
-      then.searchParamIs('lab', null);
-
-      await when.userSelectsLab('');
-
-      await then.selectedLabIs('');
-      then.storedRepairLabIs('');
-      then.searchParamIs('site', null);
-      then.searchParamIs('lab', null);
-      await then.ruleExists('rule-all');
-      await then.ruleDoesNotExist('rule-alpha');
-      await then.repairTaskMatches('demo-dut-alpha-1', { rank: 1 });
-      await then.repairTaskMatches('demo-dut-beta-1', {
-        rank: 2,
-        score: '+50 pts',
-      });
     });
   });
 

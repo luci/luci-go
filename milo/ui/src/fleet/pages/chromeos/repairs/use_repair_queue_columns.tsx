@@ -103,6 +103,7 @@ export const useRepairQueueColumns = ({
   lab,
 }: UseRepairQueueColumnsOptions = {}) => {
   const { mutate: claimTask, isPending: isClaimPending } = useClaimRepairTask({
+    siteId: lab,
     onError: (err) => {
       onError?.(getErrorMessage(err, 'claim repair task'));
     },

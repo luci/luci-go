@@ -18,7 +18,7 @@ import { Box, Button } from '@mui/material';
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 
 export interface WorkforceActivityButtonProps {
-  inProgressCount: number;
+  inProgressCount?: number | null;
   onClick: () => void;
 }
 
@@ -28,10 +28,12 @@ export const WorkforceActivityButton = ({
 }: WorkforceActivityButtonProps) => (
   <Button variant="toolbar" onClick={onClick} startIcon={<GroupIcon />}>
     Workforce Activity
-    <Box component="span" sx={{ ml: 1 }}>
-      <StatusPill tone="info" dot={false} size="compact">
-        {`${inProgressCount} In-Progress`}
-      </StatusPill>
-    </Box>
+    {inProgressCount !== null && inProgressCount !== undefined && (
+      <Box component="span" sx={{ ml: 1 }}>
+        <StatusPill tone="info" dot={false} size="compact">
+          {`${inProgressCount} In-Progress`}
+        </StatusPill>
+      </Box>
+    )}
   </Button>
 );

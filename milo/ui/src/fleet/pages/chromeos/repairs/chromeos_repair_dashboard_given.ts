@@ -36,6 +36,7 @@ import {
 
 const setupRepairDashboardTest = () => {
   beforeEach(() => {
+    genericGiven.featureFlag(enablePhysicalSites, false);
     fakeFleetConsoleBackend.setStaticResponse(
       'GetDeviceDimensions',
       DEFAULT_REPAIR_QUEUE_DIMENSIONS,
@@ -127,6 +128,11 @@ export const given = {
   physicalSitesError(grpcCode: number, message: string) {
     genericGiven.featureFlag(enablePhysicalSites, true);
     genericGiven.rpcError('ListPhysicalSites', grpcCode, message);
+  },
+
+  deferredPhysicalSites() {
+    genericGiven.featureFlag(enablePhysicalSites, true);
+    return genericGiven.deferredRpc('ListPhysicalSites');
   },
 
   siteBrokenCounts(byFilter: Record<string, number>) {

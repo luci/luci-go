@@ -48,6 +48,9 @@ export const LEGACY_REPAIR_LAB_OPTIONS: readonly RepairSiteOption[] = [
 const isLegacyLab = (val: string) =>
   (REPAIR_LABS as readonly string[]).includes(val);
 
+const subscribeNoop = () => () => {};
+const getEmptyStoredLab = () => '';
+
 const storedLabListeners = new Set<() => void>();
 
 const subscribeStoredLab = (listener: () => void) => {
@@ -108,37 +111,32 @@ const resolveRepairLabState = ({
   storedLab,
 }: ResolveRepairLabInput) => {
   const paramLab = rawSite !== null ? rawSite.trim() : (rawLab?.trim() ?? '');
-  const hasParam = rawSite !== null || rawLab !== null;
-  const isPending = isPhysicalSitesMode && isLoading && !hasSites;
+  const matchedSiteId = paramLab ? matchSiteId(chromeosSites, paramLab) : '';
+  const isPending =
+    isPhysicalSitesMode && isLoading && Boolean(paramLab) && !matchedSiteId;
   const isSitesError = isPhysicalSitesMode && isError && !hasSites;
-  const isLegacyFallback =
-    !isPhysicalSitesMode ||
-    (!isPending && !isSitesError && !chromeosSites.length);
-  const searchParamKey: 'lab' | 'site' = isLegacyFallback
-    ? REPAIR_LAB_SEARCH_PARAM
-    : REPAIR_SITE_SEARCH_PARAM;
-  const aliasParamKey: 'lab' | 'site' = isLegacyFallback
+  const searchParamKey: 'lab' | 'site' = isPhysicalSitesMode
     ? REPAIR_SITE_SEARCH_PARAM
     : REPAIR_LAB_SEARCH_PARAM;
+  const aliasParamKey: 'lab' | 'site' = isPhysicalSitesMode
+    ? REPAIR_LAB_SEARCH_PARAM
+    : REPAIR_SITE_SEARCH_PARAM;
 
   let lab: RepairLab;
-  if (isPending) {
-    lab = hasParam ? paramLab : '';
-  } else if (isSitesError) {
-    lab = hasParam ? paramLab : storedLab;
-  } else if (isLegacyFallback) {
+  if (!isPhysicalSitesMode) {
     lab =
       paramLab && isLegacyLab(paramLab)
         ? paramLab
         : isLegacyLab(storedLab)
           ? storedLab
           : DEFAULT_REPAIR_LAB;
+  } else if (matchedSiteId) {
+    lab = matchedSiteId;
   } else {
-    const candidate = hasParam ? paramLab : storedLab;
-    lab = candidate ? matchSiteId(chromeosSites, candidate) : '';
+    lab = isPending || isSitesError ? paramLab : '';
   }
 
-  return { lab, isPending, isLegacyFallback, searchParamKey, aliasParamKey };
+  return { lab, isPending, searchParamKey, aliasParamKey };
 };
 
 export const useRepairLab = () => {
@@ -158,48 +156,49 @@ export const useRepairLab = () => {
   const rawSite = searchParams.get(REPAIR_SITE_SEARCH_PARAM);
   const rawLab = searchParams.get(REPAIR_LAB_SEARCH_PARAM);
   const storedLab = useSyncExternalStore(
-    subscribeStoredLab,
-    readStoredLab,
-    () => '',
+    isPhysicalSitesMode ? subscribeNoop : subscribeStoredLab,
+    isPhysicalSitesMode ? getEmptyStoredLab : readStoredLab,
+    getEmptyStoredLab,
   );
-  const { lab, isPending, isLegacyFallback, searchParamKey, aliasParamKey } =
-    useMemo(
-      () =>
-        resolveRepairLabState({
-          isPhysicalSitesMode,
-          isLoading,
-          isError,
-          hasSites: sites.length > 0,
-          chromeosSites,
-          rawSite,
-          rawLab,
-          storedLab,
-        }),
-      [
-        chromeosSites,
-        isError,
-        isLoading,
+  const { lab, isPending, searchParamKey, aliasParamKey } = useMemo(
+    () =>
+      resolveRepairLabState({
         isPhysicalSitesMode,
-        rawLab,
+        isLoading,
+        isError,
+        hasSites: sites.length > 0,
+        chromeosSites,
         rawSite,
-        sites.length,
+        rawLab,
         storedLab,
-      ],
-    );
+      }),
+    [
+      chromeosSites,
+      isError,
+      isLoading,
+      isPhysicalSitesMode,
+      rawLab,
+      rawSite,
+      sites.length,
+      storedLab,
+    ],
+  );
 
   const setLab = useCallback(
     (newLab: RepairLab) => {
       const trimmed = newLab.trim();
-      try {
-        if (trimmed) {
-          localStorage.setItem(REPAIR_LAB_LOCAL_STORAGE_KEY, trimmed);
-        } else {
-          localStorage.removeItem(REPAIR_LAB_LOCAL_STORAGE_KEY);
+      if (!isPhysicalSitesMode) {
+        try {
+          if (trimmed) {
+            localStorage.setItem(REPAIR_LAB_LOCAL_STORAGE_KEY, trimmed);
+          } else {
+            localStorage.removeItem(REPAIR_LAB_LOCAL_STORAGE_KEY);
+          }
+        } catch {
+          // Ignore localStorage errors.
         }
-      } catch {
-        // Ignore localStorage errors.
+        notifyStoredLabListeners();
       }
-      notifyStoredLabListeners();
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         if (trimmed) {
@@ -212,14 +211,13 @@ export const useRepairLab = () => {
         return next;
       });
     },
-    [aliasParamKey, searchParamKey, setSearchParams],
+    [aliasParamKey, isPhysicalSitesMode, searchParamKey, setSearchParams],
   );
 
   return {
     lab,
     setLab,
     isPhysicalSitesMode,
-    isLegacyFallback,
     searchParamKey,
     isPending,
   };
