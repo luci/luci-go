@@ -69,15 +69,12 @@ const CardWrapper = styled(Card)`
   background-color: ${fleetColors.surface};
   box-shadow: ${elevations.card};
   overflow: hidden;
-  transition:
-    transform 0.2s ease-in-out,
-    border-color 0.2s ease-in-out;
+  transition: border-color 0.15s ease-out;
   cursor: pointer;
   text-decoration: none;
   color: inherit;
 
   &:hover {
-    transform: translateY(-3px);
     border-color: ${fleetColors.borderHover};
   }
 `;
