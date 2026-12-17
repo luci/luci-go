@@ -190,6 +190,37 @@ service PerfService {
     };
   }
 
+  // Fetches trend data (time series measurements) for a metric across builds
+  // or timestamps, optionally supporting zero-interpolation.
+  // (-- api-linter: core::0131::synonyms=disabled
+  //     aip.dev/not-precedent: FetchTrendData is a custom retrieval method
+  //     for time series data, not a standard Get on a named resource. --)
+  // (-- api-linter: core::0136::http-method=disabled
+  //     aip.dev/not-precedent: This method uses POST because the request
+  //     can include complex filter criteria and lists of invocation IDs. --)
+  rpc FetchTrendData(FetchTrendDataRequest) returns (FetchTrendDataResponse) {
+    option (google.api.http) = {
+      post: "/v1:fetchTrendData"
+      body: "*"
+    };
+  }
+
+  // Fetches per-iteration measurement data and trace artifacts for given
+  // test invocations.
+  // (-- api-linter: core::0131::synonyms=disabled
+  //     aip.dev/not-precedent: FetchIterationData is a custom retrieval method
+  //     for iteration details and trace links, not a standard Get. --)
+  // (-- api-linter: core::0136::http-method=disabled
+  //     aip.dev/not-precedent: This method uses POST because the request
+  //     includes a list of invocation IDs. --)
+  rpc FetchIterationData(FetchIterationDataRequest)
+      returns (FetchIterationDataResponse) {
+    option (google.api.http) = {
+      post: "/v1:fetchIterationData"
+      body: "*"
+    };
+  }
+
   // Lists revisions of a DashboardState.
   rpc ListDashboardStateRevisions(ListDashboardStateRevisionsRequest)
       returns (ListDashboardStateRevisionsResponse) {
@@ -253,6 +284,9 @@ service PerfService {
   }
 
   // Unstars a dashboard for the authenticated user.
+  // The caller's star is always removed, even if they can no longer view the
+  // dashboard. In that case only `name` is populated in the response, so no
+  // dashboard content is revealed.
   // (Imperative only.)
   rpc UnstarDashboard(UnstarDashboardRequest) returns (DashboardState) {
     option (google.api.http) = {
@@ -354,6 +388,90 @@ service PerfService {
     option (google.api.http) = {
       post: "/v1/{name=announcements/*}:deactivate"
       body: "*"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Creates a new DashboardCollection. A client-provided ID can be used,
+  // otherwise the server will assign a unique ID.
+  // This method returns a Long Running Operation (AIP-151).
+  rpc CreateDashboardCollection(CreateDashboardCollectionRequest)
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      post: "/v1/dashboardCollections"
+      body: "dashboard_collection"
+    };
+    option (google.longrunning.operation_info) = {
+      response_type: "DashboardCollection"
+      metadata_type: "DashboardCollectionOperationMetadata"
+    };
+    option (google.api.method_signature) =
+        "dashboard_collection,dashboard_collection_id";
+  }
+
+  // Gets a DashboardCollection.
+  rpc GetDashboardCollection(GetDashboardCollectionRequest)
+      returns (DashboardCollection) {
+    option (google.api.http) = {
+      get: "/v1/{name=dashboardCollections/*}"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Updates an existing DashboardCollection.
+  // This method returns a Long Running Operation (AIP-151).
+  rpc UpdateDashboardCollection(UpdateDashboardCollectionRequest)
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      patch: "/v1/{dashboard_collection.name=dashboardCollections/*}"
+      body: "dashboard_collection"
+    };
+    option (google.api.method_signature) = "dashboard_collection,update_mask";
+    option (google.longrunning.operation_info) = {
+      response_type: "DashboardCollection"
+      metadata_type: "DashboardCollectionOperationMetadata"
+    };
+  }
+
+  // Lists DashboardCollections created by the caller.
+  rpc ListDashboardCollections(ListDashboardCollectionsRequest)
+      returns (ListDashboardCollectionsResponse) {
+    option (google.api.http) = {
+      get: "/v1/dashboardCollections"
+    };
+    option (google.api.method_signature) = "";
+  }
+
+  // Deletes a DashboardCollection. This is a soft delete, and the resource
+  // can be recovered using UndeleteDashboardCollection. The dashboards
+  // referenced by the collection are not affected.
+  // This method returns a Long Running Operation (AIP-151).
+  rpc DeleteDashboardCollection(DeleteDashboardCollectionRequest)
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      delete: "/v1/{name=dashboardCollections/*}"
+    };
+    option (google.longrunning.operation_info) = {
+      response_type: "DashboardCollection"
+      metadata_type: "DashboardCollectionOperationMetadata"
+    };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Undeletes a DashboardCollection. This reverts a soft-deleted resource.
+  // This method returns a Long Running Operation (AIP-151).
+  // (-- api-linter: core::0136::response-message-name=disabled
+  //     aip.dev/not-precedent: AIP-164 Undelete methods must return the
+  //     resource itself, so the LRO response_type is the resource name. --)
+  rpc UndeleteDashboardCollection(UndeleteDashboardCollectionRequest)
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      post: "/v1/{name=dashboardCollections/*}:undelete"
+      body: "*"
+    };
+    option (google.longrunning.operation_info) = {
+      response_type: "DashboardCollection"
+      metadata_type: "DashboardCollectionOperationMetadata"
     };
     option (google.api.method_signature) = "name";
   }
@@ -644,6 +762,35 @@ message DashboardState {
 
   // Indicates if the dashboard is starred by the current user.
   bool starred = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The email address of the user who created the dashboard. The creator is
+  // always an implicit owner of the dashboard.
+  string creator = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The email address of the user who authored this revision of the
+  // dashboard, i.e. the user whose create, update, or rollback produced it.
+  string revision_author = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The permissions the calling user has on this dashboard.
+  repeated Permission caller_permissions = 19
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // A permission a user can hold on a DashboardState.
+  enum Permission {
+    // Unspecified permission. Never returned by the server.
+    PERMISSION_UNSPECIFIED = 0;
+
+    // Allows viewing the dashboard and its data.
+    READ = 1;
+
+    // Allows updating the dashboard, rolling it back, and viewing its revision
+    // history.
+    WRITE = 2;
+
+    // Allows deleting and undeleting the dashboard, changing its visibility,
+    // and managing who has access to it.
+    MANAGE = 3;
+  }
 }
 
 // Metadata for DashboardState Long Running Operations.
@@ -657,6 +804,289 @@ message DashboardStateOperationMetadata {
 
   // API version used to start the operation.
   string api_version = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A named, ordered collection of dashboards that are viewed as tabs and can
+// be shared with other users.
+message DashboardCollection {
+  option (google.api.resource) = {
+    type: "crystalballperf.googleapis.com/DashboardCollection"
+    pattern: "dashboardCollections/{dashboard_collection}"
+    singular: "dashboardCollection"
+    plural: "dashboardCollections"
+    style: DECLARATIVE_FRIENDLY
+  };
+
+  // The resource name of the dashboard collection.
+  // Format: dashboardCollections/{dashboard_collection}
+  //
+  // The {dashboard_collection} segment can be provided by the client in the
+  // create request, or it is server-generated. It must be 4-63 characters and
+  // conform to RFC-1034: it must start with a lowercase letter, contain only
+  // lowercase letters, numbers, and hyphens, and must not end with a hyphen
+  // (i.e. match `^[a-z][a-z0-9-]{2,61}[a-z0-9]$`).
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The content of the collection, such as its ordered list of tabs.
+  DashboardCollectionContent collection_content = 2
+      [(google.api.field_behavior) = REQUIRED];
+
+  // User-friendly name for this collection. At most 128 characters.
+  string display_name = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional description for this collection. At most 2048 characters.
+  string description = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // Timestamp when the resource was first created.
+  google.protobuf.Timestamp create_time = 5
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Timestamp when the resource was last updated.
+  google.protobuf.Timestamp update_time = 6
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Timestamp when the resource was soft deleted.
+  google.protobuf.Timestamp delete_time = 7
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Timestamp when the soft-deleted resource will be permanently purged.
+  google.protobuf.Timestamp purge_time = 8
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // A server-assigned checksum for optimistic concurrency control.
+  // See https://google.aip.dev/154.
+  string etag = 9;
+
+  // A system-generated unique identifier for this resource. Unlike `name`,
+  // which can be reused after a collection is purged and re-created, `uid` is
+  // never reused. See https://google.aip.dev/148#uid.
+  string uid = 10 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.field_info).format = UUID4
+  ];
+
+  // Unstructured key/value map for labels. See https://google.aip.dev/128.
+  map<string, string> annotations = 11 [(google.api.field_behavior) = OPTIONAL];
+
+  // Indicates whether the resource is currently being reconciled.
+  // See https://google.aip.dev/128.
+  bool reconciling = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Indicates if the collection is viewable by any authenticated user. Making
+  // a collection publicly viewable does not change the visibility of the
+  // dashboards it contains.
+  bool publicly_viewable = 13 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The content of a dashboard collection.
+message DashboardCollectionContent {
+  // The tabs in this collection, in display order. At most 50 tabs.
+  repeated DashboardCollectionTab tabs = 1
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// A single tab within a dashboard collection, which references an existing
+// dashboard state.
+message DashboardCollectionTab {
+  // The resource name of the dashboard state shown in this tab.
+  // Format: dashboardStates/{dashboard_state}
+  string dashboard_state = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "crystalballperf.googleapis.com/DashboardState"
+    }
+  ];
+
+  // Optional label for the tab. If empty, the dashboard state's display name
+  // is used. At most 128 characters.
+  string display_name = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Metadata for DashboardCollection Long Running Operations.
+message DashboardCollectionOperationMetadata {
+  // The time the operation was created.
+  google.protobuf.Timestamp create_time = 1
+      [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The target resource name.
+  string target = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // API version used to start the operation.
+  string api_version = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Request message for CreateDashboardCollection.
+message CreateDashboardCollectionRequest {
+  // The dashboard collection to create.
+  DashboardCollection dashboard_collection = 1
+      [(google.api.field_behavior) = REQUIRED];
+
+  // The ID to use for the dashboard collection, which will become the final
+  // component of the dashboard collection's resource name. If omitted, the
+  // server generates one.
+  //
+  // This value must be 4-63 characters and conform to RFC-1034.
+  // It must start with a lowercase letter, and all subsequent characters
+  // must be lowercase letters, numbers, or hyphens, and the value must not
+  // end with a hyphen.
+  string dashboard_collection_id = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // If set, the request is validated but not actually executed.
+  bool validate_only = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // A unique identifier for this request. Restricted to 36 ASCII characters.
+  // A random UUID is recommended.
+  // This request is only idempotent if a `request_id` is provided.
+  string request_id = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.field_info).format = UUID4
+  ];
+}
+
+// Request message for GetDashboardCollection.
+message GetDashboardCollectionRequest {
+  // The name of the dashboard collection to retrieve.
+  // Format: dashboardCollections/{dashboard_collection}
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "crystalballperf.googleapis.com/DashboardCollection"
+    }
+  ];
+}
+
+// Request message for UpdateDashboardCollection.
+message UpdateDashboardCollectionRequest {
+  // The dashboard collection to update.
+  // The `dashboard_collection.name` field is used to identify the resource
+  // and must be provided by the client.
+  DashboardCollection dashboard_collection = 1
+      [(google.api.field_behavior) = REQUIRED];
+
+  // The list of fields to update.
+  // If omitted, this is a full replacement (equivalent to `*`): every
+  // updatable field is overwritten with the value in the request, including
+  // fields left at their default value. See https://google.aip.dev/134.
+  google.protobuf.FieldMask update_mask = 2
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // If set to true, and the DashboardCollection is not found, a new
+  // DashboardCollection will be created. Its ID is taken from
+  // `dashboard_collection.name`, which must then satisfy the same 4-63
+  // character RFC-1034 format as `CreateDashboardCollectionRequest`.
+  bool allow_missing = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // If set, the request is validated but not actually executed.
+  bool validate_only = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // A unique identifier for this request. Restricted to 36 ASCII characters.
+  // A random UUID is recommended.
+  // This request is only idempotent if a `request_id` is provided.
+  string request_id = 5 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.field_info).format = UUID4
+  ];
+}
+
+// Request message for ListDashboardCollections.
+message ListDashboardCollectionsRequest {
+  // The maximum number of dashboard collections to return. The service may
+  // return fewer than this value. If unspecified, at most 50 dashboard
+  // collections will be returned. The maximum value is 1000; values above 1000
+  // will be coerced to 1000.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A page token, received from a previous `ListDashboardCollections` call.
+  // Provide this to retrieve the subsequent page.
+  // When paginating, all other parameters provided to
+  // `ListDashboardCollections` must match the call that provided the page
+  // token.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Filter string to narrow down the list of DashboardCollections.
+  // See https://google.aip.dev/160 for syntax.
+  // Example: "display_name:\"*My Collection*\""
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // If set to true, only soft-deleted DashboardCollections are returned
+  // instead of active ones. This intentionally matches
+  // `ListDashboardStatesRequest.show_deleted` so that clients can list deleted
+  // dashboards and collections the same way.
+  bool show_deleted = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Response message for ListDashboardCollections.
+message ListDashboardCollectionsResponse {
+  // The dashboard collections created by the caller, ordered by `update_time`
+  // descending (most recently updated first).
+  repeated DashboardCollection dashboard_collections = 1;
+
+  // A token, which can be sent as `page_token` to retrieve the next page.
+  // If this field is omitted, there are no subsequent pages.
+  string next_page_token = 2;
+
+  // The total number of dashboard collections matching the request.
+  // This is an estimate and may not be exact.
+  int32 total_size = 3;
+}
+
+// Request message for DeleteDashboardCollection.
+//
+// A collection only references dashboards; it does not own them. Deleting a
+// collection never deletes or modifies the dashboards it references, and a
+// collection with tabs can be deleted without removing them first. Likewise,
+// deleting a dashboard does not modify collections that reference it.
+message DeleteDashboardCollectionRequest {
+  // The name of the dashboard collection to delete.
+  // Format: dashboardCollections/{dashboard_collection}
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "crystalballperf.googleapis.com/DashboardCollection"
+    }
+  ];
+
+  // Optional. The etag of the dashboard collection.
+  // If this is provided, it must match the server's etag.
+  string etag = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // If set, the request is validated but not actually executed.
+  bool validate_only = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // A unique identifier for this request. Restricted to 36 ASCII characters.
+  // A random UUID is recommended.
+  // This request is only idempotent if a `request_id` is provided.
+  string request_id = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.field_info).format = UUID4
+  ];
+}
+
+// Request message for UndeleteDashboardCollection.
+message UndeleteDashboardCollectionRequest {
+  // The name of the dashboard collection to undelete.
+  // Format: dashboardCollections/{dashboard_collection}
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {
+      type: "crystalballperf.googleapis.com/DashboardCollection"
+    }
+  ];
+
+  // Optional. The etag of the dashboard collection.
+  // If this is provided, it must match the server's etag.
+  string etag = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // A unique identifier for this request. Restricted to 36 ASCII characters.
+  // A random UUID is recommended.
+  // This request is only idempotent if a `request_id` is provided.
+  string request_id = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.field_info).format = UUID4
+  ];
+
+  // If set, the request is validated but not actually executed.
+  bool validate_only = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Request message for CreateDashboardState.
@@ -764,6 +1194,10 @@ message ListDashboardStatesResponse {
 }
 
 // Request message for DeleteDashboardState.
+// (-- api-linter: core::0135::force-field=disabled
+//     aip.dev/not-precedent: The only children (revisions) are always
+//     deleted together with the dashboard, so there is nothing for `force`
+//     to control. --)
 message DeleteDashboardStateRequest {
   // The name of the dashboard state to delete.
   // Format: dashboardStates/{dashboard_state}
@@ -868,6 +1302,14 @@ message FetchDashboardWidgetDataResponse {
 
     // Data specifically prepared for a PeriodComparison widget
     PeriodComparisonData period_comparison_data = 7
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Data specifically prepared for a TableChart widget.
+    TableChartData table_chart_data = 8
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Data specifically prepared for a RegressionMetricChart widget.
+    RegressionMetricChartData regression_metric_chart_data = 9
         [(google.api.field_behavior) = OPTIONAL];
   }
 }
@@ -1016,6 +1458,65 @@ message PeriodStats {
       [(google.api.field_behavior) = OPTIONAL];
 }
 
+// Data structured and transformed for a TableChart component.
+message TableChartData {
+  // Column descriptor for the table.
+  message ColumnHeader {
+    // Column name / key in row structs.
+    string column = 1;
+
+    // User-friendly display name.
+    string display_name = 2;
+
+    // Data type of the column.
+    MeasurementFilterColumn.ColumnDataType data_type = 3;
+  }
+
+  // Column definitions in the order they should be displayed.
+  repeated ColumnHeader columns = 1;
+
+  // Row data where each struct maps column names to cell values.
+  repeated google.protobuf.Struct rows = 2;
+
+  // Estimated total number of rows matching the query, before
+  // `TableChartConfig.limit` is applied. Lets clients indicate that the table
+  // is truncated (e.g. "showing 100 of ~2,400 rows").
+  int64 total_size = 3;
+}
+
+// Data structured and transformed for a RegressionMetricChart component.
+message RegressionMetricChartData {
+  // Underlying time series chart data.
+  MultiMetricChartData chart_data = 1;
+
+  // Pre-regression baseline value.
+  optional double pre_regression_value = 2;
+
+  // Post-regression value.
+  optional double post_regression_value = 3;
+
+  // Regression percentage change.
+  optional double regression_percentage = 4;
+
+  // Build ID where the regression occurred.
+  string regression_build_id = 5;
+
+  // Creation time of the first build in the regression window (inclusive).
+  google.protobuf.Timestamp first_build_time = 6;
+
+  // Creation time of the last build in the regression window (inclusive).
+  google.protobuf.Timestamp last_build_time = 7;
+
+  // Invocation ID of the baseline (pre-regression) run.
+  string baseline_invocation_id = 8;
+
+  // Invocation ID of the patched (post-regression) run.
+  string patched_invocation_id = 9;
+
+  // Associated ACA bisection session or status if available.
+  string aca_session = 10;
+}
+
 // Represents the content of a dashboard state. The structure is inspired by
 // concepts in Plx dashboards (like filters and data sources) but is defined
 // independently within this API.
@@ -1089,6 +1590,9 @@ message PerfChartWidget {
     INVOCATION_DISTRIBUTION = 4;
     // Period comparison chart.
     PERIOD_COMPARISON = 5;
+    // Table of individual raw sample rows. Configured by `table_chart_config`
+    // and returned as `FetchDashboardWidgetDataResponse.table_chart_data`.
+    RAW_SAMPLES_TABLE = 6;
   }
 
   // The type of this chart.
@@ -1123,12 +1627,14 @@ message PerfChartWidget {
   // the rest.
   PerfSeriesSplit series_split = 10 [(google.api.field_behavior) = OPTIONAL];
 
-  // Specific configuration for the INVOCATION_DISTRIBUTION chart type.
   // Deprecated: Use `chart_config.invocation_distribution_chart_config`
   // instead.
+  // Specific configuration for the INVOCATION_DISTRIBUTION chart type.
   InvocationDistributionConfig invocation_distribution_config = 11
       [(google.api.field_behavior) = OPTIONAL, deprecated = true];
 
+  // Chart-type-specific configuration. The populated field should match
+  // `chart_type`.
   oneof chart_config {
     // Specific configuration for the INVOCATION_DISTRIBUTION chart type.
     InvocationDistributionConfig invocation_distribution_chart_config = 12
@@ -1140,6 +1646,14 @@ message PerfChartWidget {
 
     // Configuration for the PERIOD_COMPARISON chart type.
     PeriodComparisonConfig period_comparison_chart_config = 14
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Configuration for the RAW_SAMPLES_TABLE chart type.
+    TableChartConfig table_chart_config = 15
+        [(google.api.field_behavior) = OPTIONAL];
+
+    // Configuration for the REGRESSION_METRIC_CHART chart type.
+    RegressionMetricChartConfig regression_metric_chart_config = 16
         [(google.api.field_behavior) = OPTIONAL];
   }
 }
@@ -1385,7 +1899,8 @@ message BreakdownTableConfig {
     DELTA_P99 = 16;
   }
   // The aggregation functions to apply to the metrics in the table.
-  repeated BreakdownAggregation aggregations = 1;
+  repeated BreakdownAggregation aggregations = 1
+      [(google.api.field_behavior) = OPTIONAL];
 
   // The default dimension to display first in the UI.
   string default_dimension = 2 [(google.api.field_behavior) = OPTIONAL];
@@ -1404,6 +1919,32 @@ message PeriodComparisonConfig {
   // The aggregation functions to apply to the metrics in the chart.
   repeated PerfChartSeries.PerfAggregationFunction aggregations = 3
       [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Configuration for a Table Chart widget.
+message TableChartConfig {
+  // Columns to include in the table view. If empty, all primary columns are
+  // returned.
+  repeated string columns = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional sort order (e.g., "build_creation_timestamp desc").
+  string order_by = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Maximum number of rows to return.
+  optional int32 limit = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Configuration for a Regression Metric Chart widget.
+message RegressionMetricChartConfig {
+  // Optional regression ID to link this chart directly to ARC regression
+  // details.
+  string regression_id = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional Buganizer bug ID associated with the regression.
+  string bug_id = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Whether to interpolate zeroes for missing invocations.
+  bool zero_interpolation_enabled = 3 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Defines a data specification, similar to concepts in Plx DataSpec.
@@ -1939,6 +2480,290 @@ message FetchWidgetRawSamplesResponse {
 message RawSampleRow {
   // Known or requested standard columns.
   map<string, google.protobuf.Value> values = 1;
+}
+
+// Uniquely identifies a raw/derivative metric.
+//
+// Copy of the ARC `MetricIdentifier`
+// (wireless/android/test_tools/crystalball/arc/proto/metric_identifier.proto),
+// which cannot be imported into this API. Field numbers and types are kept
+// identical so the two messages stay wire-compatible. Differences, made to
+// follow AIP naming:
+// - Enum values carry the `AGGREGATION_TYPE_` prefix (AIP-126).
+// - `interpolate_zeros` is `zero_interpolation_enabled` (AIP-140).
+// - `artifact_name_hint` is `artifact_name_hints` (AIP-144).
+// - The four `*_filters` fields are singular, e.g. `metric_key_filter`
+//   (AIP-140).
+// - The deprecated `apply_redshift` field is reserved rather than copied.
+// Because field names differ, the JSON forms of the two messages are not
+// interchangeable.
+// (-- api-linter: core::0140::abbreviations=disabled
+//     aip.dev/not-precedent: Name kept identical to ARC's MetricIdentifier so
+//     the two copies stay aligned. --)
+// LINT.IfChange(metric_identifier)
+message MetricIdentifier {
+  reserved 11;
+  reserved "apply_redshift";
+
+  // The build branch associated with the metric (e.g. "git_main").
+  string branch = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // The build target associated with the metric
+  // (e.g. "husky-trunk_staging-userdebug").
+  string target = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // Name of the ATP test (e.g. "sysui_perf_tests").
+  // (-- api-linter: core::0122::name-suffix=disabled
+  //     aip.dev/not-precedent: Mirrors the field name in ARC's
+  //     MetricIdentifier. This is not a resource name. --)
+  string atp_test_name = 3 [(google.api.field_behavior) = REQUIRED];
+
+  // Read when metric_aggregation is UNSPECIFIED or VALUE.
+  // Identifies a metric from an ATP test (e.g. "cold_startup_time"). Allows
+  // basic arithmetic to form a composite metric using metric names.
+  string metric = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // Read when metric_aggregation is UNSPECIFIED or VALUE.
+  // Test name from an ATP test (e.g.
+  // "android.platform.test.scenario.sysui.statusbar.ClockMicrobenchmark#testClock").
+  // (-- api-linter: core::0122::name-suffix=disabled
+  //     aip.dev/not-precedent: Mirrors the field name in ARC's
+  //     MetricIdentifier. This is not a resource name. --)
+  string test_name = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  // Read when metric_aggregation is COUNT.
+  // A concatenated list of metric key regular expressions to include. If none
+  // is provided, all metric keys are included.
+  string metric_key_filter = 6 [(google.api.field_behavior) = OPTIONAL];
+
+  // Read when metric_aggregation is COUNT.
+  // A concatenated list of metric key regular expressions to exclude. If none
+  // is provided, no exclusion is applied.
+  string metric_key_exclusion_filter = 7
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Read when metric_aggregation is COUNT.
+  // A concatenated list of test name regular expressions to include. If none is
+  // provided, all test names are included.
+  string test_name_filter = 8 [(google.api.field_behavior) = OPTIONAL];
+
+  // Read when metric_aggregation is COUNT.
+  // A concatenated list of test name regular expressions to exclude. If none is
+  // provided, no exclusion is applied.
+  string test_name_exclusion_filter = 9
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Decides whether a metric identifier refers to a metric's value or to its
+  // existence (count).
+  enum AggregationType {
+    // Unspecified; treated as VALUE.
+    AGGREGATION_TYPE_UNSPECIFIED = 0;
+
+    // The metric's value.
+    VALUE = 1;
+
+    // The count of matching metrics.
+    COUNT = 2;
+  }
+
+  // Whether this identifier refers to the metric's value or its count.
+  optional AggregationType metric_aggregation = 10
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // If true, invocations in the requested range that have no recorded value
+  // for this metric are returned as 0 (zero-interpolation). Zeros are
+  // interpolated between recorded points, never extrapolated past them.
+  bool zero_interpolation_enabled = 12 [(google.api.field_behavior) = OPTIONAL];
+
+  // SQL LIKE expressions matching the artifact name. Can significantly improve
+  // query performance when retrieving trend data.
+  repeated string artifact_name_hints = 13
+      [(google.api.field_behavior) = OPTIONAL];
+
+  // Additional dimensions for more precise identification.
+  message Dimensions {
+    // Device board.
+    string board = 1 [(google.api.field_behavior) = OPTIONAL];
+
+    // Device model.
+    string model = 2 [(google.api.field_behavior) = OPTIONAL];
+
+    // Device SKU.
+    string sku = 3 [(google.api.field_behavior) = OPTIONAL];
+
+    // Test module.
+    string test_module = 4 [(google.api.field_behavior) = OPTIONAL];
+  }
+
+  // Additional dimensions for more precise identification.
+  Dimensions dimensions = 14 [(google.api.field_behavior) = OPTIONAL];
+}
+// LINT.ThenChange(//depot/google3/wireless/android/test_tools/crystalball/arc/proto/metric_identifier.proto:metric_identifier)
+
+// Request message for FetchTrendData.
+message FetchTrendDataRequest {
+  // The metric to query. Zero-interpolation is controlled by
+  // `metric.zero_interpolation_enabled` and `zero_interpolation_scope`
+  // (which can extend interpolation beyond recorded points to the requested
+  // range).
+  MetricIdentifier metric = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // Optional build ID range to filter data.
+  BuildIdRange build_id_range = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional time range to filter data.
+  google.type.Interval time_range = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Invocation IDs to restrict the query to.
+  repeated string invocation_ids = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // Optional AIP-160 filter string for additional dimension filtering.
+  string filter = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  // The maximum number of data points to return. The service may return fewer
+  // than this value. If unspecified, at most 1000 data points will be returned.
+  // The maximum value is 10000; values above 10000 will be coerced to 10000.
+  int32 page_size = 6 [(google.api.field_behavior) = OPTIONAL];
+
+  // A page token received from a previous `FetchTrendData` call.
+  string page_token = 7 [(google.api.field_behavior) = OPTIONAL];
+
+  // How far zero-interpolation extends. Read only when
+  // `metric.zero_interpolation_enabled` is true.
+  enum ZeroInterpolationScope {
+    // Unspecified; treated as `BETWEEN_RECORDED_POINTS`.
+    ZERO_INTERPOLATION_SCOPE_UNSPECIFIED = 0;
+
+    // Zeros are added only for invocations between the earliest and latest
+    // recorded points (by build time), never before or after them.
+    BETWEEN_RECORDED_POINTS = 1;
+
+    // Zeros are added for every invocation that ran within the requested
+    // `build_id_range`, `time_range`, and `invocation_ids`, including
+    // invocations before the earliest and after the latest recorded point.
+    // Omitted or half-open bounds are left unbounded (up to the backend's
+    // data retention window); callers should supply at least one bound. If
+    // the metric recorded nothing matching the request, no zeros are added.
+    REQUESTED_RANGE = 2;
+  }
+
+  // How far zero-interpolation extends when
+  // `metric.zero_interpolation_enabled` is true. Defaults to
+  // `BETWEEN_RECORDED_POINTS`.
+  ZeroInterpolationScope zero_interpolation_scope = 8
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Range of build IDs.
+message BuildIdRange {
+  // First build ID in the range (inclusive).
+  int64 first_build_id = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // Last build ID in the range (inclusive).
+  int64 last_build_id = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Response message for FetchTrendData.
+message FetchTrendDataResponse {
+  // The retrieved time series measurement data points, ordered by
+  // `build_time` ascending, then by `build_id` ascending, then by
+  // `invocation_id` ascending, then by `test_result_id` ascending.
+  // Zero-interpolated points are interleaved in the same order. The ordering
+  // is stable across pages.
+  repeated TrendDataPoint points = 1;
+
+  // A token to retrieve the next page of results. Empty if there are no
+  // more pages.
+  string next_page_token = 2;
+}
+
+// Represents a single measurement point in a metric trend.
+message TrendDataPoint {
+  // The build ID corresponding to this measurement.
+  string build_id = 1;
+
+  // The test invocation ID for this measurement.
+  string invocation_id = 2;
+
+  // Creation time of the build for this measurement.
+  google.protobuf.Timestamp build_time = 3;
+
+  // The measured metric value.
+  double value = 4;
+
+  // Indicates whether this data point was generated via zero-interpolation.
+  bool interpolated = 5;
+
+  // Optional dimensions associated with this measurement.
+  map<string, string> dimensions = 6;
+
+  // The test result ID for this measurement. Empty when the point is not
+  // backed by a single test result, e.g. zero-interpolated points, COUNT
+  // aggregations, or measurements recorded at the invocation level.
+  string test_result_id = 7;
+}
+
+// Request message for FetchIterationData.
+message FetchIterationDataRequest {
+  // The metric to query.
+  MetricIdentifier metric = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // Invocation IDs to retrieve iteration data for.
+  // Typically contains base and patched invocation IDs.
+  repeated string invocation_ids = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // The maximum number of iteration measurements to return, summed across all
+  // invocations. The service may return fewer than this value. If
+  // unspecified, at most 500 measurements will be returned. The maximum value
+  // is 5000; values above 5000 will be coerced to 5000.
+  int32 page_size = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // A page token received from a previous `FetchIterationData` call.
+  string page_token = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Response message for FetchIterationData.
+message FetchIterationDataResponse {
+  // Iteration data grouped by invocation, in the same order as
+  // `FetchIterationDataRequest.invocation_ids`. An invocation's iterations
+  // may span pages; the next page then starts with the same `invocation_id`.
+  repeated InvocationIterations invocations = 1;
+
+  // A token to retrieve the next page of results. Empty if there are no
+  // more pages.
+  string next_page_token = 2;
+}
+
+// Iteration measurements for a single test invocation.
+message InvocationIterations {
+  // The test invocation ID.
+  string invocation_id = 1;
+
+  // Per-iteration measurement results for this invocation.
+  repeated IterationMeasurement iterations = 2;
+}
+
+// Represents a single iteration measurement and associated trace artifact.
+message IterationMeasurement {
+  // The 1-based iteration number.
+  int32 iteration = 1;
+
+  // The measured value for this iteration. Unset if the iteration ran but
+  // recorded no value for the metric (e.g. it failed or was skipped), so
+  // clients can distinguish a missing iteration from a measured zero.
+  optional double value = 2;
+
+  // The Perfetto trace artifact name.
+  // (-- api-linter: core::0122::name-suffix=disabled
+  //     aip.dev/not-precedent: Artifact identifier from the test results
+  //     store, not a resource name. --)
+  string perfetto_artifact_name = 3;
+
+  // Direct URL to view the Perfetto trace in Android Build.
+  string perfetto_artifact_url = 4;
+
+  // The test result ID.
+  string test_result_id = 5;
 }
 
 // Request message for listing announcements.
