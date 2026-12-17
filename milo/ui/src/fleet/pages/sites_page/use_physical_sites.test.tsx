@@ -22,11 +22,13 @@ import {
   CountDevicesRequest,
   PhysicalSite,
   Platform,
+  PlatformDeviceFilter,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
   usePhysicalSites,
   usePlatformSiteBrokenCounts,
+  useSitePlatformMetrics,
 } from './use_physical_sites';
 
 describe('use_physical_sites hooks', () => {
@@ -62,6 +64,12 @@ describe('use_physical_sites hooks', () => {
         query: (req: Partial<CountAndroidDevicesRequest>) => ({
           queryKey: ['CountAndroidDevices', req.filter ?? ''],
           queryFn: () => mockCountAndroidDevices(req),
+        }),
+      },
+      CountBrowserDevices: {
+        query: (req: { filter?: string }) => ({
+          queryKey: ['CountBrowserDevices', req.filter ?? ''],
+          queryFn: async () => ({ total: 0 }),
         }),
       },
     } as unknown as ReturnType<typeof PrpcClientsModule.useFleetConsoleClient>;
@@ -227,5 +235,56 @@ describe('use_physical_sites hooks', () => {
       'SITE-ALPHA': 12,
       'SITE-BLANK': null,
     });
+  });
+
+  it('queries Pixel site metrics and broken counts via CountAndroidDevices with Pixel workspace baseFilter', async () => {
+    mockCountAndroidDevices.mockResolvedValue({
+      totalDevices: 40,
+      totalHosts: 8,
+      labRunningHosts: 7,
+      labMissingHosts: 1,
+      healthCategoryInService: { total: 34 },
+      healthCategoryInAutoRecovery: { total: 2 },
+      healthCategoryNeedManualRepair: { total: 4 },
+    });
+
+    const filters = [
+      PlatformDeviceFilter.fromPartial({
+        platform: Platform.PIXEL,
+        filter: '"lab_name" = "custom-lab"',
+      }),
+    ];
+    const { result: metricsResult } = renderHook(
+      () => useSitePlatformMetrics(filters, 'DEMO-PIXEL'),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(metricsResult.current.totalDevices).toBe(40));
+    expect(mockCountAndroidDevices).toHaveBeenCalledWith(
+      CountAndroidDevicesRequest.fromPartial({
+        filter: '(("host_group" = "pte_labs")) AND ("lab_name" = "custom-lab")',
+      }),
+    );
+    expect(metricsResult.current.rows[0]).toMatchObject({
+      platform: Platform.PIXEL,
+      total: 40,
+      healthyCount: 34,
+      brokenCount: 4,
+      totalHosts: 8,
+      runningHosts: 7,
+      missingHosts: 1,
+    });
+
+    const { result: brokenResult } = renderHook(
+      () =>
+        usePlatformSiteBrokenCounts(
+          [{ id: 'DEMO-PIXEL', filter: '"lab_name" = "custom-lab"' }],
+          Platform.PIXEL,
+          '("host_group" = "pte_labs")',
+          true,
+        ),
+      { wrapper },
+    );
+    await waitFor(() => expect(brokenResult.current['DEMO-PIXEL']).toBe(4));
   });
 });

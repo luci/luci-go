@@ -782,4 +782,63 @@ describe('site_helpers', () => {
       supportedBy: '',
     });
   });
+
+  it('builds Pixel device, repair, overview breakdown, and host capacity deep links', () => {
+    expect(
+      getPlatformDevicesUrl(Platform.PIXEL, '"lab_name" = "custom-lab"'),
+    ).toBe(
+      '/ui/fleet/p/pixel/devices?filters=%22lab_name%22+%3D+%22custom-lab%22',
+    );
+    expect(getPlatformRepairsUrl(Platform.PIXEL, 'DEMO-PIXEL')).toBe(
+      '/ui/fleet/p/pixel/repairs?site=DEMO-PIXEL',
+    );
+
+    const rollup = computeSitePlatformRollup(
+      [
+        {
+          platform: Platform.PIXEL,
+          filter: '"lab_name" = "custom-lab"',
+          total: 100,
+          healthyCount: 85,
+          brokenCount: 10,
+          recoveringCount: 5,
+          needManualRepairCount: 10,
+          totalHosts: 20,
+          runningHosts: 18,
+          missingHosts: 2,
+          isLoading: false,
+          isError: false,
+        },
+      ],
+      'DEMO-PIXEL',
+    );
+    expect(rollup.rows).toHaveLength(1);
+    expect(rollup.rows[0].label).toBe('Pixel');
+    expect(rollup.rows[0].repairsUrl).toBe(
+      '/ui/fleet/p/pixel/repairs?site=DEMO-PIXEL',
+    );
+
+    const breakdown = getPlatformOverviewBreakdown(rollup.rows[0]);
+    expect(breakdown).toMatchObject({
+      healthyLabel: 'In service',
+      healthyCount: 85,
+      healthySubText: '5 auto-maintenance',
+      repairCount: 10,
+      repairSubText: '10.0% of Pixel',
+    });
+    expect(breakdown?.repairUrl).toContain(
+      '/ui/fleet/p/pixel/devices?filters=',
+    );
+
+    const cap = getPlatformOverviewCapacity(rollup.rows[0]);
+    expect(cap).toMatchObject({
+      kind: 'hosts',
+      primaryCount: 18,
+      totalHosts: 20,
+      missingHosts: 2,
+      secondaryText: '2 missing hosts',
+    });
+    expect(cap?.primaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
+    expect(cap?.secondaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
+  });
 });

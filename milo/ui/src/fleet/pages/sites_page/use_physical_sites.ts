@@ -23,6 +23,7 @@ import { useCallback, useMemo } from 'react';
 import androidLogo from '@/fleet/assets/logos/android.png';
 import browserLogo from '@/fleet/assets/logos/browser.png';
 import chromeosLogo from '@/fleet/assets/logos/chromeos.png';
+import pixelLogo from '@/fleet/assets/logos/pixel.png';
 import { normalizeFilterKey } from '@/fleet/components/filters/normalize_filter_key';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import * as uf from '@/fleet/components/filters/use_filters';
@@ -43,6 +44,7 @@ const P = rpc.Platform;
 export const PLATFORM_LOGOS: Partial<Record<rpc.Platform, string>> = {
   [P.CHROMEOS]: chromeosLogo,
   [P.ANDROID]: androidLogo,
+  [P.PIXEL]: pixelLogo,
   [P.CHROMIUM]: browserLogo,
 };
 
@@ -156,6 +158,34 @@ const mkSt = (
   isError: q.isError,
 });
 
+const toAndroidCountSt = (
+  d: rpc.CountAndroidDevicesResponse | undefined,
+  q: { isLoading: boolean; isError: boolean },
+): CountSt => {
+  const status = d?.healthCategoryInService?.statusCounts;
+  return mkSt(
+    d ? (d.totalDevices ?? 0) : null,
+    d ? (d.healthCategoryInService?.total ?? 0) : null,
+    q,
+    {
+      brokenCount: d ? (d.healthCategoryNeedManualRepair?.total ?? 0) : null,
+      recoveringCount: d
+        ? (d.healthCategoryInAutoRecovery?.total ?? 0) +
+          (d.healthCategoryInTransition?.total ?? 0) +
+          (d.healthCategoryUnspecified?.total ?? 0)
+        : null,
+      needManualRepairCount: d
+        ? (d.healthCategoryNeedManualRepair?.total ?? 0)
+        : null,
+      busyCount: status ? (status.BUSY ?? 0) : null,
+      idleCount: status ? (status.IDLE ?? 0) : null,
+      totalHosts: d ? (d.totalHosts ?? 0) : null,
+      runningHosts: d ? (d.labRunningHosts ?? null) : null,
+      missingHosts: d ? (d.labMissingHosts ?? 0) : null,
+    },
+  );
+};
+
 export function useSitePlatformMetrics(
   platformFilters: readonly rpc.PlatformDeviceFilter[] | undefined,
   siteId = '',
@@ -163,9 +193,10 @@ export function useSitePlatformMetrics(
   const c = useFleetConsoleClient();
   const findF = (p: rpc.Platform) =>
     platformFilters?.find((e) => e.platform === p)?.filter.trim() ?? '';
-  const [crosF, androidF, browserF] = [
+  const [crosF, androidF, pixelF, browserF] = [
     findF(P.CHROMEOS),
     findF(P.ANDROID),
+    findF(P.PIXEL),
     findF(P.CHROMIUM),
   ];
   const crosQ = useQuery({
@@ -188,12 +219,37 @@ export function useSitePlatformMetrics(
     ),
     enabled: Boolean(androidF),
   });
+  const pixelQueryFilter = pixelF
+    ? combineAipFiltersWithParentheses(workspaces.Pixel.baseFilter, pixelF)
+    : '';
+  const pixelQ = useQuery({
+    ...c.CountAndroidDevices.query(
+      rpc.CountAndroidDevicesRequest.fromPartial({
+        filter: pixelQueryFilter,
+      }),
+    ),
+    enabled: Boolean(pixelF),
+  });
   const browserQ = useQuery({
     ...c.CountBrowserDevices.query({ filter: browserF }),
     enabled: Boolean(browserF),
   });
-  const [cD, aD, bD] = [crosQ.data, androidQ.data, browserQ.data];
-  const qSt = `${crosQ.isLoading}-${crosQ.isError}-${androidQ.isLoading}-${androidQ.isError}-${browserQ.isLoading}-${browserQ.isError}`;
+  const [cD, aD, pD, bD] = [
+    crosQ.data,
+    androidQ.data,
+    pixelQ.data,
+    browserQ.data,
+  ];
+  const qSt = [
+    crosQ.isLoading,
+    crosQ.isError,
+    androidQ.isLoading,
+    androidQ.isError,
+    pixelQ.isLoading,
+    pixelQ.isError,
+    browserQ.isLoading,
+    browserQ.isError,
+  ].join('-');
 
   return useMemo(() => {
     const cTot = cD ? (cD.total ?? 0) : null;
@@ -201,7 +257,6 @@ export function useSitePlatformMetrics(
       cD && cTot !== null
         ? parseChromeosDeviceMetrics(cD.deviceState, cTot)
         : null;
-    const aStatus = aD?.healthCategoryInService?.statusCounts;
     const byPlat: Partial<Record<rpc.Platform, CountSt>> = {
       [P.CHROMEOS]: mkSt(cTot, cM ? cM.healthy : null, crosQ, {
         brokenCount: cM ? cM.unhealthy : null,
@@ -211,29 +266,8 @@ export function useSitePlatformMetrics(
         busyCount: cD ? (cD.taskState?.busy ?? 0) : null,
         idleCount: cD ? (cD.taskState?.idle ?? 0) : null,
       }),
-      [P.ANDROID]: mkSt(
-        aD ? (aD.totalDevices ?? 0) : null,
-        aD ? (aD.healthCategoryInService?.total ?? 0) : null,
-        androidQ,
-        {
-          brokenCount: aD
-            ? (aD.healthCategoryNeedManualRepair?.total ?? 0)
-            : null,
-          recoveringCount: aD
-            ? (aD.healthCategoryInAutoRecovery?.total ?? 0) +
-              (aD.healthCategoryInTransition?.total ?? 0) +
-              (aD.healthCategoryUnspecified?.total ?? 0)
-            : null,
-          needManualRepairCount: aD
-            ? (aD.healthCategoryNeedManualRepair?.total ?? 0)
-            : null,
-          busyCount: aStatus ? (aStatus.BUSY ?? 0) : null,
-          idleCount: aStatus ? (aStatus.IDLE ?? 0) : null,
-          totalHosts: aD ? (aD.totalHosts ?? 0) : null,
-          runningHosts: aD ? (aD.labRunningHosts ?? null) : null,
-          missingHosts: aD ? (aD.labMissingHosts ?? 0) : null,
-        },
-      ),
+      [P.ANDROID]: toAndroidCountSt(aD, androidQ),
+      [P.PIXEL]: toAndroidCountSt(pD, pixelQ),
       // TODO(b/570719011): Replace Browser TBD health once a unified Browser
       // health definition is established.
       [P.CHROMIUM]: mkSt(bD ? (bD.total ?? 0) : null, null, browserQ, {
@@ -259,7 +293,7 @@ export function useSitePlatformMetrics(
       siteId,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aD, bD, cD, platformFilters, qSt, siteId]);
+  }, [aD, bD, cD, pD, platformFilters, qSt, siteId]);
 }
 
 const mkBuilder = (label: string, values: readonly string[]) => {
@@ -275,14 +309,19 @@ export function useSitePlatformFilterState(
   filterValue: string,
   onChangeFilter: (nextAip160: string) => void,
 ): { filterCategoryDatas: uf.FilterCategory[]; isLoading: boolean } {
-  const isDev = platform === P.CHROMEOS || platform === P.ANDROID;
-  const devQ = useDeviceDimensions({ platform, enabled: isDev });
+  const isAndroidFamily = platform === P.ANDROID || platform === P.PIXEL;
+  const isDev = platform === P.CHROMEOS || isAndroidFamily;
+  const dimensionsPlatform = isAndroidFamily ? P.ANDROID : platform;
+  const devQ = useDeviceDimensions({
+    platform: dimensionsPlatform,
+    enabled: isDev,
+  });
   const brwQ = useBrowserDeviceDimensions();
 
   const builders = useMemo(() => {
     const map: Record<string, StringListFilterCategoryBuilder> = {};
     const lists = new Map<string, { label: string; values: string[] }>();
-    for (const d of BASELINE_FILTERS[platform] ?? []) {
+    for (const d of BASELINE_FILTERS[dimensionsPlatform] ?? []) {
       lists.set(d.key, { label: d.label, values: [...d.values] });
     }
     const addMap = (
@@ -323,7 +362,7 @@ export function useSitePlatformFilterState(
       }
     }
     return map;
-  }, [brwQ.data, devQ.data, filterValue, isDev, platform]);
+  }, [brwQ.data, devQ.data, dimensionsPlatform, filterValue, isDev, platform]);
 
   const isLoading = platform === P.CHROMIUM ? brwQ.isLoading : devQ.isLoading;
   const st = uf.useFilterState(builders, filterValue || null, onChangeFilter, {
@@ -348,7 +387,7 @@ export function usePlatformSiteBrokenCounts(
   enabled = true,
 ): Readonly<Record<string, number | null>> {
   const c = useFleetConsoleClient();
-  const isAndroid = platform === P.ANDROID;
+  const isAndroid = platform === P.ANDROID || platform === P.PIXEL;
   const uniqueFilters = useMemo(() => {
     if (!enabled) return [] as string[];
     const seen = new Set<string>();

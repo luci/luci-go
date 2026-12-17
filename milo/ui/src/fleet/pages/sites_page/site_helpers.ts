@@ -62,9 +62,10 @@ const H = HostingType;
 export const HOSTING_TYPE_OPTIONS: readonly {
   readonly value: HostingType;
   readonly label: string;
+  readonly slug: string;
 }[] = [
-  { value: H.HOSTING_TYPE_DEDICATED, label: 'Managed' },
-  { value: H.HOSTING_TYPE_SLAAS, label: 'SLaaS' },
+  { value: H.HOSTING_TYPE_DEDICATED, label: 'Managed', slug: 'dedicated' },
+  { value: H.HOSTING_TYPE_SLAAS, label: 'SLaaS', slug: 'slaas' },
 ];
 
 export interface SitePlatformFilterDraft {
@@ -183,9 +184,12 @@ export function getPlatformLabel(platform: Platform): string {
 
 export function getPlatformDevicesUrl(platform: Platform, filter: string) {
   const f = filter.trim();
-  const c = SUPPORTED_SITE_PLATFORMS.find((p) => p.platform === platform);
-  if (!f || !c) return null;
-  return `${paths.generateDeviceListURL(c.slug)}?${new URLSearchParams({ filters: f })}`;
+  if (!f) return null;
+  const slug =
+    SUPPORTED_SITE_PLATFORMS.find((p) => p.platform === platform)?.slug ??
+    (platform === P.PIXEL ? paths.PIXEL_PLATFORM : null);
+  if (!slug) return null;
+  return `${paths.generateDeviceListURL(slug)}?${new URLSearchParams({ filters: f })}`;
 }
 
 // Physical Sites that link directly to the Android manual repair queue.
@@ -217,6 +221,9 @@ export function getPlatformRepairsUrl(
       params.set(ANDROID_REPAIR_VIEW_PARAM_KEY, 'queue');
     }
     return `${base(paths.ANDROID_PLATFORM)}?${params}`;
+  }
+  if (platform === P.PIXEL) {
+    return `${base(paths.PIXEL_PLATFORM)}?${new URLSearchParams({ [SITE_PARAM_KEY]: s })}`;
   }
   return null;
 }
@@ -607,7 +614,9 @@ export function getPlatformOverviewBreakdown(
   row: SitePlatformRollupRow,
 ): PlatformOverviewBreakdown | null {
   const isCros = row.platform === Platform.CHROMEOS;
-  if (!isCros && row.platform !== Platform.ANDROID) return null;
+  const isAndroidFamily =
+    row.platform === Platform.ANDROID || row.platform === Platform.PIXEL;
+  if (!isCros && !isAndroidFamily) return null;
   const healthyCount = row.healthyCount ?? 0;
   const ready = row.readyCount ?? 0;
   const recovering = row.recoveringCount ?? 0;
@@ -636,7 +645,10 @@ export function getPlatformOverviewBreakdown(
 export function getPlatformOverviewCapacity(
   row: SitePlatformRollupRow,
 ): PlatformOverviewCapacity | null {
-  if (row.platform === Platform.ANDROID && (row.totalHosts ?? 0) > 0) {
+  if (
+    (row.platform === Platform.ANDROID || row.platform === Platform.PIXEL) &&
+    (row.totalHosts ?? 0) > 0
+  ) {
     const total = row.totalHosts ?? 0;
     const missing = row.missingHosts ?? 0;
     const running = row.runningHosts ?? Math.max(0, total - missing);
@@ -647,7 +659,7 @@ export function getPlatformOverviewCapacity(
       totalHosts: total,
       missingHosts: missing,
       primaryUrl: combinedPlatformUrl(
-        Platform.ANDROID,
+        row.platform,
         row.filter,
         '"fc_machine_type" = "host" AND "state" = "LAB_RUNNING"',
       ),
@@ -658,7 +670,7 @@ export function getPlatformOverviewCapacity(
       secondaryUrl:
         missing > 0
           ? combinedPlatformUrl(
-              Platform.ANDROID,
+              row.platform,
               row.filter,
               '"fc_machine_type" = "host" AND "state" = "LAB_MISSING"',
             )

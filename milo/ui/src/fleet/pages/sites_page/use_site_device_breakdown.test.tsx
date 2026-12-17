@@ -270,4 +270,50 @@ describe('useSiteDeviceBreakdown', () => {
 
     expect(countDevices).toHaveBeenCalledTimes(1);
   });
+
+  it('queries CountAndroidDevices with Pixel workspace baseFilter for Pixel breakdowns', async () => {
+    const countAndroidDevices = jest.fn().mockResolvedValue(
+      CountAndroidDevicesResponse.fromPartial({
+        totalDevices: 12,
+        records: [
+          {
+            dimensions: {
+              '"run_target"': 'target-alpha',
+              '"health_category"': 'HEALTH_CATEGORY_IN_SERVICE',
+            },
+            count: '12',
+          },
+        ],
+      }),
+    );
+    mockedUseFleetConsoleClient.mockReturnValue({
+      CountAndroidDevices: countAndroidDevices,
+    } as unknown as ReturnType<typeof useFleetConsoleClient>);
+
+    const dim = resolveBreakdownDimension(Platform.PIXEL, 'run_target')!;
+    const { Wrapper } = createWrapper('/ui/fleet/sites/DEMO-PIXEL');
+    const { result } = renderHook(
+      () =>
+        useSiteDeviceBreakdown(
+          Platform.PIXEL,
+          '("lab_name" = "custom-lab")',
+          dim,
+          12,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    expect(countAndroidDevices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filter:
+          '(("host_group" = "pte_labs")) AND (("lab_name" = "custom-lab"))',
+      }),
+    );
+    expect(result.current.rows[0]).toMatchObject({
+      value: 'target-alpha',
+      total: 12,
+      healthyCount: 12,
+    });
+  });
 });

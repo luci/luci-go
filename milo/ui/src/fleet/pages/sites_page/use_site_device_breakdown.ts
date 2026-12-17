@@ -15,6 +15,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
+import { platformToURL } from '@/fleet/constants/paths';
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 import {
@@ -27,7 +28,6 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import * as bh from './site_breakdown_helpers';
-import { SUPPORTED_SITE_PLATFORMS } from './site_helpers';
 
 export const BREAKDOWN_PAGE_SIZE = 1000;
 export const BREAKDOWN_MAX_PAGES = 5;
@@ -57,9 +57,9 @@ export function useSiteBreakdownUrlState(
   const selectPlatform = useCallback(
     (next: Platform) => {
       if (next === activePlatform) return;
-      const slug = SUPPORTED_SITE_PLATFORMS.find(
-        (p) => p.platform === next,
-      )?.slug;
+      const slug = bh.getPlatformBreakdownConfig(next)
+        ? platformToURL(next)
+        : undefined;
       setParams((prev) => {
         const u = new URLSearchParams(prev);
         if (slug) u.set('platform', slug);
@@ -146,7 +146,10 @@ export function useSiteDeviceBreakdown(
           if (page === 0) responseTotal = res.total;
           pageRecords = res.records ?? [];
           nextPageToken = res.nextPageToken ?? '';
-        } else if (platform === Platform.ANDROID) {
+        } else if (
+          platform === Platform.ANDROID ||
+          platform === Platform.PIXEL
+        ) {
           const res = await client.CountAndroidDevices(
             CountAndroidDevicesRequest.fromPartial(pageParams),
           );

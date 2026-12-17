@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { platformToURL } from '@/fleet/constants/paths';
 import {
   combineAipFiltersWithParentheses,
   escapeAipValue,
@@ -23,10 +24,7 @@ import {
   PlatformDeviceFilter,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import {
-  getPlatformDevicesUrl,
-  SUPPORTED_SITE_PLATFORMS,
-} from './site_helpers';
+import { getPlatformDevicesUrl } from './site_helpers';
 
 export interface BreakdownDimensionSpec {
   readonly id: string;
@@ -154,8 +152,26 @@ const PLATFORM_BREAKDOWN_CONFIGS: Partial<
   },
 };
 
-export const getPlatformBreakdownConfig = (platform: Platform) =>
-  PLATFORM_BREAKDOWN_CONFIGS[platform];
+const ANDROID_BREAKDOWN_CONFIG = PLATFORM_BREAKDOWN_CONFIGS[Platform.ANDROID]!;
+const PIXEL_POOL_DIM = ANDROID_BREAKDOWN_CONFIG.dimensions.find(
+  (d) => d.id === 'pool',
+);
+const PIXEL_OTHER_DIMS = ANDROID_BREAKDOWN_CONFIG.dimensions.filter(
+  (d) => d.id !== 'host_group' && d.id !== 'pool',
+);
+PLATFORM_BREAKDOWN_CONFIGS[Platform.PIXEL] = {
+  ...ANDROID_BREAKDOWN_CONFIG,
+  platform: Platform.PIXEL,
+  label: 'Pixel',
+  defaultDimensionId: 'pool',
+  dimensions: PIXEL_POOL_DIM
+    ? [PIXEL_POOL_DIM, ...PIXEL_OTHER_DIMS]
+    : PIXEL_OTHER_DIMS,
+};
+
+export const getPlatformBreakdownConfig = (
+  platform: Platform,
+): PlatformBreakdownConfig | undefined => PLATFORM_BREAKDOWN_CONFIGS[platform];
 
 export function resolveBreakdownPlatform(
   platformFilters: readonly PlatformDeviceFilter[] | undefined,
@@ -171,18 +187,16 @@ export function resolveBreakdownPlatform(
   if (configured.length === 0) return null;
   const slug = paramSlug?.trim().toLowerCase();
   const matched = slug
-    ? SUPPORTED_SITE_PLATFORMS.find(
-        (p) => p.slug === slug && configured.includes(p.platform),
-      )
+    ? configured.find((p) => platformToURL(p) === slug)
     : undefined;
-  return matched ? matched.platform : configured[0];
+  return matched ?? configured[0];
 }
 
 export function resolveBreakdownDimension(
   platform: Platform,
   dimensionParam: string | null,
 ): BreakdownDimensionSpec | null {
-  const cfg = PLATFORM_BREAKDOWN_CONFIGS[platform];
+  const cfg = getPlatformBreakdownConfig(platform);
   if (!cfg?.dimensions.length) return null;
   const id = dimensionParam?.trim().toLowerCase();
   return (
@@ -198,9 +212,19 @@ export function buildBreakdownQueryFilter(
 ): string {
   const trimmed = siteFilter.trim();
   if (!trimmed) return '';
-  return platform === Platform.ANDROID
-    ? combineAipFiltersWithParentheses(workspaces.Android.baseFilter, trimmed)
-    : trimmed;
+  if (platform === Platform.ANDROID) {
+    return combineAipFiltersWithParentheses(
+      workspaces.Android.baseFilter,
+      trimmed,
+    );
+  }
+  if (platform === Platform.PIXEL) {
+    return combineAipFiltersWithParentheses(
+      workspaces.Pixel.baseFilter,
+      trimmed,
+    );
+  }
+  return trimmed;
 }
 
 function buildGroupDevicesUrl(
@@ -275,7 +299,7 @@ export function aggregateBreakdownRecords(
   platformTotal: number | null = null,
   options?: AggregateBreakdownOptions,
 ): SiteBreakdownRow[] {
-  const cfg = PLATFORM_BREAKDOWN_CONFIGS[platform];
+  const cfg = getPlatformBreakdownConfig(platform);
   if (!cfg) return [];
 
   const buckets = new Map<string, MutableBucket>();

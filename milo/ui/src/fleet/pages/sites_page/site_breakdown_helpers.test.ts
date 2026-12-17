@@ -20,6 +20,7 @@ import {
 import {
   aggregateBreakdownRecords,
   buildBreakdownQueryFilter,
+  getPlatformBreakdownConfig,
   resolveBreakdownDimension,
   resolveBreakdownPlatform,
 } from './site_breakdown_helpers';
@@ -295,5 +296,63 @@ describe('site_breakdown_helpers', () => {
     expect(rows.map((r) => r.value)).toEqual(['pool-a', 'pool-b']);
     expect(rows[0].sharePercent).toBe(60);
     expect(rows[1].sharePercent).toBe(60);
+  });
+
+  it('scopes Pixel breakdown queries to the Pixel workspace and links to Pixel devices', () => {
+    expect(
+      buildBreakdownQueryFilter(Platform.PIXEL, '("lab_name" = "custom-lab")'),
+    ).toBe('(("host_group" = "pte_labs")) AND (("lab_name" = "custom-lab"))');
+
+    const pixelFilters = [
+      PlatformDeviceFilter.fromPartial({
+        platform: Platform.PIXEL,
+        filter: '("lab_name" = "custom-lab")',
+      }),
+    ];
+    expect(resolveBreakdownPlatform(pixelFilters, 'pixel')).toBe(
+      Platform.PIXEL,
+    );
+
+    expect(resolveBreakdownDimension(Platform.PIXEL, null)?.id).toBe('pool');
+    const pixelCfg = getPlatformBreakdownConfig(Platform.PIXEL);
+    expect(getPlatformBreakdownConfig(Platform.PIXEL)).toBe(pixelCfg);
+    expect(pixelCfg?.dimensions.map((d) => d.id)).toEqual([
+      'pool',
+      'model',
+      'run_target',
+      'lab',
+    ]);
+
+    const pixelDim = resolveBreakdownDimension(Platform.PIXEL, 'run_target')!;
+    const rows = aggregateBreakdownRecords(
+      Platform.PIXEL,
+      pixelDim,
+      '("lab_name" = "custom-lab")',
+      [
+        {
+          dimensions: {
+            '"run_target"': 'target-alpha',
+            '"health_category"': 'HEALTH_CATEGORY_IN_SERVICE',
+          },
+          count: '18',
+        },
+        {
+          dimensions: {
+            '"run_target"': 'target-alpha',
+            '"health_category"': 'HEALTH_CATEGORY_NEED_MANUAL_REPAIR',
+          },
+          count: '2',
+        },
+      ],
+      20,
+    );
+    expect(rows[0]).toMatchObject({
+      value: 'target-alpha',
+      total: 20,
+      healthyCount: 18,
+      repairCount: 2,
+    });
+    expect(rows[0].devicesUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
+    expect(rows[0].repairUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
   });
 });
