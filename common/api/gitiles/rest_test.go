@@ -32,28 +32,40 @@ import (
 func TestNewRESTClient(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("accept valid gitiles host", t, func(t *ftt.Test) {
-		c, err := NewRESTClient(&http.Client{}, "chromium.googlesource.com", false)
-		assert.Loosely(t, c, should.NotBeNil)
-		assert.Loosely(t, err, should.BeNil)
+	t.Run("accepts valid gitiles hosts", func(t *testing.T) {
+		t.Parallel()
+		for _, host := range []string{
+			"chromium.googlesource.com",
+			"chromium-foo.googlesource.com",
+		} {
+			t.Run(host, func(t *testing.T) {
+				t.Parallel()
+				c, err := NewRESTClient(&http.Client{}, host, false)
+				assert.NoErr(t, err)
+				assert.Loosely(t, c, should.NotBeNil)
+			})
+		}
 	})
 
-	ftt.Run("accept valid gitiles host with dash", t, func(t *ftt.Test) {
-		c, err := NewRESTClient(&http.Client{}, "chromium-foo.googlesource.com", false)
-		assert.Loosely(t, c, should.NotBeNil)
-		assert.Loosely(t, err, should.BeNil)
-	})
-
-	ftt.Run("Reject invalid gitiles host", t, func(t *ftt.Test) {
-		c, err := NewRESTClient(&http.Client{}, "chromium.hijacked.com", false)
-		assert.Loosely(t, c, should.BeNil)
-		assert.Loosely(t, err, should.ErrLike("is not a valid Gitiles host"))
-	})
-
-	ftt.Run("Reject invalid gitiles host with matching suffix", t, func(t *ftt.Test) {
-		c, err := NewRESTClient(&http.Client{}, "chromium.hijacked.com/chromium.googlesource.com", false)
-		assert.Loosely(t, c, should.BeNil)
-		assert.Loosely(t, err, should.ErrLike("is not a valid Gitiles host"))
+	t.Run("rejects invalid and look-alike hosts", func(t *testing.T) {
+		t.Parallel()
+		for _, host := range []string{
+			"chromium.hijacked.com",
+			"chromium.hijacked.com/chromium.googlesource.com",
+			"fake-googlesource.com",
+			"fakegooglesource.com",
+			"ci-googlesource.com",
+			"chromium.googlesource-com",
+			"a.b.googlesource.com",
+			"foo..googlesource.com",
+		} {
+			t.Run(host, func(t *testing.T) {
+				t.Parallel()
+				c, err := NewRESTClient(&http.Client{}, host, false)
+				assert.Loosely(t, c, should.BeNil)
+				assert.ErrIsLike(t, err, "is not a valid Gitiles host")
+			})
+		}
 	})
 }
 
