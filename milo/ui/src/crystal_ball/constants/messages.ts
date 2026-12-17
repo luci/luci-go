@@ -27,6 +27,7 @@ export enum COMMON_MESSAGES {
   APPLY = 'Apply',
   ATP_TEST_NAME_REQUIRED = 'Each metric series must be filtered by atp_test_name at the series, widget, or global level to view data.',
   BREAKDOWN_BY = 'Breakdown By',
+  BREAKDOWN_SINGLE_SERIES_ONLY = 'Breakdown tables support only one metric series. Remove the extra series to view data.',
   CHANGES = 'Changes',
   CHART_CONFIG_CHANGED = 'The chart configuration has changed. Please click on a point to view invocation details.',
   CL_RANGE_UNAVAILABLE = 'CL range is only available for postsubmit builds.',

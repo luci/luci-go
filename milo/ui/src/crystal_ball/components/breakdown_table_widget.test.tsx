@@ -69,6 +69,14 @@ const baseWidget = PerfChartWidget.fromPartial({
   ],
 });
 
+const multiSeriesWidget = PerfChartWidget.fromPartial({
+  ...baseWidget,
+  series: [
+    ...baseWidget.series,
+    { id: 's2', displayName: 'second_metric', metricField: 'second_metric' },
+  ],
+});
+
 const AllProviders = ({ children }: { children: React.ReactNode }) => (
   <FiltersClipboardProvider>{children}</FiltersClipboardProvider>
 );
@@ -134,6 +142,93 @@ describe('BreakdownTableWidget', () => {
     // BreakdownTableChart should be visible (it will render the "No Data" message if sections are empty)
     // We can check for the "No data found" message which is rendered by the chart.
     expect(screen.getByText(COMMON_MESSAGES.NO_DATA_FOUND)).toBeInTheDocument();
+  });
+
+  it('does not fetch data and explains why when the widget has several series', () => {
+    mockUseFetchDashboardWidgetData.mockReturnValue(
+      createMockQueryResult(FetchDashboardWidgetDataResponse.fromPartial({})),
+    );
+
+    render(
+      <BreakdownTableWidget
+        widget={multiSeriesWidget}
+        dashboardName="dashboardStates/test-dashboard"
+        widgetId="w1"
+        onUpdate={jest.fn()}
+        filterColumns={[]}
+      />,
+    );
+
+    expect(mockUseFetchDashboardWidgetData).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { enabled: false },
+    );
+    expect(
+      screen.getByText(COMMON_MESSAGES.BREAKDOWN_SINGLE_SERIES_ONLY),
+    ).toBeInTheDocument();
+  });
+
+  it('fetches data when the widget has a single series', () => {
+    mockUseFetchDashboardWidgetData.mockReturnValue(
+      createMockQueryResult(FetchDashboardWidgetDataResponse.fromPartial({})),
+    );
+
+    render(
+      <BreakdownTableWidget
+        widget={baseWidget}
+        dashboardName="dashboardStates/test-dashboard"
+        widgetId="w1"
+        onUpdate={jest.fn()}
+        filterColumns={[]}
+      />,
+    );
+
+    expect(mockUseFetchDashboardWidgetData).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { enabled: true },
+    );
+    expect(
+      screen.queryByText(COMMON_MESSAGES.BREAKDOWN_SINGLE_SERIES_ONLY),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove series' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows every series of a multi-series widget so extra ones can be removed', () => {
+    const mockOnUpdate = jest.fn();
+    mockUseFetchDashboardWidgetData.mockReturnValue(
+      createMockQueryResult(FetchDashboardWidgetDataResponse.fromPartial({})),
+    );
+
+    render(
+      <BreakdownTableWidget
+        widget={multiSeriesWidget}
+        dashboardName="dashboardStates/test-dashboard"
+        widgetId="w1"
+        onUpdate={mockOnUpdate}
+        filterColumns={[]}
+      />,
+    );
+
+    expect(screen.getByText(/test_metric/)).toBeInTheDocument();
+    expect(screen.getByText(/second_metric/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Split Series' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: COMMON_MESSAGES.DUPLICATE }),
+    ).not.toBeInTheDocument();
+
+    const removeButtons = screen.getAllByRole('button', {
+      name: 'Remove series',
+    });
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[1]);
+
+    expect(mockOnUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ series: [multiSeriesWidget.series[0]] }),
+    );
   });
 
   it('calls onUpdate when dimension selection changes', () => {

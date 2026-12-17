@@ -27,6 +27,7 @@ import {
   BreakdownTableConfig_BreakdownAggregation,
   MeasurementFilterColumn,
   MeasurementFilterColumn_FilterScope,
+  PerfChartSeries,
   PerfChartWidget,
   PerfChartWidget_ChartType,
   PerfSeriesSplit,
@@ -97,6 +98,8 @@ export function BreakdownTableWidget({
     return widget.series?.some((s) => !s.metricField);
   }, [widget.series]);
 
+  const hasMultipleSeries = (widget.series?.length ?? 0) > 1;
+
   const metricFilterColumns = useMemo(
     () =>
       filterColumns.filter(
@@ -149,6 +152,7 @@ export function BreakdownTableWidget({
     enabled:
       !!widgetId &&
       (widget.series?.length ?? 0) > 0 &&
+      !hasMultipleSeries &&
       hasAtpTestFilter &&
       !hasEmptyMetricField,
   });
@@ -183,41 +187,45 @@ export function BreakdownTableWidget({
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Box>
-        <ChartSeriesItem
-          uiStateOptions={{
-            prefix: EditorUiKeyPrefix.BREAKDOWN_SERIES,
-            key: widgetId,
-          }}
-          series={
-            widget.series?.[0] ?? {
-              displayName: '',
-              metricField: '',
-              dataSpecId: widget.dataSpecId,
-              color: '',
-              filters: [],
-            }
-          }
-          onUpdate={(updatedItem) => {
-            onUpdate({
-              ...widget,
-              series: [updatedItem],
-            });
-          }}
-          onRemove={() => {
-            onUpdate({
-              ...widget,
-              series: [],
-            });
-          }}
-          dataSpecId={widget.dataSpecId}
-          globalFilters={globalFilters}
-          metricFilterColumns={metricFilterColumns}
-          isLoadingColumns={isLoadingFilterColumns}
-          hideColorPicker={true}
-          hideVisibility={true}
-          hideMultiSeriesActions={true}
-          titlePlaceholder={COMMON_MESSAGES.ADD_FILTER_METRIC_SERIES}
-        />
+        {/* Older or generated dashboards can hold several series, which the
+        backend rejects for breakdown tables. Show all of them with a remove
+        action so that the extra ones can be removed instead of hidden. */}
+        {(widget.series?.length
+          ? widget.series
+          : [PerfChartSeries.fromPartial({ dataSpecId: widget.dataSpecId })]
+        ).map((series, index) => (
+          <ChartSeriesItem
+            // Series without an ID (e.g. the placeholder) fall back to index.
+            key={series.id || `series-${index}`}
+            uiStateOptions={{
+              prefix: EditorUiKeyPrefix.BREAKDOWN_SERIES,
+              key: index === 0 ? widgetId : `${widgetId}-${index}`,
+            }}
+            series={series}
+            onUpdate={(updatedItem) => {
+              const updatedSeries = [...(widget.series ?? [])];
+              updatedSeries[index] = updatedItem;
+              onUpdate({
+                ...widget,
+                series: updatedSeries,
+              });
+            }}
+            onRemove={() => {
+              onUpdate({
+                ...widget,
+                series: (widget.series ?? []).filter((_, i) => i !== index),
+              });
+            }}
+            dataSpecId={widget.dataSpecId}
+            globalFilters={globalFilters}
+            metricFilterColumns={metricFilterColumns}
+            isLoadingColumns={isLoadingFilterColumns}
+            hideColorPicker={true}
+            hideVisibility={true}
+            hideMultiSeriesActions={!hasMultipleSeries}
+            titlePlaceholder={COMMON_MESSAGES.ADD_FILTER_METRIC_SERIES}
+          />
+        ))}
       </Box>
       <BreakdownTableChart
         sections={sections}
@@ -227,6 +235,7 @@ export function BreakdownTableWidget({
         hasAtpTestFilter={hasAtpTestFilter}
         filterColumns={filterColumns}
         hasEmptyMetricField={hasEmptyMetricField}
+        hasMultipleSeries={hasMultipleSeries}
         onUpdateAggregations={(finalValues) => {
           onUpdate(
             PerfChartWidget.fromPartial({

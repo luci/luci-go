@@ -1398,7 +1398,7 @@ export function ChartSeriesItem({
               sx={{ height: 16, alignSelf: 'center' }}
             />
           )}
-          {!hideMultiSeriesActions && (
+          {!hideMultiSeriesActions && onSplit && (
             <Tooltip title="Split Series">
               <IconButton
                 onClick={(e) => {
@@ -1413,7 +1413,7 @@ export function ChartSeriesItem({
               </IconButton>
             </Tooltip>
           )}
-          {!hideMultiSeriesActions && (
+          {!hideMultiSeriesActions && onDuplicate && (
             <Tooltip title={COMMON_MESSAGES.DUPLICATE}>
               <IconButton
                 onClick={(e) => {

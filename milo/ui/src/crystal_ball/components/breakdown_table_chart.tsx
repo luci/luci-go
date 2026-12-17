@@ -360,6 +360,11 @@ export interface BreakdownTableChartProps {
   hasSeries: boolean;
   hasAtpTestFilter?: boolean;
   hasEmptyMetricField?: boolean;
+  /**
+   * Whether the widget has more than one series. Breakdown tables only
+   * support a single metric series, so no data is fetched in that case.
+   */
+  hasMultipleSeries?: boolean;
   defaultDimension?: string;
   onUpdateDefaultDimension: (dimension: string) => void;
   onExport?: () => void;
@@ -380,6 +385,7 @@ export function BreakdownTableChart({
   hasSeries,
   hasAtpTestFilter = true,
   hasEmptyMetricField = false,
+  hasMultipleSeries = false,
   defaultDimension,
   onUpdateDefaultDimension,
   onExport,
@@ -754,13 +760,15 @@ export function BreakdownTableChart({
             }}
           >
             <Typography variant="body1" sx={{ p: 2, color: 'text.secondary' }}>
-              {!hasSeries
-                ? COMMON_MESSAGES.METRIC_REQUIRED
-                : hasEmptyMetricField
-                  ? COMMON_MESSAGES.EMPTY_METRIC_FIELD
-                  : !hasAtpTestFilter
-                    ? COMMON_MESSAGES.ATP_TEST_NAME_REQUIRED
-                    : COMMON_MESSAGES.NO_DATA_FOUND}
+              {hasMultipleSeries
+                ? COMMON_MESSAGES.BREAKDOWN_SINGLE_SERIES_ONLY
+                : !hasSeries
+                  ? COMMON_MESSAGES.METRIC_REQUIRED
+                  : hasEmptyMetricField
+                    ? COMMON_MESSAGES.EMPTY_METRIC_FIELD
+                    : !hasAtpTestFilter
+                      ? COMMON_MESSAGES.ATP_TEST_NAME_REQUIRED
+                      : COMMON_MESSAGES.NO_DATA_FOUND}
             </Typography>
           </Box>
         )}

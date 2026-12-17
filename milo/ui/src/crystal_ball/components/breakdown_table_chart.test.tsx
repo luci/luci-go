@@ -96,6 +96,23 @@ describe('BreakdownTableChart', () => {
     ).toBeInTheDocument();
   });
 
+  it(`renders "${COMMON_MESSAGES.BREAKDOWN_SINGLE_SERIES_ONLY}" when there are several series, even if the first has no metric`, () => {
+    render(
+      <BreakdownTableChart
+        sections={[]}
+        currentAggregations={[]}
+        onUpdateAggregations={mockOnUpdateAggregations}
+        onUpdateDefaultDimension={mockOnUpdateDefaultDimension}
+        hasSeries={false}
+        hasEmptyMetricField={true}
+        hasMultipleSeries={true}
+      />,
+    );
+    expect(
+      screen.getByText(COMMON_MESSAGES.BREAKDOWN_SINGLE_SERIES_ONLY),
+    ).toBeInTheDocument();
+  });
+
   const createSection = (
     s: Parameters<typeof BreakdownSection.fromPartial>[0],
   ): BreakdownSection => BreakdownSection.fromPartial(s);
