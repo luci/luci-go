@@ -37,6 +37,9 @@ const maxRawContentSize = 30 * 1024 * 1024
 // defaultConfigSetMask is the default mask used for ConfigSet related RPCs.
 var defaultConfigSetMask = mask.MustFromReadMask(&pb.ConfigSet{}, "name", "url", "revision")
 
+// defaultReimportConfigSetMask is the default mask used for ReimportConfigSet.
+var defaultReimportConfigSetMask = mask.MustFromReadMask(&pb.ConfigSet{}, "name", "url", "revision", "last_import_attempt")
+
 // validatePath validates path in rpc requests.
 func validatePath(p string) error {
 	if p == "" {
@@ -65,10 +68,16 @@ func toConfigMask(fields *fieldmaskpb.FieldMask) (*mask.Mask, error) {
 }
 
 // toConfigSetMask converts the given field mask for ConfigSet proto to a
-// ConfigSet mask.
+// ConfigSet mask using defaultConfigSetMask if fields is empty.
 func toConfigSetMask(fields *fieldmaskpb.FieldMask) (*mask.Mask, error) {
+	return toConfigSetMaskWithDefault(fields, defaultConfigSetMask)
+}
+
+// toConfigSetMaskWithDefault converts the given field mask for ConfigSet proto
+// to a ConfigSet mask, falling back to def if fields is empty.
+func toConfigSetMaskWithDefault(fields *fieldmaskpb.FieldMask, def *mask.Mask) (*mask.Mask, error) {
 	if len(fields.GetPaths()) == 0 {
-		return defaultConfigSetMask, nil
+		return def, nil
 	}
 	return mask.FromFieldMask(fields, &pb.ConfigSet{})
 }

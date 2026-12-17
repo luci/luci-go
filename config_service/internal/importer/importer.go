@@ -23,7 +23,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -44,12 +43,9 @@ import (
 	"go.chromium.org/luci/common/sync/parallel"
 	"go.chromium.org/luci/config"
 	"go.chromium.org/luci/gae/service/datastore"
-	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/cron"
-	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
 
-	"go.chromium.org/luci/config_service/internal/acl"
 	"go.chromium.org/luci/config_service/internal/clients"
 	"go.chromium.org/luci/config_service/internal/common"
 	"go.chromium.org/luci/config_service/internal/metrics"
@@ -541,48 +537,4 @@ func (i *Importer) validateAndPopulateAttempt(ctx context.Context, cfgSet config
 		}
 	}
 	return nil
-}
-
-// Reimport handles the HTTP request of reimporting a single config set.
-func (i *Importer) Reimport(c *router.Context) {
-	ctx := c.Request.Context()
-	caller := auth.CurrentIdentity(ctx)
-	cs := config.Set(strings.Trim(c.Params.ByName("ConfigSet"), "/"))
-
-	if cs == "" {
-		http.Error(c.Writer, "config set is not specified", http.StatusBadRequest)
-		return
-	} else if err := cs.Validate(); err != nil {
-		http.Error(c.Writer, fmt.Sprintf("invalid config set: %s", err), http.StatusBadRequest)
-		return
-	}
-
-	switch hasPerm, err := acl.CanReimportConfigSet(ctx, cs); {
-	case err != nil:
-		logging.Errorf(ctx, "cannot check permission for %q: %s", caller, err)
-		http.Error(c.Writer, fmt.Sprintf("cannot check permission for %q", caller), http.StatusInternalServerError)
-		return
-	case !hasPerm:
-		logging.Infof(ctx, "%q does not have access to %s", caller, cs)
-		http.Error(c.Writer, fmt.Sprintf("%q is not allowed to reimport %s", caller, cs), http.StatusForbidden)
-		return
-	}
-
-	switch exists, err := datastore.Exists(ctx, &model.ConfigSet{ID: cs}); {
-	case err != nil:
-		logging.Errorf(ctx, "failed to check existence of %s", cs)
-		http.Error(c.Writer, fmt.Sprintf("error when reimporting  %s", cs), http.StatusInternalServerError)
-		return
-	case !exists.All():
-		logging.Infof(ctx, "config set %s doesn't exist", cs)
-		http.Error(c.Writer, fmt.Sprintf("%q is not found", cs), http.StatusNotFound)
-		return
-	}
-
-	if err := i.ImportConfigSet(ctx, cs); err != nil {
-		logging.Errorf(ctx, "cannot re-import config set %s: %s", cs, err)
-		http.Error(c.Writer, fmt.Sprintf("error when reimporting %q", cs), http.StatusInternalServerError)
-		return
-	}
-	c.Writer.WriteHeader(http.StatusOK)
 }

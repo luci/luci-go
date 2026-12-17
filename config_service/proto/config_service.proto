@@ -55,6 +55,10 @@ service Configs {
   //    not seen their hashes in any previous validation session (for up to 1
   //    day).
   rpc ValidateConfigs(ValidateConfigsRequest) returns (config.ValidationResult) {};
+
+  // Reimports a single config set from its Gitiles repository and returns the
+  // resulting ConfigSet.
+  rpc ReimportConfigSet(ReimportConfigSetRequest) returns (ConfigSet) {};
 }
 
 // A request message for GetConfig rpc.
@@ -281,5 +285,17 @@ message GetConfigSetRequest {
 
   // Fields of ConfigSet proto to include.
   // By default, only return config_set, url and revision fields.
+  google.protobuf.FieldMask fields = 2;
+}
+
+// ReimportConfigSetRequest is the request of ReimportConfigSet rpc.
+message ReimportConfigSetRequest {
+  // Config set to reimport (e.g. "services/<id>" or "projects/<id>").
+  //
+  // Required.
+  string config_set = 1;
+
+  // Fields of the returned ConfigSet proto to include.
+  // By default, returns name, url, revision, and last_import_attempt.
   google.protobuf.FieldMask fields = 2;
 }

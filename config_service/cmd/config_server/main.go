@@ -92,13 +92,14 @@ func main() {
 
 		configsServer := &rpc.Configs{
 			Validator:          validator,
+			Importer:           &importer,
 			GSValidationBucket: gsBucket,
 		}
 		configpb.RegisterConfigsServer(srv, configsServer)
 		cron.RegisterHandler("update-services", service.Update)
 		cron.RegisterHandler("delete-configs", retention.DeleteStaleConfigs)
 		importer.RegisterImportConfigsCron(&tq.Default)
-		ui.InstallHandlers(srv, configsServer, importer)
+		ui.InstallHandlers(srv, configsServer)
 		schema.InstallHandler(srv.Routes)
 
 		return nil

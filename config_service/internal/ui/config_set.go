@@ -24,6 +24,7 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/config"
+	"go.chromium.org/luci/grpc/grpcutil"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/templates"
 
@@ -77,4 +78,21 @@ func configSetPage(c *router.Context) error {
 		"RequestedPath": requestedPath,
 	})
 	return nil
+}
+
+// reimportConfigSet calls through to ReimportConfigSet on the server
+// embedded in c.Request.Context().
+func reimportConfigSet(c *router.Context) {
+	ctx := c.Request.Context()
+	csName := strings.Trim(c.Params.ByName("ConfigSet"), "/")
+	_, err := configsServer(ctx).ReimportConfigSet(ctx, &configpb.ReimportConfigSetRequest{
+		ConfigSet: csName,
+		Fields:    &fieldmaskpb.FieldMask{Paths: []string{"name"}},
+	})
+	if err != nil {
+		s, _ := status.FromError(err)
+		http.Error(c.Writer, s.Message(), grpcutil.CodeStatus(s.Code()))
+		return
+	}
+	c.Writer.WriteHeader(http.StatusOK)
 }

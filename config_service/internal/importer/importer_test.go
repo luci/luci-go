@@ -22,20 +22,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/rand"
-	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
 
 	"cloud.google.com/go/storage"
 	"github.com/golang/mock/gomock"
-	"github.com/julienschmidt/httprouter"
 	"github.com/klauspost/compress/gzip"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/gcloud/gs"
@@ -50,9 +46,6 @@ import (
 	"go.chromium.org/luci/common/tsmon"
 	"go.chromium.org/luci/config"
 	"go.chromium.org/luci/gae/service/datastore"
-	"go.chromium.org/luci/server/auth"
-	"go.chromium.org/luci/server/auth/authtest"
-	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/tq"
 	"go.chromium.org/luci/server/tq/tqtesting"
 
@@ -992,131 +985,6 @@ func TestImportConfigSet(t *testing.T) {
 			err = f.importer.ImportConfigSet(f.ctx, cs)
 			assert.Loosely(t, err, should.ErrLike("something went wrong during validation"))
 		})
-	})
-}
-
-func TestReImport(t *testing.T) {
-	t.Parallel()
-
-	setup := func(t *testing.T) (context.Context, *httptest.ResponseRecorder, *router.Context, *Importer) {
-		t.Helper()
-		rsp := httptest.NewRecorder()
-		rctx := &router.Context{
-			Writer: rsp,
-		}
-
-		mv := &mockValidator{}
-		importer := &Importer{
-			Validator: mv,
-		}
-		ctx := testutil.SetupContext()
-		userID := identity.Identity("user:user@example.com")
-		fakeAuthDB := authtest.NewFakeDB()
-		testutil.InjectSelfConfigs(ctx, t, map[string]proto.Message{
-			common.ACLRegistryFilePath: &cfgcommonpb.AclCfg{
-				ServiceAccessGroup:   "service-access-group",
-				ServiceReimportGroup: "service-reimport-group",
-			},
-		})
-		fakeAuthDB.AddMocks(
-			authtest.MockMembership(userID, "service-access-group"),
-			authtest.MockMembership(userID, "service-reimport-group"),
-		)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: userID,
-			FakeDB:   fakeAuthDB,
-		})
-		return ctx, rsp, rctx, importer
-	}
-
-	t.Run("no ConfigSet param", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		importer.Reimport(rctx)
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusBadRequest))
-		assert.Loosely(t, rsp.Body.String(), should.ContainSubstring("config set is not specified"))
-	})
-
-	t.Run("invalid config set", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		rctx.Params = httprouter.Params{
-			{Key: "ConfigSet", Value: "badCfgSet"},
-		}
-		importer.Reimport(rctx)
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusBadRequest))
-		assert.Loosely(t, rsp.Body.String(), should.ContainSubstring(`invalid config set: unknown domain "badCfgSet" for config set "badCfgSet"`))
-	})
-
-	t.Run("no permission", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		ctx = auth.WithState(ctx, &authtest.FakeState{
-			Identity: identity.Identity("user:random@example.com"),
-			FakeDB:   authtest.NewFakeDB(),
-		})
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		rctx.Params = httprouter.Params{
-			{Key: "ConfigSet", Value: "services/myservice"},
-		}
-		importer.Reimport(rctx)
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusForbidden))
-		assert.Loosely(t, rsp.Body.String(), should.ContainSubstring(`"user:random@example.com" is not allowed to reimport services/myservice`))
-	})
-
-	t.Run("config set not found", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		rctx.Params = httprouter.Params{
-			{Key: "ConfigSet", Value: "services/myservice"},
-		}
-		importer.Reimport(rctx)
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusNotFound))
-		assert.Loosely(t, rsp.Body.String(), should.ContainSubstring(`"services/myservice" is not found`))
-	})
-
-	t.Run("ok", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		ctx = settings.WithGlobalConfigLoc(ctx, &cfgcommonpb.GitilesLocation{
-			Repo: "https://a.googlesource.com/infradata/config",
-			Ref:  "refs/heads/main",
-			Path: "dev-configs",
-		})
-		testutil.InjectConfigSet(ctx, t, "services/myservice", nil)
-		ctl := gomock.NewController(t)
-		mockGtClient := mock_gitiles.NewMockGitilesClient(ctl)
-		ctx = context.WithValue(ctx, &clients.MockGitilesClientKey, mockGtClient)
-		mockGtClient.EXPECT().Log(gomock.Any(), gomock.Any()).Return(&gitilespb.LogResponse{}, nil)
-
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		rctx.Params = httprouter.Params{
-			{Key: "ConfigSet", Value: "services/myservice"},
-		}
-		importer.Reimport(rctx)
-
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusOK))
-	})
-
-	t.Run("internal error", func(t *testing.T) {
-		ctx, rsp, rctx, importer := setup(t)
-		ctx = settings.WithGlobalConfigLoc(ctx, &cfgcommonpb.GitilesLocation{
-			Repo: "https://a.googlesource.com/infradata/config",
-			Ref:  "refs/heads/main",
-			Path: "dev-configs",
-		})
-		testutil.InjectConfigSet(ctx, t, "services/myservice", nil)
-		ctl := gomock.NewController(t)
-		mockGtClient := mock_gitiles.NewMockGitilesClient(ctl)
-		ctx = context.WithValue(ctx, &clients.MockGitilesClientKey, mockGtClient)
-		mockGtClient.EXPECT().Log(gomock.Any(), gomock.Any()).Return(nil, errors.New("gitiles internal error"))
-
-		rctx.Request = (&http.Request{}).WithContext(ctx)
-		rctx.Params = httprouter.Params{
-			{Key: "ConfigSet", Value: "services/myservice"},
-		}
-		importer.Reimport(rctx)
-
-		assert.Loosely(t, rsp.Code, should.Equal(http.StatusInternalServerError))
-		assert.Loosely(t, rsp.Body.String(), should.ContainSubstring(`error when reimporting "services/myservice"`))
 	})
 }
 

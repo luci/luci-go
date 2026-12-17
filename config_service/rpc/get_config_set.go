@@ -58,8 +58,13 @@ func (c Configs) GetConfigSet(ctx context.Context, req *pb.GetConfigSetRequest) 
 		return nil, notFoundErr(auth.CurrentIdentity(ctx))
 	}
 
-	cfgSet := &model.ConfigSet{ID: config.Set(req.ConfigSet)}
+	return fetchConfigSet(ctx, config.Set(req.ConfigSet), m)
+}
+
+func fetchConfigSet(ctx context.Context, cs config.Set, m *mask.Mask) (*pb.ConfigSet, error) {
+	cfgSet := &model.ConfigSet{ID: cs}
 	var attempt *model.ImportAttempt
+	var err error
 	switch {
 	case m.MustIncludes("last_import_attempt") != mask.Exclude:
 		attempt = &model.ImportAttempt{ConfigSet: datastore.KeyForObj(ctx, cfgSet)}
@@ -97,7 +102,7 @@ func (c Configs) GetConfigSet(ctx context.Context, req *pb.GetConfigSetRequest) 
 		cfgSetPb.FilePaths = extractFilePaths(files)
 	}
 	if m.MustIncludes("configs") != mask.Exclude {
-		cfgSetPb.Configs = extractConfigsPb(req.ConfigSet, files)
+		cfgSetPb.Configs = extractConfigsPb(string(cs), files)
 	}
 	if err := m.Trim(cfgSetPb); err != nil {
 		logging.Errorf(ctx, "cannot trim the config set proto: %s", err)

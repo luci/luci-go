@@ -24,6 +24,8 @@ type Configs struct {
 	pb.UnimplementedConfigsServer
 	// Validator is used to validate configs.
 	Validator validator
+	// Importer is used to reimport configs.
+	Importer configImporter
 	// GSValidationBucket is bucket where the configs for validation upload to.
 	GSValidationBucket string
 }

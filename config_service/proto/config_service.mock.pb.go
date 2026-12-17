@@ -115,6 +115,26 @@ func (mr *MockConfigsClientMockRecorder) ListConfigSets(ctx, in interface{}, opt
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListConfigSets", reflect.TypeOf((*MockConfigsClient)(nil).ListConfigSets), varargs...)
 }
 
+// ReimportConfigSet mocks base method.
+func (m *MockConfigsClient) ReimportConfigSet(ctx context.Context, in *ReimportConfigSetRequest, opts ...grpc.CallOption) (*ConfigSet, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ReimportConfigSet", varargs...)
+	ret0, _ := ret[0].(*ConfigSet)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReimportConfigSet indicates an expected call of ReimportConfigSet.
+func (mr *MockConfigsClientMockRecorder) ReimportConfigSet(ctx, in interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReimportConfigSet", reflect.TypeOf((*MockConfigsClient)(nil).ReimportConfigSet), varargs...)
+}
+
 // ValidateConfigs mocks base method.
 func (m *MockConfigsClient) ValidateConfigs(ctx context.Context, in *ValidateConfigsRequest, opts ...grpc.CallOption) (*config.ValidationResult, error) {
 	m.ctrl.T.Helper()
@@ -216,6 +236,21 @@ func (m *MockConfigsServer) ListConfigSets(arg0 context.Context, arg1 *ListConfi
 func (mr *MockConfigsServerMockRecorder) ListConfigSets(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListConfigSets", reflect.TypeOf((*MockConfigsServer)(nil).ListConfigSets), arg0, arg1)
+}
+
+// ReimportConfigSet mocks base method.
+func (m *MockConfigsServer) ReimportConfigSet(arg0 context.Context, arg1 *ReimportConfigSetRequest) (*ConfigSet, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReimportConfigSet", arg0, arg1)
+	ret0, _ := ret[0].(*ConfigSet)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReimportConfigSet indicates an expected call of ReimportConfigSet.
+func (mr *MockConfigsServerMockRecorder) ReimportConfigSet(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReimportConfigSet", reflect.TypeOf((*MockConfigsServer)(nil).ReimportConfigSet), arg0, arg1)
 }
 
 // ValidateConfigs mocks base method.
