@@ -300,6 +300,8 @@ type fileInfo struct {
 	LinesDeleted  int32  `json:"lines_deleted"`
 	SizeDelta     int64  `json:"size_delta"`
 	Size          int64  `json:"size"`
+	OldMode       int32  `json:"old_mode"`
+	NewMode       int32  `json:"new_mode"`
 }
 
 func (fi *fileInfo) ToProto() *gerritpb.FileInfo {
@@ -309,6 +311,8 @@ func (fi *fileInfo) ToProto() *gerritpb.FileInfo {
 		LinesDeleted:  fi.LinesDeleted,
 		SizeDelta:     fi.SizeDelta,
 		Size:          fi.Size,
+		OldMode:       fi.OldMode,
+		NewMode:       fi.NewMode,
 	}
 	if v, ok := gerritpb.FileInfo_Status_value[fi.Status]; ok {
 		ret.Status = gerritpb.FileInfo_Status(v)

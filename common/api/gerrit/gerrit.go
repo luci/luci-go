@@ -203,6 +203,8 @@ type FileInfo struct {
 	LinesDeleted  int    `json:"lines_deleted,omitempty"`
 	SizeDelta     int64  `json:"size_delta"`
 	Size          int64  `json:"size"`
+	OldMode       int32  `json:"old_mode,omitempty"`
+	NewMode       int32  `json:"new_mode,omitempty"`
 }
 
 // Reviewers is a map that maps a type of reviewer to its account info.

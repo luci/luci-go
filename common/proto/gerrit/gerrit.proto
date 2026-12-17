@@ -822,6 +822,14 @@ message FileInfo {
 
   // File size in bytes.
   int64 size = 7;
+
+  // File mode at the old commit as a POSIX mode integer (e.g. 0100644 = 33188).
+  // Not set (0) for added files.
+  int32 old_mode = 8;
+
+  // File mode at the new commit as a POSIX mode integer (e.g. 0100644 = 33188).
+  // Not set (0) for deleted files.
+  int32 new_mode = 9;
 }
 
 // Information for creating a new change.

@@ -268,6 +268,8 @@ func TestFileInfoToProto(t *testing.T) {
 		LinesDeleted:  5,
 		SizeDelta:     120,
 		Size:          1000,
+		OldMode:       0o100644,
+		NewMode:       0o120000,
 	}
 	got := fi.ToProto()
 	want := &gerritpb.FileInfo{
@@ -277,6 +279,8 @@ func TestFileInfoToProto(t *testing.T) {
 		LinesDeleted:  5,
 		SizeDelta:     120,
 		Size:          1000,
+		OldMode:       0o100644,
+		NewMode:       0o120000,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("FileInfo.ToProto() = %v, want %v", got, want)

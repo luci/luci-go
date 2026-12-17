@@ -1332,9 +1332,14 @@ func TestListFiles(t *testing.T) {
 			fmt.Fprint(w, `)]}'
 				{
 					"gerrit-server/src/main/java/com/google/gerrit/server/project/RefControl.java": {
-						"lines_inserted": 123456
+						"lines_inserted": 123456,
+						"old_mode": 33188,
+						"new_mode": 33188
 					},
 					"file2": {
+						"status": "W",
+						"old_mode": 33188,
+						"new_mode": 40960,
 						"size": 7
 					}
 				}`)
@@ -1354,9 +1359,14 @@ func TestListFiles(t *testing.T) {
 			Files: map[string]*gerritpb.FileInfo{
 				"gerrit-server/src/main/java/com/google/gerrit/server/project/RefControl.java": {
 					LinesInserted: 123456,
+					OldMode:       0o100644,
+					NewMode:       0o100644,
 				},
 				"file2": {
-					Size: 7,
+					Status:  gerritpb.FileInfo_W,
+					OldMode: 0o100644,
+					NewMode: 0o120000,
+					Size:    7,
 				},
 			},
 		}))
