@@ -74,8 +74,12 @@ function markSessionTracked(): boolean {
 
 /**
  * Dark-mode overrides for the shared `CodeMirrorEditor` (which imports
- * light-only `codemirror.css` from `generic_libs/`). Kept inside
- * `FleetThemeProvider` so Fleet dark mode stays strictly scoped to `src/fleet/`.
+ * light-only `codemirror.css` and `foldgutter.css` from `generic_libs/`).
+ * Nested under `:root` in `globalStyles` (+(0,1,0) specificity) so these rules
+ * out-specify CodeMirror's bundled stylesheets even when a lazy-loaded route
+ * chunk (e.g. Admin tasks or Device details) appends them to `<head>` after
+ * `<GlobalStyles>` has already mounted. Kept inside `FleetThemeProvider` so
+ * Fleet dark mode stays strictly scoped to `src/fleet/`.
  */
 function codeMirrorDarkStyles(p: FleetPalette) {
   const c = p.colors;
@@ -89,14 +93,31 @@ function codeMirrorDarkStyles(p: FleetPalette) {
       backgroundColor: c.panelSubtle,
       borderRight: `1px solid ${c.divider}`,
     },
-    '.CodeMirror-linenumber': {
+    '.CodeMirror-linenumber, .CodeMirror-guttermarker-subtle': {
       color: c.textTertiary,
+    },
+    '.CodeMirror-scrollbar-filler, .CodeMirror-gutter-filler': {
+      backgroundColor: c.surface,
     },
     '.CodeMirror-cursor': {
       borderLeftColor: c.textPrimary,
     },
-    '.CodeMirror-selected': {
-      backgroundColor: `${c.primaryContainer} !important`,
+    '.CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected': {
+      backgroundColor: c.primaryContainer,
+    },
+    '.CodeMirror-line::selection, .CodeMirror-line > span::selection, .CodeMirror-line > span > span::selection':
+      {
+        backgroundColor: c.primaryContainer,
+      },
+    '.CodeMirror-foldmarker': {
+      color: c.primary,
+      textShadow: 'none',
+    },
+    'div.CodeMirror span.CodeMirror-matchingbracket': {
+      color: t.success.onContainer,
+    },
+    'div.CodeMirror span.CodeMirror-nonmatchingbracket': {
+      color: t.error.onContainer,
     },
     // `.CodeMirror-code` lifts specificity above CodeMirrorEditor's styled container.
     '.CodeMirror .CodeMirror-code .cm-property.cm-string': {
@@ -164,12 +185,12 @@ export function FleetThemeProvider({ children }: { children: ReactNode }) {
               ...fleetThemeCssVars(palette),
               ...luciCommonCssVars(palette),
               colorScheme: 'dark',
+              ...codeMirrorDarkStyles(palette),
             },
             'html, body': {
               backgroundColor: palette.colors.canvas,
               color: palette.colors.textPrimary,
             },
-            ...codeMirrorDarkStyles(palette),
           }
         : null,
     [palette],
