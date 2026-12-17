@@ -94,6 +94,7 @@ import {
   useUpdateDashboardState,
 } from '@/crystal_ball/hooks/use_dashboard_state_api';
 import { useListMeasurementFilterColumns } from '@/crystal_ball/hooks/use_measurement_filter_api';
+import { TrimmedDashboardIdRedirect } from '@/crystal_ball/pages/dashboard_page/trimmed_dashboard_id_redirect';
 import { CRYSTAL_BALL_ROUTES } from '@/crystal_ball/routes';
 import { AI_BUTTON_STYLE } from '@/crystal_ball/styles';
 import {
@@ -1604,7 +1605,9 @@ export function DashboardPage() {
 export function Component() {
   return (
     <RequireLogin>
-      <DashboardPage />
+      <TrimmedDashboardIdRedirect>
+        <DashboardPage />
+      </TrimmedDashboardIdRedirect>
     </RequireLogin>
   );
 }
