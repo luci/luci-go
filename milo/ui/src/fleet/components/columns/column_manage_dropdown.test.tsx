@@ -208,4 +208,151 @@ describe('<ColumnsManageDropDown />', () => {
     expect(items[2]).toHaveTextContent('Column 1');
     expect(items[2]).toHaveAttribute('data-selected', 'false');
   });
+
+  it('snapshots partition once loading finishes and freezes it while open', () => {
+    const allColumns = [
+      { id: 'col1', label: 'Column 1' },
+      { id: 'col2', label: 'Column 2' },
+      { id: 'col3', label: 'Column 3' },
+    ];
+    const anchorEl = document.createElement('div');
+    const renderDropdown = (props: {
+      anchor: HTMLElement | null;
+      isLoading: boolean;
+      visibleColumns: string[];
+    }) => (
+      <FakeContextProvider>
+        <ColumnsManageDropDown
+          anchorEl={props.anchor}
+          setAnchorEl={jest.fn()}
+          isLoading={props.isLoading}
+          allColumns={allColumns}
+          visibleColumns={props.visibleColumns}
+          onToggleColumn={jest.fn()}
+        />
+      </FakeContextProvider>
+    );
+
+    const { rerender } = render(
+      renderDropdown({
+        anchor: anchorEl,
+        isLoading: true,
+        visibleColumns: ['col1'],
+      }),
+    );
+    expect(screen.queryByTestId('menu-item-mock')).not.toBeInTheDocument();
+
+    rerender(
+      renderDropdown({
+        anchor: anchorEl,
+        isLoading: false,
+        visibleColumns: ['col3'],
+      }),
+    );
+    expect(
+      screen.getAllByTestId('menu-item-mock').map((el) => el.textContent),
+    ).toEqual(['Column 3', 'Column 1', 'Column 2']);
+
+    rerender(
+      renderDropdown({
+        anchor: anchorEl,
+        isLoading: false,
+        visibleColumns: ['col2', 'col3'],
+      }),
+    );
+    expect(
+      screen.getAllByTestId('menu-item-mock').map((el) => el.textContent),
+    ).toEqual(['Column 3', 'Column 1', 'Column 2']);
+
+    rerender(
+      renderDropdown({
+        anchor: null,
+        isLoading: false,
+        visibleColumns: ['col2', 'col3'],
+      }),
+    );
+    rerender(
+      renderDropdown({
+        anchor: anchorEl,
+        isLoading: false,
+        visibleColumns: ['col2', 'col3'],
+      }),
+    );
+    expect(
+      screen.getAllByTestId('menu-item-mock').map((el) => el.textContent),
+    ).toEqual(['Column 2', 'Column 3', 'Column 1']);
+  });
+
+  it('keeps newly added columns and filtered-column snapshots consistent while open', () => {
+    const anchorEl = document.createElement('div');
+    const baseColumns = [
+      { id: 'col1', label: 'Column 1' },
+      { id: 'col2', label: 'Column 2', isHighlighted: true },
+      { id: 'col3', label: 'Column 3' },
+    ];
+
+    const renderDropdown = (props: {
+      anchor: HTMLElement | null;
+      allColumns: { id: string; label: string; isHighlighted?: boolean }[];
+      visibleColumns: string[];
+    }) => (
+      <FakeContextProvider>
+        <ColumnsManageDropDown
+          anchorEl={props.anchor}
+          setAnchorEl={jest.fn()}
+          allColumns={props.allColumns}
+          visibleColumns={props.visibleColumns}
+          onToggleColumn={jest.fn()}
+        />
+      </FakeContextProvider>
+    );
+
+    const { rerender } = render(
+      renderDropdown({
+        anchor: anchorEl,
+        allColumns: baseColumns,
+        visibleColumns: ['col2'],
+      }),
+    );
+    expect(
+      screen.getAllByTestId('menu-item-mock').map((el) => el.textContent),
+    ).toEqual(['Column 2 *', 'Column 1', 'Column 3']);
+
+    // Unchecking filtered col2 and appending col4 while open keeps existing order and adds col4 below.
+    rerender(
+      renderDropdown({
+        anchor: anchorEl,
+        allColumns: [...baseColumns, { id: 'col4', label: 'Column 4' }],
+        visibleColumns: ['col3'],
+      }),
+    );
+    const itemsWhileOpen = screen.getAllByTestId('menu-item-mock');
+    expect(itemsWhileOpen.map((el) => el.textContent)).toEqual([
+      'Column 2 *',
+      'Column 1',
+      'Column 3',
+      'Column 4',
+    ]);
+    expect(itemsWhileOpen[0]).toHaveAttribute('data-selected', 'false');
+    expect(itemsWhileOpen[2]).toHaveAttribute('data-selected', 'true');
+
+    // Reopening keeps highlighted col2 * and checked col3 in the top partition.
+    rerender(
+      renderDropdown({
+        anchor: null,
+        allColumns: [...baseColumns, { id: 'col4', label: 'Column 4' }],
+        visibleColumns: ['col3'],
+      }),
+    );
+    rerender(
+      renderDropdown({
+        anchor: anchorEl,
+        allColumns: [...baseColumns, { id: 'col4', label: 'Column 4' }],
+        visibleColumns: ['col3'],
+      }),
+    );
+    expect(
+      screen.getAllByTestId('menu-item-mock').map((el) => el.textContent),
+    ).toEqual(['Column 2 *', 'Column 3', 'Column 1', 'Column 4']);
+  });
 });

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useFleetAnalytics } from '@/fleet/hooks/use_fleet_analytics';
 import { OptionValue } from '@/fleet/types/option';
@@ -24,6 +24,11 @@ import { OptionsMenu } from '../filter_dropdown/options_menu';
 import { OptionsDropdown } from '../options_dropdown';
 
 import { ColumnOption } from './use_mrt_column_management';
+
+const createPinnedColumnIds = (
+  selected: ReadonlySet<string>,
+  temporary: ReadonlySet<string>,
+): Set<string> => new Set([...selected, ...temporary]);
 
 interface ColumnsManageDropDownProps {
   isLoading?: boolean;
@@ -116,12 +121,45 @@ export function ColumnsManageDropDown({
     [columns],
   );
 
+  // Snapshot the top-partition column IDs when the popover opens (once loaded)
+  // so toggling checkboxes does not jump rows under the cursor until reopened.
+  const isOpen = Boolean(anchorEl);
+  const [pinnedColumnIds, setPinnedColumnIds] = useState<Set<string> | null>(
+    () =>
+      isOpen && !isLoading
+        ? createPinnedColumnIds(selectedColumns, effectiveTemporaryColumns)
+        : null,
+  );
+
+  let activePinnedColumnIds = pinnedColumnIds;
+  if (!isOpen && pinnedColumnIds !== null) {
+    setPinnedColumnIds(null);
+    activePinnedColumnIds = null;
+  } else if (isOpen && !isLoading && pinnedColumnIds === null) {
+    activePinnedColumnIds = createPinnedColumnIds(
+      selectedColumns,
+      effectiveTemporaryColumns,
+    );
+    setPinnedColumnIds(activePinnedColumnIds);
+  }
+
+  const partitionedDefaultColumns = useMemo(() => {
+    const pinnedIds = activePinnedColumnIds;
+    if (!pinnedIds) {
+      return defaultSortedColumns;
+    }
+    const [pass, fail] = partition(defaultSortedColumns, (x) =>
+      pinnedIds.has(x.el.value),
+    );
+    return [...pass, ...fail];
+  }, [defaultSortedColumns, activePinnedColumnIds]);
+
   return (
     <OptionsDropdown
       sx={{ width: '500px' }}
       onClose={() => setAnchorEl(null)}
       anchorEl={anchorEl}
-      open={!!anchorEl}
+      open={isOpen}
       anchorOrigin={{
         vertical: 'bottom',
         horizontal: 'right',
@@ -137,35 +175,22 @@ export function ColumnsManageDropDown({
           return <MenuSkeleton itemCount={columns.length} maxHeight={200} />;
         }
 
-        const hasSearchQuery = searchQuery.trim().length > 0;
-
-        const sortedColumns = hasSearchQuery
-          ? fuzzySort(searchQuery)(
-              columns,
-              (x: OptionValue) => x.label,
-              (x: OptionValue) => x.value,
-            )
-              .filter((item) => item.score > 0)
-              .map((item) => ({
-                ...item,
-                el: {
-                  ...item.el,
-                  isSignificant: item.score > 0,
-                },
-              }))
-          : defaultSortedColumns;
-
-        const finalSortedColumns = hasSearchQuery
-          ? sortedColumns
-          : (() => {
-              const [pass, fail] = partition(
-                sortedColumns,
-                (x) =>
-                  selectedColumns.has(x.el.value) ||
-                  effectiveTemporaryColumns.has(x.el.value),
-              );
-              return [...pass, ...fail];
-            })();
+        const finalSortedColumns =
+          searchQuery.trim().length > 0
+            ? fuzzySort(searchQuery)(
+                columns,
+                (x: OptionValue) => x.label,
+                (x: OptionValue) => x.value,
+              )
+                .filter((item) => item.score > 0)
+                .map((item) => ({
+                  ...item,
+                  el: {
+                    ...item.el,
+                    isSignificant: item.score > 0,
+                  },
+                }))
+            : partitionedDefaultColumns;
 
         return (
           <OptionsMenu
