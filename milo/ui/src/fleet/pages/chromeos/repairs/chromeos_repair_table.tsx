@@ -136,7 +136,6 @@ export const ChromeOSRepairTable = ({
       enableSorting: false,
       enablePagination: false,
       enableTopToolbar: false,
-      enableColumnVirtualization: process.env.NODE_ENV !== 'test',
       state: {
         sorting,
         columnSizing,

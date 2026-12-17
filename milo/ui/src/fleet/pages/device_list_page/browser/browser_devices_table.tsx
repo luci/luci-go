@@ -231,7 +231,6 @@ export const BrowserDevicesTable = ({
       onRowSelectionChange: setRowSelection,
       onSortingChange,
       enablePagination: false,
-      enableColumnVirtualization: process.env.NODE_ENV !== 'test',
       filterValues,
       state: {
         rowSelection,

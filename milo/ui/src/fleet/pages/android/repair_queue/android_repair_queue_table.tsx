@@ -135,7 +135,6 @@ export const AndroidRepairQueueTable = ({
       getRowId: getAndroidRepairQueueRowId,
       enablePagination: false,
       enableTopToolbar: false,
-      enableColumnVirtualization: process.env.NODE_ENV !== 'test',
       state: {
         columnSizing,
         columnOrder: columns.map((col) => col.id || ''),

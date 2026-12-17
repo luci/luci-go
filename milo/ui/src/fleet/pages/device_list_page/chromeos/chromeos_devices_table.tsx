@@ -251,7 +251,6 @@ export const ChromeOSTable = ({ mrtColumnManager }: ChromeOSTableProps) => {
       onRowSelectionChange: setRowSelection,
       onSortingChange,
       enablePagination: false,
-      enableColumnVirtualization: process.env.NODE_ENV !== 'test',
       filterValues: filterCategoryDatas.filterValues,
       state: {
         rowSelection,
