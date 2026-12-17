@@ -15,6 +15,7 @@
 import { useParams } from 'react-router';
 
 import { RequireLogin } from '@/crystal_ball/components';
+import { DashboardIdGuard } from '@/crystal_ball/pages/dashboard_page/dashboard_id_guard';
 import { DashboardView } from '@/crystal_ball/pages/dashboard_page/dashboard_view';
 import { TrimmedDashboardIdRedirect } from '@/crystal_ball/pages/dashboard_page/trimmed_dashboard_id_redirect';
 
@@ -34,7 +35,9 @@ export function Component() {
   return (
     <RequireLogin>
       <TrimmedDashboardIdRedirect>
-        <DashboardPage />
+        <DashboardIdGuard>
+          <DashboardPage />
+        </DashboardIdGuard>
       </TrimmedDashboardIdRedirect>
     </RequireLogin>
   );

@@ -28,6 +28,7 @@ import {
   WrapperQueryOptions,
 } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
+import { toResourcePath } from '@/crystal_ball/utils';
 import {
   CreateDashboardCollectionRequest,
   DashboardCollection,
@@ -58,7 +59,7 @@ export const listDashboardCollectionsQueryKey = () => [
 export const getDashboardCollectionQueryKey = (name: string) => [
   'gapi',
   'GET',
-  `${BASE_PATH}/${name}`,
+  `${BASE_PATH}/${toResourcePath(name)}`,
 ];
 
 /**
@@ -119,7 +120,7 @@ export const useGetDashboardCollection = (
   return useGapiQuery<DashboardCollection | undefined>(
     {
       method: 'GET',
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
     },
     options,
   );
@@ -194,7 +195,7 @@ export const useUpdateDashboardCollection = (
         updateMask: request.updateMask?.join(','),
         validateOnly: request.validateOnly,
       },
-      path: `${BASE_PATH}/${request.dashboardCollection?.name ?? ''}`,
+      path: `${BASE_PATH}/${toResourcePath(request.dashboardCollection?.name ?? '')}`,
     }),
     options,
   );
@@ -227,7 +228,7 @@ export const useDeleteDashboardCollection = (
         requestId: request.requestId,
         validateOnly: request.validateOnly,
       },
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
     }),
     options,
   );
@@ -261,7 +262,7 @@ export const useUndeleteDashboardCollection = (
       },
       method: 'POST',
       params: {},
-      path: `${BASE_PATH}/${request.name}:undelete`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}:undelete`,
     }),
     options,
   );

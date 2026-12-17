@@ -28,6 +28,7 @@ import {
   WrapperQueryOptions,
 } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
+import { toResourcePath } from '@/crystal_ball/utils';
 import {
   CreateDashboardStateRequest,
   DashboardState,
@@ -70,7 +71,7 @@ export const listDashboardStatesQueryKey = () => [
 export const getDashboardStateQueryKey = (name: string) => [
   'gapi',
   'GET',
-  `${BASE_PATH}/${name}`,
+  `${BASE_PATH}/${toResourcePath(name)}`,
 ];
 
 /**
@@ -130,7 +131,7 @@ export const useGetDashboardState = (
 ): UseQueryResult<DashboardState | undefined> => {
   return useGapiQuery<DashboardState | undefined>(
     {
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
       method: 'GET',
     },
     options,
@@ -199,7 +200,7 @@ export const useUpdateDashboardState = (
     TypedDashboardStateOperation
   >(
     (request) => ({
-      path: `${BASE_PATH}/${request.dashboardState?.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.dashboardState?.name ?? '')}`,
       method: 'PATCH',
       body: request.dashboardState,
       params: {
@@ -233,7 +234,7 @@ export const useDeleteDashboardState = (
     TypedDashboardStateOperation
   >(
     (request) => ({
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
       method: 'DELETE',
       params: {
         etag: request.etag,
@@ -267,7 +268,7 @@ export const useUndeleteDashboardState = (
     TypedDashboardStateOperation
   >(
     (request) => ({
-      path: `${BASE_PATH}/${request.name}:undelete`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}:undelete`,
       method: 'POST',
       body: {
         etag: request.etag,
@@ -292,7 +293,7 @@ export const useListDashboardStateRevisions = (
 ): UseQueryResult<ListDashboardStateRevisionsResponse> => {
   return useGapiQuery<ListDashboardStateRevisionsResponse>(
     {
-      path: `${BASE_PATH}/${request.name}/revisions`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}/revisions`,
       method: 'GET',
       params: {
         pageSize: request.pageSize,
@@ -315,7 +316,7 @@ export const useGetDashboardStateRevision = (
 ): UseQueryResult<DashboardState> => {
   return useGapiQuery<DashboardState>(
     {
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
       method: 'GET',
     },
     options,
@@ -339,7 +340,7 @@ export const useRollbackDashboardState = (
 ): UseMutationResult<DashboardState, Error, RollbackDashboardStateRequest> => {
   return useGapiMutation<RollbackDashboardStateRequest, DashboardState>(
     (request) => ({
-      path: `${BASE_PATH}/${request.name}:rollback`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}:rollback`,
       method: 'POST',
       body: {
         etag: request.etag,
@@ -391,7 +392,7 @@ export const useStarDashboardState = (
 ): UseMutationResult<DashboardState, Error, StarDashboardRequest> => {
   return useGapiMutation<StarDashboardRequest, DashboardState>(
     (request) => ({
-      path: `${BASE_PATH}/${request.name}:star`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}:star`,
       method: 'POST',
       body: {},
     }),
@@ -409,7 +410,7 @@ export const useUnstarDashboardState = (
 ): UseMutationResult<DashboardState, Error, UnstarDashboardRequest> => {
   return useGapiMutation<UnstarDashboardRequest, DashboardState>(
     (request) => ({
-      path: `${BASE_PATH}/${request.name}:unstar`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}:unstar`,
       method: 'POST',
       body: {},
     }),
@@ -440,7 +441,7 @@ export const useSummarizeDashboardState = (
     const { name, ...body } = request;
     return {
       path: name
-        ? `${BASE_PATH}/${name}:summarize`
+        ? `${BASE_PATH}/${toResourcePath(name)}:summarize`
         : `${BASE_PATH}:summarizeDashboardState`,
       method: 'POST',
       body,
@@ -471,7 +472,7 @@ export const useSummarizeDashboardWidget = (
     const { name, ...body } = request;
     return {
       path: name
-        ? `${BASE_PATH}/${name}:summarizeDashboardWidget`
+        ? `${BASE_PATH}/${toResourcePath(name)}:summarizeDashboardWidget`
         : `${BASE_PATH}:summarizeDashboardWidget`,
       method: 'POST',
       body,

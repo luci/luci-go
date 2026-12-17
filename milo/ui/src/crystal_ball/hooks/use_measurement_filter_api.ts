@@ -17,6 +17,7 @@ import { UseQueryResult } from '@tanstack/react-query';
 import { useGapiQuery } from '@/common/hooks/gapi_query/gapi_query';
 import { WrapperQueryOptions } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
+import { toResourcePath } from '@/crystal_ball/utils';
 import {
   ListMeasurementFilterColumnsRequest,
   ListMeasurementFilterColumnsResponse,
@@ -36,7 +37,7 @@ export const useListMeasurementFilterColumns = (
 ): UseQueryResult<ListMeasurementFilterColumnsResponse> => {
   return useGapiQuery<ListMeasurementFilterColumnsResponse>(
     {
-      path: `${BASE_PATH}/${request.parent}/measurementFilterColumns`,
+      path: `${BASE_PATH}/${toResourcePath(request.parent)}/measurementFilterColumns`,
       method: 'GET',
       params: {
         pageSize: request.pageSize,
@@ -59,7 +60,7 @@ export const useSuggestMeasurementFilterValues = (
 ): UseQueryResult<SuggestMeasurementFilterValuesResponse> => {
   return useGapiQuery<SuggestMeasurementFilterValuesResponse>(
     {
-      path: `${BASE_PATH}/${request.parent}/measurementFilterColumns:suggestValues`,
+      path: `${BASE_PATH}/${toResourcePath(request.parent)}/measurementFilterColumns:suggestValues`,
       method: 'GET',
       params: {
         column: request.column,

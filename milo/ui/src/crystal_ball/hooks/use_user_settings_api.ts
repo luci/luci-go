@@ -24,6 +24,7 @@ import {
 } from '@/common/hooks/gapi_query/gapi_query';
 import { WrapperQueryOptions } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
+import { toResourcePath } from '@/crystal_ball/utils';
 import {
   GetUserSettingsRequest,
   UpdateUserSettingsRequest,
@@ -37,7 +38,7 @@ import {
 export const getUserSettingsQueryKey = (name: string) => [
   'gapi',
   'GET',
-  `${BASE_PATH}/${name}`,
+  `${BASE_PATH}/${toResourcePath(name)}`,
 ];
 
 /**
@@ -52,7 +53,7 @@ export const useGetUserSettings = (
 ): UseQueryResult<UserSettings> => {
   return useGapiQuery<UserSettings>(
     {
-      path: `${BASE_PATH}/${request.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.name)}`,
       method: 'GET',
     },
     options,
@@ -69,7 +70,7 @@ export const useUpdateUserSettings = (
 ): UseMutationResult<UserSettings, Error, UpdateUserSettingsRequest> => {
   return useGapiMutation<UpdateUserSettingsRequest, UserSettings>(
     (request) => ({
-      path: `${BASE_PATH}/${request.userSettings?.name}`,
+      path: `${BASE_PATH}/${toResourcePath(request.userSettings?.name ?? '')}`,
       method: 'PATCH',
       body: request.userSettings,
       params: {

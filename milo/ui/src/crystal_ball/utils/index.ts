@@ -21,6 +21,7 @@ export * from './filter_utils';
 export * from './markdown_utils';
 export * from './match_type_utils';
 export * from './raw_samples_utils';
+export * from './resource_name';
 export * from './string';
 export * from './unit_scaling';
 export * from './widget_utils';

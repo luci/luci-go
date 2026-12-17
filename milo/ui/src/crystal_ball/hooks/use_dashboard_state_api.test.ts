@@ -181,6 +181,25 @@ describe('use_dashboard_state_api', () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(result.current.data).toEqual(sampleDashboardState);
     });
+
+    it('should percent-encode the resource name so it cannot add query parameters', () => {
+      mockedUseGapiQuery.mockReturnValue(
+        createMockQueryResult(sampleDashboardState),
+      );
+      renderHook(
+        () =>
+          useGetDashboardState({ name: 'dashboardStates/test-id?fields=name' }),
+        { wrapper: FakeContextProvider },
+      );
+
+      expect(mockedUseGapiQuery).toHaveBeenCalledWith(
+        {
+          path: `${BASE_PATH}/dashboardStates/test-id%3Ffields%3Dname`,
+          method: 'GET',
+        },
+        undefined,
+      );
+    });
   });
 
   describe('useListDashboardStates', () => {

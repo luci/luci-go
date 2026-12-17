@@ -17,7 +17,7 @@ import { UseQueryResult, QueryKey } from '@tanstack/react-query';
 import { useGapiQuery } from '@/common/hooks/gapi_query/gapi_query';
 import { WrapperQueryOptions } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
-import { normalizeRequestFilters } from '@/crystal_ball/utils';
+import { normalizeRequestFilters, toResourcePath } from '@/crystal_ball/utils';
 import {
   FetchDashboardWidgetDataRequest,
   FetchDashboardWidgetDataResponse,
@@ -63,7 +63,7 @@ export const useFetchDashboardWidgetData = (
   options?: WrapperQueryOptions<FetchDashboardWidgetDataResponse>,
 ): UseQueryResult<FetchDashboardWidgetDataResponse> => {
   const path = request.name
-    ? `${BASE_PATH}/${request.name}:fetchDashboardWidgetData`
+    ? `${BASE_PATH}/${toResourcePath(request.name)}:fetchDashboardWidgetData`
     : `${BASE_PATH}/dashboardStates:fetchDashboardWidgetData`;
 
   const { name: _name, ...body } = request;
@@ -93,7 +93,7 @@ export const useFetchWidgetRawSamples = (
   options?: WrapperQueryOptions<FetchWidgetRawSamplesResponse>,
 ): UseQueryResult<FetchWidgetRawSamplesResponse> => {
   const path = request.name
-    ? `${BASE_PATH}/${request.name}:fetchWidgetRawSamples`
+    ? `${BASE_PATH}/${toResourcePath(request.name)}:fetchWidgetRawSamples`
     : `${BASE_PATH}/dashboardStates:fetchWidgetRawSamples`;
 
   const { name: _name, ...body } = request;
