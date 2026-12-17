@@ -151,7 +151,7 @@ export const enableAndroidHealth = createFleetFeatureFlag({
   name: 'android-health',
   percentage: {
     dev: 100,
-    prod: 0,
+    prod: 100,
   },
   trackingBug: '525089400',
   allowedEnvironments: ['dev', 'prod'],
