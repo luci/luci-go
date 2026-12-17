@@ -154,6 +154,10 @@ type SearchBuildsRequest struct {
 	// Number of builds to return.
 	// Defaults to 100.
 	// Any value >1000 is interpreted as 1000.
+	//
+	// A response may have fewer builds than this even if there are more builds
+	// to return, e.g. if the builds are large. Whether there are more is told by
+	// SearchBuildsResponse.next_page_token.
 	PageSize int32 `protobuf:"varint,101,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// Value of SearchBuildsResponse.next_page_token from the previous response.
 	// Use it to continue searching.

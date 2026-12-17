@@ -17,6 +17,8 @@ package rpc
 import (
 	"context"
 
+	"google.golang.org/protobuf/proto"
+
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/grpc/appstatus"
 	"go.chromium.org/luci/server/auth/realms"
@@ -28,6 +30,23 @@ import (
 	pb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/buildbucket/protoutil"
 )
+
+// maxSearchResponseSize is the limit on the total size of the builds in a
+// SearchBuilds response, in bytes of their binary encoding.
+//
+// A page has a limited number of builds, but their size varies a lot: it
+// depends on the requested mask and on what the builds have (properties,
+// steps, etc.). pRPC doesn't send a response that exceeds the response size
+// limit of the client, which is 32 MiB by default. The request fails instead,
+// and it keeps failing on retries. A shorter page with a page token lets the
+// client proceed.
+//
+// The limit is that much lower than 32 MiB because of clients that ask for
+// JSON. A JSON response can be up to 6 times larger than a binary one: this
+// is how much a string made of characters that JSON has to escape grows, e.g.
+// "\u0001" for a control character. Builds that mostly consist of steps grow
+// about 3 times, due to field names, timestamps and enums.
+const maxSearchResponseSize = 5 * 1024 * 1024
 
 // validateChange validates the given Gerrit change.
 func validateChange(ch *pb.GerritChange) error {
@@ -145,6 +164,13 @@ func (*Builds) SearchBuilds(ctx context.Context, req *pb.SearchBuildsRequest) (*
 		return nil, err
 	}
 
+	// Remember the IDs of the builds for limitResponseSize: LoadBuildDetails
+	// clears them if the mask doesn't include them.
+	buildIDs := make([]int64, len(rsp.Builds))
+	for i, b := range rsp.Builds {
+		buildIDs[i] = b.Id
+	}
+
 	bucketPermCache := make(map[string]realms.Permission)
 	err = model.LoadBuildDetails(ctx, mask, func(b *pb.Build) error {
 		return perm.RedactBuild(ctx, bucketPermCache, b)
@@ -152,5 +178,29 @@ func (*Builds) SearchBuilds(ctx context.Context, req *pb.SearchBuildsRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	limitResponseSize(rsp, buildIDs, maxSearchResponseSize)
 	return rsp, nil
+}
+
+// limitResponseSize drops builds from the end of the response until the total
+// size of the remaining ones is within maxSize, and sets the next page token
+// to continue the search from the first dropped build.
+//
+// buildIDs are the IDs of the builds in the response, in the same order. The
+// builds themselves may have no IDs, depending on the mask.
+//
+// The first build is never dropped, whatever its size is: a response without
+// builds wouldn't let the client make progress.
+func limitResponseSize(rsp *pb.SearchBuildsResponse, buildIDs []int64, maxSize int) {
+	size := 0
+	for i, b := range rsp.Builds {
+		size += proto.Size(b)
+		if size > maxSize && i > 0 {
+			// Let GC collect the dropped builds while the response is sent.
+			clear(rsp.Builds[i:])
+			rsp.Builds = rsp.Builds[:i]
+			rsp.NextPageToken = search.PageToken(buildIDs[i-1])
+			return
+		}
+	}
 }

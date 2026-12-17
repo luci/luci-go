@@ -188,6 +188,10 @@ message SearchBuildsRequest {
   // Number of builds to return.
   // Defaults to 100.
   // Any value >1000 is interpreted as 1000.
+  //
+  // A response may have fewer builds than this even if there are more builds
+  // to return, e.g. if the builds are large. Whether there are more is told by
+  // SearchBuildsResponse.next_page_token.
   int32 page_size = 101;
 
   // Value of SearchBuildsResponse.next_page_token from the previous response.

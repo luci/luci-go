@@ -53,6 +53,12 @@ var (
 	PageTokenRegex = regexp.MustCompile(`^id>\d+$`)
 )
 
+// PageToken returns a page token to continue a search after the build with
+// the given ID.
+func PageToken(lastBuildID int64) string {
+	return fmt.Sprintf("id>%d", lastBuildID)
+}
+
 // Query is the intermediate to store the arguments for ds search query.
 type Query struct {
 	Builder           *pb.BuilderID
@@ -313,7 +319,7 @@ func (q *Query) fetchOnBuild(ctx context.Context) (*pb.SearchBuildsResponse, err
 	}
 
 	if len(rsp.Builds) == int(q.PageSize) {
-		rsp.NextPageToken = fmt.Sprintf("id>%d", rsp.Builds[q.PageSize-1].Id)
+		rsp.NextPageToken = PageToken(rsp.Builds[q.PageSize-1].Id)
 	}
 
 	return rsp, nil
@@ -427,7 +433,7 @@ func (q *Query) fetchOnTagIndex(ctx context.Context) (*pb.SearchBuildsResponse, 
 		Builds: results,
 	}
 	if len(results) == int(q.PageSize) && lastConsideredEntry != nil {
-		rsp.NextPageToken = fmt.Sprintf("id>%d", lastConsideredEntry.BuildID)
+		rsp.NextPageToken = PageToken(lastConsideredEntry.BuildID)
 	}
 	return rsp, nil
 }
