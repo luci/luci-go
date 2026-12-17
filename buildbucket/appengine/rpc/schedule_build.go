@@ -263,6 +263,7 @@ var prohibitedProperties = [][]string{
 	{"$recipe_engine/buildbucket"},
 	{"$recipe_engine/runtime", "is_experimental"},
 	{"$recipe_engine/runtime", "is_luci"},
+	{"$recipe_engine/step"},
 	{"branch"},
 	{"buildbucket"},
 	{"buildername"},

@@ -6809,19 +6809,35 @@ func TestScheduleBuild(t *testing.T) {
 
 		t.Run("properties", func(t *testing.T) {
 			t.Run("prohibited", func(t *testing.T) {
-				ctx := setup()
-				req := &pb.ScheduleBuildRequest{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"buildbucket": {
-								Kind: &structpb.Value_StringValue{},
-							},
-						},
+				cases := []struct {
+					name    string
+					props   map[string]any
+					wantErr string
+				}{
+					{
+						name:    "buildbucket",
+						props:   map[string]any{"buildbucket": ""},
+						wantErr: `properties: "buildbucket" must not be specified`,
 					},
-					TemplateBuildId: 1,
+					{
+						name:    "$recipe_engine/step",
+						props:   map[string]any{"$recipe_engine/step": map[string]any{"prefix_path": []any{"foo"}}},
+						wantErr: `properties: "$recipe_engine/step" must not be specified`,
+					},
 				}
-				err := validateSchedule(ctx, req, nil, nil)
-				assert.Loosely(t, err, should.ErrLike("must not be specified"))
+				for _, tc := range cases {
+					t.Run(tc.name, func(t *testing.T) {
+						ctx := setup()
+						props, err := structpb.NewStruct(tc.props)
+						assert.NoErr(t, err)
+						req := &pb.ScheduleBuildRequest{
+							Properties:      props,
+							TemplateBuildId: 1,
+						}
+						err = validateSchedule(ctx, req, nil, nil)
+						assert.ErrIsLike(t, err, tc.wantErr)
+					})
+				}
 			})
 
 			t.Run("ok", func(t *testing.T) {
