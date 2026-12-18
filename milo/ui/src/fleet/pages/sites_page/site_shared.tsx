@@ -251,8 +251,6 @@ export const SitePhotoCarousel = ({
   );
 };
 
-export { SiteCodeBadge } from './site_links';
-
 export interface SiteMoreMenuProps {
   readonly site: PhysicalSite;
   readonly onDelete: (site: PhysicalSite) => void;

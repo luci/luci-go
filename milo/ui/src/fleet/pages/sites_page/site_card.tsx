@@ -30,10 +30,18 @@ import * as tk from '@/fleet/theme/tokens';
 import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
 import { PhysicalSite } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { formatSiteUpdatedAt, isPteSite } from './site_helpers';
-import { SiteLabstopLink } from './site_links';
+import {
+  formatSiteUpdatedAt,
+  getSiteDisplayTitle,
+  isPteSite,
+} from './site_helpers';
+import {
+  SiteCampusMapsLink,
+  SiteLabstopLink,
+  SiteMetroTag,
+} from './site_links';
 import { SitePlatformRollup } from './site_platform_rollup';
-import { SiteCodeBadge, SiteMoreMenu, SitePhotoCarousel } from './site_shared';
+import { SiteMoreMenu, SitePhotoCarousel } from './site_shared';
 
 export interface SiteCardProps {
   readonly site: PhysicalSite;
@@ -63,8 +71,8 @@ const titleRowSx = {
   flexWrap: 'nowrap',
 } as const;
 const titleLinkSx = {
+  display: 'block',
   minWidth: 0,
-  flex: 1,
   ...focusRingSx,
   borderRadius: tk.radii.sm,
 } as const;
@@ -89,9 +97,14 @@ const cardCarouselSx = { borderBottom: tk.borders.divider } as const;
 export const SiteCard = (props: SiteCardProps) => {
   const { site, searchQuery, onEdit, onManagePhotos, onDelete } = props;
   const trimmedQuery = searchQuery?.trim() ?? '';
-  const nameMatchIdx = trimmedQuery
-    ? fuzzySubstring(trimmedQuery, site.name)[1]
+  const { primaryTitle, subtitle, metroTags } = getSiteDisplayTitle(site);
+  const titleMatchIdx = trimmedQuery
+    ? fuzzySubstring(trimmedQuery, primaryTitle)[1]
     : undefined;
+  const subtitleMatchIdx =
+    trimmedQuery && subtitle
+      ? fuzzySubstring(trimmedQuery, subtitle)[1]
+      : undefined;
   const formattedUpdatedAt = formatSiteUpdatedAt(site.updatedAt);
   const detailsUrl = generateSiteDetailsURL(site.id);
 
@@ -109,29 +122,79 @@ export const SiteCard = (props: SiteCardProps) => {
       />
 
       <Box sx={cardBodySx}>
-        <Box sx={{ ...rowBetweenSx, minHeight: 32 }}>
-          <Box sx={titleRowSx}>
-            <PlaceOutlinedIcon sx={placeIconSx} />
-            <Tooltip title={site.name} enterDelay={500}>
-              <Link
-                component={RouterLink}
-                to={detailsUrl}
-                underline="hover"
-                color="inherit"
-                sx={titleLinkSx}
-              >
-                <HighlightCharacter
-                  variant="subtitle1"
-                  component="h2"
-                  aria-label={site.name}
-                  highlightVariant="background"
-                  highlightIndexes={nameMatchIdx}
-                  sx={{ fontWeight: 600 }}
+        <Box sx={{ ...rowBetweenSx, alignItems: 'flex-start', minHeight: 32 }}>
+          <Box sx={{ ...titleRowSx, alignItems: 'flex-start' }}>
+            <PlaceOutlinedIcon sx={{ ...placeIconSx, mt: 0.375 }} />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Tooltip title={primaryTitle} enterDelay={500}>
+                <Link
+                  component={RouterLink}
+                  to={detailsUrl}
+                  underline="hover"
+                  color="inherit"
+                  sx={titleLinkSx}
                 >
-                  {site.name}
-                </HighlightCharacter>
-              </Link>
-            </Tooltip>
+                  <HighlightCharacter
+                    variant="subtitle1"
+                    component="h2"
+                    aria-label={primaryTitle}
+                    highlightVariant="background"
+                    highlightIndexes={titleMatchIdx}
+                    sx={{
+                      fontWeight: 600,
+                      fontFamily: tk.fontFamilies.mono,
+                    }}
+                  >
+                    {primaryTitle}
+                  </HighlightCharacter>
+                </Link>
+              </Tooltip>
+              {(subtitle || metroTags.length > 0) && (
+                <Box sx={{ ...actionRowSx, gap: 0.75, minWidth: 0 }}>
+                  {subtitle && (
+                    <Tooltip title={subtitle} enterDelay={500}>
+                      <Box tabIndex={0} sx={{ minWidth: 0 }}>
+                        <HighlightCharacter
+                          variant="caption"
+                          component="p"
+                          highlightVariant="background"
+                          highlightIndexes={subtitleMatchIdx}
+                          sx={{
+                            color: tk.fleetColors.textSecondary,
+                            display: 'block',
+                          }}
+                        >
+                          {subtitle}
+                        </HighlightCharacter>
+                      </Box>
+                    </Tooltip>
+                  )}
+                  {metroTags.map((metro, idx) => (
+                    <Box
+                      key={metro}
+                      component="span"
+                      sx={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 0.75,
+                      }}
+                    >
+                      {(subtitle || idx > 0) && (
+                        <Typography
+                          component="span"
+                          variant="caption"
+                          color="text.disabled"
+                          aria-hidden="true"
+                        >
+                          ·
+                        </Typography>
+                      )}
+                      <SiteMetroTag metro={metro} />
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
           </Box>
           {(onEdit || onDelete) && (
             <Box sx={{ ...actionRowSx, gap: 0.25, flexShrink: 0 }}>
@@ -159,8 +222,8 @@ export const SiteCard = (props: SiteCardProps) => {
         />
 
         <Box sx={footerSx}>
-          <Box sx={{ ...actionRowSx, gap: 1, minWidth: 0 }}>
-            <SiteCodeBadge siteId={site.id} searchQuery={searchQuery} />
+          <Box sx={{ ...actionRowSx, gap: 0.75, minWidth: 0 }}>
+            <SiteCampusMapsLink siteId={site.id} />
             {isPteSite(site) && <SiteLabstopLink siteId={site.id} />}
             {formattedUpdatedAt && (
               <Typography variant="caption" color="text.secondary" noWrap>

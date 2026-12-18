@@ -38,6 +38,7 @@ import {
   getPlatformOverviewCapacity,
   getPlatformRepairsUrl,
   getSharedHostingBadge,
+  getSiteDisplayTitle,
   getSnipItShortlinkLabel,
   isAndroidRepairQueueDefaultSite,
   isPdeioSite,
@@ -993,5 +994,58 @@ describe('site_helpers', () => {
         { hosting: null },
       ).toString(),
     ).toBe('platform=chromeos');
+  });
+
+  it('leads site titles with building code, strips metro suffixes, derives filter metros, and matches metro search', () => {
+    const withSuffixAndFilter = PhysicalSite.fromPartial({
+      id: 'US-TST-SITE1',
+      name: 'Demo Building 1 (TST99)',
+      platformFilters: [
+        {
+          platform: Platform.CHROMEOS,
+          filter: '(labels."zone" = "ZONE_TST99_OS")',
+        },
+      ],
+    });
+    expect(getSiteDisplayTitle(withSuffixAndFilter)).toEqual({
+      primaryTitle: 'US-TST-SITE1',
+      subtitle: 'Demo Building 1',
+      metroTags: ['TST99'],
+    });
+
+    const filterOnlyMetro = PhysicalSite.fromPartial({
+      id: 'US-TST-SITE2',
+      name: 'Demo Building 2',
+      platformFilters: [
+        {
+          platform: Platform.CHROMIUM,
+          filter: '(ufs_zone = "TST42_BROWSER")',
+        },
+      ],
+    });
+    expect(getSiteDisplayTitle(filterOnlyMetro)).toEqual({
+      primaryTitle: 'US-TST-SITE2',
+      subtitle: 'Demo Building 2',
+      metroTags: ['TST42'],
+    });
+
+    expect(
+      filterAndSortSites([withSuffixAndFilter, filterOnlyMetro], 'TST42').map(
+        (s) => s.id,
+      ),
+    ).toEqual(['US-TST-SITE2']);
+
+    const pixelFilterNoise = PhysicalSite.fromPartial({
+      id: 'US-TST-PTE1',
+      name: 'Demo Pixel Lab',
+      platformFilters: [
+        {
+          platform: Platform.PIXEL,
+          filter:
+            '("lab_name" = "dev1-lab" AND "pool" = "pte1" AND "model" = "pxl10")',
+        },
+      ],
+    });
+    expect(getSiteDisplayTitle(pixelFilterNoise).metroTags).toEqual([]);
   });
 });

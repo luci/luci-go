@@ -37,8 +37,21 @@ export const then = {
   async siteCardIsVisible(name: string, id: string) {
     const card = await screen.findByTestId(`site-card-${id}`);
     expect(card).toHaveAttribute('aria-label', name);
-    expect(within(card).getByRole('heading', { name })).toBeInTheDocument();
-    expect(card).toHaveTextContent(id);
+    expect(within(card).getByRole('heading', { name: id })).toBeInTheDocument();
+    expect(card).toHaveTextContent(name);
+  },
+
+  async siteCardHasMetroTag(id: string, metro: string) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    expect(within(card).getByText(metro)).toBeInTheDocument();
+  },
+
+  async siteCardSeparatesMetroTags(id: string, metros: readonly string[]) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    for (const metro of metros) {
+      expect(within(card).getByText(metro)).toBeInTheDocument();
+    }
+    expect(within(card).getAllByText('·')).toHaveLength(metros.length - 1);
   },
 
   async siteCardHighlightsSearchMatch(

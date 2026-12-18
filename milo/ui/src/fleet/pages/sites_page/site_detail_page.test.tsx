@@ -80,8 +80,9 @@ describe('<SiteDetailPage /> (Full Page Integration)', () => {
       { timeout: 5000 },
     );
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Palo Alto EM25' }),
+      screen.getByRole('heading', { level: 1, name: 'US-PAO-EM25' }),
     ).toBeInTheDocument();
+    expect(screen.getByText('Palo Alto EM25')).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: 'Back to physical sites' }),
     ).toHaveAttribute('href', '/ui/fleet/sites');

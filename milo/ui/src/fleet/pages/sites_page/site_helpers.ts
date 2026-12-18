@@ -545,6 +545,56 @@ export function buildPlatformFilters(
   });
 }
 
+const TRAILING_METRO_RE = /\s*\(([A-Z]{2,4}\d{1,3})\)\s*$/;
+const ZONE_METRO_RE =
+  /\bZONE_([A-Z]{2,4}\d{1,3})(?:_|\b)|\b([A-Z]{3}\d{1,3})_[A-Z]+\b/g;
+
+export interface SiteDisplayTitle {
+  readonly primaryTitle: string;
+  readonly subtitle: string | null;
+  readonly metroTags: readonly string[];
+}
+
+export function getSiteDisplayTitle(
+  site: Pick<PhysicalSite, 'id' | 'name' | 'platformFilters'>,
+): SiteDisplayTitle {
+  const id = site.id.trim();
+  const rawName = site.name.trim();
+  const metros = new Set<string>();
+
+  let cleanedName = rawName;
+  const suffixMatch = TRAILING_METRO_RE.exec(cleanedName);
+  if (suffixMatch) {
+    metros.add(suffixMatch[1].toUpperCase());
+    cleanedName = cleanedName.slice(0, suffixMatch.index).trim();
+  }
+
+  for (const entry of site.platformFilters ?? []) {
+    if (entry.platform !== P.CHROMEOS && entry.platform !== P.CHROMIUM) {
+      continue;
+    }
+    const filter = entry.filter?.trim() ?? '';
+    if (!filter) continue;
+    for (const match of filter.matchAll(ZONE_METRO_RE)) {
+      const code = match[1] ?? match[2];
+      if (code) metros.add(code.toUpperCase());
+    }
+  }
+
+  const idTokens = new Set(id.toUpperCase().split('-').filter(Boolean));
+  const metroTags = Array.from(metros)
+    .filter((m) => !idTokens.has(m))
+    .sort();
+
+  const primaryTitle = id || cleanedName || 'Unnamed site';
+  const subtitle =
+    cleanedName && cleanedName.toLowerCase() !== primaryTitle.toLowerCase()
+      ? cleanedName
+      : null;
+
+  return { primaryTitle, subtitle, metroTags };
+}
+
 export function filterAndSortSites(
   sites: readonly PhysicalSite[],
   searchQuery: string,
@@ -552,7 +602,7 @@ export function filterAndSortSites(
   hostingFilter: HostingType | null = null,
 ): PhysicalSite[] {
   const sorted = [...sites].sort(
-    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+    (a, b) => a.id.localeCompare(b.id) || a.name.localeCompare(b.name),
   );
   const selectedSet =
     platformFilter === null
@@ -586,6 +636,9 @@ export function filterAndSortSites(
         (s) =>
           fuzzySubstring(q, s.name)[0] >= 0 ||
           fuzzySubstring(q, s.id)[0] >= 0 ||
+          getSiteDisplayTitle(s).metroTags.some(
+            (m) => fuzzySubstring(q, m)[0] >= 0,
+          ) ||
           (s.platformFilters ?? []).some((e) => {
             if (!e.filter.trim()) return false;
             const b = formatHostingBadge(e.hostingType, e.supportedBy);

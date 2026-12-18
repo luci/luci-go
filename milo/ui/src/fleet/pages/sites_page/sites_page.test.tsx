@@ -71,7 +71,7 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     );
     await then.siteCardHasLink(
       'US-PAO-EM25',
-      '^Palo Alto EM25$',
+      '^US-PAO-EM25$',
       '/ui/fleet/sites/US-PAO-EM25',
     );
     await then.siteCardHasLink(
@@ -268,7 +268,7 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       },
     });
     await then.siteCardIsVisible('Palo Alto EM25', 'EM25');
-    await then.siteCardOrderIs(['Mountain View MTV', 'Palo Alto EM25']);
+    await then.siteCardOrderIs(['Palo Alto EM25', 'Mountain View MTV']);
   });
 
   it('navigates across multiple facility photos in the site card carousel', async () => {
@@ -981,5 +981,59 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       '4 Pixel repairs',
       'View Pixel repair metrics',
     );
+  });
+
+  it('leads site cards with building code, renders metro as a secondary tag, and searches by metro', async () => {
+    given.sites([
+      {
+        id: 'US-TST-SITE1',
+        name: 'Demo Street One (TST99)',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_TST99_OS")',
+          },
+        ],
+      },
+      {
+        id: 'US-TST-SITE2',
+        name: 'Demo Street Two',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "demo-managed")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+
+    await then.siteCardHasMetroTag('US-TST-SITE1', 'TST99');
+    await then.textIsVisible('Demo Street One');
+
+    await when.userSearchesSites('TST99');
+    await then.siteCardHasMetroTag('US-TST-SITE1', 'TST99');
+    then.siteCardIsNotVisible('Demo Street Two');
+  });
+
+  it('separates multiple metro tags with a dot when subtitle is absent', async () => {
+    given.sites([
+      {
+        id: 'US-TST-SITE3',
+        name: 'US-TST-SITE3',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter:
+              '(labels."zone" = "ZONE_TST1_OS" OR labels."zone" = "ZONE_TST2_OS")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+
+    await then.siteCardSeparatesMetroTags('US-TST-SITE3', ['TST1', 'TST2']);
   });
 });

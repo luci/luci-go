@@ -42,12 +42,17 @@ import { SiteDeviceBreakdownSection } from './site_device_breakdown_section';
 import {
   findPhysicalSiteById,
   formatSiteUpdatedAt,
+  getSiteDisplayTitle,
   isPdeioSite,
   isPteSite,
 } from './site_helpers';
-import { SiteLabstopLink } from './site_links';
+import {
+  SiteCampusMapsLink,
+  SiteLabstopLink,
+  SiteMetroTag,
+} from './site_links';
 import { SitePlatformSummary } from './site_platform_summary';
-import { SiteCodeBadge, SiteCrudDialogs, SiteMoreMenu } from './site_shared';
+import { SiteCrudDialogs, SiteMoreMenu } from './site_shared';
 import * as st from './site_styles';
 import { usePhysicalSites, useSitePlatformMetrics } from './use_physical_sites';
 import { useSiteCrudDialogs } from './use_site_crud_dialogs';
@@ -66,6 +71,7 @@ export const SiteDetailPage = () => {
     onDeleted: () => navigate(backToSitesUrl, { replace: true }),
   });
   const rollup = useSitePlatformMetrics(site?.platformFilters, site?.id);
+  const displayTitle = site ? getSiteDisplayTitle(site) : null;
   const updated = formatSiteUpdatedAt(site?.updatedAt);
   const breakdownNav = useSiteBreakdownUrlState(site?.platformFilters);
 
@@ -97,10 +103,29 @@ export const SiteDetailPage = () => {
                 <ArrowBackIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Typography variant="h5" component="h1" noWrap>
-              {site ? site.name : siteId || 'Site details'}
+            <Typography
+              variant="h5"
+              component="h1"
+              noWrap
+              sx={
+                site
+                  ? { fontFamily: tk.fontFamilies.mono, fontWeight: 600 }
+                  : undefined
+              }
+            >
+              {displayTitle
+                ? displayTitle.primaryTitle
+                : siteId || 'Site details'}
             </Typography>
-            {site && <SiteCodeBadge siteId={site.id} />}
+            {displayTitle?.subtitle && (
+              <Typography variant="body2" color="text.secondary" noWrap>
+                {displayTitle.subtitle}
+              </Typography>
+            )}
+            {displayTitle?.metroTags.map((metro) => (
+              <SiteMetroTag key={metro} metro={metro} />
+            ))}
+            {site && <SiteCampusMapsLink siteId={site.id} />}
             {site && isPteSite(site) && <SiteLabstopLink siteId={site.id} />}
             {updated && (
               <Typography variant="caption" color="text.secondary">
