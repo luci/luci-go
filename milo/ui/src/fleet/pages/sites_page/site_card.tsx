@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { Box, IconButton, Link, Tooltip, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router';
 
 import { HighlightCharacter } from '@/fleet/components/highlight_character';
+import { generateSiteDetailsURL } from '@/fleet/constants/paths';
 import {
   actionRowSx,
+  focusRingSx,
   iconButtonSx,
   surfaceCardClippedSx,
 } from '@/fleet/theme/recipes';
@@ -55,8 +59,24 @@ const titleRowSx = {
   gap: 1,
   flex: 1,
   minWidth: 0,
-  overflow: 'hidden',
   flexWrap: 'nowrap',
+} as const;
+const titleLinkSx = {
+  minWidth: 0,
+  flex: 1,
+  ...focusRingSx,
+  borderRadius: tk.radii.sm,
+} as const;
+const openSiteLinkSx = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 0.5,
+  whiteSpace: 'nowrap',
+  fontSize: tk.fontSizes.caption,
+  fontWeight: 500,
+  flexShrink: 0,
+  ...focusRingSx,
+  borderRadius: tk.radii.sm,
 } as const;
 const placeIconSx = {
   fontSize: tk.iconSizes.inline,
@@ -72,6 +92,7 @@ export const SiteCard = (props: SiteCardProps) => {
     ? fuzzySubstring(trimmedQuery, site.name)[1]
     : undefined;
   const formattedUpdatedAt = formatSiteUpdatedAt(site.updatedAt);
+  const detailsUrl = generateSiteDetailsURL(site.id);
 
   return (
     <Box
@@ -91,7 +112,13 @@ export const SiteCard = (props: SiteCardProps) => {
           <Box sx={titleRowSx}>
             <PlaceOutlinedIcon sx={placeIconSx} />
             <Tooltip title={site.name} enterDelay={500}>
-              <Box tabIndex={0} sx={{ minWidth: 0, flex: 1 }}>
+              <Link
+                component={RouterLink}
+                to={detailsUrl}
+                underline="hover"
+                color="inherit"
+                sx={titleLinkSx}
+              >
                 <HighlightCharacter
                   variant="subtitle1"
                   component="h2"
@@ -102,7 +129,7 @@ export const SiteCard = (props: SiteCardProps) => {
                 >
                   {site.name}
                 </HighlightCharacter>
-              </Box>
+              </Link>
             </Tooltip>
           </Box>
           {(onEdit || onDelete) && (
@@ -131,12 +158,24 @@ export const SiteCard = (props: SiteCardProps) => {
         />
 
         <Box sx={footerSx}>
-          <SiteCodeBadge siteId={site.id} searchQuery={searchQuery} />
-          {formattedUpdatedAt && (
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {`Updated ${formattedUpdatedAt}`}
-            </Typography>
-          )}
+          <Box sx={{ ...actionRowSx, gap: 1, minWidth: 0 }}>
+            <SiteCodeBadge siteId={site.id} searchQuery={searchQuery} />
+            {formattedUpdatedAt && (
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {`Updated ${formattedUpdatedAt}`}
+              </Typography>
+            )}
+          </Box>
+          <Link
+            component={RouterLink}
+            to={detailsUrl}
+            underline="hover"
+            aria-label={`Open site: ${site.name}`}
+            sx={openSiteLinkSx}
+          >
+            Open site
+            <ArrowForwardIcon sx={{ fontSize: tk.fontSizes.caption }} />
+          </Link>
         </Box>
       </Box>
     </Box>

@@ -69,6 +69,16 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       'US-PAO-EM25',
       'https://goto.google.com/where/?id=US-PAO-EM25',
     );
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      '^Palo Alto EM25$',
+      '/ui/fleet/sites/US-PAO-EM25',
+    );
+    await then.siteCardHasLink(
+      'US-PAO-EM25',
+      'Open site: Palo Alto EM25',
+      '/ui/fleet/sites/US-PAO-EM25',
+    );
     await then.siteCardShowsRollupTotal('US-PAO-EM25', '400', '85.0%', '60');
     await then.siteCardHasLink(
       'US-PAO-EM25',
