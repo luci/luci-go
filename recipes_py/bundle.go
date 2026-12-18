@@ -19,10 +19,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -73,10 +75,10 @@ import (
 // That would include all .py files, but exclude all _test.py files. See the
 // page `git help gitattributes` for more information on how gitattributes work.
 //
-// The recipe repo to bundle may or may not be a git repo. There is a slight
-// difference when bundling a recipe repo that is a git repo that the bundling
-// process leverages the git index, so any untracked file will NOT be in the
-// final bundle.
+// The recipe repo to bundle may or may not be a git repo. In either case,
+// bundling walks the filesystem and respects `.gitignore` and `.gitattributes`
+// files (it does not consult the git index, so non-ignored untracked files
+// matching the inclusion rules will be included in the bundle).
 func Bundle(ctx context.Context, repoPath string, dest string, overrides map[string]string) error {
 	switch {
 	case repoPath == "":
@@ -89,17 +91,42 @@ func Bundle(ctx context.Context, repoPath string, dest string, overrides map[str
 	if err != nil {
 		return err
 	}
-	if err := mainRepo.ensureDeps(ctx); err != nil {
-		return err
+	defer mainRepo.Close()
+	if err := validateRepoName(mainRepo.Name()); err != nil {
+		return fmt.Errorf("invalid repo name %q: %w", mainRepo.Name(), err)
 	}
-	depRepos, err := calculateDepRepos(mainRepo, overrides)
+
+	depsRoot, err := mainRepo.ensureDepsRoot(ctx)
 	if err != nil {
 		return err
 	}
+	defer depsRoot.Close()
+
+	depRepos, err := calculateDepRepos(mainRepo, depsRoot, overrides)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, r := range depRepos {
+			r.Close()
+		}
+	}()
 
 	if dest, err = prepareDestDir(ctx, dest); err != nil {
 		return err
 	}
+	destRoot, err := os.OpenRoot(dest)
+	if err != nil {
+		return fmt.Errorf("failed to open destination root %q: %w", dest, err)
+	}
+	defer destRoot.Close()
+
+	protosRoot, err := depsRoot.OpenRoot(filepath.Join("_pb3", "PB"))
+	if err != nil {
+		return fmt.Errorf("failed to open _pb3/PB root: %w", err)
+	}
+	defer protosRoot.Close()
+
 	copyCh := make(chan copyItem, 100)
 	eg, ectx := errgroup.WithContext(ctx)
 	startCopyWorkers(ectx, copyCh, eg)
@@ -108,13 +135,13 @@ func Bundle(ctx context.Context, repoPath string, dest string, overrides map[str
 		wg.Add(1)
 		eg.Go(func() error {
 			defer wg.Done()
-			return exportRepo(ectx, repo, dest, copyCh)
+			return exportRepo(ectx, repo, destRoot, copyCh)
 		})
 	}
 	wg.Add(1)
 	eg.Go(func() error {
 		defer wg.Done()
-		return exportProtos(ctx, mainRepo, dest, copyCh)
+		return exportProtos(ectx, protosRoot, destRoot, copyCh)
 	})
 	// Close the channel after sending all copy items to the channel
 	wg.Wait()
@@ -123,41 +150,89 @@ func Bundle(ctx context.Context, repoPath string, dest string, overrides map[str
 	if err := eg.Wait(); err != nil {
 		return err
 	}
-	return prepareScripts(mainRepo, depRepos, dest)
+	return prepareScripts(mainRepo, depRepos, destRoot)
 }
 
-// calculateDepRepos creates the dep Repos from .recipe_deps directory or
-// the overrides.
+// validRepoName restricts repo and dep names to safe single path segments
+// that cannot inject shell/batch syntax into generated entrypoint scripts.
+var validRepoName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+func validateRepoName(name string) error {
+	if !validRepoName.MatchString(name) {
+		return fmt.Errorf("must match %s", validRepoName.String())
+	}
+	// Windows strips trailing dots during Win32 path normalization, which could
+	// break generated .bat scripts or collide with reserved/existing names.
+	if strings.HasSuffix(name, ".") {
+		return errors.New("must not end with '.'")
+	}
+	// Reject top-level entries reserved by exportProtos and prepareScripts.
+	switch strings.ToLower(name) {
+	case "_pb3", "recipes", "recipes.bat", "luciexe", "luciexe.bat":
+		return errors.New("reserved bundle entry name")
+	}
+	return nil
+}
+
+// calculateDepRepos creates the dep Repos from depsRoot (.recipe_deps) or
+// the caller-provided overrides.
 //
 // Returns are sorted by the repo name.
 // Returns error if the provided overridden dep is not the dep of the main
 // repo.
-func calculateDepRepos(main *Repo, overrides map[string]string) ([]*Repo, error) {
+func calculateDepRepos(main *Repo, depsRoot *os.Root, overrides map[string]string) ([]*Repo, error) {
+	repos := make([]*Repo, 0, len(main.Spec.GetDeps()))
+	ok := false
+	defer func() {
+		if !ok {
+			for _, r := range repos {
+				r.Close()
+			}
+		}
+	}()
 	unusedOverrides := stringset.New(len(overrides))
 	for dep := range overrides {
 		unusedOverrides.Add(dep)
 	}
-	depRepos := make([]*Repo, 0, len(main.Spec.GetDeps()))
+	seenNames := stringset.NewFromSlice(strings.ToLower(main.Name()))
 	for dep := range main.Spec.GetDeps() {
-		depRepoPath, overridden := overrides[dep]
-		if !overridden {
-			depRepoPath = filepath.Join(main.RecipeDepsPath(), dep)
-		} else {
+		if err := validateRepoName(dep); err != nil {
+			return nil, fmt.Errorf("invalid dep name %q: %w", dep, err)
+		}
+		var repo *Repo
+		var err error
+		if depRepoPath, overridden := overrides[dep]; overridden {
 			unusedOverrides.Del(dep)
+			repo, err = RepoFromPath(depRepoPath)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			depRoot, err := depsRoot.OpenRoot(dep)
+			if err != nil {
+				return nil, fmt.Errorf("failed to open dep %q root: %w", dep, err)
+			}
+			repo, err = repoFromRoot(depRoot)
+			if err != nil {
+				return nil, err
+			}
 		}
-		repo, err := RepoFromPath(depRepoPath)
-		if err != nil {
-			return nil, err
+		repos = append(repos, repo)
+		if err := validateRepoName(repo.Name()); err != nil {
+			return nil, fmt.Errorf("invalid repo name %q for dep %q: %w", repo.Name(), dep, err)
 		}
-		depRepos = append(depRepos, repo)
+		if !seenNames.Add(strings.ToLower(repo.Name())) {
+			return nil, fmt.Errorf("duplicate repo name %q", repo.Name())
+		}
 	}
 	if unusedOverrides.Len() > 0 {
 		return nil, fmt.Errorf("overrides %s provided but not used", strings.Join(unusedOverrides.ToSortedSlice(), ", "))
 	}
-	slices.SortFunc(depRepos, func(left, right *Repo) int {
+	slices.SortFunc(repos, func(left, right *Repo) int {
 		return strings.Compare(left.Name(), right.Name())
 	})
-	return depRepos, nil
+	ok = true
+	return repos, nil
 }
 
 // prepareDestDir creates the destination dir if it doesn't exists.
@@ -187,9 +262,52 @@ func prepareDestDir(ctx context.Context, dest string) (string, error) {
 	return ret, nil
 }
 
-// copyItem specifies the file to copy from and to.
+// copyItem specifies the file to copy from srcRoot to destRoot.
 type copyItem struct {
-	src, dest string
+	srcRoot  *os.Root
+	srcRel   string
+	destRoot *os.Root
+	destRel  string
+}
+
+func copyFile(item copyItem) (err error) {
+	// Stat before Open so FIFOs do not block and device nodes are not opened;
+	// re-stat the opened file descriptor below to guard against TOCTOU swaps.
+	info, err := item.srcRoot.Stat(item.srcRel)
+	if err != nil {
+		return fmt.Errorf("failed to stat file %q: %w", item.srcRel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to bundle non-regular file %q (mode %s)", item.srcRel, info.Mode())
+	}
+
+	src, err := item.srcRoot.Open(item.srcRel)
+	if err != nil {
+		return fmt.Errorf("failed to open file %q: %w", item.srcRel, err)
+	}
+	defer src.Close()
+
+	info, err = src.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat file %q: %w", item.srcRel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to bundle non-regular file %q (mode %s)", item.srcRel, info.Mode())
+	}
+
+	dst, err := item.destRoot.OpenFile(item.destRel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("failed to create file %q: %w", item.destRel, err)
+	}
+	defer func() {
+		if cerr := dst.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("failed to close file %q: %w", item.destRel, cerr)
+		}
+	}()
+	if _, err := io.Copy(dst, src); err != nil {
+		return fmt.Errorf("failed to copy %q to %q: %w", item.srcRel, item.destRel, err)
+	}
+	return nil
 }
 
 // startCopyWorkers starts N goroutines that listens to the channels and perform
@@ -205,12 +323,8 @@ func startCopyWorkers(ctx context.Context, copyCh <-chan copyItem, eg *errgroup.
 					if !ok {
 						return nil
 					}
-					info, err := os.Stat(item.src)
-					if err != nil {
-						return fmt.Errorf("failed to stat file %q", item.src)
-					}
-					if err := filesystem.Copy(item.dest, item.src, info.Mode().Perm()); err != nil {
-						return fmt.Errorf("failed to copy the file %q to %q: %w", item.src, item.dest, err)
+					if err := copyFile(item); err != nil {
+						return err
 					}
 				case <-ctx.Done():
 					return ctx.Err()
@@ -221,13 +335,11 @@ func startCopyWorkers(ctx context.Context, copyCh <-chan copyItem, eg *errgroup.
 }
 
 // exportRepo sends all files to copy for the given repo to copyCh.
-func exportRepo(ctx context.Context, repo *Repo, dest string, copyCh chan<- copyItem) error {
-	bundleDest := filepath.Join(dest, repo.Name())
-	logging.Infof(ctx, "bundling repo %q to %s", repo.Name(), bundleDest)
+func exportRepo(ctx context.Context, repo *Repo, destRoot *os.Root, copyCh chan<- copyItem) error {
+	logging.Infof(ctx, "bundling repo %q to %s", repo.Name(), filepath.Join(destRoot.Name(), repo.Name()))
 	createdDir := stringset.New(20)
 	var ignorePatterns []gitignore.Pattern
 	bi := mkBundleInclusion(repo)
-	repoFS := os.DirFS(repo.Path)
 
 	// Perform a filesystem walk from the root of the repo and do
 	// 1. Constantly updating gitignores and gitattributes as we come across them.
@@ -236,7 +348,7 @@ func exportRepo(ctx context.Context, repo *Repo, dest string, copyCh chan<- copy
 	// 4. Consult `BundleInclusion` on whether a file should be bundled
 	// 5. If yes, prepare the directory in the bundle destination and send
 	//    the files to bundle to the `copyCh`.
-	return fs.WalkDir(repoFS, ".", func(p string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(repo.Root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -248,18 +360,16 @@ func exportRepo(ctx context.Context, repo *Repo, dest string, copyCh chan<- copy
 			pathSegs = strings.Split(p, "/")
 		}
 		if d.IsDir() {
-			switch ps, err := readIgnoreFile(repoFS, path.Join(p, ".gitignore"), pathSegs); {
-			case err != nil:
+			ps, err := readIgnoreFile(repo.Root, filepath.FromSlash(path.Join(p, ".gitignore")), pathSegs)
+			if err != nil {
 				return err
-			default:
-				ignorePatterns = append(ignorePatterns, ps...)
 			}
-			switch attrs, err := readAttrFile(repoFS, path.Join(p, ".gitattributes"), pathSegs); {
-			case err != nil:
+			ignorePatterns = append(ignorePatterns, ps...)
+			attrs, err := readAttrFile(repo.Root, filepath.FromSlash(path.Join(p, ".gitattributes")), pathSegs)
+			if err != nil {
 				return err
-			default:
-				bi.gitAttrs = append(bi.gitAttrs, attrs...)
 			}
+			bi.gitAttrs = append(bi.gitAttrs, attrs...)
 		}
 		switch ignored := gitignore.NewMatcher(ignorePatterns).Match(pathSegs, d.IsDir()); {
 		case ignored && d.IsDir():
@@ -276,15 +386,18 @@ func exportRepo(ctx context.Context, repo *Repo, dest string, copyCh chan<- copy
 		case shouldInclude:
 			logging.Debugf(ctx, "will bundle file %q in repo %q", p, repo.Name())
 			fp := filepath.FromSlash(p)
-			ci := copyItem{
-				src:  filepath.Join(repo.Path, fp),
-				dest: filepath.Join(bundleDest, fp),
-			}
-			if destDir := filepath.Dir(ci.dest); !createdDir.Has(destDir) {
-				if err := os.MkdirAll(destDir, 0755); err != nil {
+			destRel := filepath.Join(repo.Name(), fp)
+			if destDir := filepath.Dir(destRel); !createdDir.Has(destDir) {
+				if err := destRoot.MkdirAll(destDir, 0755); err != nil {
 					return fmt.Errorf("failed to create dir: %w", err)
 				}
 				createdDir.Add(destDir)
+			}
+			ci := copyItem{
+				srcRoot:  repo.Root,
+				srcRel:   fp,
+				destRoot: destRoot,
+				destRel:  destRel,
 			}
 			select {
 			case copyCh <- ci:
@@ -296,8 +409,8 @@ func exportRepo(ctx context.Context, repo *Repo, dest string, copyCh chan<- copy
 	})
 }
 
-func readIgnoreFile(fileSys fs.FS, file string, pathPrefix []string) ([]gitignore.Pattern, error) {
-	f, err := fileSys.Open(file)
+func readIgnoreFile(srcRoot *os.Root, file string, pathPrefix []string) ([]gitignore.Pattern, error) {
+	f, err := srcRoot.Open(file)
 	switch {
 	case errors.Is(err, fs.ErrNotExist): // okay
 		return nil, nil
@@ -312,13 +425,16 @@ func readIgnoreFile(fileSys fs.FS, file string, pathPrefix []string) ([]gitignor
 			ret = append(ret, gitignore.ParsePattern(s, pathPrefix))
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
 	return ret, nil
 }
 
 const recipesAttrName = "recipes"
 
-func readAttrFile(fileSys fs.FS, file string, pathPrefix []string) ([]gitattributes.MatchAttribute, error) {
-	f, err := fileSys.Open(file)
+func readAttrFile(srcRoot *os.Root, file string, pathPrefix []string) ([]gitattributes.MatchAttribute, error) {
+	f, err := srcRoot.Open(file)
 	switch {
 	case errors.Is(err, fs.ErrNotExist): // okay
 		return nil, nil
@@ -343,10 +459,9 @@ func readAttrFile(fileSys fs.FS, file string, pathPrefix []string) ([]gitattribu
 }
 
 // exportProtos sends all the proto files to copy to copyCh.
-func exportProtos(ctx context.Context, repo *Repo, dest string, copyCh chan<- copyItem) error {
-	depsPath := repo.RecipeDepsPath()
+func exportProtos(ctx context.Context, protosRoot, destRoot *os.Root, copyCh chan<- copyItem) error {
 	createdDir := stringset.New(20)
-	return fs.WalkDir(os.DirFS(depsPath), path.Join("_pb3", "PB"), func(p string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(protosRoot.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -355,15 +470,19 @@ func exportProtos(ctx context.Context, repo *Repo, dest string, copyCh chan<- co
 		case d.IsDir():
 		case path.Ext(p) == ".pyc":
 		default:
-			ci := copyItem{
-				src:  filepath.Join(depsPath, filepath.FromSlash(p)),
-				dest: filepath.Join(dest, filepath.FromSlash(p)),
-			}
-			if dir := filepath.Dir(ci.dest); !createdDir.Has(dir) {
-				if err := os.MkdirAll(dir, 0755); err != nil {
+			fp := filepath.FromSlash(p)
+			destRel := filepath.Join("_pb3", "PB", fp)
+			if dir := filepath.Dir(destRel); !createdDir.Has(dir) {
+				if err := destRoot.MkdirAll(dir, 0755); err != nil {
 					return fmt.Errorf("failed to create dir: %w", err)
 				}
 				createdDir.Add(dir)
+			}
+			ci := copyItem{
+				srcRoot:  protosRoot,
+				srcRel:   fp,
+				destRoot: destRoot,
+				destRel:  destRel,
 			}
 			select {
 			case copyCh <- ci:
@@ -404,7 +523,7 @@ call vpython3.bat -u "%~dp0\recipe_engine\recipe_engine\main.py" ^
 `))
 
 // prepareScripts creates entrypoint scripts for various platforms.
-func prepareScripts(main *Repo, deps []*Repo, dest string) error {
+func prepareScripts(main *Repo, deps []*Repo, destRoot *os.Root) error {
 	type Script struct {
 		Name     string
 		tmpl     *template.Template
@@ -419,13 +538,17 @@ func prepareScripts(main *Repo, deps []*Repo, dest string) error {
 		{"luciexe", shellScriptTemplate, `luciexe "$@"`, main, deps, 0744},
 		{"luciexe.bat", batScriptTemplate, `luciexe %*`, main, deps, 0644},
 	} {
-		f, err := os.OpenFile(filepath.Join(dest, script.Name), os.O_RDWR|os.O_CREATE, script.perm)
+		f, err := destRoot.OpenFile(script.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, script.perm)
 		if err != nil {
 			return fmt.Errorf("failed to create script %q: %w", script.Name, err)
 		}
-		defer func() { _ = f.Close() }()
-		if err := script.tmpl.Execute(f, script); err != nil {
-			return fmt.Errorf("failed to write script %q: %w", script.Name, err)
+		execErr := script.tmpl.Execute(f, script)
+		closeErr := f.Close()
+		if execErr != nil {
+			return fmt.Errorf("failed to write script %q: %w", script.Name, execErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("failed to close script %q: %w", script.Name, closeErr)
 		}
 	}
 	return nil
