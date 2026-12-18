@@ -129,7 +129,11 @@ export function useGenerateDashboardWorkflow() {
       }
 
       const newDashboardState = DashboardState.fromPartial({
-        ...dashboardState,
+        displayName: dashboardState.displayName,
+        description: dashboardState.description,
+        // Generated dashboards always start private regardless of server
+        // response fields (b/597373220).
+        isPublic: false,
         dashboardContent: {
           ...baseDashboardContent,
           dataSpecs: newDataSpecs,

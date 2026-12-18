@@ -784,6 +784,236 @@ describe('<DashboardView />', () => {
     ).toBeInTheDocument();
   });
 
+  it('duplicates a public dashboard as private (isPublic: false)', async () => {
+    const mockMutateAsync = jest
+      .fn()
+      .mockResolvedValue({ response: { name: 'dashboardStates/new123' } });
+    jest
+      .mocked(useDashboardStateApi.useCreateDashboardState)
+      .mockReturnValue(
+        createMockMutationResult({ mutateAsync: mockMutateAsync }),
+      );
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          isPublic: true,
+        }),
+      ),
+    );
+
+    const originalWindowOpen = window.open;
+    window.open = jest.fn();
+
+    try {
+      renderDashboard();
+
+      const lastCall = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+      render(<>{lastCall[2]}</>);
+
+      fireEvent.click(screen.getByText('Copy Dashboard'));
+
+      const titleInput = await screen.findByLabelText(/Dashboard Title/i);
+      fireEvent.change(titleInput, { target: { value: 'Public Clone' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            dashboardState: expect.objectContaining({
+              displayName: 'Public Clone',
+              isPublic: false,
+            }),
+          }),
+        );
+      });
+    } finally {
+      window.open = originalWindowOpen;
+    }
+  });
+
+  it('duplicates a public dashboard with unsaved edits as private while preserving pending edits', async () => {
+    const mockMutateAsync = jest
+      .fn()
+      .mockResolvedValue({ response: { name: 'dashboardStates/new123' } });
+    jest
+      .mocked(useDashboardStateApi.useCreateDashboardState)
+      .mockReturnValue(
+        createMockMutationResult({ mutateAsync: mockMutateAsync }),
+      );
+
+    const publicDashboardWithWidget = DashboardState.fromPartial({
+      ...mockDashboard,
+      isPublic: true,
+      dashboardContent: {
+        widgets: [
+          { id: 'widget-1', displayName: 'Orig', chart: { chartType: 1 } },
+        ],
+      },
+    });
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(publicDashboardWithWidget));
+
+    const originalWindowOpen = window.open;
+    window.open = jest.fn();
+
+    try {
+      renderDashboard();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Update Widget' }));
+
+      const lastCall = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+      render(<>{lastCall[2]}</>);
+
+      fireEvent.click(screen.getByText('Copy Dashboard'));
+
+      expect(
+        screen.getByLabelText('Duplicate with pending edits'),
+      ).toBeChecked();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            dashboardState: expect.objectContaining({
+              isPublic: false,
+              dashboardContent: expect.objectContaining({
+                widgets: [
+                  expect.objectContaining({
+                    id: 'widget-1',
+                    chart: expect.objectContaining({
+                      xAxis: expect.objectContaining({
+                        column: 'build_id',
+                      }),
+                    }),
+                  }),
+                ],
+              }),
+            }),
+          }),
+        );
+      });
+    } finally {
+      window.open = originalWindowOpen;
+    }
+  });
+
+  it('duplicates a public dashboard with unsaved edits as private while discarding edits when saved version is selected', async () => {
+    const mockMutateAsync = jest
+      .fn()
+      .mockResolvedValue({ response: { name: 'dashboardStates/new123' } });
+    jest
+      .mocked(useDashboardStateApi.useCreateDashboardState)
+      .mockReturnValue(
+        createMockMutationResult({ mutateAsync: mockMutateAsync }),
+      );
+
+    const publicDashboardWithWidget = DashboardState.fromPartial({
+      ...mockDashboard,
+      isPublic: true,
+      dashboardContent: {
+        widgets: [
+          { id: 'widget-1', displayName: 'Orig', chart: { chartType: 1 } },
+        ],
+      },
+    });
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(publicDashboardWithWidget));
+
+    const originalWindowOpen = window.open;
+    window.open = jest.fn();
+
+    try {
+      renderDashboard();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Update Widget' }));
+
+      const lastCall = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+      render(<>{lastCall[2]}</>);
+
+      fireEvent.click(screen.getByText('Copy Dashboard'));
+
+      fireEvent.click(
+        screen.getByLabelText('Duplicate original saved version'),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            dashboardState: expect.objectContaining({
+              isPublic: false,
+              dashboardContent: expect.objectContaining({
+                widgets: [
+                  expect.objectContaining({
+                    id: 'widget-1',
+                    chart: expect.objectContaining({
+                      xAxis: undefined,
+                      series: [],
+                    }),
+                  }),
+                ],
+              }),
+            }),
+          }),
+        );
+      });
+    } finally {
+      window.open = originalWindowOpen;
+    }
+  });
+
+  it('duplicates a private dashboard as private (isPublic: false)', async () => {
+    const mockMutateAsync = jest
+      .fn()
+      .mockResolvedValue({ response: { name: 'dashboardStates/new123' } });
+    jest
+      .mocked(useDashboardStateApi.useCreateDashboardState)
+      .mockReturnValue(
+        createMockMutationResult({ mutateAsync: mockMutateAsync }),
+      );
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          isPublic: false,
+        }),
+      ),
+    );
+
+    const originalWindowOpen = window.open;
+    window.open = jest.fn();
+
+    try {
+      renderDashboard();
+
+      const lastCall = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+      render(<>{lastCall[2]}</>);
+
+      fireEvent.click(screen.getByText('Copy Dashboard'));
+
+      const titleInput = await screen.findByLabelText(/Dashboard Title/i);
+      fireEvent.change(titleInput, { target: { value: 'Private Clone' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            dashboardState: expect.objectContaining({
+              displayName: 'Private Clone',
+              isPublic: false,
+            }),
+          }),
+        );
+      });
+    } finally {
+      window.open = originalWindowOpen;
+    }
+  });
+
   it('opens summarize dashboard dialog and handles api call successfully', async () => {
     const mockSummarize = jest
       .fn()

@@ -883,7 +883,9 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
         const payload = DashboardState.fromPartial({
           displayName: title,
           description: stateToClone.description,
-          isPublic: stateToClone.isPublic,
+          // Duplicated dashboards always start private so copying a public
+          // dashboard does not unintentionally expose the copy (b/597373220).
+          isPublic: false,
           dashboardContent: {
             widgets: deepClonedWidgets,
             dataSpecs: JSON.parse(
