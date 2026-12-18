@@ -32,6 +32,7 @@ import {
   formatPlatformSelectionLabel,
   formatSiteUpdatedAt,
   getCampusMapsUrl,
+  getLabstopUrl,
   getPlatformDevicesUrl,
   getPlatformOverviewBreakdown,
   getPlatformOverviewCapacity,
@@ -848,6 +849,19 @@ describe('site_helpers', () => {
     });
     expect(cap?.primaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
     expect(cap?.secondaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
+  });
+
+  it('builds Labstop links using building code or PTE search fallback', () => {
+    expect(getLabstopUrl('US-TST-SITE1')).toBe(
+      'https://goto.google.com/labstop/labs?building=US-TST-SITE1',
+    );
+    expect(getLabstopUrl('US-TST-SITE1-1')).toBe(
+      'https://goto.google.com/labstop/labs?building=US-TST-SITE1',
+    );
+    expect(getLabstopUrl('DEMO-PIXEL')).toBe(
+      'https://goto.google.com/labstop/labs?search=DEMO-PIXEL&organization=PTE',
+    );
+    expect(getLabstopUrl('   ')).toBeNull();
   });
 
   it('filters sites by multi-select platforms and formats preset labels', () => {

@@ -29,7 +29,10 @@ import {
   isRepairsSupportedPlatform,
   platformToURL,
 } from '@/fleet/constants/paths';
-import { useNavigationPlatform } from '@/fleet/hooks/usePlatform';
+import {
+  useCurrentPlatform,
+  useNavigationPlatform,
+} from '@/fleet/hooks/usePlatform';
 import { useFleetAnalytics } from '@/fleet/hooks/use_fleet_analytics';
 import {
   QueuedStickyScrollingBase,
@@ -63,6 +66,7 @@ export const FleetLayoutContent = () => {
     SIDE_BAR_OPEN_CACHE_KEY,
   );
   const navigate = useNavigate();
+  const currentPlatform = useCurrentPlatform();
   const navigationPlatform = useNavigationPlatform();
   const { trackExternalLinkClick } = useFleetAnalytics();
 
@@ -149,7 +153,11 @@ export const FleetLayoutContent = () => {
           zIndex: (theme) => theme.zIndex.drawer,
         }}
       >
-        <Sidebar open={sidebarOpen} platform={navigationPlatform} />
+        <Sidebar
+          open={sidebarOpen}
+          platform={navigationPlatform}
+          routePlatform={currentPlatform ?? null}
+        />
       </Sticky>
       <Sticky
         top

@@ -49,6 +49,7 @@ import { borders, fleetColors, iconSizes } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { SiteCard } from './site_card';
 import * as sh from './site_helpers';
@@ -316,7 +317,11 @@ export const SitesPage = () => {
         )}
       </Box>
 
-      <SiteCrudDialogs sites={sites} crud={crud} />
+      <SiteCrudDialogs
+        sites={sites}
+        crud={crud}
+        defaultFocusPlatform={isPteOnly ? Platform.PIXEL : undefined}
+      />
     </Box>
   );
 };

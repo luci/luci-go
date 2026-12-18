@@ -46,6 +46,7 @@ export interface SiteFormDialogProps {
   readonly open: boolean;
   readonly editingSite: PhysicalSite | null;
   readonly existingSites: readonly PhysicalSite[];
+  readonly defaultFocusPlatform?: Platform;
   readonly mode?: 'site' | 'photos';
   readonly isSaving: boolean;
   readonly error: unknown;
@@ -241,6 +242,7 @@ export const SiteFormDialog = (p: SiteFormDialogProps) => {
         </Box>
         <SitePlatformFilterEditor
           draftByPlatform={draftByPlatform}
+          defaultFocusPlatform={isEditing ? undefined : p.defaultFocusPlatform}
           onChangeDraft={handleChangeDraft}
         />
       </>

@@ -29,7 +29,7 @@ import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import { useFeatureFlag } from '@/common/feature_flags';
 import AlertWithFeedback from '@/fleet/components/feedback/alert_with_feedback';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
-import { SITES_PATH } from '@/fleet/constants/paths';
+import { PIXEL_PLATFORM, SITES_PATH } from '@/fleet/constants/paths';
 import { enablePhysicalSites } from '@/fleet/features';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
 import { PageNotFoundPage } from '@/fleet/pages/not_found_page';
@@ -39,7 +39,13 @@ import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 
 import { SiteDeviceBreakdownSection } from './site_device_breakdown_section';
-import { findPhysicalSiteById, formatSiteUpdatedAt } from './site_helpers';
+import {
+  findPhysicalSiteById,
+  formatSiteUpdatedAt,
+  isPdeioSite,
+  isPteSite,
+} from './site_helpers';
+import { SiteLabstopLink } from './site_links';
 import { SitePlatformSummary } from './site_platform_summary';
 import { SiteCodeBadge, SiteCrudDialogs, SiteMoreMenu } from './site_shared';
 import * as st from './site_styles';
@@ -52,8 +58,12 @@ export const SiteDetailPage = () => {
   const navigate = useNavigate();
   const api = usePhysicalSites();
   const site = findPhysicalSiteById(api.sites, siteId);
+  const backToSitesUrl =
+    site && isPteSite(site) && !isPdeioSite(site)
+      ? `${SITES_PATH}?platform=${PIXEL_PLATFORM}`
+      : SITES_PATH;
   const crud = useSiteCrudDialogs(api, {
-    onDeleted: () => navigate(SITES_PATH, { replace: true }),
+    onDeleted: () => navigate(backToSitesUrl, { replace: true }),
   });
   const rollup = useSitePlatformMetrics(site?.platformFilters, site?.id);
   const updated = formatSiteUpdatedAt(site?.updatedAt);
@@ -80,7 +90,7 @@ export const SiteDetailPage = () => {
             <Tooltip title="Back to physical sites">
               <IconButton
                 component={RouterLink}
-                to={SITES_PATH}
+                to={backToSitesUrl}
                 aria-label="Back to physical sites"
                 sx={iconButtonSx}
               >
@@ -91,6 +101,7 @@ export const SiteDetailPage = () => {
               {site ? site.name : siteId || 'Site details'}
             </Typography>
             {site && <SiteCodeBadge siteId={site.id} />}
+            {site && isPteSite(site) && <SiteLabstopLink siteId={site.id} />}
             {updated && (
               <Typography variant="caption" color="text.secondary">
                 {`Updated ${updated}`}

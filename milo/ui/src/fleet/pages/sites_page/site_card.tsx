@@ -30,7 +30,8 @@ import * as tk from '@/fleet/theme/tokens';
 import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
 import { PhysicalSite } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
-import { formatSiteUpdatedAt } from './site_helpers';
+import { formatSiteUpdatedAt, isPteSite } from './site_helpers';
+import { SiteLabstopLink } from './site_links';
 import { SitePlatformRollup } from './site_platform_rollup';
 import { SiteCodeBadge, SiteMoreMenu, SitePhotoCarousel } from './site_shared';
 
@@ -160,6 +161,7 @@ export const SiteCard = (props: SiteCardProps) => {
         <Box sx={footerSx}>
           <Box sx={{ ...actionRowSx, gap: 1, minWidth: 0 }}>
             <SiteCodeBadge siteId={site.id} searchQuery={searchQuery} />
+            {isPteSite(site) && <SiteLabstopLink siteId={site.id} />}
             {formattedUpdatedAt && (
               <Typography variant="caption" color="text.secondary" noWrap>
                 {`Updated ${formattedUpdatedAt}`}

@@ -14,7 +14,10 @@
 
 import { screen, waitFor, within } from '@testing-library/react';
 
-import { genericThen } from '@/fleet/testing_tools/integration/fleet_integration_test';
+import {
+  genericThen,
+  getUser,
+} from '@/fleet/testing_tools/integration/fleet_integration_test';
 
 export const then = {
   ...genericThen,
@@ -71,6 +74,21 @@ export const then = {
     }
   },
 
+  async siteCardLinkHasTooltip(
+    id: string,
+    linkName: string,
+    expectedTooltip: string,
+  ) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    const link = await within(card).findByRole('link', {
+      name: new RegExp(linkName, 'i'),
+    });
+    await getUser().hover(link);
+    expect(
+      await screen.findByRole('tooltip', { name: expectedTooltip }),
+    ).toBeInTheDocument();
+  },
+
   siteCardDoesNotHaveLink(id: string, linkName: string) {
     const card = screen.getByTestId(`site-card-${id}`);
     expect(
@@ -107,10 +125,36 @@ export const then = {
     expect(link).toHaveAttribute('target', '_blank');
   },
 
+  async siteCardHasLabstopLink(id: string, expectedHref: string) {
+    const card = await screen.findByTestId(`site-card-${id}`);
+    const link = within(card).getByRole('link', {
+      name: `Open ${id} in Labstop`,
+    });
+    expect(link).toHaveAttribute('href', expectedHref);
+    expect(link).toHaveAttribute('target', '_blank');
+  },
+
+  siteCardDoesNotHaveLabstopLink(id: string) {
+    const card = screen.getByTestId(`site-card-${id}`);
+    expect(
+      within(card).queryByRole('link', { name: `Open ${id} in Labstop` }),
+    ).not.toBeInTheDocument();
+  },
+
   hostingFilterIsHidden() {
     expect(
       screen.queryByRole('combobox', { name: 'Filter sites by hosting type' }),
     ).not.toBeInTheDocument();
+  },
+
+  async dialogPlatformFilterOrderIs(expectedSlugs: readonly string[]) {
+    const dialog = await screen.findByRole('dialog');
+    const bars = within(dialog).getAllByTestId(/^site-filter-bar-/);
+    expect(
+      bars.map((el) =>
+        el.getAttribute('data-testid')?.replace('site-filter-bar-', ''),
+      ),
+    ).toEqual(expectedSlugs);
   },
 
   async siteCardShowsRollupTotal(

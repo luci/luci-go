@@ -57,6 +57,23 @@ describe('generateSidebarSections', () => {
     ]);
     const sitesPage = overview?.pages.find((p) => p.label === 'Sites');
     expect(sitesPage?.url).toBe('/ui/fleet/sites');
+
+    const persistedPixelSections = generateSidebarSections(Platform.PIXEL);
+    const persistedPixelSitesPage = persistedPixelSections
+      .find((s) => s.title === 'Overview')
+      ?.pages.find((p) => p.label === 'Sites');
+    expect(persistedPixelSitesPage?.url).toBe('/ui/fleet/sites');
+
+    const pixelSections = generateSidebarSections(
+      Platform.PIXEL,
+      undefined,
+      undefined,
+      Platform.PIXEL,
+    );
+    const pixelSitesPage = pixelSections
+      .find((s) => s.title === 'Overview')
+      ?.pages.find((p) => p.label === 'Sites');
+    expect(pixelSitesPage?.url).toBe('/ui/fleet/sites?platform=pixel');
   });
 
   it('enables Admin tasks for ChromeOS platform', () => {

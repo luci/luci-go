@@ -354,15 +354,8 @@ export const SitePlatformRollup = (p: SitePlatformRollupProps) => {
         const rowBadge = r.sharedBadge
           ? null
           : sh.formatHostingBadge(row.hostingType, row.supportedBy);
-        const repairsUrl =
-          row.platform === Platform.ANDROID && !showAndroidRepairs
-            ? null
-            : row.repairsUrl;
-        const repairsTooltip =
-          row.platform === Platform.ANDROID &&
-          !sh.isAndroidRepairQueueDefaultSite(siteId)
-            ? `View ${row.label} repair metrics`
-            : `View ${row.label} repair queue`;
+        const { url: repairsUrl, tooltip: repairsTooltip } =
+          sh.getPlatformRepairsLink(row, siteId, showAndroidRepairs);
         return (
           <Box
             role="row"
@@ -566,6 +559,7 @@ export interface SitePlatformFilterEditorProps {
   readonly draftByPlatform: Partial<
     Record<Platform, sh.SitePlatformFilterDraft>
   >;
+  readonly defaultFocusPlatform?: Platform;
   readonly onChangeDraft: (
     platform: Platform,
     patch: Partial<sh.SitePlatformFilterDraft>,
@@ -575,7 +569,7 @@ export interface SitePlatformFilterEditorProps {
 export const SitePlatformFilterEditor = memo(function SitePlatformFilterEditor(
   p: SitePlatformFilterEditorProps,
 ) {
-  const { draftByPlatform, onChangeDraft } = p;
+  const { draftByPlatform, defaultFocusPlatform, onChangeDraft } = p;
   const draft = useMemo(
     () => sh.buildPlatformFilters(draftByPlatform),
     [draftByPlatform],
@@ -602,7 +596,7 @@ export const SitePlatformFilterEditor = memo(function SitePlatformFilterEditor(
           </Box>
         )}
       </Box>
-      {sh.SUPPORTED_SITE_PLATFORMS.map((c) => (
+      {sh.orderSitePlatforms(defaultFocusPlatform).map((c) => (
         <SitePlatformFilterBarRow
           key={c.platform}
           cfg={c}

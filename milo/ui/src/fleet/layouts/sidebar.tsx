@@ -34,6 +34,7 @@ import {
 import { enableAndroidHealth } from '@/fleet/features';
 import { shellBackdropSx } from '@/fleet/theme/recipes';
 import { fleetColors } from '@/fleet/theme/tokens';
+import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { usePendingAdminTasksCount } from '../hooks/use_pending_admin_tasks';
 
@@ -58,9 +59,11 @@ const Drawer = styled(MuiDrawer)(({ theme, open }) => ({
 export const Sidebar = ({
   open,
   platform,
+  routePlatform,
 }: {
   open: boolean;
   platform: ValidPlatform;
+  routePlatform?: Platform | null;
 }) => {
   const location = useLocation();
   const isAdminTasksEnabled = isAdminTasksSupportedPlatform(platform);
@@ -69,10 +72,15 @@ export const Sidebar = ({
   });
   const isAndroidHealthEnabled = useFeatureFlag(enableAndroidHealth);
   const sidebarSections = useMemo(() => {
-    return generateSidebarSections(platform, pendingAdminTasksCount, {
-      isAndroidHealthEnabled,
-    });
-  }, [platform, pendingAdminTasksCount, isAndroidHealthEnabled]);
+    return generateSidebarSections(
+      platform,
+      pendingAdminTasksCount,
+      {
+        isAndroidHealthEnabled,
+      },
+      routePlatform,
+    );
+  }, [platform, pendingAdminTasksCount, isAndroidHealthEnabled, routePlatform]);
 
   return (
     <Drawer
@@ -129,7 +137,7 @@ export const Sidebar = ({
                       },
                     },
                   }}
-                  selected={sidebarPage.url === location.pathname}
+                  selected={sidebarPage.url.split('?')[0] === location.pathname}
                   component={sidebarPage.external ? MaterialLink : Link}
                   to={sidebarPage.url}
                   target={sidebarPage.external ? '_blank' : ''}

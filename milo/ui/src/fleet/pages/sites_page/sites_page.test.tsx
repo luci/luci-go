@@ -834,7 +834,10 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     });
   });
 
-  it('defaults to PDEIO platforms, toggles multi-select chips, switches PTE/All presets, and supports ?platform=pixel', async () => {
+  it('defaults to PDEIO platforms, switches to PTE with Labstop links and Pixel-first form, and toggles multi-select chips', async () => {
+    given.platformCounts({
+      android: { totalDevices: 80, inService: 68, needManualRepair: 4 },
+    });
     given.sites([
       {
         id: 'DEMO-CORE',
@@ -857,11 +860,13 @@ describe('<SitesPage /> (Full Page Integration)', () => {
         ],
       },
     ]);
+    given.featureFlag(enableAndroidRepairQueue, true);
 
     when.pageIsRendered();
 
     await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
     then.siteCardIsNotVisible('Demo Pixel Lab');
+    then.siteCardDoesNotHaveLabstopLink('DEMO-CORE');
 
     await when.userSelectsPlatformFilter('Pixel');
     await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
@@ -871,6 +876,25 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     await then.siteCardIsVisible('Demo Pixel Lab', 'US-TST-SITE1');
     then.siteCardIsNotVisible('Demo Core Lab');
     then.hostingFilterIsHidden();
+    await then.siteCardHasLabstopLink(
+      'US-TST-SITE1',
+      'https://goto.google.com/labstop/labs?building=US-TST-SITE1',
+    );
+    await then.siteCardHasLink(
+      'US-TST-SITE1',
+      '4 Pixel repairs',
+      '/ui/fleet/p/pixel/repairs?site=US-TST-SITE1',
+      '4',
+    );
+
+    await when.userOpensAddSiteDialog();
+    await then.dialogPlatformFilterOrderIs([
+      'pixel',
+      'chromeos',
+      'android',
+      'chromium',
+    ]);
+    await when.userClicksButton('Cancel');
 
     await when.userSelectsPlatformPreset('All platforms');
     await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
@@ -912,11 +936,50 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     await then.siteCardIsVisible('Demo Pixel Lab', 'DEMO-PIXEL');
     then.siteCardIsNotVisible('Demo Core Lab');
     then.hostingFilterIsHidden();
+    await then.siteCardHasLabstopLink(
+      'DEMO-PIXEL',
+      'https://goto.google.com/labstop/labs?search=DEMO-PIXEL&organization=PTE',
+    );
 
     await when.userSearchesSites('nonexistent');
     then.siteCardIsNotVisible('Demo Pixel Lab');
     await when.userClicksButton('Clear filter');
     await then.siteCardIsVisible('Demo Pixel Lab', 'DEMO-PIXEL');
     then.siteCardIsNotVisible('Demo Core Lab');
+  });
+
+  it('shows metrics tooltip on MDPT9 Pixel repairs link without view=queue', async () => {
+    given.mountedPath('/ui/fleet/sites');
+    given.initialUrl('/ui/fleet/sites?platform=pixel');
+    given.sites([
+      {
+        id: 'US-SJC-MDPT9',
+        name: 'Demo Pixel MDPT9',
+        platformFilters: [
+          {
+            platform: Platform.PIXEL,
+            filter: '("lab_name" = "demo-pixel")',
+          },
+        ],
+      },
+    ]);
+    given.platformCounts({
+      android: { totalDevices: 100, inService: 80, needManualRepair: 4 },
+    });
+    given.featureFlag(enableAndroidRepairQueue, true);
+
+    when.pageIsRendered();
+
+    await then.siteCardHasLink(
+      'US-SJC-MDPT9',
+      '4 Pixel repairs',
+      '/ui/fleet/p/pixel/repairs?site=US-SJC-MDPT9',
+      '4',
+    );
+    await then.siteCardLinkHasTooltip(
+      'US-SJC-MDPT9',
+      '4 Pixel repairs',
+      'View Pixel repair metrics',
+    );
   });
 });

@@ -748,4 +748,38 @@ describe('<SiteDetailPage /> (Full Page Integration)', () => {
       ).toBeInTheDocument();
     });
   }, 30000);
+
+  it('renders Pixel Labstop link and routes Back to PTE scope for Pixel-only sites', async () => {
+    given.rpcResponse('CountAndroidDevices', {
+      totalDevices: 40,
+      totalHosts: 8,
+      labRunningHosts: 8,
+      labMissingHosts: 0,
+      healthCategoryInService: { total: 36 },
+      healthCategoryInAutoRecovery: { total: 2 },
+      healthCategoryNeedManualRepair: { total: 2 },
+    });
+    given.sites([
+      {
+        id: 'US-TST-SITE1',
+        name: 'Demo Pixel Lab',
+        platformFilters: [
+          { platform: Platform.PIXEL, filter: '("lab_name" = "custom-lab")' },
+        ],
+      },
+    ]);
+
+    renderDetailPage('US-TST-SITE1');
+
+    await screen.findByTestId('site-detail-hero-US-TST-SITE1');
+    expect(
+      screen.getByRole('link', { name: 'Open US-TST-SITE1 in Labstop' }),
+    ).toHaveAttribute(
+      'href',
+      'https://goto.google.com/labstop/labs?building=US-TST-SITE1',
+    );
+    expect(
+      screen.getByRole('link', { name: 'Back to physical sites' }),
+    ).toHaveAttribute('href', '/ui/fleet/sites?platform=pixel');
+  });
 });

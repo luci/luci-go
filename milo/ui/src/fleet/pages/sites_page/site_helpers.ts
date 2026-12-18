@@ -316,6 +316,24 @@ export function getCampusMapsUrl(siteId: string): string | null {
   return `https://goto.google.com/where/?id=${encodeURIComponent(bldg)}`;
 }
 
+export const orderSitePlatforms = (focus?: Platform) =>
+  !focus
+    ? SUPPORTED_SITE_PLATFORMS
+    : [...SUPPORTED_SITE_PLATFORMS].sort((a, b) =>
+        a.platform === focus ? -1 : b.platform === focus ? 1 : 0,
+      );
+
+export function getLabstopUrl(siteId: string): string | null {
+  const s = siteId.trim();
+  if (!s) return null;
+  const p = s.split('-').filter(Boolean);
+  const q =
+    p.length >= 3
+      ? new URLSearchParams({ building: p.slice(0, 3).join('-') })
+      : new URLSearchParams({ search: s, organization: 'PTE' });
+  return `https://goto.google.com/labstop/labs?${q}`;
+}
+
 export function formatSiteUpdatedAt(updatedAt?: string): string | null {
   const d = updatedAt ? new Date(updatedAt) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
@@ -372,6 +390,22 @@ export function getPlatformRepairsUrl(
     return `${base(paths.PIXEL_PLATFORM)}?${new URLSearchParams({ [SITE_PARAM_KEY]: s })}`;
   }
   return null;
+}
+
+export function getPlatformRepairsLink(
+  row: Pick<SitePlatformRollupRow, 'platform' | 'label' | 'repairsUrl'>,
+  siteId: string | null | undefined,
+  showAndroidRepairs: boolean,
+): { url: string | null; tooltip: string } {
+  const isAndroidFamily =
+    row.platform === P.ANDROID || row.platform === P.PIXEL;
+  const opensMetrics =
+    row.platform === P.PIXEL ||
+    (row.platform === P.ANDROID && !isAndroidRepairQueueDefaultSite(siteId));
+  return {
+    url: isAndroidFamily && !showAndroidRepairs ? null : row.repairsUrl,
+    tooltip: `View ${row.label} repair ${opensMetrics ? 'metrics' : 'queue'}`,
+  };
 }
 
 export function formatHealthyPercentage(pct: number): string {

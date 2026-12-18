@@ -32,6 +32,7 @@ import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetco
 
 import {
   DEFAULT_PLATFORM,
+  PIXEL_PLATFORM,
   SITES_PATH,
   generateAdminTasksURL,
   generateDeviceListURL,
@@ -67,17 +68,22 @@ export function generateSidebarSections(
   platform?: Platform,
   pendingAdminTasksCount?: number,
   flags?: SidebarSectionFlags,
+  routePlatform?: Platform | null,
 ): SidebarSection[] {
   return [
-    generateOverviewSection(),
+    generateOverviewSection(routePlatform ?? undefined),
     generateLabHealthSection(platform, pendingAdminTasksCount, flags),
     generateResourceRequestsSection(),
     generateOtherToolsSection(),
   ];
 }
 
-function generateOverviewSection(): SidebarSection {
+function generateOverviewSection(platform?: Platform): SidebarSection {
   const showPhysicalSites = getFeatureFlagValue(enablePhysicalSites);
+  const sitesUrl =
+    platform === Platform.PIXEL
+      ? `${SITES_PATH}?platform=${PIXEL_PLATFORM}`
+      : SITES_PATH;
   return {
     title: 'Overview',
     pages: [
@@ -90,7 +96,7 @@ function generateOverviewSection(): SidebarSection {
         ? [
             {
               label: 'Sites',
-              url: SITES_PATH,
+              url: sitesUrl,
               icon: <LocationOnIcon />,
             },
           ]

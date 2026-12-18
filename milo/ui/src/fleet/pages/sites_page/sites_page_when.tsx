@@ -105,6 +105,7 @@ export const when = {
     chromeosFilter?: string;
     androidFilter?: string;
     browserFilter?: string;
+    pixelFilter?: string;
   }) {
     const dialog = await screen.findByRole('dialog');
     const user = getUser();
@@ -133,6 +134,12 @@ export const when = {
     if (fields.browserFilter) {
       const bar = within(dialog).getByTestId('site-filter-bar-chromium');
       await fleetFilterBar.applyFilter(user, fields.browserFilter, {
+        container: bar,
+      });
+    }
+    if (fields.pixelFilter) {
+      const bar = within(dialog).getByTestId('site-filter-bar-pixel');
+      await fleetFilterBar.applyFilter(user, fields.pixelFilter, {
         container: bar,
       });
     }

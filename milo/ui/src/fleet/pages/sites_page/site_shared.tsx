@@ -16,7 +16,6 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PhotoCameraOutlinedIcon from '@mui/icons-material/PhotoCameraOutlined';
 import {
   Box,
@@ -33,27 +32,21 @@ import { SxProps, Theme } from '@mui/material/styles';
 import { useState } from 'react';
 
 import { AdminAccessRequiredDialog } from '@/fleet/components/actions/shared/admin_access_required_dialog';
-import { HighlightCharacter } from '@/fleet/components/highlight_character';
-import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { actionRowSx, iconButtonSx } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
-import { fuzzySubstring } from '@/fleet/utils/fuzzy_sort';
-import { PhysicalSite } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  PhysicalSite,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { DeleteSiteDialog } from './delete_site_dialog';
 import { SiteFormDialog, SitePhotosDialog } from './site_form_dialog';
-import { getCampusMapsUrl, normalizeSiteImageUrl } from './site_helpers';
+import { normalizeSiteImageUrl } from './site_helpers';
 import { SiteCrudDialogsState } from './use_site_crud_dialogs';
 
 const ctrlIconSx = { fontSize: tk.iconSizes.control } as const;
 const tipProps = { disableInteractive: true } as const;
 const colFlex = { display: 'flex', flexDirection: 'column' } as const;
-const pillInnerSx = {
-  ...actionRowSx,
-  gap: 0.5,
-  fontFamily: tk.fontFamilies.mono,
-  color: tk.fleetColors.primary,
-} as const;
 const photoPillSx = {
   position: 'absolute',
   bottom: 8,
@@ -258,55 +251,7 @@ export const SitePhotoCarousel = ({
   );
 };
 
-export interface SiteCodeBadgeProps {
-  readonly siteId: string;
-  readonly searchQuery?: string;
-}
-
-export const SiteCodeBadge = ({ siteId, searchQuery }: SiteCodeBadgeProps) => {
-  const trimmed = searchQuery?.trim() ?? '';
-  const matchIdx = trimmed ? fuzzySubstring(trimmed, siteId)[1] : undefined;
-  const campusMapsUrl = getCampusMapsUrl(siteId);
-  const idBadge = (
-    <HighlightCharacter
-      variant="inherit"
-      component="span"
-      truncate="none"
-      highlightVariant="background"
-      highlightIndexes={matchIdx}
-      sx={{ display: 'inline', fontFamily: tk.fontFamilies.mono }}
-    >
-      {siteId}
-    </HighlightCharacter>
-  );
-
-  if (!campusMapsUrl) {
-    return (
-      <StatusPill tone="neutral" dot={false}>
-        {idBadge}
-      </StatusPill>
-    );
-  }
-  return (
-    <Tooltip title="Open in Campus Maps">
-      <Link
-        href={campusMapsUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        underline="none"
-        aria-label={`Open ${siteId} in Campus Maps`}
-        sx={{ display: 'inline-flex', borderRadius: tk.radii.pill }}
-      >
-        <StatusPill tone="neutral" dot={false}>
-          <Box component="span" sx={pillInnerSx}>
-            {idBadge}
-            <OpenInNewIcon sx={{ fontSize: tk.fontSizes.caption }} />
-          </Box>
-        </StatusPill>
-      </Link>
-    </Tooltip>
-  );
-};
+export { SiteCodeBadge } from './site_links';
 
 export interface SiteMoreMenuProps {
   readonly site: PhysicalSite;
@@ -358,9 +303,14 @@ export const SiteMoreMenu = ({ site, onDelete }: SiteMoreMenuProps) => {
 export interface SiteCrudDialogsProps {
   readonly sites: readonly PhysicalSite[];
   readonly crud: SiteCrudDialogsState;
+  readonly defaultFocusPlatform?: Platform;
 }
 
-export const SiteCrudDialogs = ({ sites, crud }: SiteCrudDialogsProps) => {
+export const SiteCrudDialogs = ({
+  sites,
+  crud,
+  defaultFocusPlatform,
+}: SiteCrudDialogsProps) => {
   const formKey =
     crud.editingSite?.id ?? (crud.isFormOpen ? 'create-open' : 'create-closed');
   return (
@@ -370,6 +320,7 @@ export const SiteCrudDialogs = ({ sites, crud }: SiteCrudDialogsProps) => {
         open={crud.isFormOpen}
         editingSite={crud.editingSite}
         existingSites={sites}
+        defaultFocusPlatform={defaultFocusPlatform}
         isSaving={crud.isSaving}
         error={crud.saveError}
         onClose={crud.closeForm}

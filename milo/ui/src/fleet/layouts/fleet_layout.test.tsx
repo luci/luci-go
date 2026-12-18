@@ -372,4 +372,47 @@ describe('<FleetLayoutContent /> platform persistence', () => {
       '/ui/fleet/p/android/repairs',
     );
   });
+
+  it('scopes Overview Sites to ?platform=pixel only on /p/pixel/ routes and resets on Home and Sites', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderLayout('/ui/fleet/p/pixel/devices');
+
+    expect(screen.getByRole('link', { name: 'Sites' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/sites?platform=pixel',
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Sites' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/ui/fleet/sites');
+    expect(screen.getByRole('link', { name: 'Sites' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/sites',
+    );
+    expect(screen.getByRole('link', { name: 'Devices' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/p/pixel/devices',
+    );
+    expect(screen.getByRole('link', { name: 'Repairs' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/p/pixel/repairs',
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Home' }));
+    expect(localStorage.getItem(LAST_PLATFORM_LOCAL_STORAGE_KEY)).toBe('pixel');
+    expect(screen.getByRole('link', { name: 'Sites' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/sites',
+    );
+
+    unmount();
+    renderLayout('/ui/fleet/');
+    expect(screen.getByRole('link', { name: 'Devices' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/p/pixel/devices',
+    );
+    expect(screen.getByRole('link', { name: 'Sites' })).toHaveAttribute(
+      'href',
+      '/ui/fleet/sites',
+    );
+  });
 });
