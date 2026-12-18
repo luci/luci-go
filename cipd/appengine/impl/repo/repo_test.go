@@ -2636,6 +2636,19 @@ func TestSearchInstances(t *testing.T) {
 		assert.Loosely(t, err, should.ErrLike(`bad tag in 'tags': invalid tag key in ":zz"`))
 	})
 
+	t.Run("Too many tags", func(t *testing.T) {
+		tags := make([]*repopb.Tag, maxSearchInstancesTags+1)
+		for i := range tags {
+			tags[i] = &repopb.Tag{Key: "k", Value: fmt.Sprintf("v%d", i)}
+		}
+		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
+			Package: "a/b",
+			Tags:    tags,
+		})
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.ErrIsLike(t, err, "too many tags")
+	})
+
 	t.Run("No access", func(t *testing.T) {
 		_, err := impl.SearchInstances(ctx, &repopb.SearchInstancesRequest{
 			Package: "z",
@@ -3777,6 +3790,32 @@ func TestInstanceMetadata(t *testing.T) {
 			})
 			assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
 			assert.Loosely(t, err, should.ErrLike(`invalid metadata key`))
+		})
+		t.Run("ListMetadata too many keys", func(t *testing.T) {
+			f := setup(t)
+			keys := make([]string, maxListMetadataKeys+1)
+			for i := range keys {
+				keys[i] = fmt.Sprintf("k-%d", i)
+			}
+			_, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Keys:     keys,
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "too many keys")
+		})
+		t.Run("ListMetadata duplicate keys", func(t *testing.T) {
+			f := setup(t)
+			assert.NoErr(t, model.AttachMetadata(f.as("writer@google.com"), f.inst, md("k:0")))
+			resp, err := f.impl.ListMetadata(f.as("reader@example.com"), &repopb.ListMetadataRequest{
+				Package:  "a/b/c",
+				Instance: objRef,
+				Keys:     []string{"k", "k"},
+			})
+			assert.NoErr(t, err)
+			assert.That(t, len(resp.Metadata), should.Equal(1))
+			assert.That(t, resp.Metadata[0].Key, should.Equal("k"))
 		})
 	})
 
@@ -4994,6 +5033,31 @@ func TestDescribeBootstrapBundle(t *testing.T) {
 				Version:  "latest",
 			})
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		})
+
+		t.Run("Too many variants", func(t *testing.T) {
+			variants := make([]string, maxBootstrapVariants+1)
+			for i := range variants {
+				variants[i] = fmt.Sprintf("var-%d", i)
+			}
+			_, err := f.impl.DescribeBootstrapBundle(f.ctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: variants,
+				Version:  "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "too many variants")
+		})
+
+		t.Run("Canceled context", func(t *testing.T) {
+			cctx, cancel := context.WithCancel(f.ctx)
+			cancel()
+			_, err := f.impl.DescribeBootstrapBundle(cctx, &repopb.DescribeBootstrapBundleRequest{
+				Prefix:   "a/pkg",
+				Variants: []string{"var-1", "var-2"},
+				Version:  "latest",
+			})
+			assert.That(t, err, grpccode.ShouldBe(codes.Canceled))
 		})
 
 		t.Run("Bad version", func(t *testing.T) {

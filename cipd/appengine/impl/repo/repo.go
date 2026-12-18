@@ -65,6 +65,18 @@ import (
 	"go.chromium.org/luci/cipd/common"
 )
 
+const (
+	// maxSearchInstancesTags is the maximum number of tags accepted in a single
+	// SearchInstances request.
+	maxSearchInstancesTags = 100
+	// maxListMetadataKeys is the maximum number of keys accepted in a single
+	// ListMetadata request.
+	maxListMetadataKeys = 100
+	// maxBootstrapVariants is the maximum number of explicit variants accepted in
+	// a single DescribeBootstrapBundle request.
+	maxBootstrapVariants = 100
+)
+
 // Public returns publicly exposed implementation of cipd.Repository service.
 //
 // It checks ACLs.
@@ -1111,16 +1123,16 @@ func (impl *repoImpl) ListInstances(ctx context.Context, r *repopb.ListInstances
 func (impl *repoImpl) SearchInstances(ctx context.Context, r *repopb.SearchInstancesRequest) (resp *repopb.SearchInstancesResponse, err error) {
 	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()
 
-	who := auth.CurrentIdentity(ctx)
-	for _, t := range r.Tags {
-		logging.Infof(ctx, "SearchInstances: %s %s %s:%s", who, r.Package, t.Key, t.Value)
-	}
-
 	result, nextPage, err := impl.paginatedQuery(ctx, paginatedQueryOpts{
 		Package:   r.Package,
 		PageSize:  r.PageSize,
 		PageToken: r.PageToken,
-		Validator: func() error { return validateTagList(r.Tags) },
+		Validator: func() error {
+			if len(r.Tags) > maxSearchInstancesTags {
+				return status.Errorf(codes.InvalidArgument, "bad 'tags': too many tags (%d, max %d)", len(r.Tags), maxSearchInstancesTags)
+			}
+			return validateTagList(r.Tags)
+		},
 		ExtraPerm: perm.ReadInstanceTags,
 		Handler: func(cur datastore.RawCursor, pageSize int32) ([]*model.Instance, datastore.RawCursor, error) {
 			return model.SearchInstances(ctx, r.Package, r.Tags, pageSize, cur)
@@ -1500,9 +1512,20 @@ func (impl *repoImpl) ListMetadata(ctx context.Context, r *repopb.ListMetadataRe
 	if err := common.ValidateObjectRef(r.Instance, common.KnownHash); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "bad 'instance': %s", err)
 	}
-	for _, k := range r.Keys {
-		if err := common.ValidateInstanceMetadataKey(k); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "bad metadata key: %s", err)
+	if len(r.Keys) > maxListMetadataKeys {
+		return nil, status.Errorf(codes.InvalidArgument, "bad 'keys': too many keys (%d, max %d)", len(r.Keys), maxListMetadataKeys)
+	}
+	var uniqueKeys []string
+	if len(r.Keys) > 0 {
+		seen := stringset.New(len(r.Keys))
+		uniqueKeys = make([]string, 0, len(r.Keys))
+		for _, k := range r.Keys {
+			if err := common.ValidateInstanceMetadataKey(k); err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "bad metadata key: %s", err)
+			}
+			if seen.Add(k) {
+				uniqueKeys = append(uniqueKeys, k)
+			}
 		}
 	}
 	if r.PageToken != "" {
@@ -1525,7 +1548,7 @@ func (impl *repoImpl) ListMetadata(ctx context.Context, r *repopb.ListMetadataRe
 
 	// Actually list metadata.
 	var md []*model.InstanceMetadata
-	md, err = listMetadata(ctx, inst, r.Keys...)
+	md, err = listMetadata(ctx, inst, uniqueKeys...)
 	if err != nil {
 		return nil, err
 	}
@@ -1866,13 +1889,16 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "bad 'prefix': %s", err)
 	}
+	if len(r.Variants) > maxBootstrapVariants {
+		return nil, status.Errorf(codes.InvalidArgument, "bad 'variants': too many variants (%d, max %d)", len(r.Variants), maxBootstrapVariants)
+	}
 	seen := stringset.New(len(r.Variants))
 	for _, v := range r.Variants {
-		if strings.Contains(v, "/") {
-			return nil, status.Errorf(codes.InvalidArgument, "bad 'variant' %q: contains \"/\"", v)
-		}
 		if err := common.ValidatePackageName(r.Prefix + "/" + v); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "bad 'variant': %s", err)
+		}
+		if strings.Contains(v, "/") {
+			return nil, status.Errorf(codes.InvalidArgument, "bad 'variant' %q: contains \"/\"", v)
 		}
 		if !seen.Add(v) {
 			return nil, status.Errorf(codes.InvalidArgument, "variant %q was given more than once", v)
@@ -1955,7 +1981,13 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 		// Call describeBootstrapFile in parallel for each requested variant.
 		err = parallel.WorkPool(16, func(tasks chan<- func() error) {
 			for _, variant := range r.Variants {
+				if ctx.Err() != nil {
+					return
+				}
 				tasks <- func() error {
+					if ctx.Err() != nil {
+						return status.FromContextError(ctx.Err()).Err()
+					}
 					bf, err := impl.describeBootstrapFile(ctx, r.Prefix+"/"+variant, r.Version, checkLeafPerms)
 					mu.Lock()
 					files[variant] = bf
@@ -1964,6 +1996,9 @@ func (impl *repoImpl) DescribeBootstrapBundle(ctx context.Context, r *repopb.Des
 				}
 			}
 		})
+	}
+	if err == nil && ctx.Err() != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 	if err != nil {
 		// describeBootstrapFile returns only transient errors as `err`. Fatal
