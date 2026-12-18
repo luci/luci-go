@@ -351,6 +351,8 @@ export interface AndroidRepairQueueItem {
    * devices are claimed in repair, or if run_target total count is unavailable.
    */
   readonly runTargetInRepairPct?: number | undefined;
+  /** Timestamp when the device or host entered the repair queue (when the open repair task was created). */
+  readonly createdAt?: string | undefined;
 }
 
 export interface ListAndroidRepairQueueRequest {
@@ -3035,6 +3037,7 @@ function createBaseAndroidRepairQueueItem(): AndroidRepairQueueItem {
     rank: 0,
     hostGroupInRepairPct: undefined,
     runTargetInRepairPct: undefined,
+    createdAt: undefined,
   };
 }
 
@@ -3092,6 +3095,9 @@ export const AndroidRepairQueueItem: MessageFns<AndroidRepairQueueItem> = {
     }
     if (message.runTargetInRepairPct !== undefined) {
       writer.uint32(137).double(message.runTargetInRepairPct);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(146).fork()).join();
     }
     return writer;
   },
@@ -3255,6 +3261,14 @@ export const AndroidRepairQueueItem: MessageFns<AndroidRepairQueueItem> = {
             message.runTargetInRepairPct = reader.double();
             continue;
           }
+          case 18: {
+            if (tag !== 146) {
+              break;
+            }
+
+            message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3342,6 +3356,11 @@ export const AndroidRepairQueueItem: MessageFns<AndroidRepairQueueItem> = {
         : isSet(object.run_target_in_repair_pct)
         ? globalThis.Number(object.run_target_in_repair_pct)
         : undefined,
+      createdAt: isSet(object.createdAt)
+        ? globalThis.String(object.createdAt)
+        : isSet(object.created_at)
+        ? globalThis.String(object.created_at)
+        : undefined,
     };
   },
 
@@ -3398,6 +3417,9 @@ export const AndroidRepairQueueItem: MessageFns<AndroidRepairQueueItem> = {
     if (message.runTargetInRepairPct !== undefined) {
       obj.runTargetInRepairPct = message.runTargetInRepairPct;
     }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt;
+    }
     return obj;
   },
 
@@ -3423,6 +3445,7 @@ export const AndroidRepairQueueItem: MessageFns<AndroidRepairQueueItem> = {
     message.rank = object.rank ?? 0;
     message.hostGroupInRepairPct = object.hostGroupInRepairPct ?? undefined;
     message.runTargetInRepairPct = object.runTargetInRepairPct ?? undefined;
+    message.createdAt = object.createdAt ?? undefined;
     return message;
   },
 };

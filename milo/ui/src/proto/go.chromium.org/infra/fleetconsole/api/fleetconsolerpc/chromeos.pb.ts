@@ -1048,6 +1048,8 @@ export interface RepairQueueItem {
   readonly repairDurationMinutes?: number | undefined;
   /** Optional free-form shift-handoff notes recorded by the technician (max 500 chars). */
   readonly repairNotes?: string;
+  /** Timestamp when the device entered the repair queue (when the open repair task was created). */
+  readonly createdAt?: string | undefined;
 }
 
 export interface RepairActionEntry {
@@ -7446,6 +7448,7 @@ function createBaseRepairQueueItem(): RepairQueueItem {
     repairActions: [],
     repairDurationMinutes: undefined,
     repairNotes: "",
+    createdAt: undefined,
   };
 }
 
@@ -7527,6 +7530,9 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     }
     if (message.repairNotes !== undefined && message.repairNotes !== "") {
       writer.uint32(202).string(message.repairNotes);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(210).fork()).join();
     }
     return writer;
   },
@@ -7754,6 +7760,14 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
             message.repairNotes = reader.string();
             continue;
           }
+          case 26: {
+            if (tag !== 210) {
+              break;
+            }
+
+            message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7871,6 +7885,11 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
         : isSet(object.repair_notes)
         ? globalThis.String(object.repair_notes)
         : "",
+      createdAt: isSet(object.createdAt)
+        ? globalThis.String(object.createdAt)
+        : isSet(object.created_at)
+        ? globalThis.String(object.created_at)
+        : undefined,
     };
   },
 
@@ -7951,6 +7970,9 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     if (message.repairNotes !== undefined && message.repairNotes !== "") {
       obj.repairNotes = message.repairNotes;
     }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt;
+    }
     return obj;
   },
 
@@ -7984,6 +8006,7 @@ export const RepairQueueItem: MessageFns<RepairQueueItem> = {
     message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
     message.repairDurationMinutes = object.repairDurationMinutes ?? undefined;
     message.repairNotes = object.repairNotes ?? "";
+    message.createdAt = object.createdAt ?? undefined;
     return message;
   },
 };

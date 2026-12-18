@@ -27,6 +27,7 @@ import { getRepairQueueRank } from '@/fleet/components/repair_queue/pinned_rows'
 import { PriorityScoreCell } from '@/fleet/components/repair_queue/priority_score_cell';
 import { RepairActionsCell } from '@/fleet/components/repair_queue/repair_actions_cell';
 import { RepairQueueRankCell } from '@/fleet/components/repair_queue/repair_queue_rank_cell';
+import { TimeBrokenCell } from '@/fleet/components/repair_queue/time_broken_cell';
 import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current_user_email';
 import {
   getBugUrl,
@@ -60,6 +61,7 @@ export const REPAIR_QUEUE_COLUMN_IDS = [
   'label-pool',
   'label-model',
   'dut_state',
+  'time_broken',
   'active_irm',
   'assignee',
   'peripherals',
@@ -210,6 +212,22 @@ export const useRepairQueueColumns = ({
         enableSorting: false,
         Cell: ({ cell }: FC_CellProps<RepairQueueRow>) => (
           <DutStateCell state={cell.getValue<string>()} />
+        ),
+      },
+      {
+        id: 'time_broken',
+        header: 'Time Broken',
+        accessorFn: (row) => row.createdAt ?? '',
+        size: 75,
+        minSize: 65,
+        maxSize: 160,
+        enableSorting: false,
+        meta: {
+          infoTooltip:
+            'Elapsed time since this device entered the manual repair queue.',
+        },
+        Cell: ({ row }: FC_CellProps<RepairQueueRow>) => (
+          <TimeBrokenCell createdAt={row.original.createdAt} />
         ),
       },
       {

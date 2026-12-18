@@ -22,6 +22,7 @@ import { HealthPairCell } from '@/fleet/components/repair_queue/health_metric_ce
 import { getRepairQueueRank } from '@/fleet/components/repair_queue/pinned_rows';
 import { PriorityScoreCell } from '@/fleet/components/repair_queue/priority_score_cell';
 import { RepairQueueRankCell } from '@/fleet/components/repair_queue/repair_queue_rank_cell';
+import { TimeBrokenCell } from '@/fleet/components/repair_queue/time_broken_cell';
 import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current_user_email';
 import { parsePriorityRules } from '@/fleet/components/repair_queue/utils';
 import { renderChipCell } from '@/fleet/components/table/cell_with_chip';
@@ -221,6 +222,23 @@ export const useAndroidRepairQueueColumns = (
             payload: { componentName: 'android_dut_state', activeTab: value },
           }),
         }),
+      },
+      {
+        id: 'time_broken',
+        header: 'Time Broken',
+        accessorFn: (row) => row.createdAt ?? '',
+        size: 75,
+        minSize: 65,
+        maxSize: 160,
+        grow: false,
+        enableSorting: false,
+        meta: {
+          infoTooltip:
+            'Elapsed time since this device or host entered the manual repair queue.',
+        },
+        Cell: ({ row }: FC_CellProps<AndroidRepairQueueRow>) => (
+          <TimeBrokenCell createdAt={row.original.createdAt} />
+        ),
       },
       {
         id: 'assignee',

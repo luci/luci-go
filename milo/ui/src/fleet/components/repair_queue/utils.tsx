@@ -15,6 +15,7 @@
 import { ReactNode } from 'react';
 
 import { FilterChip } from '@/fleet/components/filter_dropdown/filter_chip';
+import { DurationRangeFilterCategoryBuilder } from '@/fleet/components/filters/duration_range_filter';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
 import { UnrecognizedFilterCategory } from '@/fleet/components/filters/unrecognized_filter';
 import {
@@ -24,6 +25,50 @@ import {
 } from '@/fleet/components/filters/use_filters';
 
 import { RepairPriorityRule } from './editable_rule_row';
+
+export const TIME_BROKEN_FILTER_KEY = 'time_broken_minutes';
+
+export const buildTimeBrokenRangeFilter = () =>
+  new DurationRangeFilterCategoryBuilder().setLabel('Time Broken');
+
+const MINUTES_PER_HOUR = 60;
+const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
+
+/**
+ * Formats the elapsed duration since `createdAt` into a compact, scannable
+ * string (e.g. `< 1m`, `45m`, `3h 15m`, `2d 4h`). Returns `-` if `createdAt`
+ * is absent or cannot be parsed.
+ */
+export const formatTimeBroken = (
+  createdAt: string | undefined,
+  nowMs: number = Date.now(),
+): string => {
+  if (!createdAt) {
+    return '-';
+  }
+  const createdMs = Date.parse(createdAt);
+  if (Number.isNaN(createdMs)) {
+    return '-';
+  }
+
+  const elapsedMinutes = Math.max(0, Math.floor((nowMs - createdMs) / 60_000));
+  if (elapsedMinutes < 1) {
+    return '< 1m';
+  }
+  if (elapsedMinutes < MINUTES_PER_HOUR) {
+    return `${elapsedMinutes}m`;
+  }
+  if (elapsedMinutes < MINUTES_PER_DAY) {
+    const hours = Math.floor(elapsedMinutes / MINUTES_PER_HOUR);
+    const mins = elapsedMinutes % MINUTES_PER_HOUR;
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  const days = Math.floor(elapsedMinutes / MINUTES_PER_DAY);
+  const remHours = Math.floor(
+    (elapsedMinutes % MINUTES_PER_DAY) / MINUTES_PER_HOUR,
+  );
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+};
 
 export const EFFECTIVE_HEALTH_HELPER_TEXT =
   '* Note: Claimed devices count as healthy';

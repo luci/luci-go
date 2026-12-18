@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { DurationRangeFilterCategoryBuilder } from '@/fleet/components/filters/duration_range_filter';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import { BLANK_VALUE } from '@/fleet/constants/filters';
@@ -20,7 +21,8 @@ import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_c
 
 export type RepairQueueFilterBuilder =
   | StringListFilterCategoryBuilder
-  | RangeFilterCategoryBuilder;
+  | RangeFilterCategoryBuilder
+  | DurationRangeFilterCategoryBuilder;
 
 /**
  * The values `types.PeripheralState` can hold. Hardcoded rather than read from

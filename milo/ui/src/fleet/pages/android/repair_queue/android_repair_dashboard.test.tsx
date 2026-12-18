@@ -445,12 +445,13 @@ describe('<AndroidRepairDashboard />', () => {
     const cells = Array.from(row!.querySelectorAll('td')).map((td) =>
       td.textContent?.trim(),
     );
-    // Columns: Rank(0), ID(1), Machine Type(2), Lab(3), Host Group(4), Run Target(5), State(6), Assignee(7), Health(8), Score(9)
+    // Columns: Rank(0), ID(1), Machine Type(2), Lab(3), Host Group(4),
+    // Run Target(5), State(6), Time Broken(7), Assignee(8), Health(9), Score(10)
     expect(cells[2]).toBe('host');
     expect(cells[3]).toBe('-');
     expect(cells[4]).toBe('-');
     expect(cells[5]).toBe('-');
-    expect(cells[8]).toBe('72% / -');
+    expect(cells[9]).toBe('72% / -');
   });
 
   it('scopes priority rules and repair queue by selected physical site', () => {

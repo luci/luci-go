@@ -14,9 +14,14 @@
 
 import { useMemo } from 'react';
 
+import { DurationRangeFilterCategoryBuilder } from '@/fleet/components/filters/duration_range_filter';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
-import { buildEffectiveHealthRangeFilter } from '@/fleet/components/repair_queue/utils';
+import {
+  buildEffectiveHealthRangeFilter,
+  buildTimeBrokenRangeFilter,
+  TIME_BROKEN_FILTER_KEY,
+} from '@/fleet/components/repair_queue/utils';
 import { BLANK_VALUE } from '@/fleet/constants/filters';
 import { useDeviceDimensions } from '@/fleet/pages/device_list_page/common/use_device_dimensions';
 import { AndroidPageWorkspace } from '@/fleet/workspaces';
@@ -78,11 +83,15 @@ const SUPERSEDED_LABEL_KEYS: ReadonlySet<string> = new Set([
   'run_target_health_pct',
   HOST_GROUP_HEALTH_FILTER_KEY,
   RUN_TARGET_HEALTH_FILTER_KEY,
+  TIME_BROKEN_FILTER_KEY,
 ]);
+
+export { TIME_BROKEN_FILTER_KEY };
 
 export type AndroidPriorityRuleFilterBuilder =
   | StringListFilterCategoryBuilder
-  | RangeFilterCategoryBuilder;
+  | RangeFilterCategoryBuilder
+  | DurationRangeFilterCategoryBuilder;
 
 export const useAndroidPriorityRuleFilterBuilders = (
   workspace: AndroidPageWorkspace,
@@ -131,6 +140,7 @@ export const useAndroidPriorityRuleFilterBuilders = (
     for (const [filterKey, label] of Object.entries(HEALTH_PCT_FILTER_LABELS)) {
       builders[filterKey] = buildEffectiveHealthRangeFilter(label);
     }
+    builders[TIME_BROKEN_FILTER_KEY] = buildTimeBrokenRangeFilter();
 
     if (isDimensionsLoaded && dimensionsQuery.data) {
       const data = dimensionsQuery.data;

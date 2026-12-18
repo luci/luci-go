@@ -14,7 +14,11 @@
 
 import { useMemo } from 'react';
 
-import { buildEffectiveHealthRangeFilter } from '@/fleet/components/repair_queue/utils';
+import {
+  buildEffectiveHealthRangeFilter,
+  buildTimeBrokenRangeFilter,
+  TIME_BROKEN_FILTER_KEY,
+} from '@/fleet/components/repair_queue/utils';
 import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns';
 
 import {
@@ -30,6 +34,7 @@ export type RepairQueueFilterKey = string;
 export const POOL_HEALTH_FILTER_KEY = 'effective_pool_health_pct';
 export const MODEL_HEALTH_FILTER_KEY = 'effective_model_health_pct';
 export const ACTIVE_IRM_FILTER_KEY = 'active_irm_ids';
+export { TIME_BROKEN_FILTER_KEY };
 
 /**
  * Filter builders for ChromeOS repair queue priority scoring rules
@@ -60,6 +65,7 @@ export const useRepairQueueFilterBuilders = (): {
       [POOL_HEALTH_FILTER_KEY]: buildEffectiveHealthRangeFilter('Pool Health'),
       [MODEL_HEALTH_FILTER_KEY]:
         buildEffectiveHealthRangeFilter('Model Health'),
+      [TIME_BROKEN_FILTER_KEY]: buildTimeBrokenRangeFilter(),
       [ACTIVE_IRM_FILTER_KEY]: buildStringListFilter(
         'Active IRM',
         irmBugIds,

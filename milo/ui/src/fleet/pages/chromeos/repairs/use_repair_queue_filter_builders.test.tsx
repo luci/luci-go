@@ -14,6 +14,7 @@
 
 import { renderHook } from '@testing-library/react';
 
+import { DurationRangeFilterCategoryBuilder } from '@/fleet/components/filters/duration_range_filter';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import { BLANK_VALUE } from '@/fleet/constants/filters';
@@ -31,6 +32,7 @@ import {
   MODEL_HEALTH_FILTER_KEY,
   POOL_HEALTH_FILTER_KEY,
   RepairQueueFilterBuilder,
+  TIME_BROKEN_FILTER_KEY,
   useRepairQueueFilterBuilders,
 } from './use_repair_queue_filter_builders';
 
@@ -325,6 +327,14 @@ describe('useRepairQueueFilterBuilders', () => {
     const { result } = renderFilterBuilders();
     expect(result.current.isLoading).toBe(true);
   });
+
+  it('registers time_broken_minutes as a DurationRangeFilterCategoryBuilder', () => {
+    mockDimensions({ baseDimensions: {}, labels: {} });
+    const { result } = renderFilterBuilders();
+    expect(
+      result.current.filterBuilders[TIME_BROKEN_FILTER_KEY],
+    ).toBeInstanceOf(DurationRangeFilterCategoryBuilder);
+  });
 });
 
 describe('useIrmIncidentFilterBuilders', () => {
@@ -355,5 +365,6 @@ describe('useIrmIncidentFilterBuilders', () => {
     expect(builders[POOL_HEALTH_FILTER_KEY]).toBeUndefined();
     expect(builders[MODEL_HEALTH_FILTER_KEY]).toBeUndefined();
     expect(builders[ACTIVE_IRM_FILTER_KEY]).toBeUndefined();
+    expect(builders[TIME_BROKEN_FILTER_KEY]).toBeUndefined();
   });
 });

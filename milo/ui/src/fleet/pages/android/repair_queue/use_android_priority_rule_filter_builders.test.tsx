@@ -14,6 +14,7 @@
 
 import { renderHook } from '@testing-library/react';
 
+import { DurationRangeFilterCategoryBuilder } from '@/fleet/components/filters/duration_range_filter';
 import {
   RangeFilterCategory,
   RangeFilterCategoryBuilder,
@@ -30,6 +31,7 @@ import {
   AndroidPriorityRuleFilterBuilder,
   HOST_GROUP_HEALTH_FILTER_KEY,
   RUN_TARGET_HEALTH_FILTER_KEY,
+  TIME_BROKEN_FILTER_KEY,
   useAndroidPriorityRuleFilterBuilders,
 } from './use_android_priority_rule_filter_builders';
 
@@ -306,6 +308,20 @@ describe('useAndroidPriorityRuleFilterBuilders', () => {
       expect(runTarget.toAIP160()).toBe(
         'effective_run_target_health_pct >= 0.1 AND effective_run_target_health_pct <= 0.75',
       );
+    });
+
+    it('registers time_broken_minutes as a DurationRangeFilterCategoryBuilder and excludes it from dynamic labels', () => {
+      mockDimensions({
+        baseDimensions: {},
+        labels: { [TIME_BROKEN_FILTER_KEY]: { values: ['60'] } },
+      });
+      const { result } = renderFilterBuilders('Android');
+      expect(
+        result.current.filterBuilders[TIME_BROKEN_FILTER_KEY],
+      ).toBeInstanceOf(DurationRangeFilterCategoryBuilder);
+      expect(
+        result.current.filterBuilders[`labels."${TIME_BROKEN_FILTER_KEY}"`],
+      ).toBeUndefined();
     });
   });
 });

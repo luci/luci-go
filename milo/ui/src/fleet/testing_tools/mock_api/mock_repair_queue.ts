@@ -30,6 +30,7 @@ export const REPAIR_QUEUE_DEFAULT_FIXTURES = {
         priorityScore: '100',
         matchedRuleIds: ['b/458449804'],
         etag: 'etag-1',
+        createdAt: new Date(Date.now() - 28 * 60 * 60 * 1000).toISOString(),
       },
       {
         dutId: 'demo-cros-r2-rk1-h3',
@@ -46,6 +47,7 @@ export const REPAIR_QUEUE_DEFAULT_FIXTURES = {
         priorityScore: '100',
         matchedRuleIds: ['b/458449804'],
         etag: 'etag-2',
+        createdAt: new Date(Date.now() - 6.5 * 60 * 60 * 1000).toISOString(),
       },
       {
         dutId: 'demo-cros-r3-rk2-h1',
@@ -62,6 +64,7 @@ export const REPAIR_QUEUE_DEFAULT_FIXTURES = {
         priorityScore: '85',
         matchedRuleIds: ['b/542600013'],
         etag: 'etag-3',
+        createdAt: new Date(Date.now() - 3.25 * 60 * 60 * 1000).toISOString(),
       },
       {
         dutId: 'demo-cros-r3-rk2-h2',
@@ -78,6 +81,7 @@ export const REPAIR_QUEUE_DEFAULT_FIXTURES = {
         priorityScore: '85',
         matchedRuleIds: ['b/542600013'],
         etag: 'etag-4',
+        createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
       },
       {
         dutId: 'sim-cros-r1-rk3-h4',
@@ -94,6 +98,7 @@ export const REPAIR_QUEUE_DEFAULT_FIXTURES = {
         priorityScore: '50',
         matchedRuleIds: [],
         etag: 'etag-5',
+        createdAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
       },
     ],
     nextPageToken: '',
