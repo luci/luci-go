@@ -19,6 +19,7 @@ import {
   PAGE_TOKEN_PARAM_KEY,
   SITE_PARAM_KEY,
 } from '@/fleet/constants/param_keys';
+import { PIXEL_PLATFORM, SITES_PATH } from '@/fleet/constants/paths';
 import { enablePhysicalSites } from '@/fleet/features';
 import {
   PlatformRepairSiteOption,
@@ -36,7 +37,8 @@ const ALL: PlatformRepairSiteOption = {
   filter: '',
   brokenCount: null,
 };
-const P_ANDROID = rpc.Platform.ANDROID;
+const workspaceSitePlatform = (ws: AndroidPageWorkspace): rpc.Platform =>
+  ws === 'Pixel' ? rpc.Platform.PIXEL : rpc.Platform.ANDROID;
 const STORAGE_KEY_PREFIX = 'fleet-console:selected-repair-site:';
 
 export const getAndroidRepairSiteStorageKey = (
@@ -76,7 +78,11 @@ const readStoredSite = (storageKey: string): string => {
 export const resolveAndroidRepairSiteOptions = (
   sites: readonly rpc.PhysicalSite[],
   broken: Readonly<Record<string, number | null>> = {},
-) => [ALL, ...resolvePlatformRepairSites(sites, P_ANDROID, broken)];
+  ws: AndroidPageWorkspace = 'Android',
+) => [
+  ALL,
+  ...resolvePlatformRepairSites(sites, workspaceSitePlatform(ws), broken),
+];
 
 export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
   const [params, setParams] = useSyncedSearchParams();
@@ -88,15 +94,21 @@ export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
     () => '',
   );
   const { sites, isLoading, isError } = ps.usePhysicalSites({ enabled: on });
+  const sitePlatform = workspaceSitePlatform(ws);
   const aSites = useMemo(
-    () => (on ? resolvePlatformRepairSites(sites, P_ANDROID) : []),
-    [on, sites],
+    () => (on ? resolvePlatformRepairSites(sites, sitePlatform) : []),
+    [on, sitePlatform, sites],
   );
   const baseF = workspaces[ws].baseFilter;
-  const broken = ps.usePlatformSiteBrokenCounts(aSites, P_ANDROID, baseF, on);
+  const broken = ps.usePlatformSiteBrokenCounts(
+    aSites,
+    sitePlatform,
+    baseF,
+    on,
+  );
   const siteOptions = useMemo(
-    () => (on ? resolveAndroidRepairSiteOptions(sites, broken) : [ALL]),
-    [broken, on, sites],
+    () => (on ? resolveAndroidRepairSiteOptions(sites, broken, ws) : [ALL]),
+    [broken, on, sites, ws],
   );
   const rawParam = params.get(SITE_PARAM_KEY);
   const hasParam = on && rawParam !== null;
@@ -139,7 +151,11 @@ export const useAndroidRepairSite = (ws: AndroidPageWorkspace = 'Android') => {
       siteOptions,
       setSiteId,
       isPhysicalSitesMode: on,
+      manageSitesTo:
+        ws === 'Pixel'
+          ? `${SITES_PATH}?platform=${PIXEL_PLATFORM}`
+          : SITES_PATH,
     }),
-    [on, resolving, setSiteId, siteId, siteOptions],
+    [on, resolving, setSiteId, siteId, siteOptions, ws],
   );
 };

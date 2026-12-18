@@ -97,20 +97,35 @@ export const given = {
   },
 
   physicalSites(
-    sites: readonly { id: string; name: string; androidFilter?: string }[],
+    sites: readonly {
+      id: string;
+      name: string;
+      androidFilter?: string;
+      pixelFilter?: string;
+    }[],
   ) {
     fakeFleetConsoleBackend.physicalSites.seed(
       sites.map((s) => ({
         id: s.id,
         name: s.name,
-        platformFilters: s.androidFilter
-          ? [
-              PlatformDeviceFilter.fromPartial({
-                platform: Platform.ANDROID,
-                filter: s.androidFilter,
-              }),
-            ]
-          : [],
+        platformFilters: [
+          ...(s.androidFilter
+            ? [
+                PlatformDeviceFilter.fromPartial({
+                  platform: Platform.ANDROID,
+                  filter: s.androidFilter,
+                }),
+              ]
+            : []),
+          ...(s.pixelFilter
+            ? [
+                PlatformDeviceFilter.fromPartial({
+                  platform: Platform.PIXEL,
+                  filter: s.pixelFilter,
+                }),
+              ]
+            : []),
+        ],
       })),
     );
   },

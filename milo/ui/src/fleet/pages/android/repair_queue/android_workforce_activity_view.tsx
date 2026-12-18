@@ -100,6 +100,7 @@ export const AndroidWorkforceActivityView = ({
             value={st.siteId}
             options={st.siteOptions}
             onChange={st.setSiteId}
+            manageSitesTo={st.manageSitesTo}
             triggerTestId="android-workforce-site-select"
             optionTestIdPrefix="android-workforce-site-option"
             manageSitesTestId="android-workforce-manage-sites-link"

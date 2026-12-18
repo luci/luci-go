@@ -371,7 +371,7 @@ describe('<AndroidWorkforceActivityView /> (Full Page Integration with Fake pRPC
       {
         id: 'US-MTV-1950',
         name: 'MTV 1950',
-        androidFilter: 'lab_name = "atc"',
+        pixelFilter: 'lab_name = "atc"',
       },
     ]);
     given.workforceActivity({ technicians: [] });

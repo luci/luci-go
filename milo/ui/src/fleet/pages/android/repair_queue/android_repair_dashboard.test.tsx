@@ -651,6 +651,82 @@ describe('<AndroidRepairDashboard />', () => {
     ]);
   });
 
+  it('resolves Pixel sites and points Manage sites to ?platform=pixel in Pixel workspace', () => {
+    jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
+    const sites = [
+      PhysicalSite.fromPartial({
+        id: 'DEMO-ANDROID',
+        name: 'Demo Android Lab',
+        platformFilters: [
+          PlatformDeviceFilter.fromPartial({
+            platform: Platform.ANDROID,
+            filter: 'lab_name = "demo-managed"',
+          }),
+        ],
+      }),
+      PhysicalSite.fromPartial({
+        id: 'DEMO-PIXEL',
+        name: 'Demo Pixel Lab',
+        platformFilters: [
+          PlatformDeviceFilter.fromPartial({
+            platform: Platform.PIXEL,
+            filter: 'lab_name = "custom-lab"',
+          }),
+        ],
+      }),
+    ];
+    expect(
+      resolveAndroidRepairSiteOptions(sites, { 'DEMO-PIXEL': 7 }, 'Pixel').map(
+        (o) => [o.id, o.label],
+      ),
+    ).toEqual([
+      ['', 'All sites'],
+      ['DEMO-PIXEL', 'Demo Pixel Lab (DEMO-PIXEL) · 7 broken'],
+    ]);
+
+    jest.spyOn(UsePhysicalSitesModule, 'usePhysicalSites').mockReturnValue({
+      sites,
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof UsePhysicalSitesModule.usePhysicalSites>);
+    const mockBrokenCounts = jest
+      .spyOn(UsePhysicalSitesModule, 'usePlatformSiteBrokenCounts')
+      .mockReturnValue({ 'DEMO-PIXEL': 7 });
+    jest
+      .spyOn(UseAndroidRepairQueueModule, 'useAndroidRepairQueue')
+      .mockReturnValue({
+        data: { repairQueueItems: [], totalSize: 0, nextPageToken: '' },
+        inProgressCount: 0,
+        isPending: false,
+        isError: false,
+        isFetching: false,
+        isLoading: false,
+        isPlaceholderData: false,
+      } as unknown as ReturnType<
+        typeof UseAndroidRepairQueueModule.useAndroidRepairQueue
+      >);
+
+    renderDashboard('Pixel');
+
+    expect(mockBrokenCounts).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ id: 'DEMO-PIXEL' })]),
+      Platform.PIXEL,
+      expect.stringContaining('pte_labs'),
+      true,
+    );
+    fireEvent.click(screen.getByTestId('android-repair-site-select'));
+    expect(
+      screen.getByTestId('android-repair-site-option-DEMO-PIXEL'),
+    ).toHaveTextContent('Demo Pixel Lab (DEMO-PIXEL)7 broken');
+    expect(
+      screen.queryByTestId('android-repair-site-option-DEMO-ANDROID'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('android-repair-manage-sites-link'),
+    ).toHaveAttribute('href', '/ui/fleet/sites?platform=pixel');
+  });
+
   it('gates queue and priority rules while PhysicalSites load and renders broken count pills in the site menu', () => {
     jest.spyOn(FeatureFlagsModule, 'useFeatureFlag').mockReturnValue(true);
     const mockUseSites = jest

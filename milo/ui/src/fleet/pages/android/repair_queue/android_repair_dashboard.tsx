@@ -106,6 +106,7 @@ export const AndroidRepairDashboard = ({
                 value={st.siteId}
                 options={st.siteOptions}
                 onChange={st.setSiteId}
+                manageSitesTo={st.manageSitesTo}
                 triggerTestId="android-repair-site-select"
                 optionTestIdPrefix="android-repair-site-option"
                 manageSitesTestId="android-repair-manage-sites-link"
