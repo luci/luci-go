@@ -17,6 +17,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ import {
   luciCommonCssVars,
 } from './palettes';
 import { createFleetTheme, theme as lightTheme } from './theme';
+import { suppressTransitionsForThemeSwap } from './theme_swap';
 
 const THEME_SESSION_TRACKED_KEY = 'fleet-console-theme-session-tracked';
 
@@ -195,6 +197,17 @@ export function FleetThemeProvider({ children }: { children: ReactNode }) {
         : null,
     [palette],
   );
+
+  // Switch every surface in the same frame. Insertion effects run before any
+  // layout effect can force a style recalc, so no component starts its own
+  // color transition. Covers the header toggle, Settings menu, other tabs and
+  // OS changes in 'auto'.
+  const swappedFromRef = useRef(resolvedId);
+  useInsertionEffect(() => {
+    if (swappedFromRef.current === resolvedId) return;
+    swappedFromRef.current = resolvedId;
+    return suppressTransitionsForThemeSwap(document);
+  }, [resolvedId]);
 
   // Sync `data-fleet-theme` before child passive effects run so first-mount
   // analytics read the resolved theme.

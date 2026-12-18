@@ -237,6 +237,92 @@ describe('FleetThemeProvider and theme controls', () => {
     expect(window.localStorage.getItem(FLEET_THEME_STORAGE_KEY)).toBe('light');
   });
 
+  it('switches every surface in one frame by pausing CSS transitions until the new theme paints', () => {
+    const frames: FrameRequestCallback[] = [];
+    jest
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => frames.push(cb));
+    const runNextFrame = () => frames.shift()?.(performance.now());
+    const transitionsPaused = () =>
+      Array.from(document.head.querySelectorAll('style')).some((s) =>
+        /transition:\s*none !important/.test(s.textContent ?? ''),
+      );
+
+    render(
+      <MemoryRouter>
+        <FleetThemeProvider>
+          <ThemeToggleButton />
+        </FleetThemeProvider>
+      </MemoryRouter>,
+    );
+    // The first render is not a switch, so hover and focus transitions stay.
+    expect(transitionsPaused()).toBe(false);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Switch to dark mode' }),
+    );
+    expect(transitionsPaused()).toBe(true);
+    runNextFrame(); // The new theme paints with transitions off.
+    expect(transitionsPaused()).toBe(true);
+    runNextFrame();
+    expect(transitionsPaused()).toBe(false);
+  });
+
+  it('cancels pending frame cleanup and keeps transitions paused across rapid toggles', () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    jest
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        const id = nextId++;
+        callbacks.set(id, cb);
+        return id;
+      });
+    const cancelSpy = jest
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation((id: number) => {
+        callbacks.delete(id);
+      });
+    const runNextFrame = () => {
+      const next = callbacks.entries().next();
+      if (!next.done) {
+        callbacks.delete(next.value[0]);
+        next.value[1](performance.now());
+      }
+    };
+    const pauseStyles = () =>
+      Array.from(document.head.querySelectorAll('style')).filter((s) =>
+        /transition:\s*none !important/.test(s.textContent ?? ''),
+      );
+
+    render(
+      <MemoryRouter>
+        <FleetThemeProvider>
+          <ThemeToggleButton />
+        </FleetThemeProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Switch to dark mode' }),
+    );
+    expect(pauseStyles()).toHaveLength(1);
+    runNextFrame(); // First toggle paints; inner rAF scheduled.
+    expect(pauseStyles()).toHaveLength(1);
+
+    // Toggle back before the second rAF finishes: cancels old rAF and replaces style.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Switch to light mode' }),
+    );
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(pauseStyles()).toHaveLength(1);
+
+    runNextFrame(); // Second toggle paints.
+    expect(pauseStyles()).toHaveLength(1);
+    runNextFrame(); // Second toggle cleanup restores transitions.
+    expect(pauseStyles()).toHaveLength(0);
+  });
+
   it('exposes keyboard-reachable menuitemradio choices in SettingsMenu with Auto selected by default', () => {
     setPrefersDark(true);
 
