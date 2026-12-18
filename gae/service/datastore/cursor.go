@@ -17,12 +17,20 @@ package datastore
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
 	mc "go.chromium.org/luci/gae/service/datastore/internal/protos/multicursor"
+)
+
+const (
+	// maxCursorLen is the maximum allowed byte length of a serialized cursor.
+	maxCursorLen = 32 * 1024
+
+	// maxMultiCursors is the maximum number of sub-cursors allowed in a
+	// multi-cursor.
+	maxMultiCursors = 1000
 )
 
 // Cursor is a high-level cursor from QueryIter[V]. This may be comprised of
@@ -69,40 +77,55 @@ func (c Cursor) String() string {
 	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
+// unmarshalMultiCursor decodes s as a multi-cursor proto if it fits within
+// maxCursorLen and carries multiCursorMagic.
+func unmarshalMultiCursor(s string) (*mc.Cursors, bool) {
+	if len(s) > maxCursorLen {
+		return nil, false
+	}
+	cursBuf, err := decodeBase64(s)
+	if err != nil {
+		return nil, false
+	}
+	var curs mc.Cursors
+	if err := proto.Unmarshal(cursBuf, &curs); err != nil || curs.GetMagicNumber() != multiCursorMagic {
+		return nil, false
+	}
+	return &curs, true
+}
+
 // DecodeCursor converts a string returned by a Cursor into a Cursor instance.
 // It will return an error if the supplied string is not valid, or could not
 // be decoded by the implementation.
 func DecodeCursor(ctx context.Context, s string) (Cursor, error) {
+	if len(s) > maxCursorLen {
+		return nil, fmt.Errorf("cursor is too long (%d bytes, max %d)", len(s), maxCursorLen)
+	}
+
 	// TODO: Decrypt this.
-	cursBuf, b64err := decodeBase64(s)
-
-	var curs mc.Cursors
-	protoErr := proto.Unmarshal(cursBuf, &curs)
-
-	if b64err == nil && protoErr == nil && curs.GetMagicNumber() == multiCursorMagic {
+	if curs, ok := unmarshalMultiCursor(s); ok {
 		// This is a multi cursor.
 		if curs.Version != multiCursorVersion {
 			return nil, fmt.Errorf(
 				"Cursor version mismatch. Need %v, got %v", multiCursorVersion, curs.Version)
 		}
+		if len(curs.Cursors) > maxMultiCursors {
+			return nil, fmt.Errorf(
+				"too many sub-cursors (%d, max %d)", len(curs.Cursors), maxMultiCursors)
+		}
 
 		rawIface := Raw(ctx)
 
 		decodedCursors := make(Cursor, len(curs.Cursors))
-		var errs []error
 		for i, cursor := range curs.Cursors {
 			if cursor == "" {
 				continue
 			}
 			decoded, err := rawIface.DecodeCursor(cursor)
 			if err != nil {
-				errs = append(errs, err)
-			} else {
-				decodedCursors[i] = decoded
+				return nil, fmt.Errorf("decoding sub-cursor %d: %w", i, err)
 			}
-		}
-		if len(errs) > 0 {
-			return nil, errors.Join(errs...)
+			decodedCursors[i] = decoded
 		}
 		return decodedCursors, nil
 	}

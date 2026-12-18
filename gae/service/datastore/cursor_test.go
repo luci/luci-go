@@ -17,6 +17,8 @@ package datastore_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -175,8 +177,27 @@ func TestCursorSerialization(t *testing.T) {
 	})
 }
 
+type countingRawCursorDecoder struct {
+	dummy.Datastore
+	calls int
+	err   error
+}
+
+func (m *countingRawCursorDecoder) DecodeCursor(curs string) (datastore.RawCursor, error) {
+	m.calls++
+	if m.err != nil {
+		return nil, m.err
+	}
+	return mockRawCursor(curs), nil
+}
+
 func TestDecodeCursorErrors(t *testing.T) {
 	t.Parallel()
+
+	const (
+		maxCursorLen    = 32 * 1024
+		maxMultiCursors = 1000
+	)
 
 	ctx := memory.Use(context.Background())
 
@@ -196,6 +217,74 @@ func TestDecodeCursorErrors(t *testing.T) {
 	t.Run("Invalid raw fallback error", func(t *testing.T) {
 		_, err := datastore.DecodeCursor(ctx, "completely-invalid-cursor!@#$")
 		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run("Cursor length limit", func(t *testing.T) {
+		dec := &countingRawCursorDecoder{}
+		mockCtx := datastore.SetRaw(ctx, dec)
+
+		decoded, err := datastore.DecodeCursor(mockCtx, strings.Repeat("a", maxCursorLen))
+		assert.NoErr(t, err)
+		assert.That(t, len(decoded), should.Equal(1))
+		assert.That(t, dec.calls, should.Equal(1))
+
+		dec.calls = 0
+		_, err = datastore.DecodeCursor(mockCtx, strings.Repeat("a", maxCursorLen+1))
+		assert.ErrIsLike(t, err, "cursor is too long")
+		assert.That(t, dec.calls, should.Equal(0))
+	})
+
+	t.Run("IsMultiCursorString rejects oversized token", func(t *testing.T) {
+		raw, err := proto.Marshal(&mc.Cursors{
+			Cursors:     []string{strings.Repeat("a", maxCursorLen)},
+			MagicNumber: 0xA455,
+			Version:     0,
+		})
+		assert.NoErr(t, err)
+		encoded := base64.RawURLEncoding.EncodeToString(raw)
+		assert.That(t, len(encoded), should.BeGreaterThan(maxCursorLen))
+		assert.That(t, datastore.IsMultiCursorString(encoded), should.BeFalse)
+	})
+
+	t.Run("Multi-cursor sub-cursor count limit", func(t *testing.T) {
+		dec := &countingRawCursorDecoder{}
+		mockCtx := datastore.SetRaw(ctx, dec)
+
+		okBytes, err := proto.Marshal(&mc.Cursors{
+			Cursors:     make([]string, maxMultiCursors),
+			MagicNumber: 0xA455,
+			Version:     0,
+		})
+		assert.NoErr(t, err)
+		decoded, err := datastore.DecodeCursor(mockCtx, base64.RawURLEncoding.EncodeToString(okBytes))
+		assert.NoErr(t, err)
+		assert.That(t, len(decoded), should.Equal(maxMultiCursors))
+
+		overBytes, err := proto.Marshal(&mc.Cursors{
+			Cursors:     make([]string, maxMultiCursors+1),
+			MagicNumber: 0xA455,
+			Version:     0,
+		})
+		assert.NoErr(t, err)
+		_, err = datastore.DecodeCursor(mockCtx, base64.RawURLEncoding.EncodeToString(overBytes))
+		assert.ErrIsLike(t, err, "too many sub-cursors")
+		assert.That(t, dec.calls, should.Equal(0))
+	})
+
+	t.Run("Multi-cursor fails fast on first invalid sub-cursor", func(t *testing.T) {
+		dec := &countingRawCursorDecoder{err: errors.New("bad sub-cursor")}
+		mockCtx := datastore.SetRaw(ctx, dec)
+
+		raw, err := proto.Marshal(&mc.Cursors{
+			Cursors:     []string{"", "bad-1", "bad-2", "bad-3", "bad-4"},
+			MagicNumber: 0xA455,
+			Version:     0,
+		})
+		assert.NoErr(t, err)
+
+		_, err = datastore.DecodeCursor(mockCtx, base64.RawURLEncoding.EncodeToString(raw))
+		assert.ErrIsLike(t, err, "decoding sub-cursor 1: bad sub-cursor")
+		assert.That(t, dec.calls, should.Equal(1))
 	})
 }
 

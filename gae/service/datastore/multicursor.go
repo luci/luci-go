@@ -18,11 +18,7 @@ package datastore
 import (
 	"context"
 
-	"google.golang.org/protobuf/proto"
-
 	"go.chromium.org/luci/common/errors"
-
-	mc "go.chromium.org/luci/gae/service/datastore/internal/protos/multicursor"
 )
 
 // multiCursorVersion stores the proto version for mc.Cursors
@@ -46,14 +42,8 @@ func IsMultiCursor(cursor RawCursor) bool {
 // Note: There is finite chance that some other cursor can be decoded as a valid
 // multicursor
 func IsMultiCursorString(cursor string) bool {
-	cursBuf, err := decodeBase64(cursor)
-	if err != nil {
-		// Cannot be a multicursor
-		return false
-	}
-	var curs mc.Cursors
-	err = proto.Unmarshal(cursBuf, &curs)
-	return err == nil && curs.GetMagicNumber() == multiCursorMagic
+	_, ok := unmarshalMultiCursor(cursor)
+	return ok
 }
 
 // ApplyCursors applies the cursors to the queries and returns the new list of queries.
