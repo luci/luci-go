@@ -352,6 +352,10 @@ func (impl *repoImpl) UpdatePrefixMetadata(ctx context.Context, r *repopb.Prefix
 // GetRolesInPrefix implements the corresponding RPC method, see the proto doc.
 func (impl *repoImpl) GetRolesInPrefix(ctx context.Context, r *repopb.PrefixRequest) (resp *repopb.RolesInPrefixResponse, err error) {
 	defer func() { err = grpcutil.GRPCifyAndLogErr(ctx, err) }()
+	r.Prefix, err = common.ValidatePackagePrefix(r.Prefix)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "bad 'prefix': %s", err)
+	}
 	checker, err := impl.prefixPermChecker(ctx, r.Prefix)
 	if err != nil {
 		return nil, err

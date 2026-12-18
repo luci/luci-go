@@ -43,6 +43,10 @@ func TestValidatePackageName(t *testing.T) {
 	assert.Loosely(t, ValidatePackageName("name/../name"), should.NotBeNil)
 	assert.Loosely(t, ValidatePackageName("../../yeah"), should.NotBeNil)
 	assert.Loosely(t, ValidatePackageName("..."), should.NotBeNil)
+	assert.Loosely(t, ValidatePackageName(strings.Repeat("a", MaxPackageNameLen)), should.BeNil)
+	assert.Loosely(t, ValidatePackageName(strings.Repeat("a", MaxPackageNameLen+1)), should.ErrLike("too long"))
+	assert.Loosely(t, ValidatePackageName(strings.Repeat("a/", MaxPackageNameComponents-1)+"a"), should.BeNil)
+	assert.Loosely(t, ValidatePackageName(strings.Repeat("a/", MaxPackageNameComponents)+"a"), should.ErrLike("too many path components"))
 }
 
 func TestValidatePackagePrefix(t *testing.T) {
@@ -76,6 +80,10 @@ func TestValidatePackagePrefix(t *testing.T) {
 		assert.Loosely(t, call("name/../name"), should.NotBeNil)
 		assert.Loosely(t, call("../../yeah"), should.NotBeNil)
 		assert.Loosely(t, call("..."), should.NotBeNil)
+		assert.Loosely(t, call(strings.Repeat("a", MaxPackageNameLen)+"/"), should.BeNil)
+		assert.Loosely(t, call(strings.Repeat("a", MaxPackageNameLen+1)), should.ErrLike("too long"))
+		assert.Loosely(t, call(strings.Repeat("a/", MaxPackageNameComponents)), should.BeNil)
+		assert.Loosely(t, call(strings.Repeat("a/", MaxPackageNameComponents+1)), should.ErrLike("too many path components"))
 	})
 }
 

@@ -713,6 +713,16 @@ func TestGetRolesInPrefix(t *testing.T) {
 		assert.Loosely(t, status.Code(err), should.Equal(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike("bad 'prefix'"))
 	})
+
+	t.Run("Overly long or deep prefix", func(t *testing.T) {
+		_, err := call(strings.Repeat("a", common.MaxPackageNameLen+1), "anonymous:anonymous")
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.ErrIsLike(t, err, "too long")
+
+		_, err = call(strings.Repeat("a/", common.MaxPackageNameComponents)+"a", "anonymous:anonymous")
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.ErrIsLike(t, err, "too many path components")
+	})
 }
 
 func TestGetPermissions(t *testing.T) {

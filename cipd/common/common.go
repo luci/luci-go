@@ -68,8 +68,21 @@ var (
 	metadataKeyRe     = regexp.MustCompile(metadataKeyReStr)
 )
 
-// MetadataMaxLen is maximum allowed length of an instance metadata entry body.
-const MetadataMaxLen = 512 * 1024
+const (
+	// MetadataMaxLen is maximum allowed length of an instance metadata entry body.
+	MetadataMaxLen = 512 * 1024
+
+	// MaxPackageNameLen is maximum allowed byte length of a package name or
+	// prefix.
+	//
+	// Package names and prefixes are used as Datastore entity key IDs, and
+	// legacy ACL lookups expand all ancestor prefixes.
+	MaxPackageNameLen = 1024
+
+	// MaxPackageNameComponents is maximum allowed number of slash-separated
+	// components in a package name or prefix.
+	MaxPackageNameComponents = 64
+)
 
 // Pin uniquely identifies an instance of some package.
 type Pin struct {
@@ -105,10 +118,17 @@ func ValidatePackagePrefix(p string) (string, error) {
 // validatePathishString is common implementation of ValidatePackageName and
 // ValidatePackagePrefix.
 func validatePathishString(p, title string) error {
+	if len(p) > MaxPackageNameLen {
+		return validationErr("invalid %s: too long (%d bytes, max %d)", title, len(p), MaxPackageNameLen)
+	}
 	if !packageNameRe.MatchString(p) {
 		return validationErr("invalid %s %q: must be a slash-separated path where each component matches \"[a-z0-9_\\-\\.]+\"", title, p)
 	}
-	for _, chunk := range strings.Split(p, "/") {
+	chunks := strings.Split(p, "/")
+	if len(chunks) > MaxPackageNameComponents {
+		return validationErr("invalid %s: too many path components (%d, max %d)", title, len(chunks), MaxPackageNameComponents)
+	}
+	for _, chunk := range chunks {
 		if strings.Count(chunk, ".") == len(chunk) {
 			return validationErr("invalid %s %q: dots-only path components are forbidden", title, p)
 		}
