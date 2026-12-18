@@ -107,6 +107,12 @@ export const then = {
     expect(link).toHaveAttribute('target', '_blank');
   },
 
+  hostingFilterIsHidden() {
+    expect(
+      screen.queryByRole('combobox', { name: 'Filter sites by hosting type' }),
+    ).not.toBeInTheDocument();
+  },
+
   async siteCardShowsRollupTotal(
     id: string,
     expectedTotal: string,

@@ -20,6 +20,7 @@ import {
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
+  ALL_SITE_PLATFORMS,
   applyPlatformDraftPatch,
   buildPlatformFilters,
   computeSitePlatformRollup,
@@ -28,6 +29,7 @@ import {
   formatHealthTooltip,
   formatHealthyPercentage,
   formatHostingBadge,
+  formatPlatformSelectionLabel,
   formatSiteUpdatedAt,
   getCampusMapsUrl,
   getPlatformDevicesUrl,
@@ -37,11 +39,17 @@ import {
   getSharedHostingBadge,
   getSnipItShortlinkLabel,
   isAndroidRepairQueueDefaultSite,
+  isPdeioSite,
+  isPteSite,
   normalizeSiteImageUrl,
   parseSiteImageUrlsInput,
+  patchSitesUrlParams,
+  PDEIO_SITE_PLATFORMS,
   platformFiltersToDraftMap,
   platformFiltersToMap,
+  PTE_SITE_PLATFORMS,
   resolvePlatformRepairSites,
+  resolveSitesPageUrlFilters,
 } from './site_helpers';
 
 describe('site_helpers', () => {
@@ -840,5 +848,136 @@ describe('site_helpers', () => {
     });
     expect(cap?.primaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
     expect(cap?.secondaryUrl).toContain('/ui/fleet/p/pixel/devices?filters=');
+  });
+
+  it('filters sites by multi-select platforms and formats preset labels', () => {
+    const pdeioOnly = PhysicalSite.fromPartial({
+      id: 'DEMO-PDEIO',
+      name: 'Demo PDEIO Lab',
+      platformFilters: [
+        { platform: Platform.ANDROID, filter: '"lab_name" = "custom-lab"' },
+      ],
+    });
+    const pixelOnly = PhysicalSite.fromPartial({
+      id: 'DEMO-PIXEL',
+      name: 'Demo Pixel Lab',
+      platformFilters: [
+        { platform: Platform.PIXEL, filter: '"lab_name" = "custom-lab"' },
+      ],
+    });
+    const hybrid = PhysicalSite.fromPartial({
+      id: 'DEMO-HYBRID',
+      name: 'Demo Hybrid Lab',
+      platformFilters: [
+        { platform: Platform.CHROMEOS, filter: 'labels.zone = "ZONE_DEMO"' },
+        { platform: Platform.PIXEL, filter: '"lab_name" = "custom-lab"' },
+      ],
+    });
+    const unconfigured = PhysicalSite.fromPartial({
+      id: 'DEMO-EMPTY',
+      name: 'Demo Empty Lab',
+    });
+    const sites = [pdeioOnly, pixelOnly, hybrid, unconfigured];
+
+    expect(isPteSite(pixelOnly)).toBe(true);
+    expect(isPdeioSite(pixelOnly)).toBe(false);
+    expect(isPteSite(hybrid)).toBe(true);
+    expect(isPdeioSite(hybrid)).toBe(true);
+    expect(isPdeioSite(unconfigured)).toBe(true);
+
+    expect(
+      filterAndSortSites(sites, '', PDEIO_SITE_PLATFORMS).map((s) => s.id),
+    ).toEqual(['DEMO-EMPTY', 'DEMO-HYBRID', 'DEMO-PDEIO']);
+    expect(
+      filterAndSortSites(sites, '', PTE_SITE_PLATFORMS).map((s) => s.id),
+    ).toEqual(['DEMO-HYBRID', 'DEMO-PIXEL']);
+    expect(
+      filterAndSortSites(sites, '', ALL_SITE_PLATFORMS).map((s) => s.id),
+    ).toEqual(['DEMO-EMPTY', 'DEMO-HYBRID', 'DEMO-PDEIO', 'DEMO-PIXEL']);
+    expect(
+      filterAndSortSites(sites, '', [Platform.ANDROID, Platform.PIXEL]).map(
+        (s) => s.id,
+      ),
+    ).toEqual(['DEMO-HYBRID', 'DEMO-PDEIO', 'DEMO-PIXEL']);
+
+    expect(formatPlatformSelectionLabel(PDEIO_SITE_PLATFORMS)).toBe(
+      'Platform: PDEIO',
+    );
+    expect(formatPlatformSelectionLabel(PTE_SITE_PLATFORMS)).toBe(
+      'Platform: PTE',
+    );
+    expect(formatPlatformSelectionLabel(ALL_SITE_PLATFORMS)).toBe(
+      'Platform: All',
+    );
+    expect(formatPlatformSelectionLabel([Platform.CHROMEOS])).toBe(
+      'Platform: ChromeOS',
+    );
+    expect(
+      formatPlatformSelectionLabel([Platform.ANDROID, Platform.PIXEL]),
+    ).toBe('Platform: 2 selected');
+  });
+
+  it('resolves and patches multi-select ?platform= URL params without ?org=', () => {
+    expect(resolveSitesPageUrlFilters(new URLSearchParams())).toEqual({
+      selectedPlatforms: PDEIO_SITE_PLATFORMS,
+      hostingFilter: null,
+    });
+    expect(
+      resolveSitesPageUrlFilters(
+        new URLSearchParams('platform=pixel&hosting=slaas'),
+      ),
+    ).toEqual({
+      selectedPlatforms: PTE_SITE_PLATFORMS,
+      hostingFilter: null,
+    });
+    expect(
+      resolveSitesPageUrlFilters(new URLSearchParams('platform=all')),
+    ).toEqual({
+      selectedPlatforms: ALL_SITE_PLATFORMS,
+      hostingFilter: null,
+    });
+    expect(
+      resolveSitesPageUrlFilters(
+        new URLSearchParams('platform=chromeos,android&hosting=slaas'),
+      ),
+    ).toEqual({
+      selectedPlatforms: [Platform.CHROMEOS, Platform.ANDROID],
+      hostingFilter: HostingType.HOSTING_TYPE_SLAAS,
+    });
+    expect(
+      resolveSitesPageUrlFilters(
+        new URLSearchParams('platform=pixel&platform=android'),
+      ).selectedPlatforms,
+    ).toEqual([Platform.ANDROID, Platform.PIXEL]);
+
+    expect(
+      patchSitesUrlParams(new URLSearchParams(), {
+        togglePlatform: Platform.PIXEL,
+      }).toString(),
+    ).toBe('platform=all');
+    expect(
+      patchSitesUrlParams(new URLSearchParams(), {
+        togglePlatform: Platform.CHROMEOS,
+      }).toString(),
+    ).toBe('platform=android%2Cchromium');
+    expect(
+      patchSitesUrlParams(new URLSearchParams('platform=pixel'), {
+        togglePlatform: Platform.PIXEL,
+      }).toString(),
+    ).toBe('');
+    expect(
+      patchSitesUrlParams(
+        new URLSearchParams('platform=chromeos&hosting=slaas'),
+        {
+          platforms: PTE_SITE_PLATFORMS,
+        },
+      ).toString(),
+    ).toBe('platform=pixel');
+    expect(
+      patchSitesUrlParams(
+        new URLSearchParams('platform=chromeos&hosting=slaas'),
+        { hosting: null },
+      ).toString(),
+    ).toBe('platform=chromeos');
   });
 });

@@ -12,24 +12,34 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
+import CheckIcon from '@mui/icons-material/Check';
 import {
   Box,
   Checkbox,
   FormControlLabel,
+  Menu,
   MenuItem,
   Select,
   Tooltip,
   Typography,
 } from '@mui/material';
+import { useState } from 'react';
 
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { actionRowSx, focusRingSx } from '@/fleet/theme/recipes';
 import * as tk from '@/fleet/theme/tokens';
-import { HostingType } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  HostingType,
+  Platform,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
+  formatPlatformSelectionLabel,
+  getMatchingPlatformPreset,
   HOSTING_TYPE_OPTIONS,
   HostingBadge,
+  SITE_PLATFORM_PRESETS,
   SitePlatformFilterDraft,
 } from './site_helpers';
 
@@ -100,6 +110,93 @@ export const HostingBadgePill = ({
     </Box>
   </Tooltip>
 );
+
+const presetBtnSx = (active: boolean) => ({
+  ...focusRingSx,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 0.25,
+  height: 28,
+  pl: 1.5,
+  pr: 0.75,
+  borderRadius: tk.radii.pill,
+  border: `1px solid ${active ? c.primary : c.border}`,
+  backgroundColor: active ? c.primaryContainer : 'transparent',
+  color: active ? c.primary : c.textPrimary,
+  fontSize: tk.fontSizes.caption,
+  fontFamily: 'inherit',
+  fontWeight: active ? 500 : 400,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+  transition: 'background-color 0.15s ease, border-color 0.15s ease',
+  '&:hover': {
+    backgroundColor: active ? c.primaryContainerHover : c.primaryContainer,
+    borderColor: active ? c.primary : c.borderHover,
+  },
+});
+const presetItemSx = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 2,
+  minWidth: 220,
+} as const;
+const presetArrowSx = { fontSize: 18 } as const;
+const presetCheckSx = { fontSize: 16, color: c.primary } as const;
+
+export const SitePlatformPresetFilter = ({
+  value,
+  onChange,
+}: {
+  readonly value: readonly Platform[];
+  readonly onChange: (next: readonly Platform[]) => void;
+}) => {
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+  const activePreset = getMatchingPlatformPreset(value);
+  const label = formatPlatformSelectionLabel(value);
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchorEl)}
+        onClick={(e) => setAnchorEl(e.currentTarget)}
+        sx={presetBtnSx(activePreset !== 'pdeio')}
+      >
+        {label}
+        <ArrowDropDownIcon aria-hidden="true" sx={presetArrowSx} />
+      </Box>
+      <Menu
+        anchorEl={anchorEl}
+        open={Boolean(anchorEl)}
+        onClose={() => setAnchorEl(null)}
+      >
+        {SITE_PLATFORM_PRESETS.map((opt) => (
+          <MenuItem
+            key={opt.id}
+            selected={opt.id === activePreset}
+            onClick={() => {
+              setAnchorEl(null);
+              onChange(opt.platforms);
+            }}
+            sx={presetItemSx}
+          >
+            <Box>
+              <Typography variant="body2" fontWeight={500}>
+                {opt.label}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {opt.description}
+              </Typography>
+            </Box>
+            {opt.id === activePreset && <CheckIcon sx={presetCheckSx} />}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+};
 
 export interface SiteHostingFilterProps {
   readonly value: HostingType | null;

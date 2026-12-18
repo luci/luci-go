@@ -52,6 +52,21 @@ export const when = {
     await getUser().click(chip);
   },
 
+  async userSelectsPlatformPreset(
+    presetLabel: 'PDEIO' | 'PTE' | 'All platforms',
+  ) {
+    const group = await screen.findByRole('group', {
+      name: 'Filter sites by platform',
+    });
+    const trigger = within(group).getByRole('button', { name: /^Platform:/ });
+    const user = getUser();
+    await user.click(trigger);
+    const item = await screen.findByRole('menuitem', {
+      name: new RegExp(`^${presetLabel}\\b`),
+    });
+    await user.click(item);
+  },
+
   async userSelectsHostingFilter(optionLabel: string) {
     const combo = await screen.findByRole('combobox', {
       name: 'Filter sites by hosting type',

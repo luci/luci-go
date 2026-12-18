@@ -102,7 +102,8 @@ export const PlatformCapacityCell = ({
 }: PlatformCapacityCellProps) => {
   if (
     cap?.kind === 'hosts' ||
-    (row.platform === Platform.ANDROID && row.isLoading)
+    ((row.platform === Platform.ANDROID || row.platform === Platform.PIXEL) &&
+      row.isLoading)
   ) {
     const missing = cap?.missingHosts ?? 0;
     const aria = cap

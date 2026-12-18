@@ -218,11 +218,11 @@ describe('<SitesPage /> (Full Page Integration)', () => {
     when.pageIsRendered();
     await then.siteCardIsVisible('Mountain View MTV', 'MTV');
 
-    await when.userSelectsPlatformFilter('ChromeOS');
+    await when.userSelectsPlatformFilter('Android');
     await then.siteCardIsVisible('Palo Alto EM25', 'EM25');
     then.siteCardIsNotVisible('Mountain View MTV');
 
-    await when.userSelectsPlatformFilter('Platform: All');
+    await when.userSelectsPlatformFilter('Android');
     await then.siteCardIsVisible('Mountain View MTV', 'MTV');
 
     await when.userSearchesSites('EM25');
@@ -832,5 +832,91 @@ describe('<SitesPage /> (Full Page Integration)', () => {
       await when.userSubmitsSiteForm();
       await then.siteCardIsVisible('Mountain View Main', 'MTV');
     });
+  });
+
+  it('defaults to PDEIO platforms, toggles multi-select chips, switches PTE/All presets, and supports ?platform=pixel', async () => {
+    given.sites([
+      {
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          {
+            platform: Platform.ANDROID,
+            filter: '("lab_name" = "demo-managed")',
+          },
+        ],
+      },
+      {
+        id: 'US-TST-SITE1',
+        name: 'Demo Pixel Lab',
+        platformFilters: [
+          {
+            platform: Platform.PIXEL,
+            filter: '("lab_name" = "custom-lab")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+    then.siteCardIsNotVisible('Demo Pixel Lab');
+
+    await when.userSelectsPlatformFilter('Pixel');
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+    await then.siteCardIsVisible('Demo Pixel Lab', 'US-TST-SITE1');
+
+    await when.userSelectsPlatformPreset('PTE');
+    await then.siteCardIsVisible('Demo Pixel Lab', 'US-TST-SITE1');
+    then.siteCardIsNotVisible('Demo Core Lab');
+    then.hostingFilterIsHidden();
+
+    await when.userSelectsPlatformPreset('All platforms');
+    await then.siteCardIsVisible('Demo Core Lab', 'DEMO-CORE');
+    await then.siteCardIsVisible('Demo Pixel Lab', 'US-TST-SITE1');
+
+    await when.userSelectsPlatformFilter('Android');
+    await then.siteCardIsVisible('Demo Pixel Lab', 'US-TST-SITE1');
+    then.siteCardIsNotVisible('Demo Core Lab');
+  });
+
+  it('opens directly in PTE scope when navigated with ?platform=pixel', async () => {
+    given.mountedPath('/ui/fleet/sites');
+    given.initialUrl('/ui/fleet/sites?platform=pixel');
+    given.sites([
+      {
+        id: 'DEMO-CORE',
+        name: 'Demo Core Lab',
+        platformFilters: [
+          {
+            platform: Platform.CHROMEOS,
+            filter: '(labels."zone" = "ZONE_DEMO")',
+          },
+        ],
+      },
+      {
+        id: 'DEMO-PIXEL',
+        name: 'Demo Pixel Lab',
+        platformFilters: [
+          {
+            platform: Platform.PIXEL,
+            filter: '("lab_name" = "custom-lab")',
+          },
+        ],
+      },
+    ]);
+
+    when.pageIsRendered();
+
+    await then.siteCardIsVisible('Demo Pixel Lab', 'DEMO-PIXEL');
+    then.siteCardIsNotVisible('Demo Core Lab');
+    then.hostingFilterIsHidden();
+
+    await when.userSearchesSites('nonexistent');
+    then.siteCardIsNotVisible('Demo Pixel Lab');
+    await when.userClicksButton('Clear filter');
+    await then.siteCardIsVisible('Demo Pixel Lab', 'DEMO-PIXEL');
+    then.siteCardIsNotVisible('Demo Core Lab');
   });
 });

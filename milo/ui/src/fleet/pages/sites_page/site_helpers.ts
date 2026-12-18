@@ -55,6 +55,7 @@ export const SUPPORTED_SITE_PLATFORMS: readonly SitePlatformConfig[] = [
   mkCfg(P.CHROMEOS, 'ChromeOS', paths.CHROMEOS_PLATFORM, 'e.g. zone, pool'),
   mkCfg(P.ANDROID, 'Android', paths.ANDROID_PLATFORM, 'e.g. lab_name, pool'),
   mkCfg(P.CHROMIUM, 'Browser', paths.CHROMIUM_PLATFORM, 'e.g. zone, pool, os'),
+  mkCfg(P.PIXEL, 'Pixel', paths.PIXEL_PLATFORM, 'e.g. lab_name, pool'),
 ];
 
 const H = HostingType;
@@ -67,6 +68,149 @@ export const HOSTING_TYPE_OPTIONS: readonly {
   { value: H.HOSTING_TYPE_DEDICATED, label: 'Managed', slug: 'dedicated' },
   { value: H.HOSTING_TYPE_SLAAS, label: 'SLaaS', slug: 'slaas' },
 ];
+export const PDEIO_SITE_PLATFORMS: readonly Platform[] = [
+  P.CHROMEOS,
+  P.ANDROID,
+  P.CHROMIUM,
+];
+export const PTE_SITE_PLATFORMS: readonly Platform[] = [P.PIXEL];
+export const ALL_SITE_PLATFORMS: readonly Platform[] =
+  SUPPORTED_SITE_PLATFORMS.map((c) => c.platform);
+export const DEFAULT_SITE_PLATFORMS = PDEIO_SITE_PLATFORMS;
+export type SitePlatformPresetId = 'pdeio' | 'pte' | 'all';
+export const SITE_PLATFORM_PRESETS: readonly {
+  readonly id: SitePlatformPresetId;
+  readonly label: string;
+  readonly description: string;
+  readonly platforms: readonly Platform[];
+}[] = [
+  {
+    id: 'pdeio',
+    label: 'PDEIO',
+    description: 'ChromeOS, Android, Browser',
+    platforms: PDEIO_SITE_PLATFORMS,
+  },
+  {
+    id: 'pte',
+    label: 'PTE',
+    description: 'Pixel',
+    platforms: PTE_SITE_PLATFORMS,
+  },
+  {
+    id: 'all',
+    label: 'All platforms',
+    description: 'ChromeOS, Android, Browser, Pixel',
+    platforms: ALL_SITE_PLATFORMS,
+  },
+];
+const PDEIO_PLATFORMS = new Set<Platform>(PDEIO_SITE_PLATFORMS);
+type SiteFilters = Pick<PhysicalSite, 'platformFilters'>;
+export const isPteSite = (s: SiteFilters) =>
+  (s.platformFilters ?? []).some(
+    (e) => e.platform === P.PIXEL && e.filter.trim(),
+  );
+export const isPdeioSite = (s: SiteFilters) => {
+  const a = (s.platformFilters ?? []).filter((e) => e.filter.trim());
+  return !a.length || a.some((e) => PDEIO_PLATFORMS.has(e.platform));
+};
+export const normalizeSelectedPlatforms = (
+  platforms: readonly Platform[],
+): readonly Platform[] => {
+  const set = new Set(platforms);
+  const ordered = ALL_SITE_PLATFORMS.filter((p) => set.has(p));
+  return ordered.length ? ordered : DEFAULT_SITE_PLATFORMS;
+};
+const samePlatforms = (a: readonly Platform[], b: readonly Platform[]) =>
+  a.length === b.length && a.every((p, i) => p === b[i]);
+export const getMatchingPlatformPreset = (
+  selected: readonly Platform[],
+): SitePlatformPresetId | null => {
+  const norm = normalizeSelectedPlatforms(selected);
+  return (
+    SITE_PLATFORM_PRESETS.find((p) => samePlatforms(norm, p.platforms))?.id ??
+    null
+  );
+};
+export const isPteOnlyPlatforms = (selected: readonly Platform[]) =>
+  getMatchingPlatformPreset(selected) === 'pte';
+export const isDefaultSitePlatforms = (selected: readonly Platform[]) =>
+  getMatchingPlatformPreset(selected) === 'pdeio';
+export const formatPlatformSelectionLabel = (
+  selected: readonly Platform[],
+): string => {
+  const norm = normalizeSelectedPlatforms(selected);
+  const preset = getMatchingPlatformPreset(norm);
+  if (preset === 'pdeio') return 'Platform: PDEIO';
+  if (preset === 'pte') return 'Platform: PTE';
+  if (preset === 'all') return 'Platform: All';
+  if (norm.length === 1) return `Platform: ${getPlatformLabel(norm[0])}`;
+  return `Platform: ${norm.length} selected`;
+};
+
+export interface SitesUrlPatch {
+  platforms?: readonly Platform[];
+  togglePlatform?: Platform;
+  hosting?: HostingType | null;
+}
+export function patchSitesUrlParams(
+  prev: URLSearchParams,
+  patch: SitesUrlPatch,
+) {
+  const p = new URLSearchParams(prev);
+  const put = (k: string, v?: string | null) => (v ? p.set(k, v) : p.delete(k));
+  let nextPlatforms = patch.platforms;
+  if (patch.togglePlatform !== undefined) {
+    const cur = resolveSitesPageUrlFilters(p).selectedPlatforms;
+    const toggled = cur.includes(patch.togglePlatform)
+      ? cur.filter((x) => x !== patch.togglePlatform)
+      : [...cur, patch.togglePlatform];
+    nextPlatforms = toggled.length ? toggled : DEFAULT_SITE_PLATFORMS;
+  }
+  if (nextPlatforms !== undefined) {
+    const norm = normalizeSelectedPlatforms(nextPlatforms);
+    const preset = getMatchingPlatformPreset(norm);
+    const slugs = norm
+      .map(
+        (pl) => SUPPORTED_SITE_PLATFORMS.find((c) => c.platform === pl)?.slug,
+      )
+      .filter((s): s is string => Boolean(s));
+    put(
+      'platform',
+      preset === 'pdeio' ? null : preset === 'all' ? 'all' : slugs.join(','),
+    );
+    if (preset === 'pte') p.delete('hosting');
+  }
+  if (patch.hosting !== undefined)
+    put(
+      'hosting',
+      HOSTING_TYPE_OPTIONS.find((o) => o.value === patch.hosting)?.slug,
+    );
+  return p;
+}
+export function resolveSitesPageUrlFilters(params: URLSearchParams) {
+  const tokens = params
+    .getAll('platform')
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+  let selectedPlatforms: readonly Platform[] = DEFAULT_SITE_PLATFORMS;
+  if (tokens.includes('all')) {
+    selectedPlatforms = ALL_SITE_PLATFORMS;
+  } else if (tokens.length > 0) {
+    const matched = tokens
+      .map((t) => SUPPORTED_SITE_PLATFORMS.find((c) => c.slug === t)?.platform)
+      .filter((pl): pl is Platform => pl !== undefined);
+    selectedPlatforms = normalizeSelectedPlatforms(matched);
+  }
+  const host =
+    HOSTING_TYPE_OPTIONS.find(
+      (o) => o.slug === params.get('hosting')?.trim().toLowerCase(),
+    )?.value ?? null;
+  return {
+    selectedPlatforms,
+    hostingFilter: isPteOnlyPlatforms(selectedPlatforms) ? null : host,
+  };
+}
 
 export interface SitePlatformFilterDraft {
   readonly filter: string;
@@ -178,18 +322,20 @@ export function formatSiteUpdatedAt(updatedAt?: string): string | null {
 }
 
 export function getPlatformLabel(platform: Platform): string {
-  const c = SUPPORTED_SITE_PLATFORMS.find((p) => p.platform === platform);
-  return c ? c.label : platform === P.PIXEL ? 'Pixel' : 'Unknown';
+  return (
+    SUPPORTED_SITE_PLATFORMS.find((p) => p.platform === platform)?.label ??
+    'Unknown'
+  );
 }
 
 export function getPlatformDevicesUrl(platform: Platform, filter: string) {
   const f = filter.trim();
-  if (!f) return null;
-  const slug =
-    SUPPORTED_SITE_PLATFORMS.find((p) => p.platform === platform)?.slug ??
-    (platform === P.PIXEL ? paths.PIXEL_PLATFORM : null);
-  if (!slug) return null;
-  return `${paths.generateDeviceListURL(slug)}?${new URLSearchParams({ filters: f })}`;
+  const slug = SUPPORTED_SITE_PLATFORMS.find(
+    (p) => p.platform === platform,
+  )?.slug;
+  return f && slug
+    ? `${paths.generateDeviceListURL(slug)}?${new URLSearchParams({ filters: f })}`
+    : null;
 }
 
 // Physical Sites that link directly to the Android manual repair queue.
@@ -368,25 +514,38 @@ export function buildPlatformFilters(
 export function filterAndSortSites(
   sites: readonly PhysicalSite[],
   searchQuery: string,
-  platformFilter: Platform | null = null,
+  platformFilter: Platform | readonly Platform[] | null = null,
   hostingFilter: HostingType | null = null,
 ): PhysicalSite[] {
   const sorted = [...sites].sort(
     (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   );
+  const selectedSet =
+    platformFilter === null
+      ? null
+      : new Set(
+          Array.isArray(platformFilter) ? platformFilter : [platformFilter],
+        );
+  const keepsUnconfigured =
+    hostingFilter === null &&
+    (selectedSet === null ||
+      PDEIO_SITE_PLATFORMS.every((p) => selectedSet.has(p)));
   const byFacets =
-    platformFilter === null && hostingFilter === null
+    selectedSet === null && hostingFilter === null
       ? sorted
-      : sorted.filter((s) =>
-          (s.platformFilters ?? []).some((e) => {
+      : sorted.filter((s) => {
+          const active = (s.platformFilters ?? []).filter((e) =>
+            e.filter.trim(),
+          );
+          if (active.length === 0) return keepsUnconfigured;
+          return active.some((e) => {
             const eff = e.hostingType || H.HOSTING_TYPE_DEDICATED;
             return (
-              Boolean(e.filter.trim()) &&
-              (platformFilter === null || e.platform === platformFilter) &&
+              (selectedSet === null || selectedSet.has(e.platform)) &&
               (hostingFilter === null || eff === hostingFilter)
             );
-          }),
-        );
+          });
+        });
   const q = searchQuery.trim();
   return q
     ? byFacets.filter(

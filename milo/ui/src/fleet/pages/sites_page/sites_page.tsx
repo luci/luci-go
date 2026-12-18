@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import AddIcon from '@mui/icons-material/Add';
+import CheckIcon from '@mui/icons-material/Check';
 import ClearIcon from '@mui/icons-material/Clear';
 import SearchIcon from '@mui/icons-material/Search';
 import {
@@ -47,23 +48,40 @@ import {
 import { borders, fleetColors, iconSizes } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
-import {
-  HostingType,
-  Platform,
-} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 
 import { SiteCard } from './site_card';
-import { filterAndSortSites, SUPPORTED_SITE_PLATFORMS } from './site_helpers';
-import { SiteHostingFilter } from './site_hosting_controls';
+import * as sh from './site_helpers';
+import {
+  SiteHostingFilter,
+  SitePlatformPresetFilter,
+} from './site_hosting_controls';
 import { SiteCrudDialogs } from './site_shared';
 import { PLATFORM_LOGOS, usePhysicalSites } from './use_physical_sites';
 import { useSiteCrudDialogs } from './use_site_crud_dialogs';
 
 const headerWrapSx = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 1.5,
+} as const;
+const headerTopRowSx = {
   ...actionRowSx,
   justifyContent: 'space-between',
   flexWrap: 'wrap',
   gap: 1.5,
+} as const;
+const filterBarSx = {
+  ...actionRowSx,
+  justifyContent: 'space-between',
+  flexWrap: 'wrap',
+  gap: 1.25,
+} as const;
+const filterDividerSx = {
+  width: '1px',
+  height: 20,
+  backgroundColor: fleetColors.border,
+  mx: 0.25,
 } as const;
 const gridSx = {
   display: 'grid',
@@ -90,18 +108,36 @@ const searchIconSx = {
 const filterAriaProps = { 'aria-label': 'Filter physical sites' } as const;
 const ctrlIconSx = { fontSize: iconSizes.control } as const;
 const chipLogoSx = { width: 14, height: 14, ml: 0.75 } as const;
+const chipLabelInnerSx = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 0.5,
+} as const;
+const chipCheckSx = { fontSize: 13 } as const;
 
 export const SitesPage = () => {
   const api = usePhysicalSites();
   const { sites, isLoading, isError, error } = api;
   const crud = useSiteCrudDialogs(api);
+  const [searchParams, setSearchParams] = useSyncedSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
-  const [platformFilter, setPlatformFilter] = useState<Platform | null>(null);
-  const [hostingFilter, setHostingFilter] = useState<HostingType | null>(null);
-
+  const { selectedPlatforms, hostingFilter } = useMemo(
+    () => sh.resolveSitesPageUrlFilters(searchParams),
+    [searchParams],
+  );
+  const isPteOnly = sh.isPteOnlyPlatforms(selectedPlatforms);
+  const patchUrl = (patch: Parameters<typeof sh.patchSitesUrlParams>[1]) =>
+    setSearchParams((p) => sh.patchSitesUrlParams(p, patch));
+  const hasFacet = Boolean(searchQuery.trim() || hostingFilter !== null);
   const filteredSites = useMemo(
-    () => filterAndSortSites(sites, searchQuery, platformFilter, hostingFilter),
-    [hostingFilter, platformFilter, searchQuery, sites],
+    () =>
+      sh.filterAndSortSites(
+        sites,
+        searchQuery,
+        selectedPlatforms,
+        hostingFilter,
+      ),
+    [hostingFilter, searchQuery, selectedPlatforms, sites],
   );
 
   const searchSlotProps = {
@@ -132,62 +168,79 @@ export const SitesPage = () => {
     <Box component="main" sx={{ ...canvasBackdropSx, minHeight: '100%' }}>
       <Box sx={{ ...pageHeaderSx, borderBottom: borders.default }}>
         <Box sx={headerWrapSx}>
-          <Box sx={actionRowSx}>
-            <Typography variant="h5" component="h1">
-              Physical sites
-            </Typography>
-            {!isLoading && !isError && (
-              <StatusPill tone="neutral" dot={false}>
-                {countTxt}
-              </StatusPill>
-            )}
-          </Box>
-          <Box sx={actionRowSx}>
-            <Box
-              role="group"
-              aria-label="Filter sites by platform"
-              sx={{ ...actionRowSx, gap: 0.75 }}
-            >
-              <Chip
-                variant="outlined"
-                size="small"
-                label="Platform: All"
-                aria-pressed={platformFilter === null}
-                onClick={() => setPlatformFilter(null)}
-                sx={{ ...datePresetChipSx, px: 1 }}
-              />
-              {SUPPORTED_SITE_PLATFORMS.map((cfg) => {
-                const selected = platformFilter === cfg.platform;
-                const logo = PLATFORM_LOGOS[cfg.platform];
-                return (
-                  <Chip
-                    key={cfg.platform}
-                    variant="outlined"
-                    size="small"
-                    icon={
-                      logo ? (
-                        <Box
-                          component="img"
-                          src={logo}
-                          alt=""
-                          sx={chipLogoSx}
-                        />
-                      ) : undefined
-                    }
-                    label={cfg.label}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      setPlatformFilter(selected ? null : cfg.platform)
-                    }
-                    sx={{ ...datePresetChipSx, px: 1 }}
-                  />
-                );
-              })}
+          <Box sx={headerTopRowSx}>
+            <Box sx={actionRowSx}>
+              <Typography variant="h5" component="h1">
+                Physical sites
+              </Typography>
+              {!isLoading && !isError && (
+                <StatusPill tone="neutral" dot={false}>
+                  {countTxt}
+                </StatusPill>
+              )}
             </Box>
-            <SiteHostingFilter
-              value={hostingFilter}
-              onChange={setHostingFilter}
-            />
+            <Button
+              variant="contained"
+              startIcon={<AddIcon sx={ctrlIconSx} />}
+              onClick={() => crud.openForm(null)}
+            >
+              Add site
+            </Button>
+          </Box>
+          <Box sx={filterBarSx}>
+            <Box sx={{ ...actionRowSx, flexWrap: 'wrap', gap: 1 }}>
+              <Box
+                role="group"
+                aria-label="Filter sites by platform"
+                sx={{ ...actionRowSx, flexWrap: 'wrap', gap: 0.75 }}
+              >
+                <SitePlatformPresetFilter
+                  value={selectedPlatforms}
+                  onChange={(platforms) => patchUrl({ platforms })}
+                />
+                {sh.SUPPORTED_SITE_PLATFORMS.map((cfg) => {
+                  const selected = selectedPlatforms.includes(cfg.platform);
+                  const logo = PLATFORM_LOGOS[cfg.platform];
+                  return (
+                    <Chip
+                      key={cfg.platform}
+                      variant="outlined"
+                      size="small"
+                      icon={
+                        logo ? (
+                          <Box
+                            component="img"
+                            src={logo}
+                            alt=""
+                            sx={chipLogoSx}
+                          />
+                        ) : undefined
+                      }
+                      label={
+                        <Box component="span" sx={chipLabelInnerSx}>
+                          {cfg.label}
+                          {selected && (
+                            <CheckIcon aria-hidden="true" sx={chipCheckSx} />
+                          )}
+                        </Box>
+                      }
+                      aria-pressed={selected}
+                      onClick={() => patchUrl({ togglePlatform: cfg.platform })}
+                      sx={{ ...datePresetChipSx, px: 1 }}
+                    />
+                  );
+                })}
+              </Box>
+              {!isPteOnly && (
+                <>
+                  <Box aria-hidden="true" sx={filterDividerSx} />
+                  <SiteHostingFilter
+                    value={hostingFilter}
+                    onChange={(hosting) => patchUrl({ hosting })}
+                  />
+                </>
+              )}
+            </Box>
             <TextField
               size="small"
               placeholder="Filter by site name or code..."
@@ -196,13 +249,6 @@ export const SitesPage = () => {
               inputProps={filterAriaProps}
               slotProps={searchSlotProps}
             />
-            <Button
-              variant="contained"
-              startIcon={<AddIcon sx={ctrlIconSx} />}
-              onClick={() => crud.openForm(null)}
-            >
-              Add site
-            </Button>
           </Box>
         </Box>
       </Box>
@@ -233,18 +279,25 @@ export const SitesPage = () => {
                 ? `No sites match "${searchQuery.trim()}".`
                 : hostingFilter !== null
                   ? 'No sites match the selected filters.'
-                  : 'No sites match the selected platform filter.'}
+                  : isPteOnly
+                    ? 'No Pixel sites registered yet.'
+                    : sh.isDefaultSitePlatforms(selectedPlatforms)
+                      ? 'No PDEIO sites registered yet.'
+                      : 'No sites match the selected platform filter.'}
             </Typography>
             <Button
               variant="toolbar"
               color="inherit"
               onClick={() => {
+                if (!hasFacet) {
+                  patchUrl({ platforms: sh.ALL_SITE_PLATFORMS });
+                  return;
+                }
                 setSearchQuery('');
-                setPlatformFilter(null);
-                setHostingFilter(null);
+                patchUrl({ hosting: null });
               }}
             >
-              Clear filter
+              {hasFacet ? 'Clear filter' : 'Show all sites'}
             </Button>
           </Box>
         ) : (
