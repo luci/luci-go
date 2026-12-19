@@ -66,7 +66,7 @@ func (s *server) Query(c context.Context, req *logdog.QueryRequest) (*logdog.Que
 	// Execute our queries in parallel.
 	resp := logdog.QueryResponse{}
 	e := &queryRunner{
-		ctx:          log.SetField(c, "path", req.Path),
+		ctx:          c,
 		req:          req,
 		canSeePurged: canSeePurged,
 		limit:        limit,
@@ -104,10 +104,11 @@ func (r *queryRunner) runQuery(resp *logdog.QueryResponse) error {
 	if err != nil {
 		log.Fields{
 			log.ErrorKey: err,
-			"path":       r.req.Path,
+			"pathLen":    len(r.req.Path),
 		}.Errorf(r.ctx, "Invalid query path.")
 		return status.Errorf(codes.InvalidArgument, "invalid query `path`")
 	}
+	r.ctx = log.SetField(r.ctx, "path", r.req.Path)
 
 	pfx := &coordinator.LogPrefix{ID: coordinator.LogPrefixID(q.Prefix)}
 	if err := ds.Get(r.ctx, pfx); err != nil {
@@ -140,7 +141,7 @@ func (r *queryRunner) runQuery(resp *logdog.QueryResponse) error {
 	if err := q.SetCursor(r.ctx, r.req.Next); err != nil {
 		log.Fields{
 			log.ErrorKey: err,
-			"cursor":     r.req.Next,
+			"cursorLen":  len(r.req.Next),
 		}.Errorf(r.ctx, "Failed to SetCursor.")
 		return status.Errorf(codes.InvalidArgument, "invalid `next` value")
 	}
@@ -170,10 +171,10 @@ func (r *queryRunner) runQuery(resp *logdog.QueryResponse) error {
 		if err := types.ValidateTag(k, v); err != nil {
 			log.Fields{
 				log.ErrorKey: err,
-				"key":        k,
-				"value":      v,
+				"keyLen":     len(k),
+				"valueLen":   len(v),
 			}.Errorf(r.ctx, "Invalid tag constraint.")
-			return status.Errorf(codes.InvalidArgument, "invalid tag constraint: %q", k)
+			return status.Error(codes.InvalidArgument, "invalid tag constraint")
 		}
 	}
 	q.MustHaveTags(r.req.Tags)

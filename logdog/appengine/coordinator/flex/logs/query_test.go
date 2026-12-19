@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ import (
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/memlogger"
+	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/comparison"
 	"go.chromium.org/luci/common/testing/truth/failure"
@@ -572,6 +576,58 @@ func TestQuery(t *testing.T) {
 			_, err := f.svr.Query(f.c, &f.req)
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 			assert.Loosely(t, err, should.ErrLike("invalid tag constraint"))
+		})
+	})
+
+	t.Run(`Oversized invalid inputs are not logged verbatim`, func(t *testing.T) {
+		oversized := strings.Repeat("x", types.MaxStreamNameLength+1)
+
+		assertLogsBounded := func(t *testing.T, logger *memlogger.MemLogger) {
+			t.Helper()
+			for _, msg := range logger.Messages() {
+				assert.That(t, strings.Contains(msg.Msg, oversized), should.BeFalse, truth.LineContext())
+				for _, v := range msg.Data {
+					assert.That(t, strings.Contains(fmt.Sprint(v), oversized), should.BeFalse, truth.LineContext())
+				}
+			}
+		}
+
+		t.Run(`oversized invalid path`, func(t *testing.T) {
+			f := setup(t)
+			ctx := memlogger.Use(f.c)
+			logger := logging.Get(ctx).(*memlogger.MemLogger)
+			f.req.Path = oversized
+
+			_, err := f.svr.Query(ctx, &f.req)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.That(t, len(err.Error()), should.BeLessThan(256))
+			assertLogsBounded(t, logger)
+		})
+
+		t.Run(`oversized invalid next cursor`, func(t *testing.T) {
+			f := setup(t)
+			ctx := memlogger.Use(f.c)
+			logger := logging.Get(ctx).(*memlogger.MemLogger)
+			f.req.Path = "testing/+/**"
+			f.req.Next = oversized
+
+			_, err := f.svr.Query(ctx, &f.req)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.That(t, len(err.Error()), should.BeLessThan(256))
+			assertLogsBounded(t, logger)
+		})
+
+		t.Run(`oversized invalid tag constraint`, func(t *testing.T) {
+			f := setup(t)
+			ctx := memlogger.Use(f.c)
+			logger := logging.Get(ctx).(*memlogger.MemLogger)
+			f.req.Path = "testing/+/**"
+			f.req.Tags[oversized] = oversized
+
+			_, err := f.svr.Query(ctx, &f.req)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.That(t, len(err.Error()), should.BeLessThan(256))
+			assertLogsBounded(t, logger)
 		})
 	})
 }
