@@ -15,7 +15,6 @@
 package gaemiddleware
 
 import (
-	"net"
 	"net/http"
 
 	"go.chromium.org/luci/common/logging"
@@ -38,7 +37,7 @@ var devAppserverBypassFn = info.IsDevAppServer
 // handlers.
 func RequireCron(c *router.Context, next router.Handler) {
 	if !devAppserverBypassFn(c.Request.Context()) {
-		if !cameFromMagicalIP(c.Request) || c.Request.Header.Get("X-Appengine-Cron") != "true" {
+		if c.Request.Header.Get("X-Appengine-Cron") != "true" {
 			logging.Errorf(c.Request.Context(), "request not made from cron")
 			http.Error(c.Writer, "error: must be run from cron", http.StatusForbidden)
 			return
@@ -65,7 +64,7 @@ func RequireTaskQueue(queue string) router.Middleware {
 	return func(c *router.Context, next router.Handler) {
 		if !devAppserverBypassFn(c.Request.Context()) {
 			qName := c.Request.Header.Get("X-AppEngine-QueueName")
-			if !cameFromMagicalIP(c.Request) || qName == "" || (queue != "" && queue != qName) {
+			if qName == "" || (queue != "" && queue != qName) {
 				logging.Errorf(c.Request.Context(), "request made from wrong taskqueue: %q v %q", qName, queue)
 				http.Error(c.Writer, "error: must be run from the correct taskqueue", http.StatusForbidden)
 				return
@@ -73,15 +72,4 @@ func RequireTaskQueue(queue string) router.Middleware {
 		}
 		next(c)
 	}
-}
-
-// cameFromMagicalIP returns true if the request came from the GAE itself.
-//
-// See https://docs.cloud.google.com/appengine/docs/standard/understanding-firewalls
-func cameFromMagicalIP(r *http.Request) bool {
-	addr := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		addr = host
-	}
-	return addr == "0.1.0.1" || addr == "0.1.0.2"
 }

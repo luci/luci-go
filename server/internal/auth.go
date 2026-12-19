@@ -15,9 +15,7 @@
 package internal
 
 import (
-	"context"
 	"fmt"
-	"net"
 	"net/http"
 
 	"go.chromium.org/luci/auth/identity"
@@ -35,11 +33,9 @@ import (
 // Checks OpenID Connect tokens have us in the audience, and the email in them
 // is in `callers` list.
 //
-// If `header` is set, will also accept requests that have this header
-// (regardless of its value) but only if they came from magical GAE IPs
-// "0.1.0.1" or "0.1.0.2". Passing this header while not using a magical IP
-// is an error. This is used to authorize GAE tasks and crons based on
-// `X-AppEngine-*` headers.
+// If `header` is set, will also accept requests that have this header,
+// regardless of its value. This is used to authorize GAE tasks and crons based
+// on `X-AppEngine-*` headers.
 func CloudAuthMiddleware(callers []string, header string, rejected func(*router.Context)) router.MiddlewareChain {
 	oidc := auth.Authenticate(&openid.GoogleIDTokenAuthMethod{
 		AudienceCheck: openid.AudienceMatchesHost,
@@ -47,14 +43,7 @@ func CloudAuthMiddleware(callers []string, header string, rejected func(*router.
 
 	return router.NewMiddlewareChain(oidc, func(c *router.Context, next router.Handler) {
 		if header != "" && c.Request.Header.Get(header) != "" {
-			if err := checkMagicalIP(c.Request.Context()); err != nil {
-				if rejected != nil {
-					rejected(c)
-				}
-				httpReply(c, 403, fmt.Sprintf("Not authorized to send header %q", header), err)
-			} else {
-				next(c)
-			}
+			next(c)
 			return
 		}
 
@@ -107,15 +96,4 @@ func httpReply(c *router.Context, code int, msg string, err error) {
 		logging.Errorf(c.Request.Context(), "%s: %s", msg, err)
 	}
 	http.Error(c.Writer, msg, code)
-}
-
-// checkMagicalIP returns nil if the request came from the GAE itself.
-//
-// See https://docs.cloud.google.com/appengine/docs/standard/understanding-firewalls
-func checkMagicalIP(ctx context.Context) error {
-	remoteIP := auth.GetState(ctx).PeerIP()
-	if remoteIP.Equal(net.IPv4(0, 1, 0, 1)) || remoteIP.Equal(net.IPv4(0, 1, 0, 2)) {
-		return nil
-	}
-	return errors.Fmt("the caller IP %s is not magical enough", remoteIP)
 }
