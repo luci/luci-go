@@ -147,6 +147,16 @@ jest.mock('@/crystal_ball/components/layout/top_bar_context', () => ({
   useTopBarConfig: jest.fn(),
 }));
 
+jest.mock(
+  '@/crystal_ball/pages/dashboard_page/add_to_collection_dialog',
+  () => ({
+    AddToCollectionDialog: jest.fn(
+      ({ dashboardName, open }: { dashboardName: string; open: boolean }) =>
+        open ? <div>{`AddToCollectionDialog ${dashboardName}`}</div> : null,
+    ),
+  }),
+);
+
 const { setMockParams } = jest.requireMock(
   '@/generic_libs/hooks/synced_search_params',
 );
@@ -309,6 +319,22 @@ describe('<DashboardView />', () => {
       ).not.toBeInTheDocument();
       unmount();
     }
+  });
+
+  it('opens Add to Collection from the menu', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderDashboard();
+    expect(screen.queryByText(/AddToCollectionDialog/)).not.toBeInTheDocument();
+
+    const lastCall = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+    render(<>{lastCall[2]}</>);
+    fireEvent.click(screen.getByText(COMMON_MESSAGES.ADD_TO_COLLECTION));
+
+    expect(
+      screen.getByText('AddToCollectionDialog dashboardStates/abcd123'),
+    ).toBeInTheDocument();
   });
 
   it('renders dashboard data and sets top bar config', async () => {

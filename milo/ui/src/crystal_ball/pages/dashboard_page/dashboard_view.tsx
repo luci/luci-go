@@ -100,6 +100,7 @@ import {
   useUpdateDashboardState,
 } from '@/crystal_ball/hooks/use_dashboard_state_api';
 import { useListMeasurementFilterColumns } from '@/crystal_ball/hooks/use_measurement_filter_api';
+import { AddToCollectionDialog } from '@/crystal_ball/pages/dashboard_page/add_to_collection_dialog';
 import { CRYSTAL_BALL_ROUTES } from '@/crystal_ball/routes';
 import { AI_BUTTON_STYLE } from '@/crystal_ball/styles';
 import {
@@ -752,6 +753,7 @@ export function DashboardView({ dashboardId, embedding }: DashboardViewProps) {
   const [addWidgetModalOpen, setAddWidgetModalOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [duplicateOptionsOpen, setDuplicateOptionsOpen] = useState(false);
+  const [addToCollectionOpen, setAddToCollectionOpen] = useState(false);
   const [dashboardSummarizeOpen, setDashboardSummarizeOpen] = useState(false);
   const [widgetSummarizeOpen, setWidgetSummarizeOpen] = useState(false);
   const [summarizeWidgetId, setSummarizeWidgetId] = useState<string | null>(
@@ -1465,6 +1467,9 @@ export function DashboardView({ dashboardId, embedding }: DashboardViewProps) {
               {COMMON_MESSAGES.SHARE_DASHBOARD}
             </MenuItem>
           )}
+          <MenuItem onClick={() => setAddToCollectionOpen(true)}>
+            {COMMON_MESSAGES.ADD_TO_COLLECTION}
+          </MenuItem>
           <MenuItem
             onClick={() => {
               setDuplicateOptionsOpen(true);
@@ -1753,6 +1758,11 @@ export function DashboardView({ dashboardId, embedding }: DashboardViewProps) {
                 ).href
               : undefined
           }
+        />
+        <AddToCollectionDialog
+          dashboardName={`dashboardStates/${dashboardId}`}
+          onClose={() => setAddToCollectionOpen(false)}
+          open={addToCollectionOpen}
         />
         <DuplicateOptionsDialog
           open={duplicateOptionsOpen}

@@ -19,6 +19,7 @@ export enum COMMON_MESSAGES {
   ADD = 'Add',
   ADD_FILTER = 'Add Filter',
   ADD_FILTER_METRIC_SERIES = 'Add/Filter Metric Series',
+  ADD_TO_COLLECTION = 'Add to Collection…',
   ADD_WIDGET = 'Add Widget',
   ALL_DETAILS = 'All Details',
   AGGREGATES = 'Aggregates',
