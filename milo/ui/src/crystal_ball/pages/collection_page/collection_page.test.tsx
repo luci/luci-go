@@ -13,12 +13,20 @@
 // limitations under the License.
 
 import { UseQueryResult } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useParams } from 'react-router';
 
+import type { CollectionDialogProps } from '@/crystal_ball/components';
 import { useTopBarConfig } from '@/crystal_ball/components/layout/top_bar_context';
 import { COMMON_MESSAGES } from '@/crystal_ball/constants';
-import { useGetDashboardCollection } from '@/crystal_ball/hooks/use_dashboard_collection_api';
+import { ToastProvider } from '@/crystal_ball/context';
+import {
+  getDashboardCollectionQueryKey,
+  listDashboardCollectionsQueryKey,
+  TypedDashboardCollectionOperation,
+  useGetDashboardCollection,
+  useUpdateDashboardCollection,
+} from '@/crystal_ball/hooks/use_dashboard_collection_api';
 import { useGetDashboardState } from '@/crystal_ball/hooks/use_dashboard_state_api';
 import {
   COLLECTION_TAB_PARAM,
@@ -27,14 +35,17 @@ import {
 import type { DashboardViewProps } from '@/crystal_ball/pages/dashboard_page/dashboard_view';
 import {
   createMockErrorResult,
+  createMockMutationResult,
   createMockPendingResult,
   createMockQueryResult,
 } from '@/crystal_ball/tests';
 import { retryUnlessNotFoundOrForbidden } from '@/crystal_ball/utils';
 import {
   DashboardCollection,
+  DashboardCollectionTab,
   DashboardState,
   GetDashboardStateRequest,
+  UpdateDashboardCollectionRequest,
 } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
 
 jest.mock('react-router', () => ({
@@ -43,7 +54,28 @@ jest.mock('react-router', () => ({
 }));
 
 jest.mock('@/crystal_ball/hooks/use_dashboard_collection_api', () => ({
+  ...jest.requireActual('@/crystal_ball/hooks/use_dashboard_collection_api'),
   useGetDashboardCollection: jest.fn(),
+  useUpdateDashboardCollection: jest.fn(),
+}));
+
+const mockInvalidateQueries = jest.fn().mockResolvedValue(undefined);
+const mockSetQueriesData = jest.fn();
+jest.mock('@tanstack/react-query', () => ({
+  ...jest.requireActual('@tanstack/react-query'),
+  useQueryClient: () => ({
+    invalidateQueries: mockInvalidateQueries,
+    setQueriesData: mockSetQueriesData,
+  }),
+}));
+
+const mockCollectionDialog = jest.fn();
+jest.mock('@/crystal_ball/components', () => ({
+  ...jest.requireActual('@/crystal_ball/components'),
+  CollectionDialog: (props: CollectionDialogProps) => {
+    mockCollectionDialog(props);
+    return props.open ? <div data-testid="collection-dialog" /> : null;
+  },
 }));
 
 jest.mock('@/crystal_ball/hooks/use_dashboard_state_api', () => ({
@@ -74,10 +106,13 @@ jest.mock('@/crystal_ball/pages/dashboard_page/dashboard_view', () => ({
   },
 }));
 
+const PENDING: { readonly isPending: true } = { isPending: true };
+
 const collection = DashboardCollection.fromPartial({
   name: 'dashboardCollections/col1',
   displayName: 'Perf Overview',
   description: 'Key perf dashboards',
+  etag: 'etag-1',
   collectionContent: {
     tabs: [
       { dashboardState: 'dashboardStates/d1', displayName: 'Boot' },
@@ -129,10 +164,16 @@ function lastSearchParamsUpdate(): {
   return { params: updater(mockSearchParams), options };
 }
 
+function lastDialogProps(): CollectionDialogProps {
+  return mockCollectionDialog.mock.calls.slice(-1)[0][0];
+}
+
 function renderPage() {
   return render(
     <MemoryRouter>
-      <CollectionPage />
+      <ToastProvider>
+        <CollectionPage />
+      </ToastProvider>
     </MemoryRouter>,
   );
 }
@@ -142,6 +183,9 @@ describe('<CollectionPage />', () => {
     jest.clearAllMocks();
     mockSearchParams = new URLSearchParams();
     jest.mocked(useParams).mockReturnValue({ collectionId: 'col1' });
+    jest
+      .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync: jest.fn() }));
     jest
       .mocked(useGetDashboardState)
       .mockImplementation(
@@ -430,6 +474,261 @@ describe('<CollectionPage />', () => {
     expect(
       screen.getByRole('tab', { name: 'Flaky' }),
     ).toHaveAccessibleDescription(COMMON_MESSAGES.COLLECTION_TAB_LOAD_FAILED);
+  });
+
+  it('opens the editor from the tab strip', () => {
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+    expect(lastDialogProps().initialData).toBe(collection);
+    expect(lastDialogProps().errorMsg).toBe('');
+  });
+
+  it('opens the editor from the empty state', () => {
+    jest.mocked(useGetDashboardCollection).mockReturnValue(
+      createMockQueryResult(
+        DashboardCollection.fromPartial({
+          name: 'dashboardCollections/col1',
+          collectionContent: { tabs: [] },
+        }),
+      ),
+    );
+    renderPage();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+  });
+
+  it('saves edits with the etag, caches the result, and closes the editor', async () => {
+    const saved = DashboardCollection.fromPartial({
+      ...collection,
+      displayName: 'New Name',
+      etag: 'etag-2',
+    });
+    const mutateAsync = jest.fn().mockResolvedValue({ response: saved });
+    jest
+      .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync }));
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    const tabs = [
+      DashboardCollectionTab.fromPartial({
+        dashboardState: 'dashboardStates/d2',
+        displayName: 'Mem',
+      }),
+    ];
+    await act(() =>
+      lastDialogProps().onSubmit({
+        description: 'New description',
+        displayName: 'New Name',
+        tabs,
+      }),
+    );
+
+    expect(mutateAsync).toHaveBeenCalledWith(
+      UpdateDashboardCollectionRequest.fromPartial({
+        dashboardCollection: {
+          ...collection,
+          collectionContent: { tabs },
+          description: 'New description',
+          displayName: 'New Name',
+          etag: 'etag-1',
+        },
+        updateMask: ['displayName', 'description', 'collectionContent'],
+      }),
+    );
+    expect(mockSetQueriesData).toHaveBeenCalledWith(
+      { queryKey: getDashboardCollectionQueryKey('dashboardCollections/col1') },
+      saved,
+    );
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: listDashboardCollectionsQueryKey(),
+    });
+    expect(mockInvalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: getDashboardCollectionQueryKey('dashboardCollections/col1'),
+    });
+    expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Collection saved')).toBeInTheDocument();
+  });
+
+  it('refetches the collection when the save returns no result', async () => {
+    jest.mocked(useUpdateDashboardCollection).mockReturnValue(
+      createMockMutationResult({
+        mutateAsync: jest.fn().mockResolvedValue({}),
+      }),
+    );
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    await act(() =>
+      lastDialogProps().onSubmit({
+        description: '',
+        displayName: 'X',
+        tabs: [],
+      }),
+    );
+
+    expect(mockSetQueriesData).not.toHaveBeenCalled();
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: getDashboardCollectionQueryKey('dashboardCollections/col1'),
+    });
+  });
+
+  it('clears a previous save error when retrying or reopening', async () => {
+    let resolveSave: (value: unknown) => void = () => {};
+    const mutateAsync = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Etag mismatch'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSave = resolve;
+          }),
+      );
+    jest
+      .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync }));
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    const editButton = screen.getByRole('button', {
+      name: COMMON_MESSAGES.EDIT_COLLECTION,
+    });
+    fireEvent.click(editButton);
+    const form = { description: '', displayName: 'X', tabs: [] };
+
+    await act(() => lastDialogProps().onSubmit(form));
+    expect(lastDialogProps().errorMsg).toBe('Etag mismatch');
+
+    act(() => {
+      void lastDialogProps().onSubmit(form);
+    });
+    expect(lastDialogProps().errorMsg).toBe('');
+    await act(async () => resolveSave({}));
+
+    mutateAsync.mockRejectedValueOnce(new Error('Denied'));
+    fireEvent.click(editButton);
+    await act(() => lastDialogProps().onSubmit(form));
+    expect(lastDialogProps().errorMsg).toBe('Denied');
+    act(() => lastDialogProps().onClose());
+    fireEvent.click(editButton);
+    expect(lastDialogProps().errorMsg).toBe('');
+  });
+
+  it('passes the saving state to the editor and keeps it open meanwhile', () => {
+    jest
+      .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(
+        Object.assign(
+          createMockMutationResult<
+            TypedDashboardCollectionOperation,
+            UpdateDashboardCollectionRequest
+          >({ mutateAsync: jest.fn() }),
+          PENDING,
+        ),
+      );
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    expect(lastDialogProps().isPending).toBe(true);
+    act(() => lastDialogProps().onClose());
+    expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+  });
+
+  it('clears ?tab= once the collection has no tabs', () => {
+    mockSearchParams = new URLSearchParams('tab=d1');
+    jest.mocked(useGetDashboardCollection).mockReturnValue(
+      createMockQueryResult(
+        DashboardCollection.fromPartial({
+          name: 'dashboardCollections/col1',
+          collectionContent: { tabs: [] },
+        }),
+      ),
+    );
+    renderPage();
+
+    const { params, options } = lastSearchParamsUpdate();
+    expect(params.has(COLLECTION_TAB_PARAM)).toBe(false);
+    expect(options).toEqual({ replace: true });
+  });
+
+  it('keeps ?tab= while the collection is loading', () => {
+    mockSearchParams = new URLSearchParams('tab=d1');
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockPendingResult());
+    renderPage();
+    expect(mockSetSearchParams).not.toHaveBeenCalled();
+  });
+
+  it('keeps the editor open with the error when saving fails', async () => {
+    const mutateAsync = jest
+      .fn()
+      .mockRejectedValue(new Error('Only the owner can edit'));
+    jest
+      .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync }));
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    await act(() =>
+      lastDialogProps().onSubmit({
+        description: '',
+        displayName: 'X',
+        tabs: [],
+      }),
+    );
+
+    expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+    expect(lastDialogProps().errorMsg).toBe('Only the owner can edit');
+    expect(mockInvalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it('closes the editor when the dialog is dismissed', () => {
+    jest
+      .mocked(useGetDashboardCollection)
+      .mockReturnValue(createMockQueryResult(collection));
+    renderPage();
+    fireEvent.click(
+      screen.getByRole('button', { name: COMMON_MESSAGES.EDIT_COLLECTION }),
+    );
+
+    act(() => lastDialogProps().onClose());
+
+    expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
   });
 
   it('treats an invalid collection ID as not found without querying', () => {

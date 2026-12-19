@@ -60,6 +60,7 @@ export enum COMMON_MESSAGES {
   DISPLAY_NAME = 'Display Name',
   DUPLICATE = 'Duplicate',
   EDIT = 'Edit',
+  EDIT_COLLECTION = 'Edit Collection',
   EDIT_DASHBOARD_TITLE_AND_DESCRIPTION = 'Edit Dashboard Title and Description',
   EDIT_TITLE = 'Edit Title',
   EMPTY_DASHBOARD_HINT = 'Add a widget to start building your custom view.',

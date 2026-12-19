@@ -20,6 +20,7 @@ export * from './chart_series_editor';
 export * from './chart_tooltip';
 export * from './chart_widget';
 export * from './chart_widget_toolbar';
+export * from './collection_dialog';
 export * from './dashboard_dialog';
 export * from './dashboard_list_table';
 export * from './dashboard_time_range_selector';
