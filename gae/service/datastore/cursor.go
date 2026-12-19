@@ -26,11 +26,15 @@ import (
 
 const (
 	// maxCursorLen is the maximum allowed byte length of a serialized cursor.
-	maxCursorLen = 32 * 1024
+	//
+	// BUG(b/598700771) - Bring this down to 32KB.
+	maxCursorLen = 256 * 1024
 
 	// maxMultiCursors is the maximum number of sub-cursors allowed in a
 	// multi-cursor.
-	maxMultiCursors = 1000
+	//
+	// BUG(b/598700771) - Bring this down to 1024.
+	maxMultiCursors = 4096
 )
 
 // Cursor is a high-level cursor from QueryIter[V]. This may be comprised of

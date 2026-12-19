@@ -195,8 +195,8 @@ func TestDecodeCursorErrors(t *testing.T) {
 	t.Parallel()
 
 	const (
-		maxCursorLen    = 32 * 1024
-		maxMultiCursors = 1000
+		maxCursorLen    = 256 * 1024
+		maxMultiCursors = 4096
 	)
 
 	ctx := memory.Use(context.Background())
