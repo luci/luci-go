@@ -86,14 +86,26 @@ func TestCronSecurity(t *testing.T) {
 		assert.Loosely(t, sched.Tasks(), should.BeEmpty)
 	})
 
-	t.Run("Request with X-Appengine-Cron header succeeds", func(t *testing.T) {
+	t.Run("Request with X-Appengine-Cron header from non-magical IP fails with 403", func(t *testing.T) {
 		r, sched := setup(t)
 		req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
 		req.Header.Set("X-Appengine-Cron", "true")
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 
-		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
+		assert.That(t, rec.Code, should.Equal(http.StatusForbidden))
+		assert.Loosely(t, sched.Tasks(), should.BeEmpty)
+	})
+
+	t.Run("Request with X-Appengine-Cron header from magical IP succeeds", func(t *testing.T) {
+		r, sched := setup(t)
+		req := httptest.NewRequest(http.MethodGet, "/internal/cron/expand-configs", nil)
+		req.Header.Set("X-Appengine-Cron", "true")
+		req.RemoteAddr = "0.1.0.1"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		assert.That(t, rec.Code, should.Equal(http.StatusOK))
 		assert.Loosely(t, sched.Tasks(), should.HaveLength(1))
 	})
 }
