@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 
@@ -90,5 +90,21 @@ describe('TopBar', () => {
     fireEvent.click(menuButton);
 
     expect(screen.getByText('Custom Menu Item')).toBeInTheDocument();
+  });
+
+  it('closes the menu after an item is clicked', async () => {
+    renderTopBar(
+      [CRYSTAL_BALL_ROUTES.LANDING],
+      undefined,
+      undefined,
+      <li>Custom Menu Item</li>,
+    );
+
+    fireEvent.click(screen.getByLabelText('show more'));
+    fireEvent.click(screen.getByText('Custom Menu Item'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Custom Menu Item')).not.toBeInTheDocument();
+    });
   });
 });

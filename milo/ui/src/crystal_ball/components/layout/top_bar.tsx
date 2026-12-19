@@ -108,6 +108,7 @@ export function TopBar() {
                 id="menu-appbar"
                 anchorEl={anchorEl}
                 open={Boolean(anchorEl)}
+                onClick={handleMenuClose}
                 onClose={handleMenuClose}
               >
                 {menuItems}

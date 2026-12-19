@@ -32,7 +32,6 @@ import {
   Tooltip,
 } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router';
 import { useDebounce } from 'react-use';
 
 import {
@@ -48,6 +47,7 @@ import {
   useFiltersClipboard,
   useSuggestMeasurementFilterValues,
 } from '@/crystal_ball/hooks';
+import { useDashboardId } from '@/crystal_ball/hooks/use_dashboard_id';
 import {
   COMPACT_FILTER_ROW_SX,
   COMPACT_SELECT_SX,
@@ -148,7 +148,7 @@ export function FilterEditorRow({
     [inputValue],
   );
 
-  const { dashboardId } = useParams<{ dashboardId: string }>();
+  const dashboardId = useDashboardId();
   const parent = dashboardId
     ? `dashboardStates/${dashboardId}/dataSpecs/${dataSpecId}`
     : '';

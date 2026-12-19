@@ -46,13 +46,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { deepEqual } from 'fast-equals';
 import {
   Fragment,
+  ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { useBlocker, useNavigate } from 'react-router';
+import {
+  BlockerFunction,
+  Location,
+  useBlocker,
+  useNavigate,
+} from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
 import {
@@ -80,6 +86,7 @@ import {
   STATISTICAL_KEY_COLUMN,
   WidgetType,
 } from '@/crystal_ball/constants';
+import { DashboardIdContext } from '@/crystal_ball/context';
 import { EditorUiKeyPrefix, useToast } from '@/crystal_ball/hooks';
 import {
   getDashboardStateQueryKey,
@@ -100,6 +107,7 @@ import {
   formatApiError,
   getFilterableColumns,
   isStringArray,
+  retryUnlessNotFoundOrForbidden,
   sanitizeChartWidget,
 } from '@/crystal_ball/utils';
 import {
@@ -690,6 +698,32 @@ function upgradeDashboardState(state: DashboardState): DashboardState {
 }
 
 /**
+ * TopBar content supplied by a page that embeds {@link DashboardView}, such as
+ * a dashboard collection.
+ */
+export interface DashboardViewEmbedding {
+  /**
+   * Shown before the dashboard title, for example a link to the collection.
+   */
+  readonly breadcrumb: ReactNode;
+  /**
+   * Shown after the breadcrumb while the dashboard is loading or can't be
+   * loaded.
+   */
+  readonly fallbackTitle: string;
+  /**
+   * Shown full width below the toolbar, above the global filters.
+   */
+  readonly tabStrip: ReactNode;
+  /**
+   * Whether navigating to `location` keeps showing this dashboard, for
+   * example when the URL only gains a `?tab=` naming the current tab. Such
+   * navigations don't ask about unsaved changes.
+   */
+  readonly isSameDashboard?: (location: Location) => boolean;
+}
+
+/**
  * Props for {@link DashboardView}.
  */
 export interface DashboardViewProps {
@@ -697,6 +731,12 @@ export interface DashboardViewProps {
    * ID of the dashboard to render, without the `dashboardStates/` prefix.
    */
   readonly dashboardId: string;
+  /**
+   * When set, the TopBar shows the embedding page's breadcrumb and tab strip,
+   * and dashboard sharing moves from the toolbar into the ... menu so that the
+   * embedding page can own the toolbar's share button.
+   */
+  readonly embedding?: DashboardViewEmbedding;
 }
 
 /**
@@ -704,7 +744,7 @@ export interface DashboardViewProps {
  * TopBar controls. Takes the dashboard ID as a prop rather than reading it
  * from the route, so it can be embedded in other pages.
  */
-export function DashboardView({ dashboardId }: DashboardViewProps) {
+export function DashboardView({ dashboardId, embedding }: DashboardViewProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showSuccessToast, showErrorToast } = useToast();
@@ -732,6 +772,7 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
     },
     {
       enabled: !!dashboardId,
+      retry: retryUnlessNotFoundOrForbidden,
     },
   );
 
@@ -775,7 +816,18 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
   const [isUpgrading, setIsUpgrading] = useState(false);
   const upgradeAttemptedRef = useRef(false);
 
+  // Whether the dashboard is loaded and live. Otherwise the page shows a
+  // loading, error, or deleted message, and offers nothing to edit.
+  const isEditable =
+    !isLoading &&
+    !isUpgrading &&
+    !error &&
+    !!dashboardState &&
+    !dashboardState.deleteTime;
+
   const hasUnsavedChanges = useMemo(() => {
+    // There is nothing to compare until the working copy is loaded.
+    if (!localDashboardState || !dashboardState) return false;
     return (
       localDashboardState?.displayName !== dashboardState?.displayName ||
       localDashboardState?.description !== dashboardState?.description ||
@@ -795,6 +847,11 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
   }, [localDashboardState, dashboardState]);
 
   useEffect(() => {
+    // A soft-deleted dashboard has no working copy, so it can't be edited.
+    if (dashboardState?.deleteTime) {
+      setLocalDashboardState(null);
+      return;
+    }
     if (dashboardState && (!localDashboardState || !hasUnsavedChanges)) {
       setLocalDashboardState(dashboardState);
     }
@@ -814,7 +871,20 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
     };
   }, [hasUnsavedChanges]);
 
-  const blocker = useBlocker(hasUnsavedChanges);
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) => {
+      if (!hasUnsavedChanges) return false;
+      if (
+        currentLocation.pathname === nextLocation.pathname &&
+        currentLocation.search === nextLocation.search
+      ) {
+        return false;
+      }
+      return !(embedding?.isSameDashboard?.(nextLocation) ?? false);
+    },
+    [embedding, hasUnsavedChanges],
+  );
+  const blocker = useBlocker(shouldBlock);
 
   useEffect(() => {
     if (blocker.state === 'blocked') {
@@ -835,7 +905,14 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
 
   useEffect(() => {
     async function checkAndUpgrade() {
-      if (!dashboardState || isUpgrading || upgradeAttemptedRef.current) return;
+      if (
+        !dashboardState ||
+        dashboardState.deleteTime ||
+        isUpgrading ||
+        upgradeAttemptedRef.current
+      ) {
+        return;
+      }
 
       if (needsDashboardUpgrade(dashboardState)) {
         upgradeAttemptedRef.current = true;
@@ -1254,70 +1331,75 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
   );
 
   const topBarAction = useMemo(
-    () => (
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-        {localDashboardState && (
-          <DashboardTimeRangeSelector
-            dashboardState={localDashboardState}
-            onApply={setLocalDashboardState}
+    () =>
+      !isEditable ? null : (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          {localDashboardState && (
+            <DashboardTimeRangeSelector
+              dashboardState={localDashboardState}
+              onApply={setLocalDashboardState}
+            />
+          )}
+
+          <Divider
+            orientation="vertical"
+            flexItem
+            sx={{ mx: 2, height: 24, alignSelf: 'center' }}
           />
-        )}
 
-        <Divider
-          orientation="vertical"
-          flexItem
-          sx={{ mx: 2, height: 24, alignSelf: 'center' }}
-        />
-
-        {(hasUnsavedChanges || isUpdating || isSaving) && (
-          <>
-            {!isUpdating && !isSaving && (
+          {(hasUnsavedChanges || isUpdating || isSaving) && (
+            <>
+              {!isUpdating && !isSaving && (
+                <Button
+                  variant="contained"
+                  color="error"
+                  onClick={() => setLocalDashboardState(dashboardState ?? null)}
+                  disabled={isUpdating || isLoading || isSaving}
+                  sx={{
+                    textTransform: 'none',
+                  }}
+                >
+                  Undo changes
+                </Button>
+              )}
               <Button
                 variant="contained"
-                color="error"
-                onClick={() => setLocalDashboardState(dashboardState ?? null)}
+                onClick={handleSaveToApi}
                 disabled={isUpdating || isLoading || isSaving}
                 sx={{
                   textTransform: 'none',
                 }}
               >
-                Undo changes
+                {isUpdating || isSaving ? 'Saving...' : 'Save'}
               </Button>
-            )}
-            <Button
-              variant="contained"
-              onClick={handleSaveToApi}
-              disabled={isUpdating || isLoading || isSaving}
-              sx={{
-                textTransform: 'none',
-              }}
-            >
-              {isUpdating || isSaving ? 'Saving...' : 'Save'}
-            </Button>
-            <Divider
-              orientation="vertical"
-              flexItem
-              sx={{ mx: 2, height: 24, alignSelf: 'center' }}
-            />
-          </>
-        )}
+              <Divider
+                orientation="vertical"
+                flexItem
+                sx={{ mx: 2, height: 24, alignSelf: 'center' }}
+              />
+            </>
+          )}
 
-        <Tooltip title={COMMON_MESSAGES.SHARE_DASHBOARD}>
-          <IconButton
-            onClick={() => setShareDialogOpen(true)}
-            aria-label="Share dashboard"
-            size="medium"
-            sx={{ color: 'action.active' }}
-          >
-            <ShareIcon />
-          </IconButton>
-        </Tooltip>
-      </Box>
-    ),
+          {!embedding && (
+            <Tooltip title={COMMON_MESSAGES.SHARE_DASHBOARD}>
+              <IconButton
+                onClick={() => setShareDialogOpen(true)}
+                aria-label="Share dashboard"
+                size="medium"
+                sx={{ color: 'action.active' }}
+              >
+                <ShareIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      ),
     [
+      embedding,
       localDashboardState,
       hasUnsavedChanges,
       isUpdating,
+      isEditable,
       isLoading,
       handleSaveToApi,
       dashboardState,
@@ -1326,42 +1408,85 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
   );
 
   const topBarTitle = useMemo(() => {
-    if (localDashboardState) {
-      return (
+    const dashboardTitle =
+      isEditable && localDashboardState ? (
         <DashboardTitleBar
           dashboardState={localDashboardState}
           onApply={setLocalDashboardState}
           onSummarize={() => setDashboardSummarizeOpen(true)}
         />
+      ) : null;
+    if (!embedding) {
+      return (
+        dashboardTitle ??
+        (isLoading || isUpgrading
+          ? COMMON_MESSAGES.LOADING
+          : dashboardState?.displayName || dashboardId)
       );
     }
-    return 'Loading...';
-  }, [localDashboardState]);
+    return (
+      <Box sx={{ alignItems: 'center', display: 'flex', gap: 1 }}>
+        {embedding.breadcrumb}
+        <Typography aria-hidden color="text.secondary" variant="h6">
+          ›
+        </Typography>
+        {dashboardTitle ?? (
+          <Typography variant="h6">{embedding.fallbackTitle}</Typography>
+        )}
+      </Box>
+    );
+  }, [
+    dashboardId,
+    dashboardState,
+    embedding,
+    isEditable,
+    isLoading,
+    isUpgrading,
+    localDashboardState,
+  ]);
 
+  // Share, Copy, and Delete open dialogs that are only mounted with the
+  // dashboard, so they are only offered when it is shown.
   const topBarMenuItems = useMemo(
-    () => (
-      <>
-        <MenuItem
-          onClick={() => {
-            setDuplicateOptionsOpen(true);
-          }}
-        >
-          {COMMON_MESSAGES.COPY_DASHBOARD}
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            setDeleteDialogOpen(true);
-          }}
-          sx={{ color: 'error.main' }}
-        >
-          {COMMON_MESSAGES.DELETE_DASHBOARD}
-        </MenuItem>
-      </>
-    ),
-    [],
+    () =>
+      !isEditable ? null : (
+        <>
+          {embedding && (
+            <MenuItem
+              onClick={() =>
+                navigate(CRYSTAL_BALL_ROUTES.DASHBOARD_DETAIL(dashboardId))
+              }
+            >
+              {COMMON_MESSAGES.OPEN_DASHBOARD_PAGE}
+            </MenuItem>
+          )}
+          {embedding && (
+            <MenuItem onClick={() => setShareDialogOpen(true)}>
+              {COMMON_MESSAGES.SHARE_DASHBOARD}
+            </MenuItem>
+          )}
+          <MenuItem
+            onClick={() => {
+              setDuplicateOptionsOpen(true);
+            }}
+          >
+            {COMMON_MESSAGES.COPY_DASHBOARD}
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              setDeleteDialogOpen(true);
+            }}
+            sx={{ color: 'error.main' }}
+          >
+            {COMMON_MESSAGES.DELETE_DASHBOARD}
+          </MenuItem>
+        </>
+      ),
+    [dashboardId, embedding, isEditable, navigate],
   );
 
-  const subHeader = useMemo(() => {
+  const globalFiltersHeader = useMemo(() => {
+    if (!isEditable) return null;
     if (!isLoadingFilterColumns && globalFilterColumns.length === 0)
       return null;
 
@@ -1376,6 +1501,7 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
 
     return (
       <Box
+        key={dashboardId}
         sx={{
           bgcolor: (theme) => theme.palette.action.hover,
           borderBottom: '1px solid',
@@ -1406,12 +1532,26 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
       </Box>
     );
   }, [
+    isEditable,
     isLoadingFilterColumns,
     globalFilterColumns,
     localDashboardState,
     handleUpdateGlobalFilters,
     handleUpdateGlobalSeriesSplits,
+    dashboardId,
   ]);
+
+  // TopBar renders the sub-header outside this component's tree, so it needs
+  // its own provider.
+  const subHeader = useMemo(() => {
+    if (!embedding && !globalFiltersHeader) return null;
+    return (
+      <DashboardIdContext.Provider value={dashboardId}>
+        {embedding?.tabStrip}
+        {globalFiltersHeader}
+      </DashboardIdContext.Provider>
+    );
+  }, [dashboardId, embedding, globalFiltersHeader]);
 
   useTopBarConfig(topBarTitle, topBarAction, topBarMenuItems, subHeader);
 
@@ -1455,158 +1595,181 @@ export function DashboardView({ dashboardId }: DashboardViewProps) {
     );
   }
 
+  // Get returns soft-deleted dashboards with `deleteTime` set; don't offer
+  // them for editing.
+  if (dashboardState.deleteTime) {
+    return (
+      <Box sx={{ p: 3 }}>
+        <Alert severity="warning">{COMMON_MESSAGES.DASHBOARD_DELETED}</Alert>
+      </Box>
+    );
+  }
+
   return (
-    <Box
-      sx={{
-        p: 3,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 2,
-        minWidth: 900,
-      }}
-    >
-      {localDashboardState &&
-        (!localDashboardState.dashboardContent ||
-          !localDashboardState.dashboardContent.widgets ||
-          localDashboardState.dashboardContent.widgets.length === 0) && (
-          <EmptyDashboardState onAdd={() => setAddWidgetModalOpen(true)} />
+    <DashboardIdContext.Provider value={dashboardId}>
+      <Box
+        sx={{
+          p: 3,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+          minWidth: 900,
+        }}
+      >
+        {localDashboardState &&
+          (!localDashboardState.dashboardContent ||
+            !localDashboardState.dashboardContent.widgets ||
+            localDashboardState.dashboardContent.widgets.length === 0) && (
+            <EmptyDashboardState onAdd={() => setAddWidgetModalOpen(true)} />
+          )}
+
+        {localDashboardState?.dashboardContent?.widgets &&
+          localDashboardState.dashboardContent.widgets?.map(
+            (widget: PerfWidget, index: number) => {
+              if (!widget) return null;
+              const widgetType = getWidgetType(widget);
+
+              return (
+                <Fragment key={widget.id ?? `widget-${index}`}>
+                  <WidgetContainer
+                    title={widget.displayName ?? 'Widget'}
+                    disablePadding={
+                      widgetType === WidgetType.CHART_BREAKDOWN_TABLE
+                    }
+                    lazyLoadContent={widgetType !== WidgetType.MARKDOWN}
+                    onMoveUp={
+                      index > 0
+                        ? () => handleMoveWidget(index, 'UP')
+                        : undefined
+                    }
+                    onMoveDown={
+                      index <
+                      (localDashboardState.dashboardContent?.widgets?.length ||
+                        0) -
+                        1
+                        ? () => handleMoveWidget(index, 'DOWN')
+                        : undefined
+                    }
+                    onDuplicate={() => handleDuplicateWidget(index)}
+                    onDelete={() => handleDeleteWidget(index)}
+                    onTitleChange={(newTitle) =>
+                      handleUpdateWidget(index, {
+                        ...widget,
+                        displayName: newTitle,
+                      })
+                    }
+                    onSummarize={
+                      widgetType !== WidgetType.MARKDOWN
+                        ? () => {
+                            setSummarizeWidgetId(widget.id);
+                            setWidgetSummarizeOpen(true);
+                          }
+                        : undefined
+                    }
+                  >
+                    {(() => {
+                      const widgetType = getWidgetType(widget);
+                      if (!WIDGET_RENDERERS[widgetType]) return null;
+                      return (
+                        <RecoverableErrorBoundary key={index}>
+                          {WIDGET_RENDERERS[widgetType](
+                            widget,
+                            {
+                              globalFilters:
+                                localDashboardState?.dashboardContent
+                                  ?.globalFilters ?? [],
+                              globalSeriesSplits:
+                                localDashboardState?.dashboardContent
+                                  ?.globalSeriesSplits ?? [],
+                              filterColumns,
+                              isLoadingFilterColumns,
+                              dataSpecs:
+                                localDashboardState?.dashboardContent
+                                  ?.dataSpecs,
+                              dashboardId,
+                            },
+                            (updatedWidget) =>
+                              handleUpdateWidget(index, updatedWidget),
+                          )}
+                        </RecoverableErrorBoundary>
+                      );
+                    })()}
+                  </WidgetContainer>
+                  {widgetType !== WidgetType.MARKDOWN && (
+                    <SummarizeDialog
+                      key={`summarize-dialog-${widget.id}`}
+                      open={
+                        widgetSummarizeOpen && summarizeWidgetId === widget.id
+                      }
+                      onClose={() => setWidgetSummarizeOpen(false)}
+                      title={`Analyze Widget: ${widget.displayName ?? 'Widget'}`}
+                      onSummarize={(prompt) =>
+                        handleSummarizeWidget(widget.id, prompt)
+                      }
+                      mode="analyze"
+                    />
+                  )}
+                </Fragment>
+              );
+            },
+          )}
+
+        {!!localDashboardState?.dashboardContent?.widgets?.length && (
+          <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+            <Button
+              variant="contained"
+              disableElevation
+              onClick={() => setAddWidgetModalOpen(true)}
+            >
+              Add Widget
+            </Button>
+          </Box>
         )}
 
-      {localDashboardState?.dashboardContent?.widgets &&
-        localDashboardState.dashboardContent.widgets?.map(
-          (widget: PerfWidget, index: number) => {
-            if (!widget) return null;
-            const widgetType = getWidgetType(widget);
+        <AddWidgetModal
+          open={addWidgetModalOpen}
+          onClose={() => setAddWidgetModalOpen(false)}
+          onAdd={handleAddWidget}
+        />
 
-            return (
-              <Fragment key={widget.id ?? `widget-${index}`}>
-                <WidgetContainer
-                  title={widget.displayName ?? 'Widget'}
-                  disablePadding={
-                    widgetType === WidgetType.CHART_BREAKDOWN_TABLE
-                  }
-                  lazyLoadContent={widgetType !== WidgetType.MARKDOWN}
-                  onMoveUp={
-                    index > 0 ? () => handleMoveWidget(index, 'UP') : undefined
-                  }
-                  onMoveDown={
-                    index <
-                    (localDashboardState.dashboardContent?.widgets?.length ||
-                      0) -
-                      1
-                      ? () => handleMoveWidget(index, 'DOWN')
-                      : undefined
-                  }
-                  onDuplicate={() => handleDuplicateWidget(index)}
-                  onDelete={() => handleDeleteWidget(index)}
-                  onTitleChange={(newTitle) =>
-                    handleUpdateWidget(index, {
-                      ...widget,
-                      displayName: newTitle,
-                    })
-                  }
-                  onSummarize={
-                    widgetType !== WidgetType.MARKDOWN
-                      ? () => {
-                          setSummarizeWidgetId(widget.id);
-                          setWidgetSummarizeOpen(true);
-                        }
-                      : undefined
-                  }
-                >
-                  {(() => {
-                    const widgetType = getWidgetType(widget);
-                    if (!WIDGET_RENDERERS[widgetType]) return null;
-                    return (
-                      <RecoverableErrorBoundary key={index}>
-                        {WIDGET_RENDERERS[widgetType](
-                          widget,
-                          {
-                            globalFilters:
-                              localDashboardState?.dashboardContent
-                                ?.globalFilters ?? [],
-                            globalSeriesSplits:
-                              localDashboardState?.dashboardContent
-                                ?.globalSeriesSplits ?? [],
-                            filterColumns,
-                            isLoadingFilterColumns,
-                            dataSpecs:
-                              localDashboardState?.dashboardContent?.dataSpecs,
-                            dashboardId,
-                          },
-                          (updatedWidget) =>
-                            handleUpdateWidget(index, updatedWidget),
-                        )}
-                      </RecoverableErrorBoundary>
-                    );
-                  })()}
-                </WidgetContainer>
-                {widgetType !== WidgetType.MARKDOWN && (
-                  <SummarizeDialog
-                    key={`summarize-dialog-${widget.id}`}
-                    open={
-                      widgetSummarizeOpen && summarizeWidgetId === widget.id
-                    }
-                    onClose={() => setWidgetSummarizeOpen(false)}
-                    title={`Analyze Widget: ${widget.displayName ?? 'Widget'}`}
-                    onSummarize={(prompt) =>
-                      handleSummarizeWidget(widget.id, prompt)
-                    }
-                    mode="analyze"
-                  />
-                )}
-              </Fragment>
-            );
-          },
-        )}
-
-      {!!localDashboardState?.dashboardContent?.widgets?.length && (
-        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
-          <Button
-            variant="contained"
-            disableElevation
-            onClick={() => setAddWidgetModalOpen(true)}
-          >
-            Add Widget
-          </Button>
-        </Box>
-      )}
-
-      <AddWidgetModal
-        open={addWidgetModalOpen}
-        onClose={() => setAddWidgetModalOpen(false)}
-        onAdd={handleAddWidget}
-      />
-
-      <DeleteDashboardDialog
-        open={deleteDialogOpen}
-        onClose={() => setDeleteDialogOpen(false)}
-        onConfirm={handleDelete}
-        isDeleting={isDeleting}
-        dashboardState={dashboardState ?? null}
-      />
-      <ShareDashboardDialog
-        open={shareDialogOpen}
-        onClose={() => setShareDialogOpen(false)}
-        dashboardState={localDashboardState}
-        onApplyPermissions={handleUpdatePublicAccess}
-        isPending={isUpdating}
-      />
-      <DuplicateOptionsDialog
-        open={duplicateOptionsOpen}
-        onClose={() => setDuplicateOptionsOpen(false)}
-        onSubmit={handleDuplicateSubmit}
-        initialTitle={`[Copy] ${localDashboardState?.displayName ?? 'Dashboard'}`}
-        showChoices={hasUnsavedChanges}
-      />
-      <SummarizeDialog
-        key="dashboard-dialog"
-        open={dashboardSummarizeOpen}
-        onClose={() => setDashboardSummarizeOpen(false)}
-        title={`Summarize Dashboard: ${localDashboardState?.displayName ?? ''}`}
-        onSummarize={handleSummarizeDashboard}
-      />
-    </Box>
+        <DeleteDashboardDialog
+          open={deleteDialogOpen}
+          onClose={() => setDeleteDialogOpen(false)}
+          onConfirm={handleDelete}
+          isDeleting={isDeleting}
+          dashboardState={dashboardState ?? null}
+        />
+        <ShareDashboardDialog
+          open={shareDialogOpen}
+          onClose={() => setShareDialogOpen(false)}
+          dashboardState={localDashboardState}
+          onApplyPermissions={handleUpdatePublicAccess}
+          isPending={isUpdating}
+          shareUrl={
+            embedding
+              ? new URL(
+                  CRYSTAL_BALL_ROUTES.DASHBOARD_DETAIL(dashboardId),
+                  window.location.origin,
+                ).href
+              : undefined
+          }
+        />
+        <DuplicateOptionsDialog
+          open={duplicateOptionsOpen}
+          onClose={() => setDuplicateOptionsOpen(false)}
+          onSubmit={handleDuplicateSubmit}
+          initialTitle={`[Copy] ${localDashboardState?.displayName ?? 'Dashboard'}`}
+          showChoices={hasUnsavedChanges}
+        />
+        <SummarizeDialog
+          key="dashboard-dialog"
+          open={dashboardSummarizeOpen}
+          onClose={() => setDashboardSummarizeOpen(false)}
+          title={`Summarize Dashboard: ${localDashboardState?.displayName ?? ''}`}
+          onSummarize={handleSummarizeDashboard}
+        />
+      </Box>
+    </DashboardIdContext.Provider>
   );
 }
 

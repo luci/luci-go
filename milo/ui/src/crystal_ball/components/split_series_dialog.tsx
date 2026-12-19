@@ -31,9 +31,9 @@ import {
   useTheme,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router';
 
 import { DIMENSION_PREFIX, Z_INDEX } from '@/crystal_ball/constants';
+import { useDashboardId } from '@/crystal_ball/hooks/use_dashboard_id';
 import {
   useListMeasurementFilterColumns,
   useSuggestMeasurementFilterValues,
@@ -79,7 +79,7 @@ export function SplitSeriesDialog({
   widgetFilters,
 }: SplitSeriesDialogProps) {
   const theme = useTheme();
-  const { dashboardId } = useParams<{ dashboardId: string }>();
+  const dashboardId = useDashboardId();
   const parent = dashboardId
     ? `dashboardStates/${dashboardId}/dataSpecs/${dataSpecId}`
     : '';

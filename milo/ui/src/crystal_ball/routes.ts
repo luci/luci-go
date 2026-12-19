@@ -26,6 +26,10 @@ export const CRYSTAL_BALL_ROUTES = {
   DASHBOARD_PATTERN: `${CRYSTAL_BALL_BASE_PATH}/dashboards/:dashboardId`,
   DASHBOARD_DETAIL: (dashboardId: string) =>
     `${CRYSTAL_BALL_BASE_PATH}/dashboards/${dashboardId}`,
+  COLLECTION_PATTERN: `${CRYSTAL_BALL_BASE_PATH}/collections/:collectionId`,
+  COLLECTION_DETAIL: (collectionId: string, tabDashboardId?: string) =>
+    `${CRYSTAL_BALL_BASE_PATH}/collections/${encodeURIComponent(collectionId)}` +
+    (tabDashboardId ? `?tab=${encodeURIComponent(tabDashboardId)}` : ''),
 } as const;
 
 export const crystalBallRoutes: RouteObject[] = [
@@ -48,6 +52,10 @@ export const crystalBallRoutes: RouteObject[] = [
       {
         path: 'dashboards/:dashboardId',
         lazy: () => import('@/crystal_ball/pages/dashboard_page'),
+      },
+      {
+        path: 'collections/:collectionId',
+        lazy: () => import('@/crystal_ball/pages/collection_page'),
       },
     ],
   },

@@ -53,6 +53,10 @@ export interface ShareDashboardDialogProps {
    * Whether the request is currently saving.
    */
   isPending?: boolean;
+  /**
+   * Link to copy. Defaults to the current page URL.
+   */
+  shareUrl?: string;
 }
 
 /**
@@ -64,9 +68,10 @@ export function ShareDashboardDialog({
   dashboardState,
   onApplyPermissions,
   isPending = false,
+  shareUrl,
 }: ShareDashboardDialogProps) {
   const [copied, setCopied] = useState(false);
-  const currentUrl = window.location.href;
+  const currentUrl = shareUrl ?? window.location.href;
 
   const isPublicStored = dashboardState?.isPublic ?? false;
 

@@ -56,7 +56,6 @@ import {
   Typography,
 } from '@mui/material';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router';
 import { useDebounce } from 'react-use';
 
 import {
@@ -81,6 +80,7 @@ import {
   UseEditorUiStateOptions,
   useSuggestMeasurementFilterValues,
 } from '@/crystal_ball/hooks';
+import { useDashboardId } from '@/crystal_ball/hooks/use_dashboard_id';
 import {
   BackgroundAlpha,
   COMPACT_ICON_SX,
@@ -945,7 +945,7 @@ export function ChartSeriesItem({
     [inputValue],
   );
 
-  const { dashboardId } = useParams<{ dashboardId: string }>();
+  const dashboardId = useDashboardId();
   const parent = dashboardId
     ? `dashboardStates/${dashboardId}/dataSpecs/${dataSpecId}`
     : '';

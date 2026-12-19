@@ -121,4 +121,17 @@ describe('ShareDashboardDialog', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled();
   });
+
+  it('copies shareUrl instead of the page URL when given', () => {
+    render(
+      <ShareDashboardDialog
+        {...defaultProps}
+        shareUrl="https://example.com/ui/crystal-ball/dashboards/123"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Copy/i }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      'https://example.com/ui/crystal-ball/dashboards/123',
+    );
+  });
 });

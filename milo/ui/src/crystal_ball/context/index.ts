@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+export * from './dashboard_id_context';
 export * from './editor_ui_context';
 export * from './editor_ui_provider';
 export * from './filters_clipboard_context';

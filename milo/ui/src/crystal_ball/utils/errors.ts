@@ -50,3 +50,55 @@ export function formatApiError(
 
   return String(error);
 }
+
+/**
+ * Returns the HTTP status code of a failed API call, or undefined when the
+ * error doesn't carry one (for example, a network failure).
+ * @param error - The raw error thrown by the API or query hook.
+ */
+export function getApiErrorCode(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  if ('status' in error && typeof error.status === 'number') {
+    return error.status;
+  }
+  if (
+    'result' in error &&
+    typeof error.result === 'object' &&
+    error.result !== null &&
+    'error' in error.result &&
+    typeof error.result.error === 'object' &&
+    error.result.error !== null &&
+    'code' in error.result.error &&
+    typeof error.result.error.code === 'number'
+  ) {
+    return error.result.error.code;
+  }
+  return undefined;
+}
+
+/**
+ * Whether an API call failed because the resource doesn't exist.
+ */
+export function isNotFoundError(error: unknown): boolean {
+  return getApiErrorCode(error) === 404;
+}
+
+/**
+ * Whether an API call failed because the resource doesn't exist or the caller
+ * can't see it, as opposed to a transient failure.
+ */
+export function isNotFoundOrForbiddenError(error: unknown): boolean {
+  const code = getApiErrorCode(error);
+  return code === 403 || code === 404;
+}
+
+/**
+ * React Query `retry` option that retries failed API calls up to 3 times,
+ * except for 403 and 404, which won't succeed on retry.
+ */
+export function retryUnlessNotFoundOrForbidden(
+  failureCount: number,
+  error: unknown,
+): boolean {
+  return !isNotFoundOrForbiddenError(error) && failureCount < 3;
+}

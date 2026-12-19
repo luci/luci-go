@@ -14,7 +14,11 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { FilterEditor } from '@/crystal_ball/components';
+import {
+  FilterEditor,
+  MarkdownWidget,
+  ShareDashboardDialog,
+} from '@/crystal_ball/components';
 import { useTopBarConfig } from '@/crystal_ball/components/layout/top_bar_context';
 import {
   COMMON_MESSAGES,
@@ -22,8 +26,12 @@ import {
   GLOBAL_TIME_RANGE_FILTER_ID,
 } from '@/crystal_ball/constants';
 import { ToastProvider } from '@/crystal_ball/context';
+import { useDashboardId } from '@/crystal_ball/hooks/use_dashboard_id';
 import * as useDashboardStateApi from '@/crystal_ball/hooks/use_dashboard_state_api';
-import { DashboardView } from '@/crystal_ball/pages/dashboard_page';
+import {
+  DashboardView,
+  DashboardViewEmbedding,
+} from '@/crystal_ball/pages/dashboard_page';
 import { CRYSTAL_BALL_ROUTES } from '@/crystal_ball/routes';
 import {
   createMockErrorResult,
@@ -31,6 +39,7 @@ import {
   createMockPendingResult,
   createMockQueryResult,
 } from '@/crystal_ball/tests';
+import { retryUnlessNotFoundOrForbidden } from '@/crystal_ball/utils';
 import {
   DashboardState,
   DeleteDashboardStateRequest,
@@ -104,14 +113,18 @@ jest.mock('@/common/components/auth_state_provider', () => ({
 }));
 
 const mockNavigate = jest.fn();
+const mockUseBlocker = jest.fn();
 jest.mock('react-router', () => ({
   ...jest.requireActual('react-router'),
   useNavigate: () => mockNavigate,
-  useBlocker: () => ({
-    state: 'unblocked',
-    proceed: jest.fn(),
-    reset: jest.fn(),
-  }),
+  useBlocker: (shouldBlock: unknown) => {
+    mockUseBlocker(shouldBlock);
+    return {
+      state: 'unblocked',
+      proceed: jest.fn(),
+      reset: jest.fn(),
+    };
+  },
 }));
 
 const mockRemoveQueries = jest.fn();
@@ -258,8 +271,44 @@ describe('<DashboardView />', () => {
     renderDashboard();
     expect(useDashboardStateApi.useGetDashboardState).toHaveBeenCalledWith(
       { name: 'dashboardStates/abcd123' },
-      { enabled: true },
+      { enabled: true, retry: retryUnlessNotFoundOrForbidden },
     );
+  });
+
+  it('offers no dashboard controls when the dashboard failed to load', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockErrorResult(new Error('Network error')));
+    renderDashboard();
+
+    const [, action, menuItems, subHeader] = jest
+      .mocked(useTopBarConfig)
+      .mock.calls.slice(-1)[0];
+    expect(action).toBeNull();
+    expect(menuItems).toBeNull();
+    expect(subHeader).toBeNull();
+  });
+
+  it('does not show Save before the working copy is loaded', () => {
+    // The dashboard is already cached, as it is when switching collection
+    // tabs, so the first render has data but no working copy yet.
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderDashboard();
+
+    const calls = jest.mocked(useTopBarConfig).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [, action] of calls) {
+      const { unmount } = render(<>{action}</>);
+      expect(
+        screen.queryByRole('button', { name: 'Save' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Undo changes' }),
+      ).not.toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('renders dashboard data and sets top bar config', async () => {
@@ -1347,5 +1396,450 @@ describe('<DashboardView />', () => {
     expect(lastFilterEditorProps?.globalFilters?.[0].id).toBe(
       GLOBAL_TIME_RANGE_FILTER_ID,
     );
+  });
+});
+
+describe('<DashboardView /> with embedding', () => {
+  const embedding: DashboardViewEmbedding = {
+    breadcrumb: <span>Collection Breadcrumb</span>,
+    fallbackTitle: 'Fallback Tab Title',
+    tabStrip: <div>Collection Tabs</div>,
+  };
+
+  const lastTopBarConfig = () =>
+    jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0];
+
+  const renderEmbedded = () =>
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" embedding={embedding} />
+      </ToastProvider>,
+    );
+
+  const defaultFilterColumnsImpl =
+    mockUseListMeasurementFilterColumns.getMockImplementation();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockParams('');
+  });
+
+  afterEach(() => {
+    if (defaultFilterColumnsImpl) {
+      mockUseListMeasurementFilterColumns.mockImplementation(
+        defaultFilterColumnsImpl,
+      );
+    }
+  });
+
+  it('shows the breadcrumb and the dashboard title', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderEmbedded();
+
+    render(<ToastProvider>{lastTopBarConfig()[0]}</ToastProvider>);
+
+    expect(screen.getByText('Collection Breadcrumb')).toBeInTheDocument();
+    expect(screen.getByText('Test Dashboard')).toBeInTheDocument();
+    expect(screen.queryByText('Fallback Tab Title')).not.toBeInTheDocument();
+  });
+
+  it('shows the fallback title while the dashboard is loading', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockPendingResult());
+    renderEmbedded();
+
+    render(<>{lastTopBarConfig()[0]}</>);
+
+    expect(screen.getByText('Collection Breadcrumb')).toBeInTheDocument();
+    expect(screen.getByText('Fallback Tab Title')).toBeInTheDocument();
+  });
+
+  it('keeps the share button in the toolbar without embedding', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+
+    render(<>{lastTopBarConfig()[1]}</>);
+
+    expect(
+      screen.getByRole('button', { name: 'Share dashboard' }),
+    ).toBeInTheDocument();
+  });
+
+  it('moves dashboard sharing from the toolbar into the menu', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderEmbedded();
+
+    const { unmount } = render(<>{lastTopBarConfig()[1]}</>);
+    expect(
+      screen.queryByRole('button', { name: 'Share dashboard' }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    render(<>{lastTopBarConfig()[2]}</>);
+    fireEvent.click(screen.getByText(COMMON_MESSAGES.SHARE_DASHBOARD));
+
+    expect(
+      jest.mocked(ShareDashboardDialog).mock.calls.slice(-1)[0][0].open,
+    ).toBe(true);
+  });
+
+  it('opens the standalone dashboard page from the menu', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderEmbedded();
+
+    render(<>{lastTopBarConfig()[2]}</>);
+    fireEvent.click(screen.getByText(COMMON_MESSAGES.OPEN_DASHBOARD_PAGE));
+
+    expect(mockNavigate).toHaveBeenCalledWith(
+      CRYSTAL_BALL_ROUTES.DASHBOARD_DETAIL('abcd123'),
+    );
+  });
+
+  it('shows the tab strip above the global filters', () => {
+    mockUseListMeasurementFilterColumns.mockReturnValue({
+      data: ListMeasurementFilterColumnsResponse.fromPartial({
+        measurementFilterColumns: [
+          MeasurementFilterColumn.fromPartial({
+            applicableScopes: [MeasurementFilterColumn_FilterScope.GLOBAL],
+            column: 'build_branch',
+          }),
+        ],
+      }),
+      isLoading: false,
+    });
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderEmbedded();
+
+    render(<>{lastTopBarConfig()[3]}</>);
+
+    const tabStrip = screen.getByText('Collection Tabs');
+    const filters = screen.getByText('FilterEditor Mock');
+    expect(
+      tabStrip.compareDocumentPosition(filters) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('shows the tab strip when there are no global filter columns', () => {
+    mockUseListMeasurementFilterColumns.mockReturnValue({
+      data: ListMeasurementFilterColumnsResponse.fromPartial({
+        measurementFilterColumns: [],
+      }),
+      isLoading: false,
+    });
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    renderEmbedded();
+
+    render(<>{lastTopBarConfig()[3]}</>);
+
+    expect(screen.getByText('Collection Tabs')).toBeInTheDocument();
+    expect(screen.queryByText('FilterEditor Mock')).not.toBeInTheDocument();
+  });
+});
+
+function DashboardIdProbe() {
+  return <span>{`probe:${useDashboardId() ?? 'none'}`}</span>;
+}
+
+describe('<DashboardView /> dashboard ID context', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockParams('');
+  });
+
+  it('provides the dashboard ID to the sub-header', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView
+          dashboardId="abcd123"
+          embedding={{
+            breadcrumb: null,
+            fallbackTitle: '',
+            tabStrip: <DashboardIdProbe />,
+          }}
+        />
+      </ToastProvider>,
+    );
+
+    const subHeader = jest.mocked(useTopBarConfig).mock.calls.slice(-1)[0][3];
+    render(<>{subHeader}</>);
+
+    expect(screen.getByText('probe:abcd123')).toBeInTheDocument();
+  });
+
+  it('provides the dashboard ID to widgets', () => {
+    jest.mocked(MarkdownWidget).mockImplementation(() => <DashboardIdProbe />);
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          dashboardContent: {
+            widgets: [{ id: 'w1', markdown: { content: 'hi' } }],
+          },
+        }),
+      ),
+    );
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+
+    expect(screen.getByText('probe:abcd123')).toBeInTheDocument();
+    jest
+      .mocked(MarkdownWidget)
+      .mockImplementation(() => <>MarkdownWidget Mock</>);
+  });
+
+  it('shares the standalone dashboard URL when embedded', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView
+          dashboardId="abcd123"
+          embedding={{ breadcrumb: null, fallbackTitle: '', tabStrip: null }}
+        />
+      </ToastProvider>,
+    );
+
+    expect(
+      jest.mocked(ShareDashboardDialog).mock.calls.slice(-1)[0][0].shareUrl,
+    ).toBe(`${window.location.origin}/ui/crystal-ball/dashboards/abcd123`);
+  });
+
+  it('shares the current page URL when standalone', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(mockDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+
+    expect(
+      jest.mocked(ShareDashboardDialog).mock.calls.slice(-1)[0][0].shareUrl,
+    ).toBeUndefined();
+  });
+});
+
+describe('<DashboardView /> navigation and deleted dashboards', () => {
+  const chartDashboard = DashboardState.fromPartial({
+    ...mockDashboard,
+    dashboardContent: {
+      widgets: [
+        {
+          id: 'w1',
+          displayName: 'Chart',
+          chart: {
+            chartType: 1,
+            dataSpecId: 'dataspec-1',
+            xAxis: { column: GLOBAL_TIME_RANGE_COLUMN },
+          },
+        },
+      ],
+    },
+  });
+
+  function location(pathname: string, search = '') {
+    return { hash: '', key: 'k', pathname, search, state: null };
+  }
+
+  function shouldBlock(
+    from: string,
+    to: string,
+    fromSearch = '',
+    toSearch = '',
+  ) {
+    const fn = mockUseBlocker.mock.calls.slice(-1)[0][0];
+    return fn({
+      currentLocation: location(from, fromSearch),
+      historyAction: 'PUSH',
+      nextLocation: location(to, toSearch),
+    });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockParams('');
+  });
+
+  it('does not block navigation without unsaved changes', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(chartDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+    expect(shouldBlock('/a', '/b')).toBe(false);
+  });
+
+  it('blocks leaving with unsaved changes, except to the same URL', () => {
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(chartDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Update Widget' }));
+
+    expect(shouldBlock('/a', '/b')).toBe(true);
+    expect(shouldBlock('/a', '/a', '?x=1', '?x=2')).toBe(true);
+    expect(shouldBlock('/a', '/a', '?x=1', '?x=1')).toBe(false);
+  });
+
+  it('lets the embedding page allow navigations that keep the dashboard', () => {
+    const isSameDashboard = jest.fn(
+      (next: { search: string }) => next.search === '?tab=abcd123',
+    );
+    jest
+      .mocked(useDashboardStateApi.useGetDashboardState)
+      .mockReturnValue(createMockQueryResult(chartDashboard));
+    render(
+      <ToastProvider>
+        <DashboardView
+          dashboardId="abcd123"
+          embedding={{
+            breadcrumb: null,
+            fallbackTitle: '',
+            isSameDashboard,
+            tabStrip: null,
+          }}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Update Widget' }));
+
+    expect(shouldBlock('/c', '/c', '', '?tab=abcd123')).toBe(false);
+    expect(shouldBlock('/c', '/c', '', '?tab=other')).toBe(true);
+  });
+
+  it('shows a deleted dashboard as deleted and never upgrades it', () => {
+    const mutateAsync = jest.fn();
+    jest
+      .mocked(useDashboardStateApi.useUpdateDashboardState)
+      .mockReturnValue(createMockMutationResult({ mutateAsync }));
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          deleteTime: '2026-12-01T00:00:00Z',
+          dashboardContent: {
+            // Missing x-axis: would normally trigger an automatic upgrade.
+            widgets: [{ id: 'w1', chart: { chartType: 1 } }],
+          },
+        }),
+      ),
+    );
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+
+    expect(
+      screen.getByText(COMMON_MESSAGES.DASHBOARD_DELETED),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('ChartWidget Mock')).not.toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('offers no controls for a deleted dashboard', () => {
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          deleteTime: '2026-12-01T00:00:00Z',
+        }),
+      ),
+    );
+    render(
+      <ToastProvider>
+        <DashboardView dashboardId="abcd123" />
+      </ToastProvider>,
+    );
+
+    const [title, action, menuItems, subHeader] = jest
+      .mocked(useTopBarConfig)
+      .mock.calls.slice(-1)[0];
+    expect(title).toBe(mockDashboard.displayName);
+    expect(action).toBeNull();
+    expect(menuItems).toBeNull();
+    expect(subHeader).toBeNull();
+  });
+
+  it('keeps the tab strip for a deleted dashboard in a collection', () => {
+    mockUseListMeasurementFilterColumns.mockReturnValue({
+      data: ListMeasurementFilterColumnsResponse.fromPartial({
+        measurementFilterColumns: [
+          MeasurementFilterColumn.fromPartial({
+            applicableScopes: [MeasurementFilterColumn_FilterScope.GLOBAL],
+            column: 'build_branch',
+          }),
+        ],
+      }),
+      isLoading: false,
+    });
+    jest.mocked(useDashboardStateApi.useGetDashboardState).mockReturnValue(
+      createMockQueryResult(
+        DashboardState.fromPartial({
+          ...mockDashboard,
+          deleteTime: '2026-12-01T00:00:00Z',
+        }),
+      ),
+    );
+    render(
+      <ToastProvider>
+        <DashboardView
+          dashboardId="abcd123"
+          embedding={{
+            breadcrumb: <span>Collection Breadcrumb</span>,
+            fallbackTitle: 'Fallback Tab Title',
+            tabStrip: <div>Collection Tabs</div>,
+          }}
+        />
+      </ToastProvider>,
+    );
+
+    const [title, action, menuItems, subHeader] = jest
+      .mocked(useTopBarConfig)
+      .mock.calls.slice(-1)[0];
+    expect(action).toBeNull();
+    expect(menuItems).toBeNull();
+    render(
+      <>
+        {title}
+        {subHeader}
+      </>,
+    );
+    expect(screen.getByText('Fallback Tab Title')).toBeInTheDocument();
+    expect(screen.getByText('Collection Tabs')).toBeInTheDocument();
+    expect(screen.queryByText('FilterEditor Mock')).not.toBeInTheDocument();
   });
 });
