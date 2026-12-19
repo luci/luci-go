@@ -50,15 +50,25 @@ func TestGetConfig(t *testing.T) {
 
 	t.Run("validateGetConfig", func(t *testing.T) {
 		t.Run("ok", func(t *testing.T) {
-			assert.Loosely(t, validateGetConfig(&pb.GetConfigRequest{
+			assert.NoErr(t, validateGetConfig(&pb.GetConfigRequest{
 				ConfigSet:     "services/abc",
-				ContentSha256: "sha256",
-			}), should.BeNil)
+				ContentSha256: emptySHA256,
+			}))
 
-			assert.Loosely(t, validateGetConfig(&pb.GetConfigRequest{
+			assert.NoErr(t, validateGetConfig(&pb.GetConfigRequest{
+				ConfigSet:     "services/abc",
+				ContentSha256: strings.ToUpper(emptySHA256),
+			}))
+
+			assert.NoErr(t, validateGetConfig(&pb.GetConfigRequest{
 				ConfigSet: "services/abc",
 				Path:      "path",
-			}), should.BeNil)
+			}))
+
+			assert.NoErr(t, validateGetConfig(&pb.GetConfigRequest{
+				ConfigSet: "services/abc",
+				Path:      strings.Repeat("a", maxConfigPathLen),
+			}))
 		})
 
 		t.Run("invalid", func(t *testing.T) {
@@ -99,6 +109,13 @@ func TestGetConfig(t *testing.T) {
 					Path:      "path",
 				})
 				assert.Loosely(t, err, should.ErrLike(`config_set "projects/_abc": invalid project name: must begin with a letter`))
+
+				err = validateGetConfig(&pb.GetConfigRequest{
+					ConfigSet: "projects/" + strings.Repeat("a", 5000),
+					Path:      "path",
+				})
+				assert.ErrIsLike(t, err, "config set is too long")
+				assert.That(t, len(err.Error()), should.BeLessThan(500))
 			})
 
 			t.Run("path", func(t *testing.T) {
@@ -113,6 +130,34 @@ func TestGetConfig(t *testing.T) {
 					Path:      "./path",
 				})
 				assert.Loosely(t, err, should.ErrLike(`path "./path": should not start with './' or '../'`))
+
+				err = validateGetConfig(&pb.GetConfigRequest{
+					ConfigSet: "services/abc",
+					Path:      strings.Repeat("a", maxConfigPathLen+1),
+				})
+				assert.ErrIsLike(t, err, "too long (1025 bytes, max 1024)")
+				assert.That(t, len(err.Error()), should.BeLessThan(maxConfigPathLen))
+			})
+
+			t.Run("content_sha256", func(t *testing.T) {
+				err := validateGetConfig(&pb.GetConfigRequest{
+					ConfigSet:     "services/abc",
+					ContentSha256: "not-a-sha256",
+				})
+				assert.ErrIsLike(t, err, `content_sha256 "not-a-sha256": must be a 64-character hex SHA256 digest`)
+
+				err = validateGetConfig(&pb.GetConfigRequest{
+					ConfigSet:     "services/abc",
+					ContentSha256: strings.Repeat("g", 64),
+				})
+				assert.ErrIsLike(t, err, "must be a 64-character hex SHA256 digest")
+
+				err = validateGetConfig(&pb.GetConfigRequest{
+					ConfigSet:     "services/abc",
+					ContentSha256: strings.Repeat("a", 5000),
+				})
+				assert.ErrIsLike(t, err, "must be a 64-character hex SHA256 digest")
+				assert.That(t, len(err.Error()), should.BeLessThan(500))
 			})
 		})
 	})
@@ -208,7 +253,7 @@ func TestGetConfig(t *testing.T) {
 				testutil.InjectConfigSet(ctx, t, config.MustServiceSet("myservice"), map[string]proto.Message{})
 				res, err := srv.GetConfig(ctx, &pb.GetConfigRequest{
 					ConfigSet:     "services/myservice",
-					ContentSha256: "abc",
+					ContentSha256: emptySHA256,
 				})
 				assert.Loosely(t, res, should.BeNil)
 				assert.Loosely(t, err, grpccode.ShouldBe(codes.NotFound))

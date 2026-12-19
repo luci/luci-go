@@ -239,6 +239,50 @@ func TestValidate(t *testing.T) {
 			assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 			assert.Loosely(t, err, should.ErrLike("duplicate path"))
 		})
+		t.Run("Oversized config set", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.ConfigSet = "projects/" + strings.Repeat("a", 5000)
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "invalid config set")
+			assert.That(t, len(err.Error()), should.BeLessThan(500))
+		})
+		t.Run("Oversized path", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Path = strings.Repeat("a", maxConfigPathLen+1)
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "too long (1025 bytes, max 1024)")
+			assert.That(t, len(err.Error()), should.BeLessThan(maxConfigPathLen))
+		})
+		t.Run("Oversized hash", func(t *testing.T) {
+			f := setup(t)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes[0].Sha256 = strings.Repeat("a", 5000)
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "invalid sha256 hash")
+			assert.That(t, len(err.Error()), should.BeLessThan(500))
+		})
+		t.Run("Oversized duplicate path", func(t *testing.T) {
+			f := setup(t)
+			longPath := strings.Repeat("a", maxConfigPathLen)
+			req := proto.Clone(f.validateRequest).(*configpb.ValidateConfigsRequest)
+			req.FileHashes = []*configpb.ValidateConfigsRequest_FileHash{
+				{Path: longPath, Sha256: fileSHA256},
+				{Path: longPath, Sha256: fileSHA256},
+			}
+			res, err := f.c.ValidateConfigs(f.ctx, req)
+			assert.Loosely(t, res, should.BeNil)
+			assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+			assert.ErrIsLike(t, err, "duplicate path")
+			assert.That(t, len(err.Error()), should.BeLessThan(maxConfigPathLen))
+		})
 	})
 
 	t.Run("ACL Check", func(t *testing.T) {

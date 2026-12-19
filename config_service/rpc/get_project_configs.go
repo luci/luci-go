@@ -51,7 +51,7 @@ var maxProjConfigsResSize = 200 * 1024 * 1024
 // Implement pb.ConfigsServer.
 func (c Configs) GetProjectConfigs(ctx context.Context, req *pb.GetProjectConfigsRequest) (*pb.GetProjectConfigsResponse, error) {
 	if err := validatePath(req.GetPath()); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid path - %q: %s", req.GetPath(), err)
+		return nil, status.Errorf(codes.InvalidArgument, "invalid path - %q: %s", truncateForErr(req.GetPath()), err)
 	}
 	m, err := toConfigMask(req.Fields)
 	if err != nil {

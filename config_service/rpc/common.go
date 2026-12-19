@@ -15,8 +15,11 @@
 package rpc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -30,9 +33,20 @@ import (
 	pb "go.chromium.org/luci/config_service/proto"
 )
 
-// maxRawContentSize is the max allowed raw content size per config in rpc
-// responses. Any size larger than it will be responded with a GCS signed url.
-const maxRawContentSize = 30 * 1024 * 1024
+const (
+	// maxRawContentSize is the max allowed raw content size per config in rpc
+	// responses. Any size larger than it will be responded with a GCS signed url.
+	maxRawContentSize = 30 * 1024 * 1024
+
+	// maxConfigPathLen is the maximum allowed byte length of a config file path.
+	// It is well below Datastore's 6 KiB entity key limit and 1,500-byte indexed
+	// string property limit.
+	maxConfigPathLen = 1024
+
+	// maxErrValueLen is the maximum byte length of an untrusted request value
+	// echoed in a validation error message.
+	maxErrValueLen = 128
+)
 
 // defaultConfigSetMask is the default mask used for ConfigSet related RPCs.
 var defaultConfigSetMask = mask.MustFromReadMask(&pb.ConfigSet{}, "name", "url", "revision")
@@ -45,6 +59,9 @@ func validatePath(p string) error {
 	if p == "" {
 		return errors.New("not specified")
 	}
+	if len(p) > maxConfigPathLen {
+		return errors.Fmt("too long (%d bytes, max %d)", len(p), maxConfigPathLen)
+	}
 	if path.IsAbs(p) {
 		return errors.New("must not be absolute")
 	}
@@ -52,6 +69,29 @@ func validatePath(p string) error {
 		return errors.New("should not start with './' or '../'")
 	}
 	return nil
+}
+
+// isValidSHA256 reports whether s is a 64-character hex-encoded SHA-256 digest.
+func isValidSHA256(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// truncateForErr truncates s to at most maxErrValueLen bytes (without
+// splitting a UTF-8 rune) for inclusion in error messages, preventing
+// arbitrarily large request fields from being echoed in gRPC errors or logs.
+func truncateForErr(s string) string {
+	if len(s) <= maxErrValueLen {
+		return s
+	}
+	n := maxErrValueLen
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 // toConfigMask converts the given field mask for Config proto to a config mask.

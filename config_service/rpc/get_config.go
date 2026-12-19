@@ -44,10 +44,15 @@ func validateGetConfig(req *pb.GetConfigRequest) error {
 		return errors.New("content_sha256 or path is required")
 	case req.GetPath() != "":
 		if err := validatePath(req.Path); err != nil {
-			return errors.Fmt("path %q: %w", req.Path, err)
+			return errors.Fmt("path %q: %w", truncateForErr(req.Path), err)
 		}
+	case !isValidSHA256(req.ContentSha256):
+		return errors.Fmt("content_sha256 %q: must be a 64-character hex SHA256 digest", truncateForErr(req.ContentSha256))
 	}
-	return errors.WrapIf(config.Set(req.ConfigSet).Validate(), "config_set %q", req.ConfigSet)
+	if err := config.Set(req.ConfigSet).Validate(); err != nil {
+		return errors.Fmt("config_set %q: %w", truncateForErr(req.ConfigSet), err)
+	}
+	return nil
 }
 
 // GetConfig handles a request to retrieve a config. Implements pb.ConfigsServer.

@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -54,7 +53,6 @@ type validator interface {
 
 // ValidateConfigs validates configs. Implements configpb.ConfigsServer.
 func (c Configs) ValidateConfigs(ctx context.Context, req *configpb.ValidateConfigsRequest) (*cfgcommonpb.ValidationResult, error) {
-	logValidateRequest(ctx, req)
 	if err := checkValidateRequest(req); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "%s", err)
 	}
@@ -65,6 +63,7 @@ func (c Configs) ValidateConfigs(ctx context.Context, req *configpb.ValidateConf
 	if auth.CurrentIdentity(ctx).Kind() == identity.Anonymous {
 		return nil, status.Error(codes.PermissionDenied, "user must be authenticated to validate config")
 	}
+	logValidateRequest(ctx, req)
 	switch allowed, err := acl.CanValidateConfigSet(ctx, cs); {
 	case err != nil:
 		logging.Errorf(ctx, "failed to check validate acls: %s", err)
@@ -113,6 +112,9 @@ func (c Configs) ValidateConfigs(ctx context.Context, req *configpb.ValidateConf
 }
 
 func logValidateRequest(ctx context.Context, req *configpb.ValidateConfigsRequest) {
+	if !logging.IsLogging(ctx, logging.Debug) {
+		return
+	}
 	reqJSON, err := protojson.Marshal(req)
 	if err != nil {
 		// unexpected but marshal error is fine here, just log the error.
@@ -127,7 +129,7 @@ func checkValidateRequest(req *configpb.ValidateConfigsRequest) error {
 	if cs := req.GetConfigSet(); cs == "" {
 		return errors.New("config set is required")
 	} else if err := config.Set(cs).Validate(); err != nil {
-		return fmt.Errorf("invalid config set %q: %w", req.GetConfigSet(), err)
+		return fmt.Errorf("invalid config set %q: %w", truncateForErr(cs), err)
 	}
 
 	if len(req.GetFileHashes()) == 0 {
@@ -136,7 +138,7 @@ func checkValidateRequest(req *configpb.ValidateConfigsRequest) error {
 	seenPaths := stringset.New(len(req.GetFileHashes()))
 	for i, fh := range req.GetFileHashes() {
 		if !seenPaths.Add(fh.GetPath()) {
-			return fmt.Errorf("file_hash[%d]: duplicate path %q", i, fh.GetPath())
+			return fmt.Errorf("file_hash[%d]: duplicate path %q", i, truncateForErr(fh.GetPath()))
 		}
 		if err := checkFileHash(fh); err != nil {
 			return fmt.Errorf("file_hash[%d]: %w", i, err)
@@ -145,18 +147,18 @@ func checkValidateRequest(req *configpb.ValidateConfigsRequest) error {
 	return nil
 }
 
-var validSHA256Regexp = regexp.MustCompile(fmt.Sprintf(`^[0-9a-fA-F]{%d}$`, sha256.Size*2))
-
 func checkFileHash(fileHash *configpb.ValidateConfigsRequest_FileHash) error {
 	switch p := fileHash.GetPath(); {
 	case p == "":
 		return errors.New("path is empty")
+	case len(p) > maxConfigPathLen:
+		return fmt.Errorf("path %q is too long (%d bytes, max %d)", truncateForErr(p), len(p), maxConfigPathLen)
 	case path.IsAbs(p):
-		return fmt.Errorf("path %q must not be absolute", p)
+		return fmt.Errorf("path %q must not be absolute", truncateForErr(p))
 	default:
-		for _, seg := range strings.Split(p, "/") {
+		for seg := range strings.SplitSeq(p, "/") {
 			if seg == "." || seg == ".." {
-				return fmt.Errorf("path %q must not contain '.' or '..' components", p)
+				return fmt.Errorf("path %q must not contain '.' or '..' components", truncateForErr(p))
 			}
 		}
 	}
@@ -164,8 +166,8 @@ func checkFileHash(fileHash *configpb.ValidateConfigsRequest_FileHash) error {
 	switch sha256 := fileHash.GetSha256(); {
 	case sha256 == "":
 		return errors.New("sha256 is empty")
-	case !validSHA256Regexp.MatchString(sha256):
-		return fmt.Errorf("invalid sha256 hash %q", sha256)
+	case !isValidSHA256(sha256):
+		return fmt.Errorf("invalid sha256 hash %q", truncateForErr(sha256))
 	}
 	return nil
 }

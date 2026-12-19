@@ -134,6 +134,23 @@ func TestGetProjectConfigs(t *testing.T) {
 		assert.Loosely(t, res, should.BeNil)
 		assert.Loosely(t, err, grpccode.ShouldBe(codes.InvalidArgument))
 		assert.Loosely(t, err, should.ErrLike(`invalid path - "./file": should not start with './' or '../'`))
+
+		res, err = f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: strings.Repeat("a", maxConfigPathLen+1),
+		})
+		assert.Loosely(t, res, should.BeNil)
+		assert.That(t, err, grpccode.ShouldBe(codes.InvalidArgument))
+		assert.ErrIsLike(t, err, "too long (1025 bytes, max 1024)")
+		assert.That(t, len(err.Error()), should.BeLessThan(maxConfigPathLen))
+	})
+
+	t.Run("path at max length", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.srv.GetProjectConfigs(f.ctx, &pb.GetProjectConfigsRequest{
+			Path: strings.Repeat("a", maxConfigPathLen),
+		})
+		assert.NoErr(t, err)
+		assert.That(t, res, should.Match(&pb.GetProjectConfigsResponse{}))
 	})
 
 	t.Run("invalid mask", func(t *testing.T) {
