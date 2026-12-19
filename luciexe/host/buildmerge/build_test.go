@@ -18,8 +18,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/golang/protobuf/ptypes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -64,6 +66,58 @@ func TestSetErrorOnBuild(t *testing.T) {
 				Status: bbpb.Status_INFRA_FAILURE,
 			},
 		}))
+	})
+
+	t.Run(`truncated multi-byte UTF-8 message`, func(t *testing.T) {
+		build := &bbpb.Build{
+			// addon is 29 bytes so cut lands at 4064; prefix with "x" so each 2-byte
+			// "é" starts at an odd offset and cut=4064 lands mid-rune.
+			SummaryMarkdown: "x" + strings.Repeat("é", 2048),
+			Output:          &bbpb.Build_Output{},
+		}
+		setErrorOnBuild(build, errors.New("hi"))
+		assert.Loosely(t, utf8.ValidString(build.SummaryMarkdown), should.BeTrue)
+		assert.Loosely(t, build.SummaryMarkdown, should.HaveLength(4095))
+		assert.Loosely(t, build.SummaryMarkdown, should.HaveSuffix("...\n\nError in build protocol: hi"))
+		assert.Loosely(t, build.Output.SummaryMarkdown, should.Equal(build.SummaryMarkdown))
+		_, err := proto.Marshal(build)
+		assert.NoErr(t, err)
+		_, err = protojson.Marshal(build)
+		assert.NoErr(t, err)
+	})
+
+	t.Run(`very long error is bounded and valid UTF-8`, func(t *testing.T) {
+		build := &bbpb.Build{
+			SummaryMarkdown: "short",
+			Output:          &bbpb.Build_Output{},
+		}
+		setErrorOnBuild(build, errors.New(strings.Repeat("é", 3000)))
+		assert.Loosely(t, utf8.ValidString(build.SummaryMarkdown), should.BeTrue)
+		assert.Loosely(t, len(build.SummaryMarkdown), should.BeLessThanOrEqual(4096))
+		assert.Loosely(t, build.SummaryMarkdown, should.HavePrefix("...\n\nError in build protocol: "))
+		assert.Loosely(t, build.SummaryMarkdown, should.HaveSuffix("..."))
+		assert.Loosely(t, build.Output.SummaryMarkdown, should.Equal(build.SummaryMarkdown))
+	})
+
+	t.Run(`very long error on empty summary has no leading ellipsis`, func(t *testing.T) {
+		build := &bbpb.Build{
+			Output: &bbpb.Build_Output{},
+		}
+		setErrorOnBuild(build, errors.New(strings.Repeat("e", 5000)))
+		assert.Loosely(t, utf8.ValidString(build.SummaryMarkdown), should.BeTrue)
+		assert.Loosely(t, len(build.SummaryMarkdown), should.BeLessThanOrEqual(4096))
+		assert.Loosely(t, build.SummaryMarkdown, should.HavePrefix("\n\nError in build protocol: "))
+		assert.Loosely(t, build.SummaryMarkdown, should.HaveSuffix("..."))
+	})
+
+	t.Run(`sanitizes invalid UTF-8 in summary and error`, func(t *testing.T) {
+		build := &bbpb.Build{
+			SummaryMarkdown: "bad\xffsummary",
+			Output:          &bbpb.Build_Output{},
+		}
+		setErrorOnBuild(build, errors.New("bad\xfeerr"))
+		assert.Loosely(t, utf8.ValidString(build.SummaryMarkdown), should.BeTrue)
+		assert.Loosely(t, build.SummaryMarkdown, should.Equal("bad\uFFFDsummary\n\nError in build protocol: bad\uFFFDerr"))
 	})
 }
 

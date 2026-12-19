@@ -16,6 +16,8 @@ package buildmerge
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -27,15 +29,42 @@ import (
 	"go.chromium.org/luci/common/proto/reflectutil"
 )
 
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // setErrorOnBuild modifies `build` so that it's SummaryMarkdown contains `err`
 // and its Status is INFRA_FAILURE.
 func setErrorOnBuild(build *bbpb.Build, err error) {
 	addon := fmt.Sprintf("\n\nError in build protocol: %s", err)
+	if !utf8.ValidString(addon) {
+		addon = strings.ToValidUTF8(addon, "\uFFFD")
+	}
+	if !utf8.ValidString(build.SummaryMarkdown) {
+		build.SummaryMarkdown = strings.ToValidUTF8(build.SummaryMarkdown, "\uFFFD")
+	}
 	// TODO(iannucci): extract this magical 4KB constant and trimming function
 	// into bbpb.
 	// TODO(iannucci): 4KB is pretty small.
-	if over := (len(build.SummaryMarkdown) + len(addon)) - 4093; over > 0 {
-		build.SummaryMarkdown = build.SummaryMarkdown[:len(build.SummaryMarkdown)-over] + "..."
+	const maxSummaryLen = 4096
+	if len(build.SummaryMarkdown)+len(addon) > maxSummaryLen {
+		if build.SummaryMarkdown == "" {
+			addon = truncateUTF8(addon, maxSummaryLen-3) + "..."
+		} else if cut := maxSummaryLen - 3 - len(addon); cut > 0 {
+			build.SummaryMarkdown = truncateUTF8(build.SummaryMarkdown, cut) + "..."
+		} else {
+			build.SummaryMarkdown = "..."
+			if len(addon) > maxSummaryLen-3 {
+				addon = truncateUTF8(addon, maxSummaryLen-6) + "..."
+			}
+		}
 	}
 	build.SummaryMarkdown += addon
 	// TODO(crbug.com/1450399): Only update build.Output.Status

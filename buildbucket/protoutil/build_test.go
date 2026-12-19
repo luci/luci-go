@@ -18,7 +18,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -169,6 +172,65 @@ func TestMergeSummary(t *testing.T) {
 			expected: strings.Repeat("l", SummaryMarkdownMaxLength-3) + "...",
 		},
 		{
+			name: "merged summary splits 2-byte UTF-8 rune",
+			build: &pb.Build{
+				// 2000 * 2 = 4000 bytes; joined with "\ny" exceeds limit and byte 3997
+				// lands inside a 2-byte rune ("é" = 0xc3 0xa9).
+				SummaryMarkdown: strings.Repeat("é", SummaryMarkdownMaxLength/2),
+				Output: &pb.Build_Output{
+					SummaryMarkdown: "y",
+				},
+			},
+			expected: strings.Repeat("é", (SummaryMarkdownMaxLength-3)/2) + "...",
+		},
+		{
+			name: "merged summary splits 3-byte UTF-8 rune",
+			build: &pb.Build{
+				// "中" is 3 bytes; prefix "aa" shifts byte 3997 to offset +2 inside a rune.
+				SummaryMarkdown: "aa" + strings.Repeat("中", SummaryMarkdownMaxLength/3),
+				Output: &pb.Build_Output{
+					SummaryMarkdown: "y",
+				},
+			},
+			expected: "aa" + strings.Repeat("中", (SummaryMarkdownMaxLength-5)/3) + "...",
+		},
+		{
+			name: "merged summary splits 4-byte UTF-8 rune",
+			build: &pb.Build{
+				// "😀" is 4 bytes; prefix "aa" shifts byte 3997 to offset +3 inside a rune.
+				SummaryMarkdown:      "aa" + strings.Repeat("😀", SummaryMarkdownMaxLength/4),
+				CancellationMarkdown: "cancel",
+			},
+			expected: "aa" + strings.Repeat("😀", (SummaryMarkdownMaxLength-5)/4) + "...",
+		},
+		{
+			name: "merged summary lands exactly on rune start",
+			build: &pb.Build{
+				// "a" + 1333 * 3 = 4000 bytes; joined with "\ny" exceeds limit and byte
+				// 3997 (1 + 1332*3) is the start of the next rune.
+				SummaryMarkdown: "a" + strings.Repeat("中", SummaryMarkdownMaxLength/3),
+				Output: &pb.Build_Output{
+					SummaryMarkdown: "y",
+				},
+			},
+			expected: "a" + strings.Repeat("中", (SummaryMarkdownMaxLength-4)/3) + "...",
+		},
+		{
+			name: "merged summary sanitizes invalid UTF-8",
+			build: &pb.Build{
+				SummaryMarkdown: "bad\xffutf8",
+			},
+			expected: "bad\uFFFDutf8",
+		},
+		{
+			name: "merged summary sanitizes invalid UTF-8 expanding past limit",
+			build: &pb.Build{
+				// 3996 + 1 + 2 = 3999 bytes raw; "\xff" expands to 3-byte "\uFFFD" -> 4001 bytes.
+				SummaryMarkdown: strings.Repeat("a", SummaryMarkdownMaxLength-4) + "\xffbb",
+			},
+			expected: strings.Repeat("a", SummaryMarkdownMaxLength-4) + "...",
+		},
+		{
 			name: "Summary duplication",
 			build: &pb.Build{
 				SummaryMarkdown: "summary",
@@ -183,7 +245,15 @@ func TestMergeSummary(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Loosely(t, MergeSummary(tc.build), should.Equal(tc.expected))
+			got := MergeSummary(tc.build)
+			assert.Loosely(t, got, should.Equal(tc.expected))
+			assert.Loosely(t, len(got), should.BeLessThanOrEqual(SummaryMarkdownMaxLength))
+			assert.Loosely(t, utf8.ValidString(got), should.BeTrue)
+			b := &pb.Build{SummaryMarkdown: got}
+			_, err := proto.Marshal(b)
+			assert.NoErr(t, err)
+			_, err = protojson.Marshal(b)
+			assert.NoErr(t, err)
 		})
 	}
 }

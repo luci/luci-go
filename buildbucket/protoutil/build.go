@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -141,8 +142,15 @@ func MergeSummary(b *pb.Build) string {
 	}
 
 	newSummary := strings.Join(contents, "\n")
+	if !utf8.ValidString(newSummary) {
+		newSummary = strings.ToValidUTF8(newSummary, "\uFFFD")
+	}
 	if len(newSummary) > SummaryMarkdownMaxLength {
-		return newSummary[:SummaryMarkdownMaxLength-3] + "..."
+		cut := SummaryMarkdownMaxLength - 3
+		for cut > 0 && !utf8.RuneStart(newSummary[cut]) {
+			cut--
+		}
+		return newSummary[:cut] + "..."
 	}
 	return newSummary
 }
