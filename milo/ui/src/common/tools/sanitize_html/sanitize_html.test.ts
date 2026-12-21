@@ -71,4 +71,60 @@ describe('sanitize_html', () => {
     const area = root.querySelector('area')!;
     expect(area.getAttribute('rel')).toStrictEqual('noopener');
   });
+
+  test('should strip <style> tags and their contents across HTML, SVG, MathML, template, and noscript', () => {
+    const inputs = [
+      '<div><style>body { display: none; }</style>hello</div>',
+      '<div><STYLE>body { color: red; }</STYLE>hello</div>',
+      '<svg><style>body { color: red; }</style><rect /></svg>',
+      '<math><style>body { color: red; }</style></math>',
+      '<template><style>body { color: red; }</style></template>',
+      '<noscript><style>body { color: red; }</style></noscript>',
+      '<style data-emotion="milo-associated-bugs-badge-react abc">body { color: red; }</style>',
+      '<link rel="stylesheet" href="https://example.com/evil.css" />',
+    ];
+    for (const input of inputs) {
+      const sanitized = sanitizeHTML(input);
+      expect(sanitized.toLowerCase()).not.toContain('<style');
+      expect(sanitized.toLowerCase()).not.toContain('<link');
+      expect(sanitized).not.toContain('display: none');
+      expect(sanitized).not.toContain('color: red');
+    }
+    expect(
+      sanitizeHTML('<div><style>body { display: none; }</style>hello</div>'),
+    ).toContain('hello');
+  });
+
+  test('should strip Emotion hydration attributes data-emotion and data-s', () => {
+    const cases = [
+      '<div data-emotion="css abc" data-s="" data-foo="ok">text</div>',
+      '<div data-emotion="milo-associated-bugs-badge-react x" data-s data-foo="ok">text</div>',
+      '<div DATA-EMOTION="css abc" DATA-S="1" data-foo="ok">text</div>',
+    ];
+    const parser = new DOMParser();
+    for (const input of cases) {
+      const sanitized = sanitizeHTML(input);
+      const doc = parser.parseFromString(sanitized, 'text/html');
+      const div = doc.querySelector('div')!;
+      expect(div).not.toBeNull();
+      expect(div.hasAttribute('data-emotion')).toBe(false);
+      expect(div.hasAttribute('data-s')).toBe(false);
+      expect(div.getAttribute('data-foo')).toStrictEqual('ok');
+    }
+
+    const trusted = sanitizeHTML(
+      '<style data-emotion="css abc">body { color: red; }</style><div data-emotion="css abc" data-s>ok</div>',
+      { RETURN_TRUSTED_TYPE: true },
+    );
+    const trustedHtml = String(trusted);
+    expect(trustedHtml.toLowerCase()).not.toContain('<style');
+    expect(trustedHtml).not.toContain('data-emotion');
+    expect(trustedHtml).not.toContain('data-s');
+    expect(trustedHtml).toContain('ok');
+  });
+
+  test('should preserve inline style attributes', () => {
+    const sanitized = sanitizeHTML('<span style="color: red">text</span>');
+    expect(sanitized).toContain('style="color: red"');
+  });
 });

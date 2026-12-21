@@ -57,6 +57,8 @@ export function sanitizeHTML(
       'experimental-ansi-support',
     ],
     ADD_TAGS: ['text-artifact'],
+    FORBID_TAGS: ['style'],
+    FORBID_ATTR: ['data-emotion', 'data-s'],
     RETURN_TRUSTED_TYPE: opts?.RETURN_TRUSTED_TYPE,
   });
 }

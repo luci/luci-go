@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import createCache, { EmotionCache } from '@emotion/cache';
+import { EmotionCache } from '@emotion/cache';
 import { CacheProvider } from '@emotion/react';
 import { styled } from '@mui/material';
 
@@ -53,10 +53,7 @@ export interface AssociatedBugsBadgeProps {
 export function AssociatedBugsBadge({
   project,
   clusters,
-  cache = createCache({
-    key: 'milo-associated-bugs-badge-react',
-    container: document.body,
-  }),
+  cache,
 }: AssociatedBugsBadgeProps) {
   const uniqueBugs = getUniqueBugs(
     clusters.flatMap((c) => (c.bug ? [c.bug] : [])),
@@ -67,32 +64,39 @@ export function AssociatedBugsBadge({
 
   return (
     <>
-      {uniqueBugs.map((b) => (
-        <HtmlTooltip
-          key={b.id}
-          title={
-            <BugCard
-              bugId={b.id}
-              project={project}
-              clusterId={clusters.find((c) => c.bug?.id === b.id)?.clusterId}
-            />
-          }
-        >
-          <span>
-            <CacheProvider value={cache}>
-              <Badge
-                data-testid="associated-bugs-badge"
-                href={b.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {b.linkText}
-              </Badge>
-            </CacheProvider>
-          </span>
-        </HtmlTooltip>
-      ))}
+      {uniqueBugs.map((b) => {
+        const badge = (
+          <Badge
+            data-testid="associated-bugs-badge"
+            href={b.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {b.linkText}
+          </Badge>
+        );
+        return (
+          <HtmlTooltip
+            key={b.id}
+            title={
+              <BugCard
+                bugId={b.id}
+                project={project}
+                clusterId={clusters.find((c) => c.bug?.id === b.id)?.clusterId}
+              />
+            }
+          >
+            <span>
+              {cache ? (
+                <CacheProvider value={cache}>{badge}</CacheProvider>
+              ) : (
+                badge
+              )}
+            </span>
+          </HtmlTooltip>
+        );
+      })}
     </>
   );
 }

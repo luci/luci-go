@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import createCache from '@emotion/cache';
 import { cleanup, render, screen } from '@testing-library/react';
 
 import { OutputClusterEntry } from '@/analysis/types';
@@ -74,5 +75,64 @@ describe('<AssociatedBugsBadge />', () => {
     expect(badges).toHaveLength(2);
     expect(badges[0]).toHaveTextContent('b/1234');
     expect(badges[1]).toHaveTextContent('b/5678');
+  });
+
+  it('should not create a body Emotion cache or adopt document styles when cache is omitted', () => {
+    const container = document.createElement('div');
+    const foreignStyle = document.createElement('style');
+    foreignStyle.setAttribute(
+      'data-emotion',
+      'milo-associated-bugs-badge-react injected',
+    );
+    foreignStyle.textContent = 'body { color: red; }';
+    container.appendChild(foreignStyle);
+    document.body.appendChild(container);
+
+    try {
+      const { rerender } = render(
+        <AssociatedBugsBadge project="proj" clusters={[cluster1]} />,
+      );
+      rerender(
+        <AssociatedBugsBadge project="proj" clusters={[cluster1, cluster2]} />,
+      );
+
+      // The foreign style tag must remain in its original container and never
+      // be reparented directly into document.body.
+      expect(foreignStyle.parentNode).toBe(container);
+      expect(
+        document.body.querySelectorAll(
+          ':scope > style[data-emotion^="milo-associated-bugs-badge-react"]',
+        ),
+      ).toHaveLength(0);
+    } finally {
+      container.remove();
+    }
+  });
+
+  it('should inject styles into an explicit cache container when provided', () => {
+    const styleContainer = document.createElement('div');
+    document.body.appendChild(styleContainer);
+    const cache = createCache({
+      key: 'milo-associated-bugs-badge-test',
+      container: styleContainer,
+    });
+
+    try {
+      render(
+        <AssociatedBugsBadge
+          project="proj"
+          clusters={[cluster1]}
+          cache={cache}
+        />,
+      );
+
+      expect(
+        styleContainer.querySelectorAll(
+          'style[data-emotion="milo-associated-bugs-badge-test"]',
+        ).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      styleContainer.remove();
+    }
   });
 });

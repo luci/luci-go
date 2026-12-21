@@ -204,12 +204,18 @@ interface MyTooltipComponentProps {
 function MyTooltipComponent({
   // Instead of wrapping the entire component in a cache provider, pass the
   // cache from the parent to this component. This allows us to wrap only a
-  // portion of the HTML under a cache provider.
-  cache = createCache({
-    key: 'my-tooltip-component-react',
-    container: document.body,
-  }),
-}) {
+  // portion of the HTML under a cache provider when rendered in a shadow DOM.
+  // When omitted (normal React light DOM usage), fall back to the default
+  // ambient Emotion cache instead of calling `createCache` on every render.
+  cache,
+}: MyTooltipComponentProps) {
+  const content = (
+    <span>
+      This might be rendered in a shadow DOM when used in a web component.
+      Therefore it needs its own emotion cache when `cache` is provided.
+    </span>
+  );
+
   return (
     <Tooltip
       title={
@@ -220,18 +226,13 @@ function MyTooltipComponent({
       }
     >
       <span>
-        {/* Only wrap the portion that are rendered in the shadow DOM in a cache
+        {/* Only wrap the portion that is rendered in the shadow DOM in a cache
          ** provider.
          */}
-        <CacheProvider value={cache}>
-          <span>
-            This might be rendered in a shadow DOM when used in a web component.
-            Therefore it needs its own emotion cache.
-          </span>
-        </CacheProvider>
+        {cache ? <CacheProvider value={cache}>{content}</CacheProvider> : content}
       </span>
     </Tooltip>
-  )
+  );
 }
 ```
 
