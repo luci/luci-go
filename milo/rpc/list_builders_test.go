@@ -16,9 +16,11 @@ package rpc
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"google.golang.org/grpc/codes"
 
 	"go.chromium.org/luci/auth/identity"
 	"go.chromium.org/luci/buildbucket/bbperms"
@@ -29,6 +31,7 @@ import (
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
 	"go.chromium.org/luci/gae/service/datastore"
+	"go.chromium.org/luci/grpc/appstatus"
 	"go.chromium.org/luci/server/auth"
 	"go.chromium.org/luci/server/auth/authtest"
 	"go.chromium.org/luci/server/caching"
@@ -381,5 +384,127 @@ func TestListBuilders(t *testing.T) {
 			PageSize: 2,
 		})
 		assert.Loosely(t, err, should.NotBeNil)
+	})
+
+	t.Run(`reject negative page_token index`, func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name    string
+			project string
+			group   string
+			token   *milopb.ListBuildersPageToken
+		}{
+			{
+				name:    "buildbucket index",
+				project: "this_project",
+				token:   &milopb.ListBuildersPageToken{NextBuildbucketBuilderIndex: -1},
+			},
+			{
+				name:    "milo index",
+				project: "this_project",
+				token:   &milopb.ListBuildersPageToken{NextMiloBuilderIndex: -1},
+			},
+			{
+				name:    "group milo index",
+				project: "this_project",
+				group:   "console1",
+				token:   &milopb.ListBuildersPageToken{NextMiloBuilderIndex: -1},
+			},
+			{
+				name:  "min int32 buildbucket index",
+				token: &milopb.ListBuildersPageToken{NextBuildbucketBuilderIndex: math.MinInt32},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				ctx, srv := setup(t)
+				pageToken, err := serializeListBuildersPageToken(tc.token)
+				assert.NoErr(t, err)
+
+				_, err = srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+					Project:   tc.project,
+					Group:     tc.group,
+					PageSize:  2,
+					PageToken: pageToken,
+				})
+				assert.That(t, appstatus.Code(err), should.Equal(codes.InvalidArgument))
+				assert.ErrIsLike(t, err, "page_token index cannot be negative")
+			})
+		}
+	})
+
+	t.Run(`clamp out-of-range page_token index`, func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name         string
+			project      string
+			group        string
+			token        *milopb.ListBuildersPageToken
+			wantBuilders []*buildbucketpb.BuilderItem
+		}{
+			{
+				name:  "all builders",
+				token: &milopb.ListBuildersPageToken{NextBuildbucketBuilderIndex: 100},
+			},
+			{
+				name:  "all builders max int32",
+				token: &milopb.ListBuildersPageToken{NextBuildbucketBuilderIndex: math.MaxInt32},
+			},
+			{
+				name:    "project buildbucket builders",
+				project: "this_project",
+				token:   &milopb.ListBuildersPageToken{NextBuildbucketBuilderIndex: 100},
+				wantBuilders: []*buildbucketpb.BuilderItem{
+					{
+						Id: &buildbucketpb.BuilderID{
+							Project: "other_project",
+							Bucket:  "fake.bucket_2",
+							Builder: "fake.builder 1",
+						},
+					},
+					{
+						Id: &buildbucketpb.BuilderID{
+							Project: "other_project",
+							Bucket:  "fake.bucket_2",
+							Builder: "fake.builder 2",
+						},
+					},
+				},
+			},
+			{
+				name:    "project external builders",
+				project: "this_project",
+				token:   &milopb.ListBuildersPageToken{NextMiloBuilderIndex: 100},
+			},
+			{
+				name:    "group builders",
+				project: "this_project",
+				group:   "console1",
+				token:   &milopb.ListBuildersPageToken{NextMiloBuilderIndex: 100},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				ctx, srv := setup(t)
+				pageToken, err := serializeListBuildersPageToken(tc.token)
+				assert.NoErr(t, err)
+
+				res, err := srv.ListBuilders(ctx, &milopb.ListBuildersRequest{
+					Project:   tc.project,
+					Group:     tc.group,
+					PageSize:  2,
+					PageToken: pageToken,
+				})
+				assert.NoErr(t, err)
+				if len(tc.wantBuilders) == 0 {
+					assert.Loosely(t, res.Builders, should.BeEmpty)
+				} else {
+					assert.That(t, res.Builders, should.Match(tc.wantBuilders))
+				}
+				assert.Loosely(t, res.NextPageToken, should.BeEmpty)
+			})
+		}
 	})
 }

@@ -118,11 +118,10 @@ func (s *MiloInternalService) listProjectBuilders(ctx context.Context, project s
 			return nil, err
 		}
 
-		pageStart := int(pageToken.GetNextBuildbucketBuilderIndex())
-		pageEnd := pageStart + pageSize
-		if pageEnd > len(builders) {
-			pageEnd = len(builders)
-		}
+		// Clamp pageStart so offsets past a shrunk or stale list return an
+		// empty slice instead of panicking.
+		pageStart := min(int(pageToken.GetNextBuildbucketBuilderIndex()), len(builders))
+		pageEnd := min(pageStart+pageSize, len(builders))
 
 		for _, builder := range builders[pageStart:pageEnd] {
 			res.Builders = append(res.Builders, &buildbucketpb.BuilderItem{
@@ -168,11 +167,8 @@ func (s *MiloInternalService) listProjectBuilders(ctx context.Context, project s
 			return nil, err
 		}
 
-		pageStart := int(pageToken.GetNextMiloBuilderIndex())
-		pageEnd := pageStart + remaining
-		if pageEnd > len(externalBuilders) {
-			pageEnd = len(externalBuilders)
-		}
+		pageStart := min(int(pageToken.GetNextMiloBuilderIndex()), len(externalBuilders))
+		pageEnd := min(pageStart+remaining, len(externalBuilders))
 
 		for _, builder := range externalBuilders[pageStart:pageEnd] {
 			res.Builders = append(res.Builders, &buildbucketpb.BuilderItem{
@@ -239,11 +235,8 @@ func (s *MiloInternalService) listGroupBuilders(ctx context.Context, project str
 	if err != nil {
 		return nil, err
 	}
-	pageStart := int(pageToken.GetNextMiloBuilderIndex())
-	pageEnd := pageStart + pageSize
-	if pageEnd > len(builders) {
-		pageEnd = len(builders)
-	}
+	pageStart := min(int(pageToken.GetNextMiloBuilderIndex()), len(builders))
+	pageEnd := min(pageStart+pageSize, len(builders))
 
 	for _, builder := range builders[pageStart:pageEnd] {
 		res.Builders = append(res.Builders, &buildbucketpb.BuilderItem{
@@ -283,6 +276,10 @@ func validateListBuildersPageToken(req *milopb.ListBuildersRequest) (*milopb.Lis
 	token, err := parseListBuildersPageToken(req.PageToken)
 	if err != nil {
 		return nil, errors.Fmt("unable to parse page_token: %w", err)
+	}
+
+	if token.NextBuildbucketBuilderIndex < 0 || token.NextMiloBuilderIndex < 0 {
+		return nil, errors.New("page_token index cannot be negative")
 	}
 
 	// Should not have NextBuildbucketPageToken and NextMiloBuilderIndex at the
