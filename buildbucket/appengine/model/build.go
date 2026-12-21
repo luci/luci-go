@@ -531,9 +531,10 @@ func LoadBuildDetails(ctx context.Context, m *BuildMask, redact func(*pb.Build) 
 	var err error
 	for i, p := range builds {
 		p.Infra = inf[i].Proto
-		// Withhold the LogDog prefix while the build is still SCHEDULED so
-		// callers cannot observe it before the assigned task calls StartBuild.
-		if p.Status == pb.Status_SCHEDULED && p.Infra.GetLogdog() != nil {
+		// Withhold the LogDog prefix while the build is still SCHEDULED or ended
+		// before starting (e.g. canceled or expired), so callers cannot observe
+		// an unregistered prefix.
+		if (p.Status == pb.Status_SCHEDULED || (protoutil.IsEnded(p.Status) && p.StartTime == nil)) && p.Infra.GetLogdog() != nil {
 			p.Infra.Logdog.Prefix = ""
 		}
 		if p.Input == nil {

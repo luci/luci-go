@@ -430,7 +430,7 @@ func TestBuild(t *testing.T) {
 			}))
 			assert.Loosely(t, b.Proto.Infra, should.BeNil)
 
-			t.Run("logdog prefix withheld while SCHEDULED", func(t *testing.T) {
+			t.Run("logdog prefix withheld while SCHEDULED or ended before start", func(t *testing.T) {
 				assert.Loosely(t, datastore.Put(ctx, &BuildInfra{
 					Build: key,
 					Proto: &pb.BuildInfra{
@@ -442,23 +442,42 @@ func TestBuild(t *testing.T) {
 					},
 				}), should.BeNil)
 				prefixMask := HardcodedBuildMask("infra.logdog")
-
-				b.Proto.Status = pb.Status_SCHEDULED
-				p, err := b.ToProto(ctx, prefixMask, nil)
-				assert.NoErr(t, err)
-				assert.Loosely(t, p.Infra.Logdog, should.Resemble(&pb.BuildInfra_LogDog{
+				expectedWithheld := &pb.BuildInfra_LogDog{
 					Hostname: "logs.example.com",
 					Project:  "project",
-				}))
+				}
+				expectedFull := &pb.BuildInfra_LogDog{
+					Hostname: "logs.example.com",
+					Project:  "project",
+					Prefix:   "buildbucket/app/1/deadbeef",
+				}
+
+				b.Proto.Status = pb.Status_SCHEDULED
+				b.Proto.StartTime = nil
+				p, err := b.ToProto(ctx, prefixMask, nil)
+				assert.NoErr(t, err)
+				assert.Loosely(t, p.Infra.Logdog, should.Resemble(expectedWithheld))
+
+				for _, st := range []pb.Status{pb.Status_CANCELED, pb.Status_INFRA_FAILURE} {
+					b.Proto.Status = st
+					b.Proto.StartTime = nil
+					p, err = b.ToProto(ctx, prefixMask, nil)
+					assert.NoErr(t, err)
+					assert.Loosely(t, p.Infra.Logdog, should.Resemble(expectedWithheld))
+				}
 
 				b.Proto.Status = pb.Status_STARTED
 				p, err = b.ToProto(ctx, prefixMask, nil)
 				assert.NoErr(t, err)
-				assert.Loosely(t, p.Infra.Logdog, should.Resemble(&pb.BuildInfra_LogDog{
-					Hostname: "logs.example.com",
-					Project:  "project",
-					Prefix:   "buildbucket/app/1/deadbeef",
-				}))
+				assert.Loosely(t, p.Infra.Logdog, should.Resemble(expectedFull))
+
+				b.Proto.StartTime = timestamppb.New(time.Unix(1000, 0).UTC())
+				for _, st := range []pb.Status{pb.Status_CANCELED, pb.Status_INFRA_FAILURE, pb.Status_SUCCESS} {
+					b.Proto.Status = st
+					p, err = b.ToProto(ctx, prefixMask, nil)
+					assert.NoErr(t, err)
+					assert.Loosely(t, p.Infra.Logdog, should.Resemble(expectedFull))
+				}
 			})
 		})
 
