@@ -14,6 +14,10 @@
 
 import { useMemo } from 'react';
 
+import {
+  normalizeFilterKey,
+  unquote,
+} from '@/fleet/components/filters/normalize_filter_key';
 import { RangeFilterCategoryBuilder } from '@/fleet/components/filters/range_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import {
@@ -29,6 +33,15 @@ import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetco
 
 import { getAndroidColumnHeader } from './android_fields';
 import { ANDROID_EXTRA_FILTERS } from './android_filters';
+
+const formatAndroidLoadingFilterKey = (rawKey: string): string => {
+  if (/^"?labels"?\./.test(rawKey)) {
+    const clean = normalizeFilterKey(rawKey);
+    const canonical = clean === 'Hardware' ? 'hardware' : clean;
+    return `labels."${canonical}"`;
+  }
+  return `"${unquote(rawKey)}"`;
+};
 
 export const useAndroidFilters = (
   workspace: AndroidPageWorkspace,
@@ -122,6 +135,7 @@ export const useAndroidFilters = (
   const filterCategoryDatas = useFilters(filterOptions, {
     areFilterValuesLoading: !isDimensionsQueryProperlyLoaded,
     onFilterChange: onFilterChangeCallback,
+    formatLoadingFilterKey: formatAndroidLoadingFilterKey,
   });
 
   return {

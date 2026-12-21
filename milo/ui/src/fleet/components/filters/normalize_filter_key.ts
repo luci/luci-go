@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import * as ast from '@/fleet/utils/aip160/ast/ast';
 import { stripQuotes } from '@/fleet/utils/filters';
 
 /**
@@ -24,4 +25,13 @@ export const unquote = (val: string) => stripQuotes(val);
  * E.g., 'labels."build"' -> 'build'
  */
 export const normalizeFilterKey = (key: string) =>
-  key.replace(/^labels\./, '').replace(/"/g, '');
+  key.replace(/"/g, '').replace(/^labels\./, '');
+
+export const memberToKey = (node: ast.Member): string => {
+  const key = node.value.quoted ? `"${node.value.value}"` : node.value.value;
+
+  return [
+    key,
+    ...node.fields.map((f) => (f.quoted ? `"${f.value}"` : f.value)),
+  ].join('.');
+};

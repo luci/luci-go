@@ -12,42 +12,93 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BLANK_VALUE } from '@/fleet/constants/filters';
 import * as ast from '@/fleet/utils/aip160/ast/ast';
+import { printFilter } from '@/fleet/utils/aip160/printer/printer';
+import { humanizeColumnLabel } from '@/fleet/utils/humanize_column';
+import { quoteAipKey } from '@/fleet/utils/search_param';
 
 import { MenuSkeleton } from '../filter_dropdown/menu_skeleton';
 
-import { FilterCategory } from './use_filters';
+import { normalizeFilterKey } from './normalize_filter_key';
+import { StringListFilterCategory } from './string_list_filter';
+import type { FilterCategory } from './use_filters';
+
+const isBlankTerm = (t: ast.Term & { simple: ast.Restriction }) =>
+  t.simple.comparator === ':' &&
+  t.simple.arg?.kind === 'Comparable' &&
+  ast.memberToString(t.simple.arg.member) === '*';
+
+const printTerm = (t: ast.Term & { simple: ast.Restriction }, key: string) => {
+  const { comparator: cmp, arg } = t.simple;
+  if (!cmp || !arg) return t.negated ? `NOT ${key}` : key;
+  const val =
+    arg.kind === 'Expression' ? `(${printFilter(arg)})` : printFilter(arg);
+  const expr = cmp === ':' ? `${key}:${val}` : `${key} ${cmp} ${val}`;
+  return t.negated ? `NOT ${expr}` : expr;
+};
+
+const serializeLoadingTerms = (
+  key: string,
+  label: string,
+  terms: (ast.Term & { simple: ast.Restriction })[],
+): { aip160: string; chipLabel: string } => {
+  const blank = [{ label: BLANK_VALUE, value: BLANK_VALUE }];
+  const res = StringListFilterCategory.create(
+    label,
+    key,
+    blank,
+    [],
+    () => {},
+    terms,
+    '=',
+    true,
+  );
+  if (!res.isError) {
+    return {
+      aip160: res.value.toAIP160(),
+      chipLabel: res.value.getChipLabel(),
+    };
+  }
+  const blankTerms = terms.filter(isBlankTerm);
+  const other = terms
+    .filter((t) => !isBlankTerm(t))
+    .map((t) => printTerm(t, key))
+    .filter(Boolean)
+    .join(' AND ');
+  let aip160 = other;
+  if (blankTerms.some((t) => t.negated)) {
+    aip160 = other ? `(NOT ${key}:* OR (${other}))` : `NOT ${key}:*`;
+  } else if (blankTerms.length > 0) {
+    aip160 = other ? `${key}:* AND ${other}` : `${key}:*`;
+  }
+  return { aip160, chipLabel: `${terms.length} | ${label}` };
+};
 
 export class LoadingFilterCategory implements FilterCategory {
   public label: string;
   public key: string;
   private chipLabel: string;
+  private serializedAip160: string;
   private isActiveInternal = true;
+  private reRender: () => void = () => {};
 
   constructor(
     key: string,
     terms: (ast.Term & { simple: ast.Restriction })[] = [],
   ) {
-    this.label = key;
-    this.key = key;
-
-    const opt = terms.map((t) => {
-      if (t.negated) return '(Blank)';
-
-      const member =
-        t.simple.arg?.kind === 'Comparable'
-          ? t.simple.arg?.member
-          : t.simple.comparable.member;
-
-      return member.value.value;
-    });
-
-    this.chipLabel = `${terms.length} | [ ${this.key} ]: ${opt.join(', ')} `;
+    this.key = quoteAipKey(key);
+    this.label = humanizeColumnLabel(normalizeFilterKey(this.key));
+    ({ aip160: this.serializedAip160, chipLabel: this.chipLabel } =
+      serializeLoadingTerms(this.key, this.label, terms));
   }
-  public setReRender() {}
+
+  public setReRender(reRender: (newFilter: FilterCategory) => void) {
+    this.reRender = () => reRender(this);
+  }
 
   public toAIP160(): string {
-    return '';
+    return this.isActiveInternal ? this.serializedAip160 : '';
   }
 
   public render(
@@ -68,6 +119,7 @@ export class LoadingFilterCategory implements FilterCategory {
   }
   public clear() {
     this.isActiveInternal = false;
+    this.reRender();
   }
 
   public getChildrenSearchScore(_searchQuery: string) {

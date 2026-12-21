@@ -38,12 +38,11 @@ import { Footer } from '../options_dropdown/footer';
 import { SegmentedToggle } from '../segmented_toggle/segmented_toggle';
 
 import { filterDropdownKeyDown } from './filter_dropdown_keydown';
-import { unquote } from './normalize_filter_key';
-import {
+import { memberToKey, unquote } from './normalize_filter_key';
+import type {
   BuildResult,
   FilterCategory,
   FilterCategoryBuilder,
-  memberToKey,
 } from './use_filters';
 
 const ANY_VALUE = '*';

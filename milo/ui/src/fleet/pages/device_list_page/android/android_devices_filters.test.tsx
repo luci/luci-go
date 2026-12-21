@@ -109,4 +109,55 @@ describe('Android Devices Table Filtering', () => {
     expect(filterValues['"health_category"']).toBeDefined();
     expect(result.current.warnings).toEqual([]);
   });
+
+  it('keeps unquoted base keys and Hardware label byte-identical across cold-cache hydration', () => {
+    const mockDimensions = useDeviceDimensions as jest.Mock;
+    mockDimensions.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+    });
+
+    const { result, rerender } = renderHook(
+      () => useAndroidFilters('Android'),
+      {
+        wrapper: ({ children }) => (
+          <FakeContextProvider
+            mountedPath="/ui/fleet/p/android/devices"
+            routerOptions={{
+              initialEntries: [
+                '/ui/fleet/p/android/devices?filters=' +
+                  encodeURIComponent(
+                    'labels."Hardware" = "mock-hw" AND run_target = "mock-target"',
+                  ),
+              ],
+            }}
+          >
+            {children}
+          </FakeContextProvider>
+        ),
+      },
+    );
+
+    const loadingAip = result.current.aip160();
+    expect(loadingAip).toBe(
+      '("run_target" = "mock-target") AND (labels."hardware" = "mock-hw")',
+    );
+    expect(result.current.warnings).toEqual([]);
+
+    mockDimensions.mockReturnValue({
+      data: {
+        baseDimensions: {
+          run_target: { values: ['mock-target'] },
+        },
+        labels: {
+          Hardware: { values: ['mock-hw'] },
+        },
+      },
+      isLoading: false,
+    });
+    rerender();
+
+    expect(result.current.aip160()).toBe(loadingAip);
+    expect(result.current.warnings).toEqual([]);
+  });
 });

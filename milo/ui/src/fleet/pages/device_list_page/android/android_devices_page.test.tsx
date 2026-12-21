@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react';
 
 import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
@@ -557,5 +563,134 @@ describe('<AndroidDevicesPage /> Integration', () => {
       await screen.findByText('Current page (1) (CSV)'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Selected rows/)).not.toBeInTheDocument();
+  });
+
+  it('applies URL filters immediately on cold cache without flashing unfiltered totals or refetching on hydration', async () => {
+    let resolveDimensions!: (val: {
+      baseDimensions: Record<string, { values: string[] }>;
+      labels: Record<string, { values: string[] }>;
+    }) => void;
+    const dimensionsPromise = new Promise<{
+      baseDimensions: Record<string, { values: string[] }>;
+      labels: Record<string, { values: string[] }>;
+    }>((resolve) => {
+      resolveDimensions = resolve;
+    });
+
+    const countFiltersSeen: string[] = [];
+    const listFiltersSeen: string[] = [];
+    const filteredHealthResponse = {
+      ...mockHealthResponse,
+      totalDevices: 3,
+      totalHosts: 2,
+      labRunningHosts: 2,
+      labMissingHosts: 0,
+      healthCategoryInService: {
+        total: 3,
+        statusCounts: { IDLE: 3 },
+      },
+      healthCategoryInTransition: { total: 0, statusCounts: {} },
+      healthCategoryInAutoRecovery: { total: 0, statusCounts: {} },
+      healthCategoryNeedManualRepair: { total: 0, statusCounts: {} },
+    };
+    const unfilteredHealthResponse = {
+      ...mockHealthResponse,
+      totalDevices: 27846,
+    };
+
+    const mockUseFleetConsoleClient = useFleetConsoleClient as jest.Mock;
+    mockUseFleetConsoleClient.mockReturnValue({
+      CountAndroidDevices: {
+        query: (req: { filter?: string }) => ({
+          queryKey: ['CountAndroidDevices', req.filter],
+          queryFn: async () => {
+            const filter = req.filter ?? '';
+            countFiltersSeen.push(filter);
+            return filter.includes('lab_location')
+              ? filteredHealthResponse
+              : unfilteredHealthResponse;
+          },
+        }),
+      },
+      ListAndroidDevices: {
+        query: (req: { filter?: string }) => ({
+          queryKey: ['ListAndroidDevices', req.filter],
+          queryFn: async () => {
+            const filter = req.filter ?? '';
+            listFiltersSeen.push(filter);
+            return {
+              ...mockListResponse,
+              totalSize: filter.includes('lab_location') ? 3 : 27846,
+            };
+          },
+        }),
+      },
+      GetDeviceDimensions: {
+        query: () => ({
+          queryKey: ['GetDeviceDimensions', 'cold-cache-test'],
+          queryFn: () => dimensionsPromise,
+        }),
+      },
+    });
+
+    render(
+      <FakeContextProvider
+        mountedPath="/p/:platform/devices"
+        routerOptions={{
+          initialEntries: [
+            '/p/android/devices?filters=labels.%22lab_location%22+%3D+%22mock-lab-a%22',
+          ],
+        }}
+      >
+        <SettingsProvider>
+          <ShortcutProvider>
+            <AndroidDevicesPage workspace="Android" />
+          </ShortcutProvider>
+        </SettingsProvider>
+      </FakeContextProvider>,
+    );
+
+    // Filtered count and devices load immediately while GetDeviceDimensions is still pending.
+    expect(await screen.findByText('dev-1')).toBeInTheDocument();
+    expect(screen.queryByText('27,846')).not.toBeInTheDocument();
+    expect(countFiltersSeen).toEqual([
+      'host_group != "pte_labs" AND (labels."lab_location" = "mock-lab-a")',
+    ]);
+    expect(listFiltersSeen).toEqual([
+      'host_group != "pte_labs" AND (labels."lab_location" = "mock-lab-a")',
+    ]);
+    expect(screen.getByTestId('filter-chip')).toHaveTextContent(
+      '1 | Lab Location IN mock-lab-a',
+    );
+
+    // Select a row before dimensions finish hydrating.
+    const rowCheckbox = screen.getByTestId(
+      'select-checkbox-dev-1',
+    ) as HTMLInputElement;
+    fireEvent.click(rowCheckbox);
+    expect(rowCheckbox.checked).toBe(true);
+
+    // Hydrate dimensions; filter string must stay byte-identical so neither
+    // CountAndroidDevices nor ListAndroidDevices refetches and selection stays intact.
+    await act(async () => {
+      resolveDimensions({
+        baseDimensions: {},
+        labels: {
+          lab_location: { values: ['mock-lab-a', 'mock-lab-b'] },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('filter-chip')).toHaveTextContent(
+        '1 | Lab Location IN mock-lab-a',
+      );
+    });
+
+    expect(countFiltersSeen).toHaveLength(1);
+    expect(listFiltersSeen).toHaveLength(1);
+    expect(
+      (screen.getByTestId('select-checkbox-dev-1') as HTMLInputElement).checked,
+    ).toBe(true);
   });
 });

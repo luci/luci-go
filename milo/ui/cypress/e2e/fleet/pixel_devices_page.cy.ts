@@ -139,7 +139,7 @@ describe('Pixel Devices Page', () => {
     cy.url().should('include', 'filters');
 
     // Verify filter chips are rendered
-    cy.get('.MuiChip-root').contains('run_target').should('be.visible');
+    cy.get('.MuiChip-root').contains('Run Target').should('be.visible');
     cy.get('.MuiChip-root').contains('coral').should('be.visible');
     cy.get('.MuiChip-root').contains('State').should('be.visible');
     cy.get('.MuiChip-root').contains('Lameduck').should('be.visible');

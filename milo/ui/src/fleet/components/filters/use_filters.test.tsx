@@ -1613,6 +1613,113 @@ describe('useFilterState', () => {
 
     await waitFor(() => expect(result.current.filterValues).toBeDefined());
     expect(result.current.warnings).toEqual([]);
+    expect(result.current.aip160()).toBe('(unknown_column = "xyz")');
+  });
+
+  it('preserves pending URL filters identically across hydration and supports clearing while loading', async () => {
+    const onFilterChangeMock = jest.fn();
+    const initialFilter =
+      'labels."pool" = "mock-pool" AND ' +
+      'labels.lab_location = "mock-lab" AND ' +
+      '("run_target" != "mock-target" AND "run_target":*) AND ' +
+      '(NOT sw."last_sync":* OR (sw."last_sync" >= "2026-09-24T21:20:00.000Z"))';
+
+    const { result, rerender } = renderHook(
+      ({
+        builders,
+        loading,
+      }: {
+        builders: Record<string, FilterCategoryBuilder<FilterCategory>>;
+        loading: boolean;
+      }) =>
+        useFilterState(builders, initialFilter, onFilterChangeMock, {
+          areFilterValuesLoading: loading,
+        }),
+      {
+        initialProps: {
+          builders: {} as Record<string, FilterCategoryBuilder<FilterCategory>>,
+          loading: true,
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.filterValues).toBeDefined());
+    expect(result.current.warnings).toEqual([]);
+    const loadingAip = result.current.aip160();
+    expect(loadingAip).toBe(
+      '("run_target" != "mock-target" AND "run_target":*) AND ' +
+        '(NOT sw."last_sync":* OR (sw."last_sync" >= "2026-09-24T21:20:00.000Z")) AND ' +
+        '(labels."lab_location" = "mock-lab") AND ' +
+        '(labels."pool" = "mock-pool")',
+    );
+    expect(
+      result.current.filterValues?.['labels.lab_location']?.getChipLabel(),
+    ).toBe('1 | Lab Location IN mock-lab');
+
+    // Clearing a loading chip removes it immediately via setReRender.
+    act(() => {
+      result.current.filterValues?.['labels."pool"']?.clear();
+    });
+    expect(onFilterChangeMock).toHaveBeenCalledWith(
+      '("run_target" != "mock-target" AND "run_target":*) AND ' +
+        '(NOT sw."last_sync":* OR (sw."last_sync" >= "2026-09-24T21:20:00.000Z")) AND ' +
+        '(labels."lab_location" = "mock-lab")',
+    );
+
+    // Hydrate real builders matching baseDimensions -> labels dimension order;
+    // serialized AIP-160 must remain byte-identical.
+    rerender({
+      builders: {
+        '"run_target"': new StringListFilterCategoryBuilder()
+          .setLabel('Run Target')
+          .setOptions([
+            { label: BLANK_VALUE, value: BLANK_VALUE },
+            { label: 'mock-target', value: 'mock-target' },
+          ]),
+        'sw."last_sync"': new DateFilterCategoryDataBuilder()
+          .setLabel('Last Sync')
+          .disableFuture(),
+        'labels."lab_location"': new StringListFilterCategoryBuilder()
+          .setLabel('Lab Location')
+          .setOptions([
+            { label: BLANK_VALUE, value: BLANK_VALUE },
+            { label: 'mock-lab', value: 'mock-lab' },
+          ]),
+        'labels."pool"': new StringListFilterCategoryBuilder()
+          .setLabel('Pool')
+          .setOptions([
+            { label: BLANK_VALUE, value: BLANK_VALUE },
+            { label: 'mock-pool', value: 'mock-pool' },
+          ]),
+      },
+      loading: false,
+    });
+
+    expect(result.current.aip160()).toBe(loadingAip);
+  });
+
+  it('merges pending terms when distinct URL keys normalize to the same loading key', async () => {
+    const onFilterChangeMock = jest.fn();
+    const { result } = renderHook(() =>
+      useFilterState(
+        {},
+        'labels."Hardware" = "hw-a" AND labels.hardware = "hw-b"',
+        onFilterChangeMock,
+        {
+          areFilterValuesLoading: true,
+          formatLoadingFilterKey: (k) =>
+            `labels."${k
+              .replace(/"/g, '')
+              .replace(/^labels\./, '')
+              .toLowerCase()}"`,
+        },
+      ),
+    );
+
+    await waitFor(() => expect(result.current.filterValues).toBeDefined());
+    expect(result.current.aip160()).toBe(
+      '(labels."hardware" = "hw-a" OR labels."hardware" = "hw-b")',
+    );
   });
 
   it('supports Include/Exclude (Blank) on DateFilterCategoryData alone and combined with datetime or date-only range', async () => {

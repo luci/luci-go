@@ -75,7 +75,7 @@ describe('Android Devices Page', () => {
 
     cy.url().should('include', 'filters');
 
-    cy.get('.MuiChip-root').contains('run_target').should('be.visible');
+    cy.get('.MuiChip-root').contains('Run Target').should('be.visible');
     cy.get('.MuiChip-root').contains('a04e').should('be.visible');
     cy.get('.MuiChip-root').contains('State').should('be.visible');
     cy.get('.MuiChip-root').contains('Lameduck').should('be.visible');

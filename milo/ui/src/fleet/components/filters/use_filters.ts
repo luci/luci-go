@@ -22,7 +22,7 @@ import { useWarnings } from '@/fleet/utils/use_warnings';
 import { useSyncedSearchParams } from '@/generic_libs/hooks/synced_search_params';
 
 import { LoadingFilterCategory } from './loading_filter';
-import { normalizeFilterKey } from './normalize_filter_key';
+import { memberToKey, normalizeFilterKey } from './normalize_filter_key';
 import { UnrecognizedFilterCategory } from './unrecognized_filter';
 
 export type FilterValuesFromBuilders<T> = {
@@ -148,6 +148,7 @@ export const useFilterState = <
   options: {
     areFilterValuesLoading?: boolean;
     preserveUnrecognizedFilters?: boolean;
+    formatLoadingFilterKey?: (rawKey: string) => string;
   } = {},
 ): {
   filterValues: FilterValuesFromBuilders<T> | undefined;
@@ -164,6 +165,9 @@ export const useFilterState = <
 
   const onFilterChangeRef = useRef(onFilterChange);
   onFilterChangeRef.current = onFilterChange;
+
+  const formatLoadingFilterKeyRef = useRef(options.formatLoadingFilterKey);
+  formatLoadingFilterKeyRef.current = options.formatLoadingFilterKey;
 
   const aip160Ref = useRef(aip160String);
   aip160Ref.current = aip160String;
@@ -194,7 +198,10 @@ export const useFilterState = <
       handleFilterUpdate,
       aip160String,
       areFilterValuesLoading || false,
-      { preserveUnrecognizedFilters },
+      {
+        preserveUnrecognizedFilters,
+        formatLoadingFilterKey: formatLoadingFilterKeyRef.current,
+      },
     );
 
     return [filters, warnings, hasParseError];
@@ -269,6 +276,7 @@ export const useFilters = <
   options: {
     areFilterValuesLoading?: boolean;
     onFilterChange?: (searchParams: URLSearchParams) => URLSearchParams | void;
+    formatLoadingFilterKey?: (rawKey: string) => string;
   } = {},
 ): {
   filterValues: FilterValuesFromBuilders<T> | undefined;
@@ -315,6 +323,7 @@ export const useFilters = <
 
   return useFilterState(rawBuilders, filtersAIP160, handleFilterChange, {
     areFilterValuesLoading,
+    formatLoadingFilterKey: options.formatLoadingFilterKey,
   });
 };
 
@@ -475,14 +484,6 @@ export const constructFiltersFromAIP160 = (
   return wrapper(parseResult.ast);
 };
 
-export const memberToKey = (node: ast.Member): string => {
-  const key = node.value.quoted ? `"${node.value.value}"` : node.value.value;
-
-  return [
-    key,
-    ...node.fields.map((f) => (f.quoted ? `"${f.value}"` : f.value)),
-  ].join('.');
-};
 export function buildFilters<
   T extends Record<string, FilterCategoryBuilder<FilterCategory>>,
 >(
@@ -492,6 +493,7 @@ export function buildFilters<
   areFilterValuesLoading: boolean,
   options: {
     preserveUnrecognizedFilters?: boolean;
+    formatLoadingFilterKey?: (rawKey: string) => string;
   } = {},
 ): {
   filters: FilterValuesFromBuilders<T> | undefined;
@@ -499,6 +501,7 @@ export function buildFilters<
   hasParseError: boolean;
 } {
   const { preserveUnrecognizedFilters = false } = options;
+  const formatLoadingFilterKey = options.formatLoadingFilterKey;
   const parseResult =
     filtersAIP160 === null ? null : constructFiltersFromAIP160(filtersAIP160);
 
@@ -544,18 +547,36 @@ export function buildFilters<
   }
 
   if (parseResult !== null && !parseResult.isError) {
-    for (const [key, _terms] of Object.entries(parseResult.terms)) {
-      const matchKey = normalizeFilterKey(key).toLowerCase();
-      const hasMatch = Object.keys(filters).some((k) => {
-        const normalizedK = normalizeFilterKey(k).toLowerCase();
-        return normalizedK === matchKey;
+    const unmatchedEntries = Object.entries(parseResult.terms).filter(
+      ([key]) => {
+        const matchKey = normalizeFilterKey(key).toLowerCase();
+        return !Object.keys(filters).some(
+          (k) => normalizeFilterKey(k).toLowerCase() === matchKey,
+        );
+      },
+    );
+    if (areFilterValuesLoading) {
+      // Order base keys before `labels.*` keys, sorted alphabetically to match
+      // hydrated dimension order while merging colliding normalized keys.
+      unmatchedEntries.sort(([a], [b]) => {
+        const aIsLabel = /^"?labels"?\./.test(a);
+        const bIsLabel = /^"?labels"?\./.test(b);
+        if (aIsLabel !== bIsLabel) return aIsLabel ? 1 : -1;
+        return normalizeFilterKey(a)
+          .toLowerCase()
+          .localeCompare(normalizeFilterKey(b).toLowerCase());
       });
-      if (!hasMatch) {
-        if (areFilterValuesLoading) {
-          filters[key] = new LoadingFilterCategory(key);
-        } else {
-          warnings.push(`${key} is not a valid filter`);
-        }
+      const merged = new Map<string, (typeof unmatchedEntries)[number][1]>();
+      for (const [key, terms] of unmatchedEntries) {
+        const resolved = formatLoadingFilterKey?.(key) ?? key;
+        merged.set(resolved, [...(merged.get(resolved) ?? []), ...terms]);
+      }
+      for (const [resolved, terms] of merged) {
+        filters[resolved] = new LoadingFilterCategory(resolved, terms);
+      }
+    } else {
+      for (const [key] of unmatchedEntries) {
+        warnings.push(`${key} is not a valid filter`);
       }
     }
   }
