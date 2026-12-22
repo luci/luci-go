@@ -12,12 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Add as AddIcon, AutoAwesome } from '@mui/icons-material';
+import {
+  Add as AddIcon,
+  AutoAwesome,
+  CollectionsBookmark as CollectionsIcon,
+} from '@mui/icons-material';
 import { Button, Box, Tab, Tabs } from '@mui/material';
-import { useState, useMemo, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
 import {
+  CollectionDialog,
+  CollectionFormData,
+  CollectionListTable,
   DashboardDialog,
   DashboardListTable,
   GenerateDashboardDialog,
@@ -29,9 +37,20 @@ import {
   useCreateDashboardWorkflow,
   useGenerateDashboardWorkflow,
 } from '@/crystal_ball/hooks';
+import {
+  listDashboardCollectionsQueryKey,
+  useCreateDashboardCollection,
+} from '@/crystal_ball/hooks/use_dashboard_collection_api';
 import { CRYSTAL_BALL_ROUTES } from '@/crystal_ball/routes';
-import { extractIdFromName } from '@/crystal_ball/utils';
-import { DashboardState } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
+import { extractIdFromName, formatApiError } from '@/crystal_ball/utils';
+import {
+  CreateDashboardCollectionRequest,
+  DashboardCollection,
+  DashboardState,
+} from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
+
+const COLLECTIONS_TAB = 3;
+const DELETED_COLLECTIONS_TAB = 4;
 
 /**
  * A landing page component that displays a list of dashboards.
@@ -42,6 +61,11 @@ export function LandingPage() {
   const [currentTab, setCurrentTab] = useState(0);
   const [isDialogsOpen, setIsDialogsOpen] = useState(false);
   const [isGenerateDialogOpen, setIsGenerateDialogOpen] = useState(false);
+  const [isCollectionDialogOpen, setIsCollectionDialogOpen] = useState(false);
+  const [collectionErrorMsg, setCollectionErrorMsg] = useState('');
+  const queryClient = useQueryClient();
+  const { mutateAsync: createCollection, isPending: isCreatingCollection } =
+    useCreateDashboardCollection();
 
   const {
     createDashboard,
@@ -93,6 +117,64 @@ export function LandingPage() {
     await createDashboard(data, handleCloseDialog);
   };
 
+  const creatingCollectionRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleOpenCollectionDialog = useCallback(() => {
+    setCollectionErrorMsg('');
+    setIsCollectionDialogOpen(true);
+  }, []);
+
+  const handleCreateCollection = async (data: CollectionFormData) => {
+    // `isPending` only updates on the next render; a second click in the same
+    // frame would create a duplicate collection.
+    if (creatingCollectionRef.current) return;
+    creatingCollectionRef.current = true;
+    setCollectionErrorMsg('');
+    try {
+      const op = await createCollection(
+        CreateDashboardCollectionRequest.fromPartial({
+          dashboardCollection: {
+            collectionContent: { tabs: [...data.tabs] },
+            description: data.description,
+            displayName: data.displayName,
+          },
+        }),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: listDashboardCollectionsQueryKey(),
+      });
+      const name = op.response?.name;
+      if (!name) {
+        throw new Error('The collection was created but has no name');
+      }
+      // Don't redirect someone who already left the landing page.
+      if (!mountedRef.current) return;
+      setIsCollectionDialogOpen(false);
+      navigate(CRYSTAL_BALL_ROUTES.COLLECTION_DETAIL(extractIdFromName(name)));
+    } catch (e) {
+      if (mountedRef.current) setCollectionErrorMsg(formatApiError(e));
+    } finally {
+      creatingCollectionRef.current = false;
+    }
+  };
+
+  const handleCloseCollectionDialog = () => {
+    if (!creatingCollectionRef.current) setIsCollectionDialogOpen(false);
+  };
+
+  const handleCollectionClick = (collection: DashboardCollection) => {
+    navigate(
+      CRYSTAL_BALL_ROUTES.COLLECTION_DETAIL(extractIdFromName(collection.name)),
+    );
+  };
+
   const handleDashboardClick = (dashboard: DashboardState) => {
     if (dashboard.name) {
       const dashboardId = extractIdFromName(dashboard.name);
@@ -103,6 +185,13 @@ export function LandingPage() {
   const actions = useMemo(
     () => (
       <Box sx={{ display: 'flex', gap: 2 }}>
+        <Button
+          variant="outlined"
+          startIcon={<CollectionsIcon />}
+          onClick={handleOpenCollectionDialog}
+        >
+          New Collection
+        </Button>
         <Button
           variant="outlined"
           startIcon={<AutoAwesome />}
@@ -119,7 +208,7 @@ export function LandingPage() {
         </Button>
       </Box>
     ),
-    [handleOpenDialog, handleOpenGenerateDialog],
+    [handleOpenCollectionDialog, handleOpenDialog, handleOpenGenerateDialog],
   );
 
   useTopBarConfig(COMMON_MESSAGES.DASHBOARDS, actions);
@@ -147,6 +236,11 @@ export function LandingPage() {
           <Tab label="Active Dashboards" {...a11yProps(0)} />
           <Tab label="Starred Dashboards" {...a11yProps(1)} />
           <Tab label="Deleted Dashboards" {...a11yProps(2)} />
+          <Tab label="Collections" {...a11yProps(COLLECTIONS_TAB)} />
+          <Tab
+            label="Deleted Collections"
+            {...a11yProps(DELETED_COLLECTIONS_TAB)}
+          />
         </Tabs>
       </Box>
       <Box
@@ -154,10 +248,18 @@ export function LandingPage() {
         id={`dashboard-tabpanel-${currentTab}`}
         aria-labelledby={`dashboard-tab-${currentTab}`}
       >
-        <DashboardListTable
-          onDashboardClick={handleDashboardClick}
-          tab={getTabName(currentTab)}
-        />
+        {currentTab >= COLLECTIONS_TAB ? (
+          <CollectionListTable
+            key={currentTab}
+            onCollectionClick={handleCollectionClick}
+            tab={currentTab === DELETED_COLLECTIONS_TAB ? 'deleted' : 'active'}
+          />
+        ) : (
+          <DashboardListTable
+            onDashboardClick={handleDashboardClick}
+            tab={getTabName(currentTab)}
+          />
+        )}
       </Box>
       <DashboardDialog
         open={isDialogsOpen}
@@ -165,6 +267,13 @@ export function LandingPage() {
         onSubmit={handleCreate}
         isPending={isCreating}
         errorMsg={createErrorMsg}
+      />
+      <CollectionDialog
+        errorMsg={collectionErrorMsg}
+        isPending={isCreatingCollection}
+        onClose={handleCloseCollectionDialog}
+        onSubmit={handleCreateCollection}
+        open={isCollectionDialogOpen}
       />
       <GenerateDashboardDialog
         errorMsg={generateErrorMsg}

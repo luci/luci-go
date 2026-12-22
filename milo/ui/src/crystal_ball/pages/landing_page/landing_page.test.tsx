@@ -12,8 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
+import type {
+  CollectionDialogProps,
+  CollectionListTableProps,
+} from '@/crystal_ball/components';
 import { TopBar } from '@/crystal_ball/components/layout/top_bar';
 import { TopBarProvider } from '@/crystal_ball/components/layout/top_bar_provider';
 import { COMMON_MESSAGES } from '@/crystal_ball/constants';
@@ -27,6 +37,7 @@ import {
   useStarDashboardState,
   useUnstarDashboardState,
 } from '@/crystal_ball/hooks';
+import { useCreateDashboardCollection } from '@/crystal_ball/hooks/use_dashboard_collection_api';
 import { LandingPage } from '@/crystal_ball/pages/landing_page';
 import { CRYSTAL_BALL_ROUTES } from '@/crystal_ball/routes';
 import {
@@ -34,7 +45,12 @@ import {
   createMockMutationResult,
   createMockQueryResult,
 } from '@/crystal_ball/tests';
-import { DashboardState } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
+import {
+  CreateDashboardCollectionRequest,
+  DashboardCollection,
+  DashboardCollectionTab,
+  DashboardState,
+} from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
 import { FakeContextProvider } from '@/testing_tools/fakes/fake_context_provider';
 
 jest.mock('@/crystal_ball/hooks', () => ({
@@ -47,6 +63,25 @@ jest.mock('@/crystal_ball/hooks', () => ({
   useUndeleteDashboardState: jest.fn(),
   useStarDashboardState: jest.fn(),
   useUnstarDashboardState: jest.fn(),
+}));
+
+jest.mock('@/crystal_ball/hooks/use_dashboard_collection_api', () => ({
+  ...jest.requireActual('@/crystal_ball/hooks/use_dashboard_collection_api'),
+  useCreateDashboardCollection: jest.fn(),
+}));
+
+const mockCollectionDialog = jest.fn();
+const mockCollectionListTable = jest.fn();
+jest.mock('@/crystal_ball/components', () => ({
+  ...jest.requireActual('@/crystal_ball/components'),
+  CollectionDialog: (props: CollectionDialogProps) => {
+    mockCollectionDialog(props);
+    return props.open ? <div data-testid="collection-dialog" /> : null;
+  },
+  CollectionListTable: (props: CollectionListTableProps) => {
+    mockCollectionListTable(props);
+    return <div data-testid="collection-list">{props.tab}</div>;
+  },
 }));
 
 const mockNavigate = jest.fn();
@@ -127,6 +162,9 @@ describe('<LandingPage />', () => {
         mutateAsync: jest.fn(),
       }),
     );
+    jest
+      .mocked(useCreateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync: jest.fn() }));
   });
 
   it('should render the landing page', async () => {
@@ -379,6 +417,238 @@ describe('<LandingPage />', () => {
       expect(useListDashboardStatesInfinite).toHaveBeenLastCalledWith(
         expect.objectContaining({ filter: 'deleted = true' }),
       );
+    });
+  });
+
+  describe('collections', () => {
+    function renderLanding() {
+      return render(
+        <FakeContextProvider
+          routerOptions={{ initialEntries: [CRYSTAL_BALL_ROUTES.LANDING] }}
+          mountedPath={CRYSTAL_BALL_ROUTES.LANDING}
+        >
+          <TopBarProvider>
+            <TopBar />
+            <LandingPage />
+          </TopBarProvider>
+        </FakeContextProvider>,
+      );
+    }
+
+    function lastDialogProps(): CollectionDialogProps {
+      return mockCollectionDialog.mock.calls.slice(-1)[0][0];
+    }
+
+    const form = {
+      description: 'Desc',
+      displayName: 'Fresh',
+      tabs: [
+        DashboardCollectionTab.fromPartial({
+          dashboardState: 'dashboardStates/d1',
+        }),
+      ],
+    };
+
+    it('lists active and deleted collections in their own tabs', () => {
+      renderLanding();
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Collections' }));
+      expect(screen.getByTestId('collection-list')).toHaveTextContent('active');
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Deleted Collections' }));
+      expect(screen.getByTestId('collection-list')).toHaveTextContent(
+        'deleted',
+      );
+    });
+
+    it('opens a collection from the list', () => {
+      renderLanding();
+      fireEvent.click(screen.getByRole('tab', { name: 'Collections' }));
+
+      act(() =>
+        mockCollectionListTable.mock.calls.slice(-1)[0][0].onCollectionClick(
+          DashboardCollection.fromPartial({
+            name: 'dashboardCollections/c1',
+          }),
+        ),
+      );
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/ui/crystal-ball/collections/c1',
+      );
+    });
+
+    it('creates a collection and opens it', async () => {
+      const mutateAsync = jest.fn().mockResolvedValue({
+        response: DashboardCollection.fromPartial({
+          name: 'dashboardCollections/new1',
+        }),
+      });
+      jest
+        .mocked(useCreateDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      renderLanding();
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+      expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+      expect(lastDialogProps().errorMsg).toBe('');
+
+      await act(() => lastDialogProps().onSubmit(form));
+
+      expect(mutateAsync).toHaveBeenCalledWith(
+        CreateDashboardCollectionRequest.fromPartial({
+          dashboardCollection: {
+            collectionContent: { tabs: form.tabs },
+            description: 'Desc',
+            displayName: 'Fresh',
+          },
+        }),
+      );
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/ui/crystal-ball/collections/new1',
+      );
+      expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the dialog open with the error when creating fails', async () => {
+      jest.mocked(useCreateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockRejectedValue(new Error('Too many tabs')),
+        }),
+      );
+      renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+
+      await act(() => lastDialogProps().onSubmit(form));
+
+      expect(lastDialogProps().errorMsg).toBe('Too many tabs');
+      expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('reports a created collection without a name', async () => {
+      jest.mocked(useCreateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockResolvedValue({}),
+        }),
+      );
+      renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+
+      await act(() => lastDialogProps().onSubmit(form));
+
+      expect(lastDialogProps().errorMsg).toBe(
+        'The collection was created but has no name',
+      );
+      expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('creates one collection when Create is submitted twice', async () => {
+      const mutateAsync = jest.fn().mockResolvedValue({
+        response: DashboardCollection.fromPartial({
+          name: 'dashboardCollections/new1',
+        }),
+      });
+      jest
+        .mocked(useCreateDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+
+      const { onSubmit } = lastDialogProps();
+      await act(async () => {
+        await Promise.all([onSubmit(form), onSubmit(form)]);
+      });
+
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the dialog open while the collection is being created', async () => {
+      let finish: (value: object) => void = () => {};
+      jest.mocked(useCreateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockReturnValue(
+            new Promise<object>((resolve) => {
+              finish = resolve;
+            }),
+          ),
+        }),
+      );
+      renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+
+      let submitted: Promise<void> = Promise.resolve();
+      act(() => {
+        submitted = lastDialogProps().onSubmit(form);
+      });
+      act(() => lastDialogProps().onClose());
+      expect(screen.getByTestId('collection-dialog')).toBeInTheDocument();
+
+      await act(async () => {
+        finish({
+          response: DashboardCollection.fromPartial({
+            name: 'dashboardCollections/new1',
+          }),
+        });
+        await submitted;
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(
+        '/ui/crystal-ball/collections/new1',
+      );
+    });
+
+    it('does not open the collection after the page is left', async () => {
+      let finish: (value: object) => void = () => {};
+      jest.mocked(useCreateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockReturnValue(
+            new Promise<object>((resolve) => {
+              finish = resolve;
+            }),
+          ),
+        }),
+      );
+      const { unmount } = renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+
+      let submitted: Promise<void> = Promise.resolve();
+      act(() => {
+        submitted = lastDialogProps().onSubmit(form);
+      });
+      unmount();
+      await act(async () => {
+        finish({
+          response: DashboardCollection.fromPartial({
+            name: 'dashboardCollections/new1',
+          }),
+        });
+        await submitted;
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('closes the new collection dialog', async () => {
+      renderLanding();
+      fireEvent.click(
+        await screen.findByRole('button', { name: /New Collection/i }),
+      );
+      act(() => lastDialogProps().onClose());
+      expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
     });
   });
 });
