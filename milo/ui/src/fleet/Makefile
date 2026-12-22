@@ -13,10 +13,13 @@ NODE_BIN := $(shell \
 	done; \
 	echo node)
 
-.PHONY: gen build-prototype
+.PHONY: gen build-prototype deploy-ui-demo
 
 gen:
 	./gen_ts_proto.sh
+
+deploy-ui-demo:
+	NODE_OPTIONS=--max-old-space-size=4096 $(MAKE) -C ../.. deploy-ui-demo
 
 build-prototype:
 	PATH="$(dir $(NODE_BIN)):$$PATH" "$(NODE_BIN)" --experimental-strip-types ./scripts/build_prototype.ts \

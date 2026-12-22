@@ -93,18 +93,18 @@ Progress:
    - **App Engine Live Demo vs. Static Easy Mock Rule**:
      - Whenever new or modified code is being added live to production in a CL, **always** use the **App Engine Live Demo (`luci-milo-dev.appspot.com`)** workflow ([deploy-ui-demo](../deploy-ui-demo/SKILL.md)).
      - Never substitute static Easy Mock links or fake HTML card mockups on a production Gerrit CL; Easy Mock prototypes are strictly for **longer-term ideas that are not yet at the CL stage**.
-   - **3a. Deploy App Engine Live Demo (`luci-milo-dev`)**:
-     - Follow [deploy-ui-demo](../deploy-ui-demo/SKILL.md) to deploy both `default` and `ui-new` services to `luci-milo-dev` under `--target-version=${MY_VERSION}`.
+   - **3a. Deploy UI Live Demo (`luci-milo-dev`)**:
+     - Follow [deploy-ui-demo](../deploy-ui-demo/SKILL.md) to run `make deploy-ui-demo` (from `milo/ui/src/fleet` or `milo/ui`), which uploads the built UI bundle to `gs://luci-milo-dev-temp/c<DEMO_ID>/latest/` without `gae.py`.
      - Construct a deep link pointing directly to the affected route, columns, and filters:
-       `https://<short-version>-dot-luci-milo-dev.appspot.com/ui/fleet/p/chromeos/devices?c=id&c=dut_state`
+       `https://c<DEMO_ID>-dot-luci-milo-dev.appspot.com/ui/fleet/p/chromeos/devices?c=id&c=dut_state`
    - **3b. Capture Individual Full-App `Before` and `After` Screenshots & Build `http://go/ui-diff` Link**:
-     - Capture full-app (`1600x1180`) `before.png` (from `https://luci-milo-dev.appspot.com/ui/fleet/p/...`) and `after.png` (from `https://<short-version>-dot-luci-milo-dev.appspot.com/ui/fleet/p/...`) showing the real Fleet Console UI shell (never stitch side-by-side images or render isolated HTML cards).
+     - Capture full-app (`1600x1180`) `before.png` (from `https://luci-milo-dev.appspot.com/ui/fleet/p/...`) and `after.png` (from `https://c<DEMO_ID>-dot-luci-milo-dev.appspot.com/ui/fleet/p/...`) showing the real Fleet Console UI shell (never stitch side-by-side images or render isolated HTML cards).
      - **Dark mode**: For color, surface, or status-chip changes, capture the same pair again in dark mode (`localStorage.setItem('fleet-console-theme', 'dark')` or the header toggle) and add `&dark_before=<id>&dark_after=<id>` to the `UI Diff:` link.
      - **Uploading Screenshots (Googlers vs. Open-Source Contributors)**:
        - **Googlers**: Upload each `Before` and `After` PNG using `snipit` (`http://screen/<id>`) and construct the interactive diff link:
          `UI Diff: http://go/ui-diff?before=<before_id>&after=<after_id>&title=<Title>`
        - **External / Open-Source Contributors**: Attach the `Before` and `After` screenshots to the linked issue tracker (`b/...` or Monorail/GitHub issue) and paste the attachment URLs under `Screenshots:` at the top of the CL description.
-   - *Note*: If App Engine deployment fails with `gcloud` auth errors in a headless environment, notify the developer with the exact one-line deploy command and still place the `Screenshots:` block at the top of the CL description.
+   - *Note*: If `make deploy-ui-demo` fails with `gsutil` auth errors in a headless environment, add `Deploy-Ui-Demo: true` to the commit footers (for `CQ+1` auto-deploy) or notify the developer with `make deploy-ui-demo`, and still place the `Screenshots:` block at the top of the CL description.
 
 4. **CL Upload**:
    - Run the upload non-interactively in Work In Progress (WIP) mode. For detailed flags and procedures on bypassing prompts and editor popups, refer to the [bypassing-interactive-prompts](../bypassing-interactive-prompts/SKILL.md) skill.
