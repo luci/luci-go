@@ -15,6 +15,7 @@
 import Typography from '@mui/material/Typography';
 
 import { labelValuesToString } from '@/fleet/components/device_table/dimensions';
+import { renderEntityCell } from '@/fleet/components/entity_details_modal';
 import { FCHtmlTooltip } from '@/fleet/components/fc_html_tooltip';
 import { CellWithTooltip, renderTimestampCell } from '@/fleet/components/table';
 import { BuganizerLink } from '@/fleet/components/table/buganizer_link';
@@ -304,20 +305,17 @@ export const CHROMEOS_FIELD_DEFINITIONS = {
   },
   'label-pool': {
     type: 'label',
+    renderCell: renderEntityCell<ChromeOSDevice>('pool'),
   },
   'label-model': {
     type: 'label',
     header: 'Model',
-    renderCell: renderCellWithLink<ChromeOSDevice>({
-      linkGenerator: (value) => `http://goto.google.com/dlm-model/${value}`,
-    }),
+    renderCell: renderEntityCell<ChromeOSDevice>('model'),
   },
   'label-board': {
     type: 'label',
     header: 'Board',
-    renderCell: renderCellWithLink<ChromeOSDevice>({
-      linkGenerator: (value) => `http://goto.google.com/dlm-board/${value}`,
-    }),
+    renderCell: renderEntityCell<ChromeOSDevice>('board'),
   },
   dut_name: {
     type: 'label',

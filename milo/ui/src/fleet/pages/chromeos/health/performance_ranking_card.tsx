@@ -16,6 +16,10 @@ import { Box, Button, ListItem, Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
 
 import {
+  ActiveEntityTarget,
+  EntityDetailsModal,
+} from '@/fleet/components/entity_details_modal';
+import {
   CohortRankingCard,
   RankingDeltaBadge,
   RankingSortSelectOption,
@@ -25,6 +29,7 @@ import { getHealthStatus } from '@/fleet/components/health/health_status_utils';
 import {
   calculate24hDelta,
   DeltaCalculationResult,
+  formatDeltaLabel,
   HEALTH_COMPARISON_TOOLTIP,
 } from '@/fleet/components/health/ranking_utils';
 import {
@@ -82,6 +87,9 @@ export const PerformanceRankingCard = ({
 }: PerformanceRankingCardProps) => {
   const [entityTab, setEntityTab] = useState<RankingEntityTab>('models');
   const [sortBy, setSortBy] = useState<RankingSortOption>('drop');
+  const [detailsTarget, setDetailsTarget] = useState<ActiveEntityTarget | null>(
+    null,
+  );
 
   const queryRequest = useMemo(() => {
     const { startTime, endTime } =
@@ -164,12 +172,7 @@ export const PerformanceRankingCard = ({
             : item.trend === 'up'
               ? `gain-badge-${item.name}`
               : `flat-badge-${item.name}`;
-        const badgeLabel =
-          item.trend === 'down'
-            ? `-${item.healthDrop.toFixed(1)}%`
-            : item.trend === 'up'
-              ? `+${item.healthGain.toFixed(1)}%`
-              : undefined;
+        const badgeLabel = formatDeltaLabel(item);
         const rowFilter = combineAipFiltersWithParentheses(
           filter,
           entityTab === 'models'
@@ -201,41 +204,74 @@ export const PerformanceRankingCard = ({
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                gap: 1,
               }}
             >
               <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
                 {item.name}
               </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                color="primary"
-                component="a"
-                href={
-                  generateDeviceListURL(CHROMEOS_PLATFORM) +
-                  getFilterQueryString(
-                    {
-                      [getFilterKey(
-                        entityTab === 'models' ? 'label-model' : 'label-pool',
-                      )]: [item.name],
-                    },
-                    undefined,
-                  )
-                }
-                target="_blank"
-                rel="noreferrer"
-                onClick={(e) => e.stopPropagation()}
+              <Box
                 sx={{
-                  textTransform: 'none',
-                  fontSize: 10,
-                  py: 0.1,
-                  px: 0.8,
-                  height: 20,
-                  borderRadius: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  flexShrink: 0,
                 }}
               >
-                View devices
-              </Button>
+                <Button
+                  size="small"
+                  variant="text"
+                  color="inherit"
+                  data-testid={`details-button-${item.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDetailsTarget({
+                      entityType: entityTab === 'models' ? 'model' : 'pool',
+                      value: item.name,
+                    });
+                  }}
+                  sx={{
+                    color: 'text.secondary',
+                    textTransform: 'none',
+                    py: 0.1,
+                    px: 0.75,
+                    height: 20,
+                    minWidth: 0,
+                  }}
+                >
+                  Details
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  component="a"
+                  href={
+                    generateDeviceListURL(CHROMEOS_PLATFORM) +
+                    getFilterQueryString(
+                      {
+                        [getFilterKey(
+                          entityTab === 'models' ? 'label-model' : 'label-pool',
+                        )]: [item.name],
+                      },
+                      undefined,
+                    )
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  sx={{
+                    textTransform: 'none',
+                    fontSize: 10,
+                    py: 0.1,
+                    px: 0.8,
+                    height: 20,
+                    borderRadius: 1,
+                  }}
+                >
+                  View devices
+                </Button>
+              </Box>
             </Box>
             <Box sx={{ width: '100%', mt: 0.25 }}>
               <Box
@@ -299,6 +335,12 @@ export const PerformanceRankingCard = ({
           </ListItem>
         );
       })}
+      {detailsTarget && (
+        <EntityDetailsModal
+          target={detailsTarget}
+          onClose={() => setDetailsTarget(null)}
+        />
+      )}
     </CohortRankingCard>
   );
 };

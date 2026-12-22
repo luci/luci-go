@@ -29,6 +29,17 @@ export const useModelQuotaOverrides = () => {
     queryKey: MODEL_QUOTA_OVERRIDES_QUERY_KEY,
   });
 
+  const invalidateQuotaAndTrends = () => {
+    void queryClient.invalidateQueries({
+      queryKey: MODEL_QUOTA_OVERRIDES_QUERY_KEY,
+    });
+    void queryClient.invalidateQueries({
+      predicate: (query) =>
+        Array.isArray(query.queryKey) &&
+        query.queryKey.some((part) => part === 'GetFleetAvailabilityTrends'),
+    });
+  };
+
   const setOverrideMutation = useMutation({
     mutationFn: ({
       model,
@@ -37,20 +48,12 @@ export const useModelQuotaOverrides = () => {
       model: string;
       overriddenExpectedQuantity: number;
     }) => client.SetModelQuotaOverride({ model, overriddenExpectedQuantity }),
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: MODEL_QUOTA_OVERRIDES_QUERY_KEY,
-      });
-    },
+    onSettled: invalidateQuotaAndTrends,
   });
 
   const deleteOverrideMutation = useMutation({
     mutationFn: (model: string) => client.DeleteModelQuotaOverride({ model }),
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: MODEL_QUOTA_OVERRIDES_QUERY_KEY,
-      });
-    },
+    onSettled: invalidateQuotaAndTrends,
   });
 
   return {

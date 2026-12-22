@@ -13,13 +13,50 @@
 // limitations under the License.
 
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
-import { ListSupportRiskIncidentsRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  ListSupportRiskIncidentsRequest,
+  SupportRiskIncident,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+
+export const getIncidentEffectiveModel = (
+  incident: Pick<SupportRiskIncident, 'model' | 'heuristicModel'>,
+): string => incident.model.trim() || incident.heuristicModel.trim();
 
 export const useSupportRiskIncidents = (
   request: ListSupportRiskIncidentsRequest = {},
+  options?: { readonly enabled?: boolean },
 ) => {
   const client = useFleetConsoleClient();
-  return useQuery(client.ListSupportRiskIncidents.query(request));
+  return useQuery({
+    ...client.ListSupportRiskIncidents.query(request),
+    enabled: options?.enabled ?? true,
+  });
+};
+
+export const useModelSupportRiskIncidents = (model?: string) => {
+  const normalized = model?.trim().toLowerCase() ?? '';
+  const query = useSupportRiskIncidents({}, { enabled: Boolean(normalized) });
+
+  const incidents = useMemo(
+    () =>
+      normalized
+        ? (query.data?.incidents ?? []).filter(
+            (inc) =>
+              getIncidentEffectiveModel(inc).toLowerCase() === normalized,
+          )
+        : [],
+    [normalized, query.data?.incidents],
+  );
+
+  const hasExplicitSupportRisk = useMemo(
+    () =>
+      Boolean(normalized) &&
+      incidents.some((inc) => inc.model.trim().toLowerCase() === normalized),
+    [incidents, normalized],
+  );
+
+  return { ...query, incidents, hasExplicitSupportRisk };
 };

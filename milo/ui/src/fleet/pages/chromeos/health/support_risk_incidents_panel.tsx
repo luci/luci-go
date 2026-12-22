@@ -28,12 +28,16 @@ import {
   Typography,
 } from '@mui/material';
 
+import { EntityTriggerButton } from '@/fleet/components/entity_details_modal';
 import { HealthTooltip } from '@/fleet/components/health/health_tooltip';
 import { getBugUrl } from '@/fleet/components/repair_queue/utils';
 import { StatusPill } from '@/fleet/components/status_pill/status_pill';
 import { elevations, fleetColors, radii } from '@/fleet/theme/tokens';
 
-import { useSupportRiskIncidents } from './use_support_risk_incidents';
+import {
+  getIncidentEffectiveModel,
+  useSupportRiskIncidents,
+} from './use_support_risk_incidents';
 
 export interface SupportRiskIncidentsPanelProps {
   onShowModel?: (model: string) => void;
@@ -155,10 +159,9 @@ export const SupportRiskIncidentsPanel = ({
           <List dense sx={{ p: 0 }}>
             {incidents.map((incident) => {
               const explicitModel = incident.model.trim();
-              const heuristicModel = incident.heuristicModel.trim();
-              const effectiveModel = explicitModel || heuristicModel;
+              const effectiveModel = getIncidentEffectiveModel(incident);
               const isHeuristicModel =
-                !explicitModel && Boolean(heuristicModel);
+                !explicitModel && Boolean(effectiveModel);
 
               return (
                 <ListItem
@@ -209,7 +212,16 @@ export const SupportRiskIncidentsPanel = ({
                         color="text.secondary"
                         sx={{ fontSize: 12 }}
                       >
-                        Model: <b>{effectiveModel || '—'}</b>
+                        Model:{' '}
+                        {effectiveModel ? (
+                          <EntityTriggerButton
+                            entityType="model"
+                            value={effectiveModel}
+                            bold
+                          />
+                        ) : (
+                          <b>—</b>
+                        )}
                       </Typography>
                       {isHeuristicModel && (
                         <HealthTooltip

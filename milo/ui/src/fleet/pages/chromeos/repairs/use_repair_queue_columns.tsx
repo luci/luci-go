@@ -21,6 +21,7 @@ import { useMemo } from 'react';
 import { useFeatureFlag } from '@/common/feature_flags';
 import { labelValuesToString } from '@/fleet/components/device_table/dimensions';
 import { EllipsisTooltip } from '@/fleet/components/ellipsis_tooltip';
+import { EntityCellLink } from '@/fleet/components/entity_details_modal';
 import { AssigneeCell } from '@/fleet/components/repair_queue/assignee_cell';
 import { HealthPairCell } from '@/fleet/components/repair_queue/health_metric_cell';
 import { getRepairQueueRank } from '@/fleet/components/repair_queue/pinned_rows';
@@ -186,8 +187,8 @@ export const useRepairQueueColumns = ({
         minSize: 70,
         maxSize: 700,
         enableSorting: false,
-        Cell: ({ cell }: FC_CellProps<RepairQueueRow>) => (
-          <EllipsisTooltip>{cell.getValue<string>()}</EllipsisTooltip>
+        Cell: ({ row }: FC_CellProps<RepairQueueRow>) => (
+          <EntityCellLink entityType="pool" value={row.original.pools} />
         ),
       },
       {
@@ -199,7 +200,7 @@ export const useRepairQueueColumns = ({
         maxSize: 700,
         enableSorting: false,
         Cell: ({ cell }: FC_CellProps<RepairQueueRow>) => (
-          <EllipsisTooltip>{cell.getValue<string>()}</EllipsisTooltip>
+          <EntityCellLink entityType="model" value={cell.getValue<string>()} />
         ),
       },
       {

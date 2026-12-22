@@ -21,23 +21,10 @@ import {
 } from '@/fleet/components/health/health_slice_card_shell';
 import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
 import { combineAipFiltersWithParentheses } from '@/fleet/utils/search_param';
-import {
-  HealthSlice,
-  TrendlineGrouping,
-  TrendlineMetricType,
-} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import { HealthSlice } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { BaselineChip } from './baseline_chip';
-import {
-  buildChromeOsBreakdownViewModel,
-  convertProtoCountsToBreakdown,
-  EMPTY_CHROMEOS_BREAKDOWN,
-} from './state_breakdown';
-import {
-  getHourAlignedTimeWindow,
-  RECENT_HOURS_WINDOW,
-} from './time_window_utils';
-import { useFleetAvailabilityTrends } from './use_fleet_availability_trends';
+import { useChromeOsHealthSnapshot } from './use_chromeos_health_snapshot';
 
 export interface HealthSliceItemProps {
   readonly slice: HealthSlice;
@@ -104,67 +91,11 @@ export const HealthSliceItem = ({
     return (globalFilter ?? '').trim() === (sliceFilter ?? '').trim();
   }, [explicitIsSelected, globalFilter, sliceFilter]);
 
-  const queryRequest = useMemo(() => {
-    const { startTime, endTime } =
-      getHourAlignedTimeWindow(RECENT_HOURS_WINDOW);
-    return {
-      grouping: TrendlineGrouping.GROUP_BY_OVERALL,
-      startTime,
-      endTime,
+  const { pct, isAvailability, breakdownViewModel, isLoading, isError } =
+    useChromeOsHealthSnapshot({
       filter: effectiveFilter,
-    };
-  }, [effectiveFilter]);
-
-  const {
-    data: trendsData,
-    isLoading,
-    isError,
-  } = useFleetAvailabilityTrends(queryRequest);
-
-  const points = useMemo(
-    () => trendsData?.series?.[0]?.points ?? [],
-    [trendsData?.series],
-  );
-
-  // Take freshest point in trendline.
-  const activePoint = useMemo(
-    () =>
-      points.length > 0
-        ? points.reduce((freshest, point) =>
-            (point.timestamp ?? '') > (freshest.timestamp ?? '')
-              ? point
-              : freshest,
-          )
-        : undefined,
-    [points],
-  );
-
-  const pct = useMemo(() => {
-    if (!activePoint || Number.isNaN(activePoint.value)) return undefined;
-    return activePoint.value * 100;
-  }, [activePoint]);
-
-  const stateBreakdown = useMemo(
-    () =>
-      convertProtoCountsToBreakdown(activePoint?.stateCounts) ??
-      EMPTY_CHROMEOS_BREAKDOWN,
-    [activePoint?.stateCounts],
-  );
-
-  const isAvailability =
-    trendsData?.metricType === TrendlineMetricType.AVAILABILITY;
-
-  const breakdownViewModel = useMemo(
-    () =>
-      buildChromeOsBreakdownViewModel({
-        title: slice.name,
-        breakdown: stateBreakdown,
-        availabilityPct: isAvailability ? pct : undefined,
-        healthPct: !isAvailability ? pct : undefined,
-        baseFilter: effectiveFilter,
-      }),
-    [slice.name, stateBreakdown, isAvailability, pct, effectiveFilter],
-  );
+      title: slice.name,
+    });
 
   const deviceListUrl = `/ui/fleet/p/chromeos/devices${
     effectiveFilter

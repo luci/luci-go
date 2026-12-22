@@ -115,3 +115,11 @@ export const calculate24hDelta = (
     trend,
   };
 };
+
+export const formatDeltaLabel = (
+  delta: DeltaCalculationResult,
+): string | undefined => {
+  if (delta.trend === 'down') return `-${delta.healthDrop.toFixed(1)}%`;
+  if (delta.trend === 'up') return `+${delta.healthGain.toFixed(1)}%`;
+  return undefined;
+};
