@@ -25,6 +25,7 @@ import {
   listDashboardCollectionsQueryKey,
   TypedDashboardCollectionOperation,
   useGetDashboardCollection,
+  useUndeleteDashboardCollection,
   useUpdateDashboardCollection,
 } from '@/crystal_ball/hooks/use_dashboard_collection_api';
 import { useGetDashboardState } from '@/crystal_ball/hooks/use_dashboard_state_api';
@@ -32,6 +33,7 @@ import {
   COLLECTION_TAB_PARAM,
   CollectionPage,
 } from '@/crystal_ball/pages/collection_page';
+import type { ShareCollectionDialogProps } from '@/crystal_ball/pages/collection_page/share_collection_dialog';
 import type { DashboardViewProps } from '@/crystal_ball/pages/dashboard_page/dashboard_view';
 import {
   createMockErrorResult,
@@ -45,6 +47,7 @@ import {
   DashboardCollectionTab,
   DashboardState,
   GetDashboardStateRequest,
+  UndeleteDashboardCollectionRequest,
   UpdateDashboardCollectionRequest,
 } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
 
@@ -56,8 +59,20 @@ jest.mock('react-router', () => ({
 jest.mock('@/crystal_ball/hooks/use_dashboard_collection_api', () => ({
   ...jest.requireActual('@/crystal_ball/hooks/use_dashboard_collection_api'),
   useGetDashboardCollection: jest.fn(),
+  useUndeleteDashboardCollection: jest.fn(),
   useUpdateDashboardCollection: jest.fn(),
 }));
+
+const mockShareDialog = jest.fn();
+jest.mock(
+  '@/crystal_ball/pages/collection_page/share_collection_dialog',
+  () => ({
+    ShareCollectionDialog: (props: ShareCollectionDialogProps) => {
+      mockShareDialog(props);
+      return props.open ? <div data-testid="share-dialog" /> : null;
+    },
+  }),
+);
 
 const mockInvalidateQueries = jest.fn().mockResolvedValue(undefined);
 const mockSetQueriesData = jest.fn();
@@ -185,6 +200,9 @@ describe('<CollectionPage />', () => {
     jest.mocked(useParams).mockReturnValue({ collectionId: 'col1' });
     jest
       .mocked(useUpdateDashboardCollection)
+      .mockReturnValue(createMockMutationResult({ mutateAsync: jest.fn() }));
+    jest
+      .mocked(useUndeleteDashboardCollection)
       .mockReturnValue(createMockMutationResult({ mutateAsync: jest.fn() }));
     jest
       .mocked(useGetDashboardState)
@@ -731,6 +749,212 @@ describe('<CollectionPage />', () => {
     expect(screen.queryByTestId('collection-dialog')).not.toBeInTheDocument();
   });
 
+  describe('sharing', () => {
+    function lastShareProps(): ShareCollectionDialogProps {
+      return mockShareDialog.mock.calls.slice(-1)[0][0];
+    }
+
+    function openShare() {
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      renderPage();
+      fireEvent.click(
+        screen.getByRole('button', { name: COMMON_MESSAGES.SHARE_COLLECTION }),
+      );
+    }
+
+    it('opens the share dialog from the tab strip', () => {
+      openShare();
+      expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+      expect(lastShareProps().collection).toBe(collection);
+      expect(lastShareProps().errorMsg).toBe('');
+    });
+
+    it('saves the new visibility with the etag and closes', async () => {
+      const saved = DashboardCollection.fromPartial({
+        ...collection,
+        publiclyViewable: true,
+        etag: 'etag-2',
+      });
+      const mutateAsync = jest.fn().mockResolvedValue({ response: saved });
+      jest
+        .mocked(useUpdateDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      openShare();
+
+      await act(async () => lastShareProps().onApply(true));
+
+      expect(mutateAsync).toHaveBeenCalledWith(
+        UpdateDashboardCollectionRequest.fromPartial({
+          dashboardCollection: {
+            etag: 'etag-1',
+            name: 'dashboardCollections/col1',
+            publiclyViewable: true,
+          },
+          updateMask: ['publiclyViewable'],
+        }),
+      );
+      expect(mockSetQueriesData).toHaveBeenCalledWith(
+        {
+          queryKey: getDashboardCollectionQueryKey('dashboardCollections/col1'),
+        },
+        saved,
+      );
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: listDashboardCollectionsQueryKey(),
+      });
+      expect(screen.getByText('Collection is now public')).toBeInTheDocument();
+      expect(screen.queryByTestId('share-dialog')).not.toBeInTheDocument();
+    });
+
+    it('confirms making the collection private', async () => {
+      const mutateAsync = jest.fn().mockResolvedValue({});
+      jest
+        .mocked(useUpdateDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      openShare();
+
+      await act(async () => lastShareProps().onApply(false));
+
+      expect(mutateAsync).toHaveBeenCalledWith(
+        UpdateDashboardCollectionRequest.fromPartial({
+          dashboardCollection: {
+            etag: 'etag-1',
+            name: 'dashboardCollections/col1',
+            publiclyViewable: false,
+          },
+          updateMask: ['publiclyViewable'],
+        }),
+      );
+      expect(screen.getByText('Collection is now private')).toBeInTheDocument();
+    });
+
+    it('keeps the dialog open with the error when sharing fails', async () => {
+      jest.mocked(useUpdateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockRejectedValue(new Error('Not owner')),
+        }),
+      );
+      openShare();
+
+      await act(async () => lastShareProps().onApply(true));
+
+      expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+      expect(lastShareProps().errorMsg).toBe('Not owner');
+    });
+
+    it('closes when dismissed, but not while saving', () => {
+      openShare();
+      act(() => lastShareProps().onClose());
+      expect(screen.queryByTestId('share-dialog')).not.toBeInTheDocument();
+    });
+
+    it('ignores dismissal while saving', () => {
+      jest
+        .mocked(useUpdateDashboardCollection)
+        .mockReturnValue(
+          Object.assign(
+            createMockMutationResult<
+              TypedDashboardCollectionOperation,
+              UpdateDashboardCollectionRequest
+            >({ mutateAsync: jest.fn() }),
+            PENDING,
+          ),
+        );
+      openShare();
+      expect(lastShareProps().isPending).toBe(true);
+      act(() => lastShareProps().onClose());
+      expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+    });
+  });
+
+  describe('restoring', () => {
+    const deleted = DashboardCollection.fromPartial({
+      ...collection,
+      deleteTime: '2026-12-01T00:00:00Z',
+    });
+
+    it('restores a deleted collection', async () => {
+      const restored = DashboardCollection.fromPartial({
+        ...collection,
+        etag: 'etag-2',
+      });
+      const mutateAsync = jest.fn().mockResolvedValue({ response: restored });
+      jest
+        .mocked(useUndeleteDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(deleted));
+      renderPage();
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: COMMON_MESSAGES.RESTORE }),
+        );
+      });
+
+      expect(mutateAsync).toHaveBeenCalledWith(
+        UndeleteDashboardCollectionRequest.fromPartial({
+          etag: 'etag-1',
+          name: 'dashboardCollections/col1',
+        }),
+      );
+      expect(mockSetQueriesData).toHaveBeenCalledWith(
+        {
+          queryKey: getDashboardCollectionQueryKey('dashboardCollections/col1'),
+        },
+        restored,
+      );
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: listDashboardCollectionsQueryKey(),
+      });
+      expect(screen.getByText('Collection restored')).toBeInTheDocument();
+    });
+
+    it('shows restore errors', async () => {
+      jest.mocked(useUndeleteDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn().mockRejectedValue(new Error('Purged')),
+        }),
+      );
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(deleted));
+      renderPage();
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: COMMON_MESSAGES.RESTORE }),
+        );
+      });
+
+      expect(screen.getByText('Purged')).toBeInTheDocument();
+    });
+
+    it('disables Restore while restoring', () => {
+      jest
+        .mocked(useUndeleteDashboardCollection)
+        .mockReturnValue(
+          Object.assign(
+            createMockMutationResult<
+              TypedDashboardCollectionOperation,
+              UndeleteDashboardCollectionRequest
+            >({ mutateAsync: jest.fn() }),
+            PENDING,
+          ),
+        );
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(deleted));
+      renderPage();
+      expect(
+        screen.getByRole('button', { name: COMMON_MESSAGES.RESTORE }),
+      ).toBeDisabled();
+    });
+  });
+
   it('treats an invalid collection ID as not found without querying', () => {
     jest.mocked(useParams).mockReturnValue({
       collectionId: '../dashboardStates/d1',
@@ -816,5 +1040,234 @@ describe('<CollectionPage />', () => {
       true,
     );
     expect(isSame?.(at('/ui/crystal-ball/dashboards/d1', ''))).toBe(false);
+  });
+
+  describe('in-flight saves', () => {
+    function deferred() {
+      let resolve: (value: unknown) => void = () => {};
+      const promise = new Promise((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    }
+
+    function lastShare(): ShareCollectionDialogProps {
+      return mockShareDialog.mock.calls.slice(-1)[0][0];
+    }
+
+    function openShare() {
+      fireEvent.click(
+        screen.getByRole('button', { name: COMMON_MESSAGES.SHARE_COLLECTION }),
+      );
+    }
+
+    it('ignores a second Apply and dismissal while sharing', async () => {
+      const save = deferred();
+      const mutateAsync = jest.fn(() => save.promise);
+      jest
+        .mocked(useUpdateDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      renderPage();
+      openShare();
+
+      act(() => {
+        void lastShare().onApply(true);
+        void lastShare().onApply(true);
+      });
+      act(() => lastShare().onClose());
+
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+      await act(async () => save.resolve({}));
+      expect(screen.queryByTestId('share-dialog')).not.toBeInTheDocument();
+    });
+
+    it('ignores a second Restore while restoring', async () => {
+      const restore = deferred();
+      const mutateAsync = jest.fn(() => restore.promise);
+      jest
+        .mocked(useUndeleteDashboardCollection)
+        .mockReturnValue(createMockMutationResult({ mutateAsync }));
+      jest.mocked(useGetDashboardCollection).mockReturnValue(
+        createMockQueryResult(
+          DashboardCollection.fromPartial({
+            ...collection,
+            deleteTime: '2026-12-01T00:00:00Z',
+          }),
+        ),
+      );
+      renderPage();
+      const button = screen.getByRole('button', {
+        name: COMMON_MESSAGES.RESTORE,
+      });
+
+      act(() => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      await act(async () => restore.resolve({}));
+    });
+
+    it('drops a share result after moving to another collection', async () => {
+      const save = deferred();
+      jest.mocked(useUpdateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn(() => save.promise),
+        }),
+      );
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      const { rerender } = renderPage();
+      openShare();
+      act(() => {
+        void lastShare().onApply(true);
+      });
+
+      jest.mocked(useParams).mockReturnValue({ collectionId: 'col2' });
+      rerender(
+        <MemoryRouter>
+          <ToastProvider>
+            <CollectionPage />
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+      expect(screen.queryByTestId('share-dialog')).not.toBeInTheDocument();
+      await act(async () => save.resolve({}));
+
+      expect(
+        screen.queryByText('Collection is now public'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('drops a share error after moving to another collection', async () => {
+      let reject: (reason: unknown) => void = () => {};
+      jest.mocked(useUpdateDashboardCollection).mockReturnValue(
+        createMockMutationResult({
+          mutateAsync: jest.fn(
+            () =>
+              new Promise((_, r) => {
+                reject = r;
+              }),
+          ),
+        }),
+      );
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      const { rerender } = renderPage();
+      openShare();
+      act(() => {
+        void lastShare().onApply(true);
+      });
+
+      jest.mocked(useParams).mockReturnValue({ collectionId: 'col2' });
+      rerender(
+        <MemoryRouter>
+          <ToastProvider>
+            <CollectionPage />
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+      await act(async () => reject(new Error('Too late')));
+
+      openShare();
+      expect(lastShare().errorMsg).toBe('');
+    });
+
+    it.each([
+      [
+        'result',
+        (d: { resolve: (v: unknown) => void }) => d.resolve({}),
+        'Collection restored',
+      ],
+      [
+        'error',
+        (d: { reject: (v: unknown) => void }) =>
+          d.reject(new Error('Too late')),
+        'Too late',
+      ],
+    ])(
+      'drops a restore %s after moving to another collection',
+      async (_, settle, text) => {
+        let resolve: (value: unknown) => void = () => {};
+        let reject: (reason: unknown) => void = () => {};
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        jest
+          .mocked(useUndeleteDashboardCollection)
+          .mockReturnValue(
+            createMockMutationResult({ mutateAsync: jest.fn(() => promise) }),
+          );
+        jest.mocked(useGetDashboardCollection).mockReturnValue(
+          createMockQueryResult(
+            DashboardCollection.fromPartial({
+              ...collection,
+              deleteTime: '2026-12-01T00:00:00Z',
+            }),
+          ),
+        );
+        const { rerender } = renderPage();
+        act(() => {
+          fireEvent.click(
+            screen.getByRole('button', { name: COMMON_MESSAGES.RESTORE }),
+          );
+        });
+
+        jest.mocked(useParams).mockReturnValue({ collectionId: 'col2' });
+        rerender(
+          <MemoryRouter>
+            <ToastProvider>
+              <CollectionPage />
+            </ToastProvider>
+          </MemoryRouter>,
+        );
+        await act(async () => {
+          settle({ reject, resolve });
+          await promise.catch(() => {});
+        });
+
+        expect(screen.queryByText(text)).not.toBeInTheDocument();
+      },
+    );
+
+    it('closes the share dialog when the collection is deleted', () => {
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      const { rerender } = renderPage();
+      openShare();
+      expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+      const page = (
+        <MemoryRouter>
+          <ToastProvider>
+            <CollectionPage />
+          </ToastProvider>
+        </MemoryRouter>
+      );
+
+      jest.mocked(useGetDashboardCollection).mockReturnValue(
+        createMockQueryResult(
+          DashboardCollection.fromPartial({
+            ...collection,
+            deleteTime: '2026-12-01T00:00:00Z',
+          }),
+        ),
+      );
+      rerender(page);
+      jest
+        .mocked(useGetDashboardCollection)
+        .mockReturnValue(createMockQueryResult(collection));
+      rerender(page);
+
+      expect(screen.queryByTestId('share-dialog')).not.toBeInTheDocument();
+    });
   });
 });

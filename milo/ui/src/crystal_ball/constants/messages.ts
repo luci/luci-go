@@ -116,6 +116,8 @@ export enum COMMON_MESSAGES {
   REPLACE_FILTERS = 'Replace all filters',
   SELECT_VALUES = 'Select values',
   SERIES = 'Series',
+  RESTORE = 'Restore',
+  SHARE_COLLECTION = 'Share Collection',
   SHARE_DASHBOARD = 'Share Dashboard',
   SHOW_MORE = 'Show More',
   SUGGESTIONS_CACHE_WARNING = 'Suggestions fallback to an unfiltered 7-day cache if a live lookup takes too long. ' +

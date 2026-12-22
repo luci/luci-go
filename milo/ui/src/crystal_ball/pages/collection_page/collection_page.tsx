@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Edit as EditIcon } from '@mui/icons-material';
+import { Edit as EditIcon, Share as ShareIcon } from '@mui/icons-material';
 import {
   Alert,
   Box,
@@ -26,7 +26,14 @@ import {
   Typography,
 } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link as RouterLink, matchPath, useParams } from 'react-router';
 
 import {
@@ -41,9 +48,11 @@ import {
   getDashboardCollectionQueryKey,
   listDashboardCollectionsQueryKey,
   useGetDashboardCollection,
+  useUndeleteDashboardCollection,
   useUpdateDashboardCollection,
 } from '@/crystal_ball/hooks/use_dashboard_collection_api';
 import { useGetDashboardState } from '@/crystal_ball/hooks/use_dashboard_state_api';
+import { ShareCollectionDialog } from '@/crystal_ball/pages/collection_page/share_collection_dialog';
 import {
   DashboardView,
   DashboardViewEmbedding,
@@ -61,7 +70,9 @@ import {
   useSyncedSearchParams,
 } from '@/generic_libs/hooks/synced_search_params';
 import {
+  DashboardCollection,
   DashboardCollectionTab,
+  UndeleteDashboardCollectionRequest,
   UpdateDashboardCollectionRequest,
 } from '@/proto/go.chromium.org/luci/crystal_ball/api/perf_service.pb';
 
@@ -144,11 +155,13 @@ function CollectionTabStrip({
   activeId,
   onEdit,
   onSelect,
+  onShare,
   tabs,
 }: {
   activeId: string;
   onEdit: () => void;
   onSelect: (dashboardId: string) => void;
+  onShare: () => void;
   tabs: readonly DashboardCollectionTab[];
 }) {
   return (
@@ -178,6 +191,14 @@ function CollectionTabStrip({
         })}
       </Tabs>
       <EditCollectionButton onClick={onEdit} />
+      <Button
+        onClick={onShare}
+        size="small"
+        startIcon={<ShareIcon />}
+        sx={{ flexShrink: 0, textTransform: 'none' }}
+      >
+        {COMMON_MESSAGES.SHARE_COLLECTION}
+      </Button>
     </Box>
   );
 }
@@ -217,13 +238,36 @@ function CollectionStatus({
  */
 export function CollectionPage() {
   const { collectionId = '' } = useParams();
+  // Keyed so that navigating between collections starts from fresh state
+  // rather than carrying dialogs, errors, or in-flight saves across.
+  return (
+    <CollectionPageContent collectionId={collectionId} key={collectionId} />
+  );
+}
+
+function CollectionPageContent({ collectionId }: { collectionId: string }) {
   const [searchParams, setSearchParams] = useSyncedSearchParams();
   const queryClient = useQueryClient();
   const { showSuccessToast } = useToast();
   const [editOpen, setEditOpen] = useState(false);
   const [editError, setEditError] = useState('');
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareError, setShareError] = useState('');
+  const [restoreError, setRestoreError] = useState('');
   const { mutateAsync: updateCollection, isPending: isSaving } =
     useUpdateDashboardCollection();
+  const { mutateAsync: undeleteCollection, isPending: isRestoring } =
+    useUndeleteDashboardCollection();
+  // Synchronous in-flight guards: isPending only updates on a later render.
+  const sharingRef = useRef(false);
+  const restoringRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isValidId = COLLECTION_ID_PATTERN.test(collectionId);
 
@@ -285,6 +329,26 @@ export function CollectionPage() {
     setEditOpen(true);
   }, []);
 
+  /**
+   * Writes a saved collection into the cache right away, so the page and the
+   * next change use the new etag without waiting for a refetch.
+   */
+  const cacheSaved = useCallback(
+    (name: string, saved: DashboardCollection | undefined) => {
+      // gapi query keys extend this prefix, hence setQueriesData.
+      const queryKey = getDashboardCollectionQueryKey(name);
+      if (saved) {
+        queryClient.setQueriesData({ queryKey }, saved);
+      } else {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      void queryClient.invalidateQueries({
+        queryKey: listDashboardCollectionsQueryKey(),
+      });
+    },
+    [queryClient],
+  );
+
   const handleSave = useCallback(
     async (data: CollectionFormData) => {
       if (!collection) return;
@@ -301,26 +365,83 @@ export function CollectionPage() {
             updateMask: ['displayName', 'description', 'collectionContent'],
           }),
         );
-        // Write the saved collection into the cache right away, so the page
-        // and the next edit use the new etag without waiting for a refetch.
-        // gapi query keys extend this prefix, hence setQueriesData.
-        const collectionKey = getDashboardCollectionQueryKey(collection.name);
-        if (op.response) {
-          queryClient.setQueriesData({ queryKey: collectionKey }, op.response);
-        } else {
-          void queryClient.invalidateQueries({ queryKey: collectionKey });
-        }
-        void queryClient.invalidateQueries({
-          queryKey: listDashboardCollectionsQueryKey(),
-        });
+        cacheSaved(collection.name, op.response);
         showSuccessToast('Collection saved');
         setEditOpen(false);
       } catch (e) {
         setEditError(formatApiError(e));
       }
     },
-    [collection, queryClient, showSuccessToast, updateCollection],
+    [cacheSaved, collection, showSuccessToast, updateCollection],
   );
+
+  const openShare = useCallback(() => {
+    setShareError('');
+    setShareOpen(true);
+  }, []);
+
+  const handleShare = useCallback(
+    async (publiclyViewable: boolean) => {
+      if (!collection || sharingRef.current) return;
+      sharingRef.current = true;
+      setShareError('');
+      try {
+        const op = await updateCollection(
+          UpdateDashboardCollectionRequest.fromPartial({
+            dashboardCollection: {
+              etag: collection.etag,
+              name: collection.name,
+              publiclyViewable,
+            },
+            updateMask: ['publiclyViewable'],
+          }),
+        );
+        cacheSaved(collection.name, op.response);
+        if (!mountedRef.current) return;
+        showSuccessToast(
+          publiclyViewable
+            ? 'Collection is now public'
+            : 'Collection is now private',
+        );
+        setShareOpen(false);
+      } catch (e) {
+        if (mountedRef.current) setShareError(formatApiError(e));
+      } finally {
+        sharingRef.current = false;
+      }
+    },
+    [cacheSaved, collection, showSuccessToast, updateCollection],
+  );
+
+  const handleRestore = useCallback(async () => {
+    if (!collection || restoringRef.current) return;
+    restoringRef.current = true;
+    setRestoreError('');
+    try {
+      const op = await undeleteCollection(
+        UndeleteDashboardCollectionRequest.fromPartial({
+          etag: collection.etag,
+          name: collection.name,
+        }),
+      );
+      cacheSaved(collection.name, op.response);
+      if (mountedRef.current) showSuccessToast('Collection restored');
+    } catch (e) {
+      if (mountedRef.current) setRestoreError(formatApiError(e));
+    } finally {
+      restoringRef.current = false;
+    }
+  }, [cacheSaved, collection, showSuccessToast, undeleteCollection]);
+
+  // The share dialog only renders next to a live tab; close it when the
+  // collection becomes deleted or empty so it doesn't reopen later.
+  const canShare = isShowable && !!activeId;
+  useEffect(() => {
+    if (!canShare) {
+      setShareOpen(false);
+      setShareError('');
+    }
+  }, [canShare]);
 
   const title = collection?.displayName || collectionId;
   // Link the breadcrumb to the first tab explicitly, so following it doesn't
@@ -369,6 +490,7 @@ export function CollectionPage() {
           activeId={activeId}
           onEdit={openEditor}
           onSelect={selectTab}
+          onShare={openShare}
           tabs={tabs}
         />
       ),
@@ -380,6 +502,7 @@ export function CollectionPage() {
       description,
       firstTabId,
       openEditor,
+      openShare,
       selectTab,
       tabs,
       title,
@@ -429,7 +552,26 @@ export function CollectionPage() {
   if (collection.deleteTime) {
     return (
       <CollectionStatus title={<Typography variant="h6">{title}</Typography>}>
-        <Alert severity="warning">{COMMON_MESSAGES.COLLECTION_DELETED}</Alert>
+        <Alert
+          action={
+            <Button
+              color="inherit"
+              disabled={isRestoring}
+              onClick={handleRestore}
+              size="small"
+            >
+              {COMMON_MESSAGES.RESTORE}
+            </Button>
+          }
+          severity="warning"
+        >
+          {COMMON_MESSAGES.COLLECTION_DELETED}
+        </Alert>
+        {restoreError && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {restoreError}
+          </Alert>
+        )}
       </CollectionStatus>
     );
   }
@@ -469,6 +611,16 @@ export function CollectionPage() {
         embedding={embedding}
       />
       {editor}
+      <ShareCollectionDialog
+        collection={collection}
+        errorMsg={shareError}
+        isPending={isSaving}
+        onApply={handleShare}
+        onClose={() => {
+          if (!isSaving && !sharingRef.current) setShareOpen(false);
+        }}
+        open={shareOpen}
+      />
     </>
   );
 }
