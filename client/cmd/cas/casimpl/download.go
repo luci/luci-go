@@ -17,6 +17,7 @@ package casimpl
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,6 @@ import (
 	"go.chromium.org/luci/common/data/text/units"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/system/filesystem"
 	"go.chromium.org/luci/common/system/signals"
 )
 
@@ -57,8 +57,8 @@ func checkContained(root, target string) error {
 	return nil
 }
 
-// validateOutputPath validates that a path from a CAS tree is relative and
-// resolves strictly within root.
+// validateOutputPath validates that a path from a CAS tree is relative,
+// resolves strictly within root, and matches output.Path when set.
 func validateOutputPath(root, p string, output *client.TreeOutput) error {
 	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" || (len(p) > 0 && os.IsPathSeparator(p[0])) {
 		return errors.Fmt("path %q is absolute or contains volume name", p)
@@ -70,7 +70,52 @@ func validateOutputPath(root, p string, output *client.TreeOutput) error {
 	if output != nil && !output.IsEmptyDirectory && clean == "." {
 		return errors.Fmt("file path %q resolves to destination root %q", p, root)
 	}
+	if output != nil && output.Path != "" && output.Path != p {
+		return errors.Fmt("mismatched output path %q for key %q", output.Path, p)
+	}
 	return nil
+}
+
+// removeExistingNonDir removes a pre-existing file or symlink at relPath under
+// root. It refuses to remove directories so a tree entry cannot replace a
+// directory created by createDirectories, including via case-folding aliases.
+func removeExistingNonDir(root *os.Root, relPath string) error {
+	fi, err := root.Lstat(relPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		return errors.Fmt("path %q is a directory", relPath)
+	}
+	return root.Remove(relPath)
+}
+
+func copyFileInRoot(root *os.Root, dstRel, srcRel string, mode os.FileMode) (err error) {
+	in, err := root.Open(srcRel)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := in.Close(); err == nil {
+			err = cerr
+		}
+	}()
+
+	out, err := root.OpenFile(dstRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+	}()
+
+	_, err = io.Copy(out, in)
+	return err
 }
 
 // CmdDownload returns an object for the `download` subcommand.
@@ -156,7 +201,7 @@ func (r *downloadRun) parse(a subcommands.Application, args []string) error {
 	return nil
 }
 
-func createDirectories(ctx context.Context, root string, outputs map[string]*client.TreeOutput) error {
+func createDirectories(ctx context.Context, root *os.Root, outputs map[string]*client.TreeOutput) error {
 	logger := logging.Get(ctx)
 
 	start := time.Now()
@@ -167,7 +212,7 @@ func createDirectories(ctx context.Context, root string, outputs map[string]*cli
 	for path, output := range outputs {
 		var dir string
 		if output.IsEmptyDirectory {
-			dir = path
+			dir = filepath.Clean(path)
 		} else {
 			dir = filepath.Dir(path)
 		}
@@ -177,7 +222,11 @@ func createDirectories(ctx context.Context, root string, outputs map[string]*cli
 				break
 			}
 			dirset[dir] = struct{}{}
-			dir = filepath.Dir(dir)
+			next := filepath.Dir(dir)
+			if next == dir {
+				break
+			}
+			dir = next
 		}
 	}
 
@@ -191,17 +240,27 @@ func createDirectories(ctx context.Context, root string, outputs map[string]*cli
 	logger.Infof("preprocess took %s", time.Since(start))
 	start = time.Now()
 
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return errors.Fmt("failed to create root dir: %w", err)
-	}
-
+	rootDir := root.Name()
 	for _, dir := range dirs {
-		target := filepath.Join(root, dir)
-		if err := checkContained(root, target); err != nil {
-			return errors.Fmt("directory path %q escapes root %q: %w", dir, root, err)
+		target := filepath.Join(rootDir, dir)
+		if err := checkContained(rootDir, target); err != nil {
+			return errors.Fmt("directory path %q escapes root %q: %w", dir, rootDir, err)
 		}
-		if err := os.Mkdir(target, 0o700); err != nil && !os.IsExist(err) {
-			return errors.Fmt("failed to create directory: %w", err)
+		err := root.Mkdir(dir, 0o700)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return errors.Fmt("failed to create directory %q: %w", dir, err)
+		}
+		// Reject pre-existing symlinks and non-directories instead of
+		// traversing through them on subsequent operations.
+		fi, lerr := root.Lstat(dir)
+		if lerr != nil {
+			return errors.Fmt("failed to lstat existing directory %q: %w", dir, lerr)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			return errors.Fmt("path %q exists and is not a directory", dir)
 		}
 	}
 
@@ -210,25 +269,26 @@ func createDirectories(ctx context.Context, root string, outputs map[string]*cli
 	return nil
 }
 
-func copyFiles(ctx context.Context, dsts []*client.TreeOutput, srcs map[digest.Digest]*client.TreeOutput, root string) error {
+func copyFiles(ctx context.Context, dsts []*client.TreeOutput, srcs map[digest.Digest]*client.TreeOutput, root *os.Root) error {
 	eg, _ := errgroup.WithContext(ctx)
 
 	// limit the number of concurrent I/O operations.
 	ch := make(chan struct{}, runtime.NumCPU())
 
+	rootDir := root.Name()
 	for _, dst := range dsts {
 		src, ok := srcs[dst.Digest]
 		if !ok || src == nil {
 			return errors.Fmt("missing source file for digest %s", dst.Digest)
 		}
 
-		srcPath := filepath.Join(root, src.Path)
-		dstPath := filepath.Join(root, dst.Path)
-		if err := checkContained(root, srcPath); err != nil {
-			return errors.Fmt("source file path %q escapes root %q: %w", src.Path, root, err)
+		srcPath := filepath.Join(rootDir, src.Path)
+		dstPath := filepath.Join(rootDir, dst.Path)
+		if err := checkContained(rootDir, srcPath); err != nil {
+			return errors.Fmt("source file path %q escapes root %q: %w", src.Path, rootDir, err)
 		}
-		if err := checkContained(root, dstPath); err != nil {
-			return errors.Fmt("destination file path %q escapes root %q: %w", dst.Path, root, err)
+		if err := checkContained(rootDir, dstPath); err != nil {
+			return errors.Fmt("destination file path %q escapes root %q: %w", dst.Path, rootDir, err)
 		}
 
 		ch <- struct{}{}
@@ -239,8 +299,8 @@ func copyFiles(ctx context.Context, dsts []*client.TreeOutput, srcs map[digest.D
 				mode = 0o700
 			}
 
-			if err := filesystem.Copy(dstPath, srcPath, os.FileMode(mode)); err != nil {
-				return errors.Fmt("failed to copy file from '%s' to '%s': %w", src.Path, dst.Path, err)
+			if err := copyFileInRoot(root, filepath.Clean(dst.Path), filepath.Clean(src.Path), os.FileMode(mode)); err != nil {
+				return errors.Fmt("failed to copy file from %q to %q: %w", src.Path, dst.Path, err)
 			}
 
 			return nil
@@ -300,10 +360,11 @@ func copySmallFilesFromCache(ctx context.Context, kvs smallFileCache, smallFiles
 	})
 }
 
-func cacheSmallFiles(ctx context.Context, kvs smallFileCache, rootDir string, outputs []*client.TreeOutput) error {
+func cacheSmallFiles(ctx context.Context, kvs smallFileCache, root *os.Root, outputs []*client.TreeOutput) error {
 	// limit the number of concurrent I/O operations.
 	ch := make(chan struct{}, runtime.NumCPU())
 
+	rootDir := root.Name()
 	return kvs.SetMulti(func(set func(key string, value []byte) error) error {
 		var eg errgroup.Group
 
@@ -312,11 +373,12 @@ func cacheSmallFiles(ctx context.Context, kvs smallFileCache, rootDir string, ou
 			if err := checkContained(rootDir, filePath); err != nil {
 				return errors.Fmt("file path %q escapes root %q: %w", output.Path, rootDir, err)
 			}
+			cleanRel := filepath.Clean(output.Path)
 			eg.Go(func() error {
 				b, err := func() ([]byte, error) {
 					ch <- struct{}{}
 					defer func() { <-ch }()
-					return os.ReadFile(filePath)
+					return root.ReadFile(cleanRel)
 				}()
 
 				if err != nil {
@@ -330,7 +392,7 @@ func cacheSmallFiles(ctx context.Context, kvs smallFileCache, rootDir string, ou
 	})
 }
 
-func cacheOutputFiles(ctx context.Context, diskcache *cache.Cache, kvs smallFileCache, rootDir string, outputs map[digest.Digest]*client.TreeOutput) error {
+func cacheOutputFiles(ctx context.Context, diskcache *cache.Cache, kvs smallFileCache, root *os.Root, outputs map[digest.Digest]*client.TreeOutput) error {
 	var smallOutputs, largeOutputs []*client.TreeOutput
 
 	for _, output := range outputs {
@@ -354,17 +416,26 @@ func cacheOutputFiles(ctx context.Context, diskcache *cache.Cache, kvs smallFile
 
 	if kvs != nil {
 		start := time.Now()
-		if err := cacheSmallFiles(ctx, kvs, rootDir, smallOutputs); err != nil {
+		if err := cacheSmallFiles(ctx, kvs, root, smallOutputs); err != nil {
 			return err
 		}
 		logger.Infof("finished cacheSmallFiles %d, took %s", len(smallOutputs), time.Since(start))
 	}
 
+	rootDir := root.Name()
 	start := time.Now()
 	for _, output := range largeOutputs {
 		filePath := filepath.Join(rootDir, output.Path)
 		if err := checkContained(rootDir, filePath); err != nil {
 			return errors.Fmt("file path %q escapes root %q: %w", output.Path, rootDir, err)
+		}
+		cleanRel := filepath.Clean(output.Path)
+		fi, err := root.Lstat(cleanRel)
+		if err != nil {
+			return errors.Fmt("failed to lstat file %q: %w", cleanRel, err)
+		}
+		if !fi.Mode().IsRegular() {
+			return errors.Fmt("file %q is not a regular file", cleanRel)
 		}
 		if err := diskcache.AddFileWithoutValidation(ctx, cache.HexDigest(output.Digest.Hash), filePath); err != nil {
 			return errors.Fmt("failed to add cache; path=%s digest=%s: %w", output.Path, output.Digest, err)
@@ -479,8 +550,23 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 		}()
 	}
 
-	if err := createDirectories(ctx, r.dir, outputs); err != nil {
-		return err
+	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to create root dir: %w", err))
+	}
+	// Prevent operations from following symlinked parents outside r.dir.
+	// Root.Symlink also avoids probing UNC targets on Windows.
+	root, err := os.OpenRoot(r.dir)
+	if err != nil {
+		return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to open root dir: %w", err))
+	}
+	defer func() {
+		if cerr := root.Close(); rerr == nil && cerr != nil {
+			rerr = errors.Fmt("failed to close root dir: %w", cerr)
+		}
+	}()
+
+	if err := createDirectories(ctx, root, outputs); err != nil {
+		return writeExitError(r.dumpJSON, IOError, "", err)
 	}
 	logger.Infof("finish createDirectories, took %s", time.Since(start))
 	start = time.Now()
@@ -488,6 +574,11 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 	// Files have the same digest are downloaded only once, so we need to
 	// copy duplicates files later.
 	var dups []*client.TreeOutput
+	type pendingSymlink struct {
+		path   string
+		target string
+	}
+	var symlinks []pendingSymlink
 
 	smallFiles := make(map[string][]*client.TreeOutput)
 
@@ -507,14 +598,15 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 		if err := checkContained(r.dir, destPath); err != nil {
 			return writeExitError(r.dumpJSON, ArgumentsInvalid, "", errors.Fmt("output path %q escapes destination dir %q: %w", path, r.dir, err))
 		}
-		if err := os.Remove(destPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to remove existing output %q: %w", destPath, err))
+		cleanRel := filepath.Clean(path)
+		if err := removeExistingNonDir(root, cleanRel); err != nil {
+			return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to remove existing output %q: %w", cleanRel, err))
 		}
 
+		// Defer symlink creation until all regular file downloads, cache
+		// operations, and duplicate copies have finished.
 		if output.SymlinkTarget != "" {
-			if err := os.Symlink(output.SymlinkTarget, destPath); err != nil {
-				return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to create symlink: %w", err))
-			}
+			symlinks = append(symlinks, pendingSymlink{path: cleanRel, target: output.SymlinkTarget})
 			continue
 		}
 
@@ -529,6 +621,9 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 				mode = 0o700
 			}
 
+			// os.Root cannot hardlink across -cache-dir and -dir; parent
+			// directories were verified as real by createDirectories and
+			// symlinks are deferred until after all file operations.
 			if err := diskcache.Hardlink(cache.HexDigest(output.Digest.Hash), destPath, os.FileMode(mode)); err != nil {
 				return writeExitError(r.dumpJSON, IOError, "", err)
 			}
@@ -541,8 +636,8 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 			to[output.Digest] = output
 		}
 	}
-	logger.Infof("finished copy from cache (if any), dups: %d, to: %d, smallFiles: %d, took %s",
-		len(dups), len(to), len(smallFiles), time.Since(start))
+	logger.Infof("finished copy from cache (if any), dups: %d, to: %d, smallFiles: %d, symlinks: %d, took %s",
+		len(dups), len(to), len(smallFiles), len(symlinks), time.Since(start))
 
 	if kvs != nil {
 		start := time.Now()
@@ -574,17 +669,26 @@ func (r *downloadRun) downloadOutputs(ctx context.Context, c *client.Client, out
 
 	if diskcache != nil {
 		start = time.Now()
-		if err := cacheOutputFiles(ctx, diskcache, kvs, r.dir, to); err != nil {
+		if err := cacheOutputFiles(ctx, diskcache, kvs, root, to); err != nil {
 			return writeExitError(r.dumpJSON, IOError, "", err)
 		}
 		logger.Infof("finished cache addition, took %s", time.Since(start))
 	}
 
 	start = time.Now()
-	if err := copyFiles(ctx, dups, to, r.dir); err != nil {
+	if err := copyFiles(ctx, dups, to, root); err != nil {
 		return writeExitError(r.dumpJSON, IOError, "", err)
 	}
 	logger.Infof("finished files copy of %d, took %s", len(dups), time.Since(start))
+
+	start = time.Now()
+	for _, sym := range symlinks {
+		// Convert '/' to '\' on Windows to match os.Symlink (no-op on Unix and Go 1.27+).
+		if err := root.Symlink(filepath.FromSlash(sym.target), sym.path); err != nil {
+			return writeExitError(r.dumpJSON, IOError, "", errors.Fmt("failed to create symlink %q: %w", sym.path, err))
+		}
+	}
+	logger.Infof("finished creating %d symlinks, took %s", len(symlinks), time.Since(start))
 
 	if dsj := r.dumpJSON; dsj != "" {
 		cold := make([]int64, 0, len(to))

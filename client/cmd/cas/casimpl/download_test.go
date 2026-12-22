@@ -15,6 +15,7 @@
 package casimpl
 
 import (
+	"crypto"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -26,7 +27,10 @@ import (
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/fakes"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 
+	"go.chromium.org/luci/common/data/caching/cache"
+	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
+	"go.chromium.org/luci/common/testing/truth/check"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
@@ -78,6 +82,12 @@ func TestPathValidation(t *testing.T) {
 			assert.ErrIsLike(t, validateOutputPath(root, "C:\\foo", &client.TreeOutput{}), "absolute or contains volume name")
 			assert.ErrIsLike(t, validateOutputPath(root, "C:/foo", &client.TreeOutput{}), "absolute or contains volume name")
 		}
+	})
+
+	t.Run(`Mismatched output path rejected`, func(t *testing.T) {
+		check.NoErr(t, validateOutputPath(root, "a/b.txt", &client.TreeOutput{Path: "a/b.txt"}))
+		check.NoErr(t, validateOutputPath(root, "a/b.txt", nil))
+		check.ErrIsLike(t, validateOutputPath(root, "a/b.txt", &client.TreeOutput{Path: "a/c.txt"}), "mismatched output path")
 	})
 }
 
@@ -283,12 +293,15 @@ func TestDownloadPathTraversal(t *testing.T) {
 func TestSinkHardening(t *testing.T) {
 	t.Parallel()
 
-	setupDir := func(t *testing.T) (string, string) {
+	setupDir := func(t *testing.T) (string, string, *os.Root) {
 		t.Helper()
 		testParentDir := t.TempDir()
 		downloadDir := filepath.Join(testParentDir, "download_target")
 		assert.NoErr(t, os.Mkdir(downloadDir, 0o700))
-		return testParentDir, downloadDir
+		root, err := os.OpenRoot(downloadDir)
+		assert.NoErr(t, err)
+		t.Cleanup(func() { _ = root.Close() })
+		return testParentDir, downloadDir, root
 	}
 
 	t.Run(`createDirectories rejects escaping paths`, func(t *testing.T) {
@@ -301,22 +314,36 @@ func TestSinkHardening(t *testing.T) {
 		}
 
 		t.Run(`empty directory`, func(t *testing.T) {
-			testParentDir, downloadDir := setupDir(t)
+			testParentDir, _, root := setupDir(t)
 			outputs := map[string]*client.TreeOutput{
 				"../evil_dir": {IsEmptyDirectory: true},
 			}
-			err := createDirectories(t.Context(), downloadDir, outputs)
+			err := createDirectories(t.Context(), root, outputs)
 			assert.ErrIsLike(t, err, "escapes root")
 			verifyParent(t, testParentDir)
 		})
 
 		t.Run(`file parent directory`, func(t *testing.T) {
-			testParentDir, downloadDir := setupDir(t)
+			testParentDir, _, root := setupDir(t)
 			outputs := map[string]*client.TreeOutput{
 				"../evil_dir/file.txt": {IsEmptyDirectory: false},
 			}
-			err := createDirectories(t.Context(), downloadDir, outputs)
+			err := createDirectories(t.Context(), root, outputs)
 			assert.ErrIsLike(t, err, "escapes root")
+			verifyParent(t, testParentDir)
+		})
+
+		t.Run(`pre-existing symlink directory`, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("creating symlinks requires elevated privileges or Developer Mode on Windows")
+			}
+			testParentDir, downloadDir, root := setupDir(t)
+			assert.NoErr(t, os.Symlink("..", filepath.Join(downloadDir, "a")))
+			outputs := map[string]*client.TreeOutput{
+				"a/sub/file.txt": {IsEmptyDirectory: false},
+			}
+			err := createDirectories(t.Context(), root, outputs)
+			assert.ErrIsLike(t, err, "is not a directory")
 			verifyParent(t, testParentDir)
 		})
 	})
@@ -325,28 +352,448 @@ func TestSinkHardening(t *testing.T) {
 		d := digest.Digest{Hash: "abc", Size: 10}
 
 		t.Run(`escaped dst`, func(t *testing.T) {
-			_, downloadDir := setupDir(t)
+			_, _, root := setupDir(t)
 			dsts := []*client.TreeOutput{
 				{Path: "../evil_dst.txt", Digest: d},
 			}
 			srcs := map[digest.Digest]*client.TreeOutput{
 				d: {Path: "good_src.txt", Digest: d},
 			}
-			err := copyFiles(t.Context(), dsts, srcs, downloadDir)
+			err := copyFiles(t.Context(), dsts, srcs, root)
 			assert.ErrIsLike(t, err, "escapes root")
 		})
 
 		t.Run(`escaped src`, func(t *testing.T) {
-			_, downloadDir := setupDir(t)
+			_, _, root := setupDir(t)
 			dsts := []*client.TreeOutput{
 				{Path: "good_dst.txt", Digest: d},
 			}
 			srcs := map[digest.Digest]*client.TreeOutput{
 				d: {Path: "../evil_src.txt", Digest: d},
 			}
-			err := copyFiles(t.Context(), dsts, srcs, downloadDir)
+			err := copyFiles(t.Context(), dsts, srcs, root)
 			assert.ErrIsLike(t, err, "escapes root")
 		})
+
+		t.Run(`symlink parent in dst`, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("creating symlinks requires elevated privileges or Developer Mode on Windows")
+			}
+			testParentDir, downloadDir, root := setupDir(t)
+			assert.NoErr(t, os.WriteFile(filepath.Join(downloadDir, "good_src.txt"), []byte("payload"), 0o600))
+			assert.NoErr(t, os.Symlink("..", filepath.Join(downloadDir, "a")))
+			dsts := []*client.TreeOutput{
+				{Path: "a/escaped.txt", Digest: d},
+			}
+			srcs := map[digest.Digest]*client.TreeOutput{
+				d: {Path: "good_src.txt", Digest: d},
+			}
+			err := copyFiles(t.Context(), dsts, srcs, root)
+			assert.ErrIsLike(t, err, "escapes")
+			_, statErr := os.Lstat(filepath.Join(testParentDir, "escaped.txt"))
+			assert.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+		})
+	})
+
+	t.Run(`cacheOutputFiles rejects symlink parent`, func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("creating symlinks requires elevated privileges or Developer Mode on Windows")
+		}
+		testParentDir, downloadDir, root := setupDir(t)
+		secret := []byte("outside secret")
+		assert.NoErr(t, os.WriteFile(filepath.Join(testParentDir, "secret.txt"), secret, 0o600))
+		assert.NoErr(t, os.Symlink("..", filepath.Join(downloadDir, "a")))
+
+		diskcache, err := cache.New(cache.Policies{}, filepath.Join(t.TempDir(), "cache"), crypto.SHA256)
+		assert.NoErr(t, err)
+		t.Cleanup(func() { _ = diskcache.Close() })
+
+		dg := digest.NewFromBlob(secret)
+		outputs := map[digest.Digest]*client.TreeOutput{
+			dg: {Path: "a/secret.txt", Digest: dg},
+		}
+		err = cacheOutputFiles(t.Context(), diskcache, nil, root, outputs)
+		assert.ErrIsLike(t, err, "escapes")
+		assert.That(t, diskcache.Touch(cache.HexDigest(dg.Hash)), should.BeFalse)
+	})
+}
+
+func isCaseInsensitiveFS(t testing.TB) bool {
+	t.Helper()
+	probeDir := t.TempDir()
+	assert.NoErr(t, os.WriteFile(filepath.Join(probeDir, "caseprobe"), []byte("x"), 0o600), truth.LineContext())
+	_, err := os.Lstat(filepath.Join(probeDir, "CASEPROBE"))
+	return err == nil
+}
+
+func TestDownloadSymlinkParentTraversal(t *testing.T) {
+	t.Parallel()
+
+	type env struct {
+		testEnv     *fakes.TestEnv
+		client      *client.Client
+		parentDir   string
+		outsideFile string
+		downloadDir string
+	}
+	setup := func(t *testing.T) env {
+		t.Helper()
+		testEnv, cleanup := fakes.NewTestEnv(t)
+		t.Cleanup(cleanup)
+
+		c, err := testEnv.Server.NewTestClient(t.Context())
+		assert.NoErr(t, err, truth.LineContext())
+
+		parentDir := t.TempDir()
+		outsideFile := filepath.Join(parentDir, "victim.txt")
+		assert.NoErr(t, os.WriteFile(outsideFile, []byte("original"), 0o600), truth.LineContext())
+
+		downloadDir := filepath.Join(parentDir, "download_target")
+		assert.NoErr(t, os.Mkdir(downloadDir, 0o700), truth.LineContext())
+		return env{
+			testEnv:     testEnv,
+			client:      c,
+			parentDir:   parentDir,
+			outsideFile: outsideFile,
+			downloadDir: downloadDir,
+		}
+	}
+	runDownload := func(t *testing.T, e env, dg digest.Digest, dir, cacheDir, kvsDir string) (error, string) {
+		t.Helper()
+		dumpJSONPath := filepath.Join(t.TempDir(), "dump.json")
+		dr := downloadRun{
+			digest:   dg.String(),
+			dir:      dir,
+			cacheDir: cacheDir,
+			kvs:      kvsDir,
+			dumpJSON: dumpJSONPath,
+		}
+		dr.commonFlags.Init(&testAuthFlags{testEnv: e.testEnv})
+		return dr.doDownload(t.Context()), dumpJSONPath
+	}
+	verifyVictimIntact := func(t testing.TB, outsideFile string) {
+		t.Helper()
+		got, err := os.ReadFile(outsideFile)
+		if check.NoErr(t, err, truth.LineContext()) {
+			check.That(t, string(got), should.Equal("original"), truth.LineContext())
+		}
+	}
+	skipSymlinkOnWindows := func(t *testing.T) {
+		t.Helper()
+		if runtime.GOOS == "windows" {
+			t.Skip("creating symlinks requires elevated privileges or Developer Mode on Windows")
+		}
+	}
+
+	t.Run(`Reject single-tree symlink plus slash child`, func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{
+				{Name: "0good", Digest: blobDg.ToProto()},
+				{Name: "a/victim.txt", Digest: blobDg.ToProto(), IsExecutable: true},
+			},
+			Symlinks: []*repb.SymlinkNode{
+				{Name: "a", Target: ".."},
+				{Name: "a/planted_link", Target: "/etc/passwd"},
+			},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if check.ErrIsLike(t, err, "is a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+		_, statErr := os.Lstat(filepath.Join(e.parentDir, "planted_link"))
+		check.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+	})
+
+	t.Run(`Reject single-tree duplicate symlink and directory name`, func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "victim.txt", Digest: blobDg.ToProto(), IsExecutable: true}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:       []*repb.FileNode{{Name: "0good", Digest: blobDg.ToProto()}},
+			Symlinks:    []*repb.SymlinkNode{{Name: "a", Target: ".."}},
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if check.ErrIsLike(t, err, "is a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+	})
+
+	t.Run(`Reject single-tree symlink parent containing only a symlink`, func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Symlinks: []*repb.SymlinkNode{{Name: "planted_link", Target: "target"}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Symlinks:    []*repb.SymlinkNode{{Name: "a", Target: ".."}},
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if check.ErrIsLike(t, err, "is a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		_, statErr := os.Lstat(filepath.Join(e.parentDir, "planted_link"))
+		check.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+	})
+
+	t.Run(`Handle case-folded symlink and directory collision`, func(t *testing.T) {
+		t.Parallel()
+		caseInsensitive := isCaseInsensitiveFS(t)
+		if !caseInsensitive {
+			skipSymlinkOnWindows(t)
+		}
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "victim.txt", Digest: blobDg.ToProto(), IsExecutable: true}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:       []*repb.FileNode{{Name: "0good", Digest: blobDg.ToProto()}},
+			Symlinks:    []*repb.SymlinkNode{{Name: "A", Target: ".."}},
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if caseInsensitive {
+			if check.ErrIsLike(t, err, "is a directory") {
+				check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+			}
+		} else if check.NoErr(t, err) {
+			got, rerr := os.ReadFile(filepath.Join(e.downloadDir, "a", "victim.txt"))
+			assert.NoErr(t, rerr)
+			check.That(t, string(got), should.Equal("attacker"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+	})
+
+	t.Run(`Handle cross-directory case-folded symlink ancestor`, func(t *testing.T) {
+		t.Parallel()
+		caseInsensitive := isCaseInsensitiveFS(t)
+		if !caseInsensitive {
+			skipSymlinkOnWindows(t)
+		}
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+		symDirDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Symlinks: []*repb.SymlinkNode{{Name: "A", Target: "../.."}},
+		})
+		assert.NoErr(t, err)
+		nestedDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "victim.txt", Digest: blobDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+		fileParentDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: nestedDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "0good", Digest: blobDg.ToProto()}},
+			Directories: []*repb.DirectoryNode{
+				{Name: "Sub", Digest: symDirDg.ToProto()},
+				{Name: "sub", Digest: fileParentDg.ToProto()},
+			},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if caseInsensitive {
+			if check.ErrIsLike(t, err, "is a directory") {
+				check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+			}
+		} else if check.NoErr(t, err) {
+			got, rerr := os.ReadFile(filepath.Join(e.downloadDir, "sub", "a", "victim.txt"))
+			assert.NoErr(t, rerr)
+			check.That(t, string(got), should.Equal("attacker"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+	})
+
+	t.Run(`Reject pre-existing in-root symlink parent`, func(t *testing.T) {
+		t.Parallel()
+		skipSymlinkOnWindows(t)
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+
+		assert.NoErr(t, os.Mkdir(filepath.Join(e.downloadDir, "real"), 0o700))
+		assert.NoErr(t, os.Symlink("real", filepath.Join(e.downloadDir, "link")))
+
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "overwrite.txt", Digest: blobDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Directories: []*repb.DirectoryNode{{Name: "link", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, rootDg, e.downloadDir, "", "")
+		if check.ErrIsLike(t, err, "is not a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		_, statErr := os.Lstat(filepath.Join(e.downloadDir, "real", "overwrite.txt"))
+		check.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+	})
+
+	t.Run(`Reject two canonical downloads into same dir through pre-existing symlink`, func(t *testing.T) {
+		t.Parallel()
+		skipSymlinkOnWindows(t)
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("attacker"))
+		assert.NoErr(t, err)
+
+		tree1Dg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Symlinks: []*repb.SymlinkNode{{Name: "a", Target: ".."}},
+		})
+		assert.NoErr(t, err)
+		err, _ = runDownload(t, e, tree1Dg, e.downloadDir, "", "")
+		assert.NoErr(t, err)
+
+		nestedDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{{Name: "deep.txt", Digest: blobDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:       []*repb.FileNode{{Name: "victim.txt", Digest: blobDg.ToProto(), IsExecutable: true}},
+			Directories: []*repb.DirectoryNode{{Name: "sub", Digest: nestedDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+		tree2Dg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:       []*repb.FileNode{{Name: "0good", Digest: blobDg.ToProto()}},
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, tree2Dg, e.downloadDir, "", "")
+		if check.ErrIsLike(t, err, "is not a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+		_, statErr := os.Lstat(filepath.Join(e.parentDir, "sub"))
+		check.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+	})
+
+	t.Run(`Reject cached hardlink and KVS escape via pre-existing symlink`, func(t *testing.T) {
+		t.Parallel()
+		skipSymlinkOnWindows(t)
+		e := setup(t)
+		cacheDir := filepath.Join(t.TempDir(), "cache")
+		var kvsDir string
+		if newSmallFileCache != nil {
+			kvsDir = filepath.Join(t.TempDir(), "kvs")
+		}
+
+		smallDg, err := e.client.WriteBlob(t.Context(), []byte("small attacker payload"))
+		assert.NoErr(t, err)
+		largeBlob := make([]byte, smallFileThreshold+10)
+		copy(largeBlob, "large attacker payload")
+		largeDg, err := e.client.WriteBlob(t.Context(), largeBlob)
+		assert.NoErr(t, err)
+
+		warmDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{
+				{Name: "small.bin", Digest: smallDg.ToProto()},
+				{Name: "large.bin", Digest: largeDg.ToProto()},
+			},
+		})
+		assert.NoErr(t, err)
+		err, _ = runDownload(t, e, warmDg, t.TempDir(), cacheDir, kvsDir)
+		assert.NoErr(t, err)
+
+		tree1Dg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Symlinks: []*repb.SymlinkNode{{Name: "a", Target: ".."}},
+		})
+		assert.NoErr(t, err)
+		err, _ = runDownload(t, e, tree1Dg, e.downloadDir, cacheDir, kvsDir)
+		assert.NoErr(t, err)
+
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files: []*repb.FileNode{
+				{Name: "victim.txt", Digest: largeDg.ToProto()},
+				{Name: "small_escape.txt", Digest: smallDg.ToProto()},
+			},
+		})
+		assert.NoErr(t, err)
+		tree2Dg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Directories: []*repb.DirectoryNode{{Name: "a", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		err, dumpJSON := runDownload(t, e, tree2Dg, e.downloadDir, cacheDir, kvsDir)
+		if check.ErrIsLike(t, err, "is not a directory") {
+			check.That(t, readDumpJSONResult(t, dumpJSON), should.Equal("io_error"))
+		}
+		verifyVictimIntact(t, e.outsideFile)
+		_, statErr := os.Lstat(filepath.Join(e.parentDir, "small_escape.txt"))
+		check.That(t, os.IsNotExist(statErr), should.BeTrue, truth.Explain("statErr=%v", statErr))
+	})
+
+	t.Run(`Empty root directory downloads cleanly`, func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{})
+		assert.NoErr(t, err)
+		err, _ = runDownload(t, e, rootDg, e.downloadDir, "", "")
+		assert.NoErr(t, err)
+	})
+
+	t.Run(`Valid tree with files, duplicates, and symlinks re-downloads cleanly`, func(t *testing.T) {
+		t.Parallel()
+		skipSymlinkOnWindows(t)
+		e := setup(t)
+		blobDg, err := e.client.WriteBlob(t.Context(), []byte("shared file payload"))
+		assert.NoErr(t, err)
+		subDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:    []*repb.FileNode{{Name: "dup.txt", Digest: blobDg.ToProto(), IsExecutable: true}},
+			Symlinks: []*repb.SymlinkNode{{Name: "link_to_good", Target: "../0good.txt"}},
+		})
+		assert.NoErr(t, err)
+		rootDg, err := e.client.WriteProto(t.Context(), &repb.Directory{
+			Files:       []*repb.FileNode{{Name: "0good.txt", Digest: blobDg.ToProto()}},
+			Directories: []*repb.DirectoryNode{{Name: "sub", Digest: subDg.ToProto()}},
+		})
+		assert.NoErr(t, err)
+
+		// A pre-existing leaf symlink at a file destination is replaced without touching its target.
+		assert.NoErr(t, os.Symlink("../victim.txt", filepath.Join(e.downloadDir, "0good.txt")))
+
+		cacheDir := filepath.Join(t.TempDir(), "cache")
+		err, _ = runDownload(t, e, rootDg, e.downloadDir, cacheDir, "")
+		assert.NoErr(t, err)
+		err, _ = runDownload(t, e, rootDg, e.downloadDir, cacheDir, "")
+		assert.NoErr(t, err)
+
+		got, err := os.ReadFile(filepath.Join(e.downloadDir, "sub", "dup.txt"))
+		assert.NoErr(t, err)
+		check.That(t, string(got), should.Equal("shared file payload"))
+		target, err := os.Readlink(filepath.Join(e.downloadDir, "sub", "link_to_good"))
+		assert.NoErr(t, err)
+		check.That(t, target, should.Equal("../0good.txt"))
+		verifyVictimIntact(t, e.outsideFile)
 	})
 }
 
