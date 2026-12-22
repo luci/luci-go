@@ -37,6 +37,7 @@ import { getMetricsGridStyles } from '@/fleet/constants/styles';
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 import { toneColors } from '@/fleet/theme/tokens';
 import { getErrorMessage } from '@/fleet/utils/errors';
+import { CountBrowserDevicesRequest } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { useBrowserFilters } from './use_browser_filters';
 
@@ -49,10 +50,12 @@ export function BrowserSummaryHeader() {
 
   // Consolidated multi-dimensional count query grouping by UFS resource state and bot health status.
   const countQuery = useQuery(
-    client.CountBrowserDevices.query({
-      filter: aip160(),
-      groupBy: [`${BROWSER_UFS_SOURCE}.resource_state`, 'bot_health_status'],
-    }),
+    client.CountBrowserDevices.query(
+      CountBrowserDevicesRequest.fromPartial({
+        filter: aip160(),
+        groupBy: [`${BROWSER_UFS_SOURCE}.resource_state`, 'bot_health_status'],
+      }),
+    ),
   );
 
   const setFilterOptions = (key: string, options: string[]) => {

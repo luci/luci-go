@@ -231,7 +231,9 @@ export function useSitePlatformMetrics(
     enabled: Boolean(pixelF),
   });
   const browserQ = useQuery({
-    ...c.CountBrowserDevices.query({ filter: browserF }),
+    ...c.CountBrowserDevices.query(
+      rpc.CountBrowserDevicesRequest.fromPartial({ filter: browserF }),
+    ),
     enabled: Boolean(browserF),
   });
   const [cD, aD, pD, bD] = [

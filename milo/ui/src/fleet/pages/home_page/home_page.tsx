@@ -34,6 +34,7 @@ import { parseChromeosDeviceMetrics } from '@/fleet/utils/metrics';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
   CountAndroidDevicesRequest,
+  CountBrowserDevicesRequest,
   CountDevicesRequest,
   ListRepairQueueRequest,
   Platform,
@@ -67,9 +68,11 @@ export const HomePage = () => {
   });
 
   const browserQuery = useQuery({
-    ...client.CountBrowserDevices.query({
-      filter: '',
-    }),
+    ...client.CountBrowserDevices.query(
+      CountBrowserDevicesRequest.fromPartial({
+        filter: '',
+      }),
+    ),
     enabled: !isAnonymous,
   });
 

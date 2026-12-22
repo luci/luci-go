@@ -34,6 +34,11 @@ export interface FleetConsoleMockFixtures {
   ListBrowserDevices: unknown;
   GetBrowserDeviceDimensions: unknown;
   ExportBrowserDevicesToCSV: unknown;
+  ListBrowserHosts: unknown;
+  ListBrowserBots: unknown;
+  GetBrowserDimensions: unknown;
+  CountBrowser: unknown;
+  ExportBrowserHostsToCSV: unknown;
   ExportDevicesToCSV: unknown;
   CountRepairMetrics: unknown;
   ListRepairMetrics: unknown;
@@ -55,6 +60,7 @@ export interface FleetConsoleMockFixtures {
   PingDeviceManager: unknown;
   PingUfs: unknown;
   PingSwarming: unknown;
+  PingMoss: unknown;
   GetDeviceDimensions: unknown;
   RepopulateCache: unknown;
   RepopulateBrowserCache: unknown;
@@ -387,6 +393,17 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
   ExportBrowserDevicesToCSV: {
     csvData: 'id,device_id\n1,browser-1\n2,browser-2\n',
   },
+  ListBrowserHosts: { hosts: [], totalSize: 0, nextPageToken: '' },
+  ListBrowserBots: { bots: [], totalSize: 0, nextPageToken: '' },
+  GetBrowserDimensions: {
+    hostBaseDimensions: {},
+    hostUfsLabels: {},
+    botBaseDimensions: {},
+    botUfsLabels: {},
+    botSwarmingLabels: {},
+  },
+  CountBrowser: { totalHosts: 0, botSwarmingState: { total: 0 } },
+  ExportBrowserHostsToCSV: { csvData: 'id,hostname\n' },
   ExportDevicesToCSV: {
     csvData: 'id,dut_id\n1,dut-1\n2,dut-2\n',
   },
@@ -499,6 +516,7 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
   PingDeviceManager: {},
   PingUfs: {},
   PingSwarming: {},
+  PingMoss: {},
   GetDeviceDimensions: {
     baseDimensions: {
       id: { values: sampleChromeosDevices.map((d) => String(d.id)) },

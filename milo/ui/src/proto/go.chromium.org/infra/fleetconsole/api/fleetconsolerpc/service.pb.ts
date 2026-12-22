@@ -61,12 +61,22 @@ import {
 import {
   CountBrowserDevicesRequest,
   CountBrowserDevicesResponse,
+  CountBrowserRequest,
+  CountBrowserResponse,
   ExportBrowserDevicesToCSVRequest,
   ExportBrowserDevicesToCSVResponse,
+  ExportBrowserHostsToCSVRequest,
+  ExportBrowserHostsToCSVResponse,
   GetBrowserDeviceDimensionsRequest,
   GetBrowserDeviceDimensionsResponse,
+  GetBrowserDimensionsRequest,
+  GetBrowserDimensionsResponse,
+  ListBrowserBotsRequest,
+  ListBrowserBotsResponse,
   ListBrowserDevicesRequest,
   ListBrowserDevicesResponse,
+  ListBrowserHostsRequest,
+  ListBrowserHostsResponse,
   RepopulateBrowserCacheRequest,
   RepopulateBrowserCacheResponse,
 } from "./chromebrowser.pb";
@@ -189,6 +199,8 @@ import {
   PingDBResponse,
   PingDeviceManagerRequest,
   PingDeviceManagerResponse,
+  PingMossRequest,
+  PingMossResponse,
   PingRequest,
   PingResponse,
   PingSwarmingRequest,
@@ -429,13 +441,18 @@ export interface FleetConsole {
   PingDeviceManager(request: PingDeviceManagerRequest): Promise<PingDeviceManagerResponse>;
   PingUfs(request: PingUfsRequest): Promise<PingUfsResponse>;
   PingSwarming(request: PingSwarmingRequest): Promise<PingSwarmingResponse>;
+  PingMoss(request: PingMossRequest): Promise<PingMossResponse>;
   ListDevices(request: ListDevicesRequest): Promise<ListDevicesResponse>;
   ListAndroidDevices(request: ListAndroidDevicesRequest): Promise<ListAndroidDevicesResponse>;
   ListBrowserDevices(request: ListBrowserDevicesRequest): Promise<ListBrowserDevicesResponse>;
+  ListBrowserHosts(request: ListBrowserHostsRequest): Promise<ListBrowserHostsResponse>;
+  ListBrowserBots(request: ListBrowserBotsRequest): Promise<ListBrowserBotsResponse>;
   GetDeviceDimensions(request: GetDeviceDimensionsRequest): Promise<GetDeviceDimensionsResponse>;
   GetBrowserDeviceDimensions(request: GetBrowserDeviceDimensionsRequest): Promise<GetBrowserDeviceDimensionsResponse>;
+  GetBrowserDimensions(request: GetBrowserDimensionsRequest): Promise<GetBrowserDimensionsResponse>;
   CountDevices(request: CountDevicesRequest): Promise<CountDevicesResponse>;
   CountBrowserDevices(request: CountBrowserDevicesRequest): Promise<CountBrowserDevicesResponse>;
+  CountBrowser(request: CountBrowserRequest): Promise<CountBrowserResponse>;
   CountAndroidDevices(request: CountAndroidDevicesRequest): Promise<CountAndroidDevicesResponse>;
   RepopulateCache(request: RepopulateCacheRequest): Promise<RepopulateCacheResponse>;
   RepopulateBrowserCache(request: RepopulateBrowserCacheRequest): Promise<RepopulateBrowserCacheResponse>;
@@ -448,6 +465,7 @@ export interface FleetConsole {
   ExportDevicesToCSV(request: ExportDevicesToCSVRequest): Promise<ExportDevicesToCSVResponse>;
   ExportAndroidDevicesToCSV(request: ExportAndroidDevicesToCSVRequest): Promise<ExportAndroidDevicesToCSVResponse>;
   ExportBrowserDevicesToCSV(request: ExportBrowserDevicesToCSVRequest): Promise<ExportBrowserDevicesToCSVResponse>;
+  ExportBrowserHostsToCSV(request: ExportBrowserHostsToCSVRequest): Promise<ExportBrowserHostsToCSVResponse>;
   ScheduleAutorepair(request: ScheduleAutorepairRequest): Promise<ScheduleAutorepairResponse>;
   ScheduleReserve(request: ScheduleReserveRequest): Promise<ScheduleReserveResponse>;
   ScheduleDeploy(request: ScheduleDeployRequest): Promise<ScheduleDeployResponse>;
@@ -553,13 +571,18 @@ export class FleetConsoleClientImpl implements FleetConsole {
     this.PingDeviceManager = this.PingDeviceManager.bind(this);
     this.PingUfs = this.PingUfs.bind(this);
     this.PingSwarming = this.PingSwarming.bind(this);
+    this.PingMoss = this.PingMoss.bind(this);
     this.ListDevices = this.ListDevices.bind(this);
     this.ListAndroidDevices = this.ListAndroidDevices.bind(this);
     this.ListBrowserDevices = this.ListBrowserDevices.bind(this);
+    this.ListBrowserHosts = this.ListBrowserHosts.bind(this);
+    this.ListBrowserBots = this.ListBrowserBots.bind(this);
     this.GetDeviceDimensions = this.GetDeviceDimensions.bind(this);
     this.GetBrowserDeviceDimensions = this.GetBrowserDeviceDimensions.bind(this);
+    this.GetBrowserDimensions = this.GetBrowserDimensions.bind(this);
     this.CountDevices = this.CountDevices.bind(this);
     this.CountBrowserDevices = this.CountBrowserDevices.bind(this);
+    this.CountBrowser = this.CountBrowser.bind(this);
     this.CountAndroidDevices = this.CountAndroidDevices.bind(this);
     this.RepopulateCache = this.RepopulateCache.bind(this);
     this.RepopulateBrowserCache = this.RepopulateBrowserCache.bind(this);
@@ -570,6 +593,7 @@ export class FleetConsoleClientImpl implements FleetConsole {
     this.ExportDevicesToCSV = this.ExportDevicesToCSV.bind(this);
     this.ExportAndroidDevicesToCSV = this.ExportAndroidDevicesToCSV.bind(this);
     this.ExportBrowserDevicesToCSV = this.ExportBrowserDevicesToCSV.bind(this);
+    this.ExportBrowserHostsToCSV = this.ExportBrowserHostsToCSV.bind(this);
     this.ScheduleAutorepair = this.ScheduleAutorepair.bind(this);
     this.ScheduleReserve = this.ScheduleReserve.bind(this);
     this.ScheduleDeploy = this.ScheduleDeploy.bind(this);
@@ -668,6 +692,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     return promise.then((data) => PingSwarmingResponse.fromJSON(data));
   }
 
+  PingMoss(request: PingMossRequest): Promise<PingMossResponse> {
+    const data = PingMossRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "PingMoss", data);
+    return promise.then((data) => PingMossResponse.fromJSON(data));
+  }
+
   ListDevices(request: ListDevicesRequest): Promise<ListDevicesResponse> {
     const data = ListDevicesRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "ListDevices", data);
@@ -686,6 +716,18 @@ export class FleetConsoleClientImpl implements FleetConsole {
     return promise.then((data) => ListBrowserDevicesResponse.fromJSON(data));
   }
 
+  ListBrowserHosts(request: ListBrowserHostsRequest): Promise<ListBrowserHostsResponse> {
+    const data = ListBrowserHostsRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "ListBrowserHosts", data);
+    return promise.then((data) => ListBrowserHostsResponse.fromJSON(data));
+  }
+
+  ListBrowserBots(request: ListBrowserBotsRequest): Promise<ListBrowserBotsResponse> {
+    const data = ListBrowserBotsRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "ListBrowserBots", data);
+    return promise.then((data) => ListBrowserBotsResponse.fromJSON(data));
+  }
+
   GetDeviceDimensions(request: GetDeviceDimensionsRequest): Promise<GetDeviceDimensionsResponse> {
     const data = GetDeviceDimensionsRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "GetDeviceDimensions", data);
@@ -698,6 +740,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     return promise.then((data) => GetBrowserDeviceDimensionsResponse.fromJSON(data));
   }
 
+  GetBrowserDimensions(request: GetBrowserDimensionsRequest): Promise<GetBrowserDimensionsResponse> {
+    const data = GetBrowserDimensionsRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "GetBrowserDimensions", data);
+    return promise.then((data) => GetBrowserDimensionsResponse.fromJSON(data));
+  }
+
   CountDevices(request: CountDevicesRequest): Promise<CountDevicesResponse> {
     const data = CountDevicesRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "CountDevices", data);
@@ -708,6 +756,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     const data = CountBrowserDevicesRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "CountBrowserDevices", data);
     return promise.then((data) => CountBrowserDevicesResponse.fromJSON(data));
+  }
+
+  CountBrowser(request: CountBrowserRequest): Promise<CountBrowserResponse> {
+    const data = CountBrowserRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "CountBrowser", data);
+    return promise.then((data) => CountBrowserResponse.fromJSON(data));
   }
 
   CountAndroidDevices(request: CountAndroidDevicesRequest): Promise<CountAndroidDevicesResponse> {
@@ -770,6 +824,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     const data = ExportBrowserDevicesToCSVRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "ExportBrowserDevicesToCSV", data);
     return promise.then((data) => ExportBrowserDevicesToCSVResponse.fromJSON(data));
+  }
+
+  ExportBrowserHostsToCSV(request: ExportBrowserHostsToCSVRequest): Promise<ExportBrowserHostsToCSVResponse> {
+    const data = ExportBrowserHostsToCSVRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "ExportBrowserHostsToCSV", data);
+    return promise.then((data) => ExportBrowserHostsToCSVResponse.fromJSON(data));
   }
 
   ScheduleAutorepair(request: ScheduleAutorepairRequest): Promise<ScheduleAutorepairResponse> {
