@@ -2,7 +2,16 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-NODE_BIN := $(shell command -v node 2>/dev/null || ls $(abspath ../../../../../../../cipd/bin/node) 2>/dev/null || echo node)
+NODE_BIN := $(shell \
+	sort_cmd="sort -r"; sort -V </dev/null >/dev/null 2>&1 && sort_cmd="sort -V -r"; \
+	for bin in $$(command -v node 2>/dev/null) \
+	           "$(abspath ../../../../../../../cipd/bin/node)" \
+	           $$(ls -d "$${NVM_DIR:-$$HOME/.nvm}"/versions/node/*/bin/node 2>/dev/null | $$sort_cmd); do \
+		if [ -x "$$bin" ] && "$$bin" --experimental-strip-types -e "const _: number = 0" >/dev/null 2>&1; then \
+			printf "%s\n" "$$bin"; exit 0; \
+		fi; \
+	done; \
+	echo node)
 
 .PHONY: gen build-prototype
 
