@@ -70,7 +70,6 @@ paths =
     source_index
     standalone
     swarming
-    teams
     tokenserver
     tree_status
     turboci
