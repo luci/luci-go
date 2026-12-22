@@ -169,6 +169,18 @@ export const enableProductCatalogRevamp = createFleetFeatureFlag({
   allowedEnvironments: ['dev', 'prod'],
 });
 
+export const enableBrowserListDevicesV2 = createFleetFeatureFlag({
+  description:
+    'Enables the host-centric expandable Browser Devices V2 table, filters, and summary header.',
+  name: 'browser-list-devices-v2',
+  percentage: {
+    dev: 0,
+    prod: 0,
+  },
+  trackingBug: '524930584',
+  allowedEnvironments: ['dev', 'prod'],
+});
+
 function parseRevampUrlOverride(search: string): 'on' | 'off' | null {
   const params = new URLSearchParams(search);
   const fullKey = getFeatureFlagKey(enableProductCatalogRevamp);
