@@ -145,6 +145,25 @@ describe('useRepairQueueFilterBuilders', () => {
     expect(builders['labels."label-pool"']).toBeUndefined();
     expect(builders['labels."label-model"']).toBeUndefined();
     expect(builders['labels."label-board"']).toBeUndefined();
+
+    // builtInFilterKeys includes core columns + health metrics and excludes dynamic labels.
+    expect(result.current.builtInFilterKeys).toEqual([
+      'device_id',
+      'pools',
+      'model',
+      'board',
+      'dut_state',
+      'servo_state',
+      'wifi_state',
+      'bluetooth_state',
+      POOL_HEALTH_FILTER_KEY,
+      MODEL_HEALTH_FILTER_KEY,
+      TIME_BROKEN_FILTER_KEY,
+      ACTIVE_IRM_FILTER_KEY,
+    ]);
+    expect(result.current.builtInFilterKeys).not.toContain(
+      'labels."label-servo_state"',
+    );
   });
 
   it('handles empty dimensions gracefully', () => {

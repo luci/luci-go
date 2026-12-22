@@ -45,6 +45,7 @@ export interface PriorityRuleRowProps {
     string,
     FilterCategoryBuilder<FilterCategory>
   >;
+  readonly builtInFilterKeys?: readonly string[];
   readonly isBuildersLoading: boolean;
   readonly isBusy: boolean;
   readonly isSubmitting: boolean;
@@ -74,6 +75,7 @@ export const PriorityRuleRow = ({
   row,
   index,
   filterBuilders,
+  builtInFilterKeys,
   isBuildersLoading,
   isBusy,
   isSubmitting,
@@ -169,6 +171,9 @@ export const PriorityRuleRow = ({
           filterCategoryDatas={filterCategoryDatas}
           isLoading={isBuildersLoading}
           searchPlaceholder={canEdit ? searchPlaceholder : ''}
+          commonOptions={builtInFilterKeys}
+          commonOptionsTitle="Built-in filters"
+          otherOptionsTitle="Device labels"
           disableShortcut
         />
       </Box>

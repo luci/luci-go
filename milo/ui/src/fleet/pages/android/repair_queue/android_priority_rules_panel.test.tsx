@@ -482,7 +482,11 @@ describe('<AndroidPriorityRulesPanel /> and filter builders', () => {
         UseAndroidPriorityRuleFilterBuildersModule,
         'useAndroidPriorityRuleFilterBuilders',
       )
-      .mockReturnValue({ filterBuilders: {}, isLoading: false });
+      .mockReturnValue({
+        filterBuilders: {},
+        builtInFilterKeys: [],
+        isLoading: false,
+      });
 
     jest
       .spyOn(UseAndroidPriorityRulesModule, 'useAndroidPriorityRules')

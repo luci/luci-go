@@ -57,6 +57,7 @@ export interface PriorityRulesPanelProps {
     string,
     FilterCategoryBuilder<FilterCategory>
   >;
+  readonly builtInFilterKeys?: readonly string[];
   readonly isBuildersLoading: boolean;
   readonly canEdit: boolean;
   readonly isPermissionLoading?: boolean;
@@ -76,6 +77,7 @@ export const PriorityRulesPanel = ({
   deleteRule,
   isDeleting,
   filterBuilders,
+  builtInFilterKeys,
   isBuildersLoading,
   canEdit,
   isPermissionLoading = false,
@@ -309,6 +311,7 @@ export const PriorityRulesPanel = ({
                   row={row}
                   index={index}
                   filterBuilders={filterBuilders}
+                  builtInFilterKeys={builtInFilterKeys}
                   isBuildersLoading={isBuildersLoading}
                   isBusy={isRowBusy}
                   isSubmitting={isSubmitting}

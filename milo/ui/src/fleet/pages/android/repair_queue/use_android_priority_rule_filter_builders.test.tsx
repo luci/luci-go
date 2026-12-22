@@ -143,6 +143,21 @@ describe('useAndroidPriorityRuleFilterBuilders', () => {
     // Non-colliding dynamic labels must exist
     expect(builders['labels."1up"']).toBeDefined();
     expect(builders['labels."battery_level"']).toBeDefined();
+
+    // builtInFilterKeys includes core columns + health metrics and excludes dynamic labels.
+    expect(result.current.builtInFilterKeys).toEqual([
+      'device_id',
+      'fc_machine_type',
+      'lab_name',
+      'host_group',
+      'run_target',
+      'state',
+      'claimed_by',
+      HOST_GROUP_HEALTH_FILTER_KEY,
+      RUN_TARGET_HEALTH_FILTER_KEY,
+      TIME_BROKEN_FILTER_KEY,
+    ]);
+    expect(result.current.builtInFilterKeys).not.toContain('labels."1up"');
   });
 
   it('correctly evaluates state = "MISSING" without label collision warning', () => {
@@ -187,6 +202,8 @@ describe('useAndroidPriorityRuleFilterBuilders', () => {
 
     expect(builders.host_group).toBeUndefined();
     expect(builders.run_target).toBeDefined();
+    expect(result.current.builtInFilterKeys).not.toContain('host_group');
+    expect(result.current.builtInFilterKeys).toContain('run_target');
   });
 
   describe('health percentage filters', () => {

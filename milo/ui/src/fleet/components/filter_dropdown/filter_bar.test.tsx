@@ -65,6 +65,8 @@ const TestComponent = ({
   renderDuplicate = false,
   disableShortcut = false,
   commonOptions,
+  commonOptionsTitle,
+  otherOptionsTitle,
   initialOptions = [
     { label: 'Option 1', key: 'option-1', options: ['Value 1'] },
     { label: 'Option 2', key: 'option-2', options: ['Value 1'] },
@@ -72,7 +74,9 @@ const TestComponent = ({
 }: {
   renderDuplicate?: boolean;
   disableShortcut?: boolean;
-  commonOptions?: string[];
+  commonOptions?: readonly string[];
+  commonOptionsTitle?: string;
+  otherOptionsTitle?: string;
   initialOptions?: {
     label: string;
     key: string;
@@ -117,6 +121,8 @@ const TestComponent = ({
         data-testid="filter-bar"
         disableShortcut={disableShortcut}
         commonOptions={commonOptions}
+        commonOptionsTitle={commonOptionsTitle}
+        otherOptionsTitle={otherOptionsTitle}
       />
       {renderDuplicate && (
         <FilterBar
@@ -1339,6 +1345,30 @@ describe('FilterBar', () => {
     expect(screen.getByText('Other filters')).toBeInTheDocument();
     expect(screen.getByText('Option 1')).toBeInTheDocument();
     expect(screen.getByText('Option 2')).toBeInTheDocument();
+  });
+
+  it('should render custom section titles and keep otherOptionsTitle visible when only other options match', async () => {
+    render(
+      <FakeContextProvider>
+        <TestComponent
+          commonOptions={['option-1']}
+          commonOptionsTitle="Built-in filters"
+          otherOptionsTitle="Device labels"
+        />
+      </FakeContextProvider>,
+    );
+    const user = userEvent.setup();
+
+    const searchInput = getSearchBarInput();
+    await user.click(searchInput);
+
+    expect(screen.getByText('Built-in filters')).toBeInTheDocument();
+    expect(screen.getByText('Device labels')).toBeInTheDocument();
+
+    await user.type(searchInput, 'Option 2');
+
+    expect(screen.queryByText('Built-in filters')).not.toBeInTheDocument();
+    expect(screen.getByText('Device labels')).toBeInTheDocument();
   });
 
   it('should match quoted and prefixed filter keys against normalized commonOptions under Common filters', async () => {

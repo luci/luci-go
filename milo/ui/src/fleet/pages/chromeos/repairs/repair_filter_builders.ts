@@ -120,6 +120,9 @@ const CORE_REPAIR_COLUMNS: readonly CoreRepairColumnConfig[] = [
   },
 ];
 
+export const CORE_REPAIR_FILTER_KEYS: readonly string[] =
+  CORE_REPAIR_COLUMNS.map((c) => c.filterKey);
+
 const SUPERSEDED_LABEL_KEYS: ReadonlySet<string> = new Set(
   CORE_REPAIR_COLUMNS.flatMap((c) =>
     c.supersededLabelKeys.map((k) => k.toLowerCase()),

@@ -43,8 +43,11 @@ export const AndroidPriorityRulesPanel = ({
     isDeleting,
   } = useAndroidPriorityRules(workspace, siteId, !isSitePending);
 
-  const { filterBuilders, isLoading: isBuildersLoading } =
-    useAndroidPriorityRuleFilterBuilders(workspace);
+  const {
+    filterBuilders,
+    builtInFilterKeys,
+    isLoading: isBuildersLoading,
+  } = useAndroidPriorityRuleFilterBuilders(workspace);
   const { hasPermission } = usePriorityRulesPermission();
   const canEdit = hasPermission === true;
 
@@ -62,6 +65,7 @@ export const AndroidPriorityRulesPanel = ({
       deleteRule={deleteRule}
       isDeleting={isDeleting}
       filterBuilders={filterBuilders}
+      builtInFilterKeys={builtInFilterKeys}
       isBuildersLoading={isBuildersLoading}
       canEdit={canEdit}
       isPermissionLoading={hasPermission === null}

@@ -87,7 +87,9 @@ interface FilterDropdownProps {
   anchorEl: HTMLElement | null;
   onClose: () => void;
   isLoading?: boolean;
-  commonOptions?: string[];
+  commonOptions?: readonly string[];
+  commonOptionsTitle?: string;
+  otherOptionsTitle?: string;
   categoryValueSeparator?: string;
 }
 
@@ -110,6 +112,8 @@ export const FilterDropdown = forwardRef(function FilterDropdownNew(
     onClose,
     isLoading,
     commonOptions,
+    commonOptionsTitle = 'Common filters',
+    otherOptionsTitle = 'Other filters',
     categoryValueSeparator = ':',
   }: FilterDropdownProps,
   ref: React.ForwardedRef<FilterDropdownHandle>,
@@ -641,7 +645,7 @@ export const FilterDropdown = forwardRef(function FilterDropdownNew(
                         }}
                         key="common_filters_title"
                       >
-                        Common filters
+                        {commonOptionsTitle}
                       </Typography>
                     ),
                     commonFilterResults?.map((filterResult, index) =>
@@ -658,20 +662,23 @@ export const FilterDropdown = forwardRef(function FilterDropdownNew(
                         />
                       ),
 
-                    (commonFilterResults?.length ?? 0) > 0 &&
-                      otherFilterResults.length > 0 && (
-                        <Typography
-                          variant="caption"
-                          color={toneColors.neutral.mainStrong}
-                          fontStyle="italic"
-                          sx={{
-                            margin: '16px',
-                          }}
-                          key="other_filters_title"
-                        >
-                          Other filters
-                        </Typography>
-                      ),
+                    otherFilterResults.length > 0 && (
+                      <Typography
+                        tabIndex={-1}
+                        variant="caption"
+                        color={toneColors.neutral.mainStrong}
+                        fontStyle="italic"
+                        sx={{
+                          paddingLeft: '16px',
+                          paddingTop:
+                            (commonFilterResults?.length ?? 0) > 0 ? '8px' : 0,
+                          display: 'block',
+                        }}
+                        key="other_filters_title"
+                      >
+                        {otherOptionsTitle}
+                      </Typography>
+                    ),
                   ],
                   otherFilterResults.map((filterResult, index) =>
                     renderOption(

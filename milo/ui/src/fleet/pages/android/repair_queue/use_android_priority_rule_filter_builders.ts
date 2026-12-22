@@ -97,6 +97,7 @@ export const useAndroidPriorityRuleFilterBuilders = (
   workspace: AndroidPageWorkspace,
 ): {
   filterBuilders: Record<string, AndroidPriorityRuleFilterBuilder>;
+  builtInFilterKeys: readonly string[];
   isLoading: boolean;
 } => {
   const dimensionsQuery = useDeviceDimensions({ platform: Platform.ANDROID });
@@ -107,7 +108,7 @@ export const useAndroidPriorityRuleFilterBuilders = (
       dimensionsQuery.data.labels,
   );
 
-  const filterBuilders = useMemo(() => {
+  const { filterBuilders, builtInFilterKeys } = useMemo(() => {
     const builders: Record<string, AndroidPriorityRuleFilterBuilder> = {
       device_id: new StringListFilterCategoryBuilder()
         .setLabel('Device ID')
@@ -141,6 +142,12 @@ export const useAndroidPriorityRuleFilterBuilders = (
       builders[filterKey] = buildEffectiveHealthRangeFilter(label);
     }
     builders[TIME_BROKEN_FILTER_KEY] = buildTimeBrokenRangeFilter();
+
+    if (workspace === 'Pixel') {
+      delete builders['host_group'];
+    }
+
+    const builtInKeys = Object.keys(builders);
 
     if (isDimensionsLoaded && dimensionsQuery.data) {
       const data = dimensionsQuery.data;
@@ -197,21 +204,18 @@ export const useAndroidPriorityRuleFilterBuilders = (
       }
     }
 
-    if (workspace === 'Pixel') {
-      delete builders['host_group'];
-    }
-
     for (const builder of Object.values(builders)) {
       if (builder instanceof StringListFilterCategoryBuilder) {
         builder.setAllowUnknownOptions(true);
       }
     }
 
-    return builders;
+    return { filterBuilders: builders, builtInFilterKeys: builtInKeys };
   }, [isDimensionsLoaded, dimensionsQuery.data, workspace]);
 
   return {
     filterBuilders,
+    builtInFilterKeys,
     isLoading: dimensionsQuery.isLoading,
   };
 };

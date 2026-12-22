@@ -33,8 +33,11 @@ export const PriorityRulesPanel = () => {
     isDeleting,
   } = usePriorityRules();
 
-  const { filterBuilders, isLoading: isBuildersLoading } =
-    useRepairQueueFilterBuilders();
+  const {
+    filterBuilders,
+    builtInFilterKeys,
+    isLoading: isBuildersLoading,
+  } = useRepairQueueFilterBuilders();
   const { hasPermission } = usePriorityRulesPermission();
   const canEdit = hasPermission === true;
 
@@ -52,6 +55,7 @@ export const PriorityRulesPanel = () => {
       deleteRule={deleteRule}
       isDeleting={isDeleting}
       filterBuilders={filterBuilders}
+      builtInFilterKeys={builtInFilterKeys}
       isBuildersLoading={isBuildersLoading}
       canEdit={canEdit}
       isPermissionLoading={hasPermission === null}

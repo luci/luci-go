@@ -24,6 +24,7 @@ import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_c
 import {
   buildFilterBuilders,
   buildStringListFilter,
+  CORE_REPAIR_FILTER_KEYS,
   RepairQueueFilterBuilder,
 } from './repair_filter_builders';
 import { useIrmIncidents } from './use_irm_incidents';
@@ -43,6 +44,7 @@ export { TIME_BROKEN_FILTER_KEY };
  */
 export const useRepairQueueFilterBuilders = (): {
   filterBuilders: Record<string, RepairQueueFilterBuilder>;
+  builtInFilterKeys: readonly string[];
   isLoading: boolean;
 } => {
   const {
@@ -52,7 +54,7 @@ export const useRepairQueueFilterBuilders = (): {
   } = useChromeOSFields();
   const { data: irmData, isLoading: isIrmLoading } = useIrmIncidents();
 
-  const filterBuilders = useMemo(() => {
+  const { filterBuilders, builtInFilterKeys } = useMemo(() => {
     const irmBugIds = Array.from(
       new Set(
         (irmData?.irmIncidents ?? [])
@@ -73,11 +75,22 @@ export const useRepairQueueFilterBuilders = (): {
       ),
     };
 
-    return buildFilterBuilders(availableFields, getValues, queueFilters);
+    return {
+      filterBuilders: buildFilterBuilders(
+        availableFields,
+        getValues,
+        queueFilters,
+      ),
+      builtInFilterKeys: [
+        ...CORE_REPAIR_FILTER_KEYS,
+        ...Object.keys(queueFilters),
+      ],
+    };
   }, [availableFields, getValues, irmData]);
 
   return {
     filterBuilders,
+    builtInFilterKeys,
     isLoading: isFieldsLoading || isIrmLoading,
   };
 };

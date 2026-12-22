@@ -30,7 +30,9 @@ interface FilterBarProps {
   isLoading?: boolean;
   searchPlaceholder?: string;
   disableShortcut?: boolean;
-  commonOptions?: string[];
+  commonOptions?: readonly string[];
+  commonOptionsTitle?: string;
+  otherOptionsTitle?: string;
 }
 
 export function FilterBar({
@@ -40,6 +42,8 @@ export function FilterBar({
   searchPlaceholder,
   disableShortcut = false,
   commonOptions,
+  commonOptionsTitle,
+  otherOptionsTitle,
 }: FilterBarProps) {
   const [value, setValue] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -105,6 +109,8 @@ export function FilterBar({
           setIsDropdownOpen(false);
         }}
         commonOptions={commonOptions}
+        commonOptionsTitle={commonOptionsTitle}
+        otherOptionsTitle={otherOptionsTitle}
         isLoading={isLoading}
       />
     </div>
