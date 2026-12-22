@@ -103,8 +103,9 @@ func (r *MintMachineTokenRPC) MintMachineToken(c context.Context, req *minter.Mi
 			"failed to parse the certificate (expecting x509 cert DER)")
 	}
 
-	// Check the signature before proceeding. Use switch when picking an algo
-	// as a reminder to add a new branch if new signature scheme is added.
+	// Validate signature algorithm before checking the certificate. Use switch
+	// when picking an algo as a reminder to add a new branch if new signature
+	// scheme is added.
 	var algo x509.SignatureAlgorithm
 	switch tokenReq.SignatureAlgorithm {
 	case minter.SignatureAlgorithm_SHA256_RSA_ALGO:
@@ -114,19 +115,11 @@ func (r *MintMachineTokenRPC) MintMachineToken(c context.Context, req *minter.Mi
 			c, minter.ErrorCode_UNSUPPORTED_SIGNATURE,
 			"signature_algorithm %s is not supported", tokenReq.SignatureAlgorithm)
 	}
-	err = cert.CheckSignature(algo, req.SerializedTokenRequest, req.Signature)
-	if err != nil {
-		return r.mintingErrorResponse(
-			c, minter.ErrorCode_BAD_SIGNATURE,
-			"signature verification failed - %s", err)
-	}
 
-	// At this point we know the request was signed by the holder of a private key
-	// that matches the certificate.
-	//
-	// Let's make sure the token server knows about that key, i.e. the certificate
-	// itself is signed by some trusted CA, it is valid (not expired), and it
-	// hasn't been revoked yet. CheckCertificate does these checks.
+	// Make sure the token server knows about this certificate, i.e. the
+	// certificate itself is signed by some trusted CA, it is valid (not expired),
+	// and it hasn't been revoked yet. CheckCertificate does these checks before
+	// we use the certificate's public key to verify the request signature.
 	ca, err := r.CheckCertificate(c, cert)
 
 	// Recognize error codes related to CA cert checking. Everything else is
@@ -136,6 +129,15 @@ func (r *MintMachineTokenRPC) MintMachineToken(c context.Context, req *minter.Mi
 			return r.mintingErrorResponse(c, minter.ErrorCode_UNTRUSTED_CERTIFICATE, "invalid or untrusted certificate")
 		}
 		return nil, status.Errorf(codes.Internal, "failed to check the certificate - %s", err)
+	}
+
+	// Check that the request was signed by the holder of the private key that
+	// matches the trusted certificate.
+	err = cert.CheckSignature(algo, req.SerializedTokenRequest, req.Signature)
+	if err != nil {
+		return r.mintingErrorResponse(
+			c, minter.ErrorCode_BAD_SIGNATURE,
+			"signature verification failed - %s", err)
 	}
 
 	// At this point we trust what's in MachineTokenRequest, proceed with

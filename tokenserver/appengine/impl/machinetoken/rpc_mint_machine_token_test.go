@@ -159,4 +159,29 @@ func TestMintMachineTokenRPC(t *testing.T) {
 		assert.Loosely(t, respSigError.ErrorMessage, should.Equal("invalid or untrusted certificate"))
 		assert.Loosely(t, respNoSuchCA.ErrorMessage, should.Equal(respSigError.ErrorMessage))
 	})
+
+	t.Run("Certificate is checked before request signature", func(t *testing.T) {
+		ctx := auth.WithState(testingContext(testingCA), &authtest.FakeState{
+			PeerIPOverride: net.ParseIP("127.10.10.10"),
+		})
+
+		checkCertCalled := false
+		impl := MintMachineTokenRPC{
+			Signer: testingSigner(),
+			CheckCertificate: func(_ context.Context, cert *x509.Certificate) (*certconfig.CA, error) {
+				checkCertCalled = true
+				return nil, certchecker.Error{
+					Reason: certchecker.NoSuchCA,
+				}
+			},
+		}
+
+		req := testingMachineTokenRequest(ctx)
+		req.Signature = []byte("invalid-signature")
+
+		resp, err := impl.MintMachineToken(ctx, req)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, checkCertCalled, should.BeTrue)
+		assert.Loosely(t, resp.ErrorCode, should.Equal(minter.ErrorCode_UNTRUSTED_CERTIFICATE))
+	})
 }
