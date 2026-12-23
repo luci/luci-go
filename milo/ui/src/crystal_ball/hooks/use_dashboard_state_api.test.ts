@@ -37,6 +37,7 @@ import {
   createMockMutationResult,
   createMockQueryResult,
 } from '@/crystal_ball/tests';
+import { retryUnlessNotFoundOrForbidden } from '@/crystal_ball/utils';
 import {
   CreateDashboardStateRequest,
   DashboardState,
@@ -167,7 +168,25 @@ describe('use_dashboard_state_api', () => {
           path: `${BASE_PATH}/${request.name}`,
           method: 'GET',
         },
-        undefined,
+        { retry: retryUnlessNotFoundOrForbidden },
+      );
+    });
+
+    it('should let callers override the retry policy and pass other options', () => {
+      mockedUseGapiQuery.mockReturnValue(
+        createMockQueryResult(sampleDashboardState),
+      );
+      renderHook(
+        () => useGetDashboardState(request, { enabled: false, retry: false }),
+        { wrapper: FakeContextProvider },
+      );
+
+      expect(mockedUseGapiQuery).toHaveBeenCalledWith(
+        {
+          path: `${BASE_PATH}/${request.name}`,
+          method: 'GET',
+        },
+        { enabled: false, retry: false },
       );
     });
 
@@ -197,7 +216,7 @@ describe('use_dashboard_state_api', () => {
           path: `${BASE_PATH}/dashboardStates/test-id%3Ffields%3Dname`,
           method: 'GET',
         },
-        undefined,
+        { retry: retryUnlessNotFoundOrForbidden },
       );
     });
   });

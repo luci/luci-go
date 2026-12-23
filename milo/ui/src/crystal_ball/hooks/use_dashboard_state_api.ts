@@ -28,7 +28,10 @@ import {
   WrapperQueryOptions,
 } from '@/common/types/query_wrapper_options';
 import { API_V1_BASE_PATH as BASE_PATH } from '@/crystal_ball/constants';
-import { toResourcePath } from '@/crystal_ball/utils';
+import {
+  retryUnlessNotFoundOrForbidden,
+  toResourcePath,
+} from '@/crystal_ball/utils';
 import {
   CreateDashboardStateRequest,
   DashboardState,
@@ -121,6 +124,10 @@ export const useCreateDashboardState = (
 
 /**
  * Hook for GetDashboardState.
+ *
+ * 403 and 404 responses (no access to a private dashboard, or a dashboard
+ * that does not exist) are not retried, so the error is shown right away.
+ * Pass `retry` in `options` to override this.
  * @param request - The get request payload.
  * @param options - Optional query options.
  * @returns The DashboardState.
@@ -134,7 +141,7 @@ export const useGetDashboardState = (
       path: `${BASE_PATH}/${toResourcePath(request.name)}`,
       method: 'GET',
     },
-    options,
+    { retry: retryUnlessNotFoundOrForbidden, ...options },
   );
 };
 
