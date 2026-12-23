@@ -17,6 +17,33 @@ for more details on the overall architecture and development workflow.
 
 ---
 
+## Pages
+
+Routes are defined in [`routes.ts`](./routes.ts). Each page lives in its own
+directory under [`pages/`](./pages).
+
+| Route                                        | Page                                               | Directory                |
+| -------------------------------------------- | -------------------------------------------------- | ------------------------ |
+| `/ui/crystal-ball`                           | Landing page: lists dashboards and collections     | `pages/landing_page/`    |
+| `/ui/crystal-ball/dashboards/:dashboardId`   | A single dashboard                                 | `pages/dashboard_page/`  |
+| `/ui/crystal-ball/collections/:collectionId` | A dashboard collection, with one tab per dashboard | `pages/collection_page/` |
+
+### Dashboard collections
+
+A collection is an ordered list of references to dashboards. The collection
+page shows each one as a tab and keeps the selected tab in the `?tab=` search
+param.
+
+*   The dashboard page and the collection page both render a dashboard with
+    `DashboardView` (`pages/dashboard_page/dashboard_view.tsx`), which takes the
+    dashboard ID as a prop. The collection page passes its breadcrumb and tab
+    strip through the `embedding` prop, and mounts only the selected tab's
+    dashboard.
+*   The React Query hooks for the DashboardCollection API are in
+    `hooks/use_dashboard_collection_api.ts`.
+
+---
+
 ## Local Development Setup
 
 To run the CrystalBall pages locally and connect to the necessary backend APIs,
