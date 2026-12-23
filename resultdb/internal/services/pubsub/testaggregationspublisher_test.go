@@ -45,7 +45,6 @@ func TestHandleTestAggregationsPublisher(t *testing.T) {
 	ctx = memory.Use(ctx)
 	err := config.SetServiceConfigForTesting(ctx, config.CreatePlaceholderServiceConfig())
 	assert.Loosely(t, err, should.BeNil)
-	ctx, sched := tq.TestingContext(ctx, nil)
 
 	rdbHost := "results.api.cr.dev"
 
@@ -64,13 +63,15 @@ func TestHandleTestAggregationsPublisher(t *testing.T) {
 		Name:   "test-definition",
 	}
 
-	t.Run("StreamingExportState not METADATA_FINAL", func(t *testing.T) {
-		rootInvID := rootinvocations.ID("test-root-inv-agg-1")
+	t.Run("Not finalized", func(t *testing.T) {
+		ctx, sched := tq.TestingContext(ctx, nil)
+		rootInvID := rootinvocations.ID("test-root-inv-agg-not-finalized")
 
-		// Insert root invocation.
+		// Insert an active root invocation (even with METADATA_FINAL set).
 		testutil.MustApply(ctx, t, insert.RootInvocationWithRootWorkUnit(
 			rootinvocations.NewBuilder(rootInvID).
-				WithStreamingExportState(pb.RootInvocation_STREAMING_EXPORT_STATE_UNSPECIFIED).
+				WithFinalizationState(pb.RootInvocation_ACTIVE).
+				WithStreamingExportState(pb.RootInvocation_METADATA_FINAL).
 				Build(),
 		)...)
 
@@ -81,13 +82,74 @@ func TestHandleTestAggregationsPublisher(t *testing.T) {
 			task:             task,
 			resultDBHostname: rdbHost,
 		}
-		err = p.handleTestAggregationsPublisher(ctx)
-		assert.Loosely(t, err, should.BeNil)
+		err := p.handleTestAggregationsPublisher(ctx)
+		assert.Loosely(t, tq.Fatal.In(err), should.BeTrue)
+		assert.Loosely(t, err, should.ErrLike(`root invocation "rootInvocations/test-root-inv-agg-not-finalized" is not finalized`))
 
 		assert.Loosely(t, sched.Tasks(), should.HaveLength(0))
 	})
 
+	t.Run("Finalized with WAIT_FOR_METADATA", func(t *testing.T) {
+		ctx, sched := tq.TestingContext(ctx, nil)
+		rootInvID := rootinvocations.ID("test-root-inv-agg-gap1")
+
+		// Insert a finalized root invocation that never transitioned to METADATA_FINAL.
+		testutil.MustApply(ctx, t, insert.RootInvocationWithRootWorkUnit(
+			rootinvocations.NewBuilder(rootInvID).
+				WithFinalizationState(pb.RootInvocation_FINALIZED).
+				WithStreamingExportState(pb.RootInvocation_WAIT_FOR_METADATA).
+				WithDefinition(nil).
+				WithPrimaryBuild(nil).
+				Build(),
+		)...)
+		testutil.MustApply(ctx, t, testaggregations.CreateTestData(rootInvID)...)
+
+		task := &taskspb.PublishTestAggregationsTask{
+			RootInvocationId: string(rootInvID),
+		}
+		p := &testAggregationsPublisher{
+			task:             task,
+			resultDBHostname: rdbHost,
+		}
+		err := p.handleTestAggregationsPublisher(ctx)
+		assert.Loosely(t, err, should.BeNil)
+
+		var notifyTasks tqtesting.TaskList
+		for _, task := range sched.Tasks() {
+			if task.Class == "notify-test-aggregations" {
+				notifyTasks = append(notifyTasks, task)
+			}
+		}
+		assert.Loosely(t, notifyTasks, should.HaveLength(4))
+
+		expectedLevels := []pb.AggregationLevel{
+			pb.AggregationLevel_INVOCATION,
+			pb.AggregationLevel_MODULE,
+			pb.AggregationLevel_COARSE,
+			pb.AggregationLevel_FINE,
+		}
+		for i, notifyTask := range notifyTasks {
+			attrs := notifyTask.Message.GetAttributes()
+			delete(attrs, "X-Luci-Tq-Reminder-Id")
+			assert.Loosely(t, attrs, should.Match(map[string]string{
+				luciProjectFilter:      "testproject",
+				aggregationLevelFilter: expectedLevels[i].String(),
+			}))
+		}
+
+		checkpointKey := checkpoints.Key{
+			Project:    "testproject",
+			ResourceID: string(rootInvID),
+			ProcessID:  CheckpointProcessID,
+			Uniquifier: "level/0/pageTokens/",
+		}
+		exists, err := checkpoints.Exists(span.Single(ctx), checkpointKey)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, exists, should.BeTrue)
+	})
+
 	t.Run("Ready for export", func(t *testing.T) {
+		ctx, sched := tq.TestingContext(ctx, nil)
 		rootInvID := rootinvocations.ID("test-root-inv-agg-2")
 
 		// Insert root invocation.

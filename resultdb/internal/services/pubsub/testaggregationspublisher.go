@@ -95,10 +95,11 @@ func (p *testAggregationsPublisher) handleTestAggregationsPublisher(ctx context.
 		return errors.Fmt("read root invocation %q: %w", rootInvID.Name(), err)
 	}
 
-	// 2. Check StreamingExportState: Only publish if metadata is final.
-	if rootInv.StreamingExportState != pb.RootInvocation_METADATA_FINAL {
-		logging.Infof(ctx, "Root invocation %q is not ready for streaming export, skipping test aggregation notification", rootInvID.Name())
-		return nil
+	// 2. Check FinalizationState: Only publish if the root invocation is finalized.
+	// Per the streaming_export_state contract, exports start at finalization even
+	// if StreamingExportState is still WAIT_FOR_METADATA.
+	if rootInv.FinalizationState != pb.RootInvocation_FINALIZED {
+		return tq.Fatal.Apply(errors.Fmt("root invocation %q is not finalized", rootInvID.Name()))
 	}
 
 	// 3. Check for existing checkpoint.
