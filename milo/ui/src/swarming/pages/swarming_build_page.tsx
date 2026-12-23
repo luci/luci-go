@@ -61,7 +61,7 @@ export function SwarmingBuildPage() {
       return;
     }
 
-    navigate(targetUrlPath);
+    navigate(targetUrlPath, { replace: true });
   }, [targetUrlPath, navigate]);
 
   if (data && !targetUrlPath) {

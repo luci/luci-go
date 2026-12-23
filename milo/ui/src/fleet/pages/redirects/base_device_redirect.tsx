@@ -82,5 +82,5 @@ export function BaseDeviceRedirect({
     );
   }
 
-  return <Navigate to={generateUrl(devices[0].id)} />;
+  return <Navigate to={generateUrl(devices[0].id)} replace />;
 }

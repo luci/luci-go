@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { render, screen } from '@testing-library/react';
-import { useParams } from 'react-router';
+import userEvent from '@testing-library/user-event';
+import { useNavigate, useNavigationType, useParams } from 'react-router';
 
 import { DEVICE_DETAILS_PATH } from '@/fleet/constants/paths';
 import {
@@ -30,7 +31,17 @@ import { SingleBrowserDeviceRedirect } from './single_browser_device_redirect';
 
 const FakeDeviceDetails = () => {
   const { id } = useParams();
-  return <>Fake Device details: {id}</>;
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  return (
+    <>
+      <div>Fake Device details: {id}</div>
+      <div data-testid="navigation-type">{navigationType}</div>
+      <button type="button" onClick={() => navigate(-1)}>
+        Back
+      </button>
+    </>
+  );
 };
 
 describe('<SingleBrowserDeviceRedirect />', () => {
@@ -169,5 +180,43 @@ describe('<SingleBrowserDeviceRedirect />', () => {
     expect(
       screen.getByText('Fake Device details: test-device-1'),
     ).toBeVisible();
+  });
+
+  it('replaces the history entry on redirect', async () => {
+    const user = userEvent.setup();
+    mockListBrowserDevices([MOCK_BROWSER_DEVICE_1], 'id = "test-device-1"');
+
+    render(
+      <FakeContextProvider
+        mountedPath="/ui/fleet/redirects/singlebrowserdevice"
+        routerOptions={{
+          initialEntries: [
+            '/previous',
+            '/ui/fleet/redirects/singlebrowserdevice?filter=id%20%3D%20%22test-device-1%22',
+          ],
+          initialIndex: 1,
+        }}
+        siblingRoutes={[
+          {
+            path: '/previous',
+            element: <>Previous Page</>,
+          },
+          {
+            path: DEVICE_DETAILS_PATH,
+            element: <FakeDeviceDetails />,
+          },
+        ]}
+      >
+        <SingleBrowserDeviceRedirect />
+      </FakeContextProvider>,
+    );
+
+    await screen.findByText('Fake Device details: test-device-1', undefined, {
+      timeout: 10000,
+    });
+    expect(screen.getByTestId('navigation-type')).toHaveTextContent('REPLACE');
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText('Previous Page')).toBeVisible();
   });
 });
