@@ -250,11 +250,11 @@ export const routes: RouteObject[] = [
     children: [
       {
         path: 'monitoring',
-        lazy: () => import('@/monitoring/pages/monitoring_page'),
+        lazy: () => import('@/monitoringv2/pages/redirection_loader'),
       },
       {
         path: 'monitoring/:tree',
-        lazy: () => import('@/monitoring/pages/monitoring_page'),
+        lazy: () => import('@/monitoringv2/pages/redirection_loader'),
       },
       {
         path: 'monitoringv2',

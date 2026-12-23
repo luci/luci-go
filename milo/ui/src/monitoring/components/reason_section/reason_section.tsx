@@ -23,7 +23,6 @@ import {
 } from '@mui/material';
 import { Stack } from '@mui/material';
 
-import { DisableTestButton } from '@/monitoring/components/disable_button';
 import {
   AlertBuilderJson,
   AlertReasonJson,
@@ -49,7 +48,6 @@ export const ReasonSection = ({
   tree,
   failureBuildUrl,
   reason,
-  bug,
 }: ReasonSectionProps) => {
   if (!reason?.tests?.length) {
     return <>No test result data available.</>;
@@ -64,7 +62,6 @@ export const ReasonSection = ({
             <TableCell width={125}>Test History</TableCell>
             <TableCell width={96}>Test Blamelist</TableCell>
             <TableCell width={250}>Links</TableCell>
-            <TableCell width={80}>Actions</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -74,7 +71,6 @@ export const ReasonSection = ({
               key={t.test_id}
               test={t}
               tree={tree}
-              bug={bug}
               failureBuildUrl={failureBuildUrl}
             />
           ))}
@@ -147,7 +143,6 @@ interface TestFailureRowProps {
   builder: AlertBuilderJson;
   test: AlertReasonTestJson;
   tree: TreeJson;
-  bug?: Bug;
   failureBuildUrl: string;
 }
 
@@ -155,10 +150,8 @@ const TestFailureRow = ({
   builder,
   test,
   tree,
-  bug,
   failureBuildUrl,
 }: TestFailureRowProps) => {
-  const failureBuildId = /[0-9]+$/.exec(failureBuildUrl)?.[0];
   const blamelistUrl = getBlamelistUrl(
     {
       project: builder.project,
@@ -223,21 +216,12 @@ const TestFailureRow = ({
         {' | '}
         <SimilarFailuresLink test={test} />
       </TableCell>
-      <TableCell>
-        {isChromiumSrc(tree.name) && failureBuildId ? (
-          <DisableTestButton
-            bug={bug}
-            testID={test.test_id}
-            failureBBID={failureBuildId}
-          />
-        ) : null}
-      </TableCell>
     </TableRow>
   );
 };
 
 // chromium trees are trees that are monitoring the chromium/src repo.
-// Code search and test disabling work only on chromium/src.
+// Code search works only on chromium/src.
 const chromiumSrcTrees = [
   'chromium',
   'chromium.gpu',
