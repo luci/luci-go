@@ -51,7 +51,19 @@ func TestParseDemoHost(t *testing.T) {
 		assert.Loosely(t, demo.GCSPrefix(), should.Equal("c8509444-p3"))
 	})
 
-	t.Run("rejects default, non-demo, or arbitrary-port hosts", func(t *testing.T) {
+	t.Run("matches allowlisted oauth-demo subdomain", func(t *testing.T) {
+		demo, ok := parseDemoHost("OAUTH-DEMO-dot-luci-milo-dev.appspot.com:443")
+		assert.Loosely(t, ok, should.BeTrue)
+		assert.Loosely(t, demo.Slot, should.Equal("oauth-demo"))
+		assert.Loosely(t, demo.ChangeID, should.BeEmpty)
+		assert.Loosely(t, demo.Patchset, should.BeEmpty)
+		assert.Loosely(t, demo.Valid(), should.BeTrue)
+		assert.Loosely(t, demo.VersionID(), should.Equal("oauth-demo"))
+		assert.Loosely(t, demo.Host(), should.Equal("oauth-demo-dot-luci-milo-dev.appspot.com"))
+		assert.Loosely(t, demo.GCSPrefix(), should.Equal("oauth-demo/latest"))
+	})
+
+	t.Run("rejects default, non-demo, unallowlisted slot, prod, or arbitrary-port hosts", func(t *testing.T) {
 		_, ok := parseDemoHost("luci-milo-dev.appspot.com")
 		assert.Loosely(t, ok, should.BeFalse)
 
@@ -60,6 +72,37 @@ func TestParseDemoHost(t *testing.T) {
 
 		_, ok = parseDemoHost("c8509444-dot-luci-milo-dev.appspot.com:9999")
 		assert.Loosely(t, ok, should.BeFalse)
+
+		_, ok = parseDemoHost("oauth-demo-dot-luci-milo-dev.appspot.com:9999")
+		assert.Loosely(t, ok, should.BeFalse)
+
+		_, ok = parseDemoHost("oauth-demo-dot-luci-milo.appspot.com")
+		assert.Loosely(t, ok, should.BeFalse)
+
+		_, ok = parseDemoHost("other-demo-dot-luci-milo-dev.appspot.com")
+		assert.Loosely(t, ok, should.BeFalse)
+
+		assert.Loosely(t, demoTarget{Slot: "../other"}.Valid(), should.BeFalse)
+		assert.Loosely(t, demoTarget{Slot: "oauth-demo", ChangeID: "8509444"}.Valid(), should.BeFalse)
+	})
+
+	t.Run("validates GCS ui_version.js boundaries for oauth-demo and CL targets", func(t *testing.T) {
+		slotDemo := demoTarget{Slot: "oauth-demo"}
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'oauth-demo';\n", slotDemo), should.BeTrue)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'oauth-demo-c8833140';\n", slotDemo), should.BeTrue)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'c8833140';\n", slotDemo), should.BeTrue)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'c8833140-p2';\n", slotDemo), should.BeTrue)
+
+		// Reject main push-on-green versions, trailing code on the UI_VERSION line,
+		// and duplicate UI_VERSION declarations.
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = '21426-d228720';\n", slotDemo), should.BeFalse)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'c8833140'; evil();\n", slotDemo), should.BeFalse)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'oauth-demo'; evil();\n", slotDemo), should.BeFalse)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'oauth-demo';\n\tself.UI_VERSION = 'c8833140';\n", slotDemo), should.BeFalse)
+
+		// Non-slot CL targets still reject mismatched CL versions and trailing code.
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'c9999999';\n", demoTarget{ChangeID: "8509444"}), should.BeFalse)
+		assert.Loosely(t, isAllowedGCSVersionJS("\tself.UI_VERSION = 'c8509444'; evil();\n", demoTarget{ChangeID: "8509444"}), should.BeFalse)
 	})
 
 	t.Run("resolves default demo GCS bucket only for luci-milo-dev and rejects dev bucket on luci-milo", func(t *testing.T) {
@@ -104,6 +147,20 @@ func TestGCSStaticDemoServing(t *testing.T) {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte("\tself.UI_VERSION = 'c8509444';\n\tmaliciousPayload();\n\tself.UI_VERSION_TYPE = 'new-ui';\n\tself.UI_COMMIT_SHA = '6f86e190247751075b5778c4d51d3a7d3eab06f9';\n"))
+			case "/luci-milo-dev-ui-demos/oauth-demo/latest/ui/index.html":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write([]byte("<!doctype html><title>OAuth Demo Slot</title>"))
+				}
+			case "/luci-milo-dev-ui-demos/oauth-demo/latest/ui/ui_version.js":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("\tself.UI_VERSION = 'c8833140';\n\tmaliciousPayload();\n\tself.UI_VERSION_TYPE = 'new-ui';\n\tself.UI_COMMIT_SHA = '4f43c0cd177d14af983af7275094546b5060f89f';\n"))
+			case "/luci-milo-dev-ui-demos/oauth-demo/latest/ui/immutable/oauth-abc.js":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("console.log('oauth demo bundle');"))
 			case "/luci-milo-dev-ui-demos/c8509444-p2/ui/manifest.webmanifest":
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
@@ -323,6 +380,64 @@ func TestGCSStaticDemoServing(t *testing.T) {
 		assert.Loosely(t, f.requestedPaths, should.BeEmpty)
 	})
 
+	t.Run("serves allowlisted oauth-demo slot from GCS including promoted CL UI_COMMIT_SHA", func(t *testing.T) {
+		f := setup(t)
+		verReq := httptest.NewRequest(http.MethodGet, "https://oauth-demo-dot-luci-milo-dev.appspot.com/ui_version.js", nil)
+		verReq.Host = "oauth-demo-dot-luci-milo-dev.appspot.com"
+		verRec := httptest.NewRecorder()
+		f.d.dispatch(&router.Context{Writer: verRec, Request: verReq})
+
+		assert.Loosely(t, verRec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, verRec.Body.String(), should.ContainSubstring("self.UI_VERSION = 'oauth-demo';"))
+		assert.Loosely(t, verRec.Body.String(), should.ContainSubstring("self.UI_COMMIT_SHA = '4f43c0cd177d14af983af7275094546b5060f89f';"))
+		assert.Loosely(t, verRec.Body.String(), should.NotContainSubstring("maliciousPayload"))
+
+		pageReq := httptest.NewRequest(http.MethodGet, "https://oauth-demo-dot-luci-milo-dev.appspot.com/ui/fleet/p/chromeos/devices", nil)
+		pageReq.Host = "oauth-demo-dot-luci-milo-dev.appspot.com"
+		pageRec := httptest.NewRecorder()
+		f.d.dispatch(&router.Context{Writer: pageRec, Request: pageReq})
+
+		assert.Loosely(t, pageRec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, pageRec.Header().Get("Content-Type"), should.Equal("text/html; charset=utf-8"))
+		assert.Loosely(t, pageRec.Body.String(), should.ContainSubstring("OAuth Demo Slot"))
+
+		assetReq := httptest.NewRequest(http.MethodGet, "https://oauth-demo-dot-luci-milo-dev.appspot.com/ui/immutable/oauth-abc.js", nil)
+		assetReq.Host = "oauth-demo-dot-luci-milo-dev.appspot.com"
+		assetRec := httptest.NewRecorder()
+		f.d.dispatch(&router.Context{Writer: assetRec, Request: assetReq})
+
+		assert.Loosely(t, assetRec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, assetRec.Header().Get("Content-Type"), should.Equal("text/javascript; charset=utf-8"))
+		assert.Loosely(t, assetRec.Body.String(), should.ContainSubstring("oauth demo bundle"))
+
+		// If oauth-demo/latest/ui/ui_version.js carries a disallowed version (e.g. main build),
+		// synthesize /ui_version.js without leaking its UI_COMMIT_SHA.
+		badSlotServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/luci-milo-dev-ui-demos/oauth-demo/latest/ui/index.html":
+				w.WriteHeader(http.StatusOK)
+			case "/luci-milo-dev-ui-demos/oauth-demo/latest/ui/ui_version.js":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("\tself.UI_VERSION = '21426-d228720';\n\tself.UI_COMMIT_SHA = '4f43c0cd177d14af983af7275094546b5060f89f';\n"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(badSlotServer.Close)
+		badSlotDispatcher := &dispatcher{
+			demoGCSBucket: "luci-milo-dev-ui-demos",
+			gcsBaseURL:    badSlotServer.URL,
+			httpClient:    badSlotServer.Client(),
+		}
+		badVerReq := httptest.NewRequest(http.MethodGet, "https://oauth-demo-dot-luci-milo-dev.appspot.com/ui_version.js", nil)
+		badVerReq.Host = "oauth-demo-dot-luci-milo-dev.appspot.com"
+		badVerRec := httptest.NewRecorder()
+		badSlotDispatcher.dispatch(&router.Context{Writer: badVerRec, Request: badVerReq})
+		assert.Loosely(t, badVerRec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, badVerRec.Body.String(), should.ContainSubstring("self.UI_VERSION = 'oauth-demo';"))
+		assert.Loosely(t, badVerRec.Body.String(), should.NotContainSubstring("UI_COMMIT_SHA"))
+	})
+
 	t.Run("does not follow upstream GCS 3xx redirects", func(t *testing.T) {
 		f := setup(t)
 		f.redirectFollowed = false
@@ -424,6 +539,25 @@ func TestMissingDemoFallbackGuard(t *testing.T) {
 		proxyDispatcher.dispatch(&router.Context{Writer: rec, Request: req})
 		assert.Loosely(t, rec.Code, should.Equal(http.StatusNotFound))
 		assert.Loosely(t, rec.Body.String(), should.ContainSubstring("Demo version c8509444 is not deployed on luci-milo-dev."))
+	})
+
+	t.Run("returns explicit 404 for undeployed oauth-demo slot when soft-routed to main", func(t *testing.T) {
+		d := &dispatcher{}
+		slotDemo := demoTarget{Slot: "oauth-demo"}
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("\tself.UI_VERSION = '21426-d228720';\n\tself.UI_VERSION_TYPE = 'new-ui';\n")),
+		}
+		err := d.guardMissingDemoFallback(context.Background(), resp, "https", "", slotDemo, "/ui_version.js")
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, resp.StatusCode, should.Equal(http.StatusNotFound))
+
+		bodyBytes, err := io.ReadAll(resp.Body)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, string(bodyBytes), should.ContainSubstring("Demo version oauth-demo is not deployed on luci-milo-dev."))
+		assert.Loosely(t, string(bodyBytes), should.ContainSubstring("DEMO_SLOT=oauth-demo"))
 	})
 
 	t.Run("end-to-end reverse proxy preserves /old-ui rollback, security headers, and // in Chromium test IDs", func(t *testing.T) {

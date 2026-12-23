@@ -63,6 +63,16 @@ up-dev:
 # the dependencies are installed).
 # It also overrides the Milo host so the UI does not talk to the demo version of
 # the Milo API service which may not exist.
+# Pass DEMO_SLOT=oauth-demo to deploy to the allowlisted OAuth demo subdomain.
 deploy-ui-demo:
+ifneq ($(DEMO_SLOT),)
+ifneq ($(DEMO_SLOT),oauth-demo)
+	@echo "Unsupported DEMO_SLOT (supported: oauth-demo)" >&2; exit 1
+endif
+endif
 	export VITE_OVERRIDE_MILO_HOST=staging.milo.api.luci.app && export VITE_FLEET_CONSOLE_HOST=$(VITE_FLEET_CONSOLE_HOST) && npm run build
+ifeq ($(DEMO_SLOT),oauth-demo)
+	echo "Uploading demo oauth-demo to GCS..."; gcloud storage rsync --cache-control=no-cache --recursive --delete-unmatched-destination-objects dist/ gs://luci-milo-dev-temp/oauth-demo/latest/ && echo "View at: https://oauth-demo-dot-luci-milo-dev.appspot.com/ui/"
+else
 	export DEMO_ID=$$(git config --get branch.$$(git branch --show-current).gerritissue 2>/dev/null || date +%s); echo "Uploading demo c$$DEMO_ID to GCS..."; gcloud storage rsync --cache-control=no-cache --recursive --delete-unmatched-destination-objects dist/ gs://luci-milo-dev-temp/c$$DEMO_ID/latest/ && echo "View at: https://c$$DEMO_ID-dot-luci-milo-dev.appspot.com/ui/"
+endif

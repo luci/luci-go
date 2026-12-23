@@ -43,10 +43,14 @@ const (
 	maxDemoAssetBytes       = 50 << 20 // 50 MiB
 	defaultDevDemoGCSBucket = "luci-milo-dev-temp"
 	gcsReadOnlyScope        = "https://www.googleapis.com/auth/devstorage.read_only"
+	oauthDemoSlot           = "oauth-demo"
+	oauthDemoHost           = oauthDemoSlot + "-dot-luci-milo-dev.appspot.com"
 )
 
 var (
 	demoHostRe      = regexp.MustCompile(`^c(\d+)(?:-p(\d+))?-dot-luci-milo-dev\.appspot\.com$`)
+	uiVersionLineRe = regexp.MustCompile(`(?m)^\s*self\.UI_VERSION\s*=\s*'([a-zA-Z0-9._-]+)';\s*$`)
+	clVersionIDRe   = regexp.MustCompile(`^c\d+(?:-p\d+)?(?:-[a-zA-Z0-9._-]+)?$`)
 	digitsOnlyRe    = regexp.MustCompile(`^\d+$`)
 	gcsBucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$`)
 	uiCommitSHARe   = regexp.MustCompile(`(?m)^\s*self\.UI_COMMIT_SHA\s*=\s*'([0-9a-f]{40})';\s*$`)
@@ -74,22 +78,32 @@ var immutableAssetContentTypes = map[string]string{
 	".md":    "text/plain; charset=utf-8",
 }
 
-// demoTarget represents a Gerrit CL demo target parsed from the request Host.
+// demoTarget represents a Gerrit CL or allowlisted fixed-slot demo target
+// parsed from the request Host.
 type demoTarget struct {
 	ChangeID string
 	Patchset string
+	Slot     string
 }
 
-// Valid reports whether ChangeID and optional Patchset contain only ASCII digits.
+// Valid reports whether the target is either an allowlisted fixed demo slot
+// or a Gerrit CL target with ASCII-digit ChangeID and optional Patchset.
 func (d demoTarget) Valid() bool {
+	if d.Slot != "" {
+		return d.Slot == oauthDemoSlot && d.ChangeID == "" && d.Patchset == ""
+	}
 	if !digitsOnlyRe.MatchString(d.ChangeID) {
 		return false
 	}
 	return d.Patchset == "" || digitsOnlyRe.MatchString(d.Patchset)
 }
 
-// VersionID returns the canonical UI_VERSION identifier (e.g. "c8509444-p2" or "c8509444").
+// VersionID returns the canonical UI_VERSION identifier (e.g. "c8509444-p2",
+// "c8509444", or "oauth-demo").
 func (d demoTarget) VersionID() string {
+	if d.Slot != "" {
+		return d.Slot
+	}
 	if d.Patchset != "" {
 		return fmt.Sprintf("c%s-p%s", d.ChangeID, d.Patchset)
 	}
@@ -103,6 +117,9 @@ func (d demoTarget) Host() string {
 
 // GCSPrefix returns the object prefix inside the demo GCS bucket.
 func (d demoTarget) GCSPrefix() string {
+	if d.Slot != "" {
+		return fmt.Sprintf("%s/latest", d.Slot)
+	}
 	if d.Patchset != "" {
 		return fmt.Sprintf("c%s-p%s", d.ChangeID, d.Patchset)
 	}
@@ -126,13 +143,18 @@ func sanitizeUpstreamHost(host string) (string, bool) {
 }
 
 // parseDemoHost extracts the Gerrit change ID and optional patchset from
-// c<CL>[-p<PS>]-dot-luci-milo-dev.appspot.com subdomains.
+// c<CL>[-p<PS>]-dot-luci-milo-dev.appspot.com subdomains, or matches the
+// allowlisted oauth-demo-dot-luci-milo-dev.appspot.com fixed demo slot.
 func parseDemoHost(host string) (demoTarget, bool) {
 	cleanHost, ok := sanitizeUpstreamHost(host)
 	if !ok {
 		return demoTarget{}, false
 	}
-	m := demoHostRe.FindStringSubmatch(strings.ToLower(cleanHost))
+	lowerHost := strings.ToLower(cleanHost)
+	if lowerHost == oauthDemoHost {
+		return demoTarget{Slot: oauthDemoSlot}, true
+	}
+	m := demoHostRe.FindStringSubmatch(lowerHost)
 	if m == nil {
 		return demoTarget{}, false
 	}
@@ -564,11 +586,25 @@ func (d *dispatcher) fetchGCSVersionJS(ctx context.Context, demo demoTarget) (st
 		return "", false
 	}
 	bodyStr := string(bodyBytes)
-	if !strings.Contains(bodyStr, "self.UI_VERSION =") || isMismatchedUIVersionJS(bodyStr, demo) {
+	if !isAllowedGCSVersionJS(bodyStr, demo) {
 		return "", false
 	}
 	commitSHA := extractCommitSHA(bodyStr)
 	return renderUIVersionJS(demo.VersionID(), commitSHA), true
+}
+
+func isAllowedGCSVersionJS(bodyStr string, demo demoTarget) bool {
+	matches := uiVersionLineRe.FindAllStringSubmatch(bodyStr, 2)
+	if len(matches) != 1 {
+		return false
+	}
+	ver := matches[0][1]
+	want := demo.VersionID()
+	if ver == want || strings.HasPrefix(ver, want+"-") {
+		return true
+	}
+	// Fixed demo slots may serve a bundle promoted directly from a c<CL> build.
+	return demo.Slot != "" && clVersionIDRe.MatchString(ver)
 }
 
 func (d *dispatcher) gcsBundleExists(ctx context.Context, demo demoTarget) bool {
@@ -619,8 +655,9 @@ func isMismatchedUIVersionJS(bodyStr string, demo demoTarget) bool {
 }
 
 // guardMissingDemoFallback detects when App Engine soft-routes an unuploaded
-// c<CL>-dot-luci-milo-dev.appspot.com subdomain to the default push-on-green
-// version and replaces the silent 200 OK fallback with an explicit 404.
+// demo subdomain (c<CL> or an allowlisted fixed slot on luci-milo-dev) to the
+// default push-on-green version and replaces the silent 200 OK fallback with
+// an explicit 404.
 func (d *dispatcher) guardMissingDemoFallback(ctx context.Context, resp *http.Response, scheme, host string, demo demoTarget, reqPath string) error {
 	softRouted := resp.Header.Get("X-AppEngine-Default-Version-Fallback") != ""
 	if !softRouted && reqPath == "/ui_version.js" && resp.Body != nil {
@@ -645,11 +682,21 @@ func (d *dispatcher) guardMissingDemoFallback(ctx context.Context, resp *http.Re
 	if resp.Body != nil {
 		_ = resp.Body.Close()
 	}
-	msg := fmt.Sprintf(
-		"Demo version %s is not deployed on luci-milo-dev.\n"+
-			"To automatically deploy a demo for this CL, add 'Deploy-Ui-Demo: true' to your Gerrit commit message footers and run CQ+1 (or run 'make deploy-ui-demo' locally).\n",
-		demo.VersionID(),
-	)
+	var msg string
+	if demo.Slot != "" {
+		msg = fmt.Sprintf(
+			"Demo version %s is not deployed on luci-milo-dev.\n"+
+				"To deploy a UI build to this allowlisted OAuth demo slot, run 'make deploy-ui-demo DEMO_SLOT=%s' from milo/ui.\n",
+			demo.VersionID(),
+			demo.Slot,
+		)
+	} else {
+		msg = fmt.Sprintf(
+			"Demo version %s is not deployed on luci-milo-dev.\n"+
+				"To automatically deploy a demo for this CL, add 'Deploy-Ui-Demo: true' to your Gerrit commit message footers and run CQ+1 (or run 'make deploy-ui-demo' locally).\n",
+			demo.VersionID(),
+		)
+	}
 	body := []byte(msg)
 	resp.StatusCode = http.StatusNotFound
 	resp.Status = "404 Not Found"
