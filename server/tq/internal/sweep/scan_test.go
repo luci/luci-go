@@ -25,7 +25,6 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/errors"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -39,40 +38,57 @@ func TestScan(t *testing.T) {
 	t.Parallel()
 
 	const keySpaceBytes = 16
+	epoch := testclock.TestRecentTimeLocal
+	mkReminder := func(id int64, freshUntil time.Time) *reminder.Reminder {
+		low, _ := partition.FromInts(id, id+1).QueryBounds(keySpaceBytes)
+		return &reminder.Reminder{ID: low, FreshUntil: freshUntil}
+	}
+	part0to10 := partition.FromInts(0, 10)
 
-	ftt.Run("Scan works", t, func(t *ftt.Test) {
-		epoch := testclock.TestRecentTimeLocal
+	type scanEnv struct {
+		ctx                 context.Context
+		tclock              testclock.TestClock
+		db                  db.DB
+		tasksPerScan        int
+		secondaryScanShards int
+		scan                func(ctx context.Context, part *partition.Partition) ([]*reminder.Reminder, partition.SortedPartitions)
+	}
+
+	setup := func() *scanEnv {
 		ctx, tclock := testclock.UseTime(context.Background(), epoch)
-		db := db.DB(&testutil.FakeDB{})
-
-		mkReminder := func(id int64, freshUntil time.Time) *reminder.Reminder {
-			low, _ := partition.FromInts(id, id+1).QueryBounds(keySpaceBytes)
-			return &reminder.Reminder{ID: low, FreshUntil: freshUntil}
+		env := &scanEnv{
+			ctx:                 ctx,
+			tclock:              tclock,
+			db:                  &testutil.FakeDB{},
+			tasksPerScan:        100,
+			secondaryScanShards: 16,
 		}
-		part0to10 := partition.FromInts(0, 10)
-
-		tasksPerScan := 100
-		secondaryScanShards := 16
-
-		scan := func(ctx context.Context, part *partition.Partition) ([]*reminder.Reminder, partition.SortedPartitions) {
+		env.scan = func(ctx context.Context, part *partition.Partition) ([]*reminder.Reminder, partition.SortedPartitions) {
 			return Scan(ctx, &ScanParams{
-				DB:                  db,
+				DB:                  env.db,
 				Partition:           part,
 				KeySpaceBytes:       keySpaceBytes,
-				TasksPerScan:        tasksPerScan,
-				SecondaryScanShards: secondaryScanShards,
+				TasksPerScan:        env.tasksPerScan,
+				SecondaryScanShards: env.secondaryScanShards,
 			})
 		}
+		return env
+	}
 
-		t.Run("Normal operation", func(t *ftt.Test) {
-			t.Run("Empty", func(t *ftt.Test) {
-				rems, more := scan(ctx, part0to10)
-				assert.Loosely(t, rems, should.BeEmpty)
-				assert.Loosely(t, more, should.BeEmpty)
-			})
+	t.Run("Normal operation", func(t *testing.T) {
+		t.Run("Empty", func(t *testing.T) {
+			env := setup()
+			rems, more := env.scan(env.ctx, part0to10)
+			assert.Loosely(t, rems, should.BeEmpty)
+			assert.Loosely(t, more, should.BeEmpty)
+		})
 
-			stale := epoch.Add(30 * time.Second)
-			fresh := epoch.Add(90 * time.Second)
+		stale := epoch.Add(30 * time.Second)
+		fresh := epoch.Add(90 * time.Second)
+
+		setupPopulated := func(t *testing.T) *scanEnv {
+			t.Helper()
+			env := setup()
 			savedReminders := []*reminder.Reminder{
 				mkReminder(1, fresh),
 				mkReminder(2, stale),
@@ -80,94 +96,106 @@ func TestScan(t *testing.T) {
 				mkReminder(4, stale),
 			}
 			for _, r := range savedReminders {
-				assert.Loosely(t, db.SaveReminder(ctx, r), should.BeNil)
+				assert.Loosely(t, env.db.SaveReminder(env.ctx, r), should.BeNil)
 			}
-			tclock.Set(epoch.Add(60 * time.Second))
+			env.tclock.Set(epoch.Add(60 * time.Second))
+			return env
+		}
 
-			t.Run("Scan complete partition", func(t *ftt.Test) {
-				tasksPerScan = 10
+		t.Run("Scan complete partition", func(t *testing.T) {
+			env := setupPopulated(t)
+			env.tasksPerScan = 10
 
-				rems, more := scan(ctx, part0to10)
+			rems, more := env.scan(env.ctx, part0to10)
+			assert.Loosely(t, more, should.BeEmpty)
+			assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{
+				mkReminder(2, stale),
+				mkReminder(4, stale),
+			}))
+
+			t.Run("but only within given partition", func(t *testing.T) {
+				rems, more := env.scan(env.ctx, partition.FromInts(0, 4))
 				assert.Loosely(t, more, should.BeEmpty)
-				assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{
-					mkReminder(2, stale),
-					mkReminder(4, stale),
-				}))
-
-				t.Run("but only within given partition", func(t *ftt.Test) {
-					rems, more := scan(ctx, partition.FromInts(0, 4))
-					assert.Loosely(t, more, should.BeEmpty)
-					assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{mkReminder(2, stale)}))
-				})
-			})
-
-			t.Run("Scan reaches TasksPerScan limit", func(t *ftt.Test) {
-				// Only Reminders 01..03 will be fetched. 02 is stale.
-				// Follow up scans should start from 04.
-				tasksPerScan = 3
-				secondaryScanShards = 2
-
-				rems, more := scan(ctx, part0to10)
-
 				assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{mkReminder(2, stale)}))
-
-				t.Run("Scan returns correct follow up ScanItems", func(t *ftt.Test) {
-					assert.Loosely(t, len(more), should.Equal(secondaryScanShards))
-					assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(3 + 1)))
-					assert.Loosely(t, more[0].High, should.Resemble(more[1].Low))
-					assert.Loosely(t, more[1].High, should.Resemble(*big.NewInt(10)))
-				})
 			})
 		})
 
-		t.Run("Abnormal operation", func(t *ftt.Test) {
+		t.Run("Scan reaches TasksPerScan limit", func(t *testing.T) {
+			env := setupPopulated(t)
+			// Only Reminders 01..03 will be fetched. 02 is stale.
+			// Follow up scans should start from 04.
+			env.tasksPerScan = 3
+			env.secondaryScanShards = 2
+
+			rems, more := env.scan(env.ctx, part0to10)
+
+			assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{mkReminder(2, stale)}))
+
+			t.Run("Scan returns correct follow up ScanItems", func(t *testing.T) {
+				assert.Loosely(t, len(more), should.Equal(env.secondaryScanShards))
+				assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(3 + 1)))
+				assert.Loosely(t, more[0].High, should.Resemble(more[1].Low))
+				assert.Loosely(t, more[1].High, should.Resemble(*big.NewInt(10)))
+			})
+		})
+	})
+
+	t.Run("Abnormal operation", func(t *testing.T) {
+		stale := epoch.Add(30 * time.Second)
+		fresh := epoch.Add(90 * time.Second)
+
+		setupAbnormal := func(t *testing.T) (*scanEnv, *testutil.MockDB, []*reminder.Reminder) {
+			t.Helper()
+			env := setup()
 			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
+			t.Cleanup(ctrl.Finish)
 			mockDB := testutil.NewMockDB(ctrl)
 			mockDB.EXPECT().Kind().AnyTimes().Return("mockdb")
 
-			db = mockDB
-			tasksPerScan = 2048
-			secondaryScanShards = 2
+			env.db = mockDB
+			env.tasksPerScan = 2048
+			env.secondaryScanShards = 2
 
-			stale := epoch.Add(30 * time.Second)
-			fresh := epoch.Add(90 * time.Second)
 			someReminders := []*reminder.Reminder{
 				mkReminder(1, fresh),
 				mkReminder(2, stale),
 			}
-			tclock.Set(epoch.Add(60 * time.Second))
+			env.tclock.Set(epoch.Add(60 * time.Second))
 
 			// Simulate context expiry by using deadline in the past.
 			// TODO(tandrii): find a way to expire ctx within FetchRemindersMeta for a
 			// realistic test.
-			ctx, cancel := clock.WithDeadline(ctx, epoch)
-			defer cancel()
-			assert.Loosely(t, ctx.Err(), should.Resemble(context.DeadlineExceeded))
+			ctx, cancel := clock.WithDeadline(env.ctx, epoch)
+			t.Cleanup(cancel)
+			env.ctx = ctx
+			assert.Loosely(t, env.ctx.Err(), should.Resemble(context.DeadlineExceeded))
+			return env, mockDB, someReminders
+		}
 
-			t.Run("Timeout without anything fetched", func(t *ftt.Test) {
-				mockDB.EXPECT().FetchRemindersMeta(ctx, gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(nil, errors.WrapIf(ctx.Err(), "failed to fetch all"))
+		t.Run("Timeout without anything fetched", func(t *testing.T) {
+			env, mockDB, _ := setupAbnormal(t)
+			mockDB.EXPECT().FetchRemindersMeta(env.ctx, gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(nil, errors.WrapIf(env.ctx.Err(), "failed to fetch all"))
 
-				rems, more := scan(ctx, part0to10)
+			rems, more := env.scan(env.ctx, part0to10)
 
-				assert.Loosely(t, rems, should.BeEmpty)
-				assert.Loosely(t, len(more), should.Equal(secondaryScanShards))
-				assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(0)))
-				assert.Loosely(t, more[1].High, should.Resemble(*big.NewInt(10)))
-			})
+			assert.Loosely(t, rems, should.BeEmpty)
+			assert.Loosely(t, len(more), should.Equal(env.secondaryScanShards))
+			assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(0)))
+			assert.Loosely(t, more[1].High, should.Resemble(*big.NewInt(10)))
+		})
 
-			t.Run("Timeout after fetching some", func(t *ftt.Test) {
-				mockDB.EXPECT().FetchRemindersMeta(ctx, gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(someReminders, ctx.Err())
+		t.Run("Timeout after fetching some", func(t *testing.T) {
+			env, mockDB, someReminders := setupAbnormal(t)
+			mockDB.EXPECT().FetchRemindersMeta(env.ctx, gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(someReminders, env.ctx.Err())
 
-				rems, more := scan(ctx, part0to10)
+			rems, more := env.scan(env.ctx, part0to10)
 
-				assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{mkReminder(2, stale)}))
-				assert.Loosely(t, more, should.HaveLength(1)) // partition is so small, only 1 follow up scan suffices.
-				assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(2 + 1)))
-				assert.Loosely(t, more[0].High, should.Resemble(*big.NewInt(10)))
-			})
+			assert.Loosely(t, rems, should.Resemble([]*reminder.Reminder{mkReminder(2, stale)}))
+			assert.Loosely(t, more, should.HaveLength(1)) // partition is so small, only 1 follow up scan suffices.
+			assert.Loosely(t, more[0].Low, should.Resemble(*big.NewInt(2 + 1)))
+			assert.Loosely(t, more[0].High, should.Resemble(*big.NewInt(10)))
 		})
 	})
 }

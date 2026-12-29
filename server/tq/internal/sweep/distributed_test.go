@@ -27,7 +27,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -41,10 +40,36 @@ import (
 func TestDistributed(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With mocks", t, func(t *ftt.Test) {
-		var epoch = testclock.TestRecentTimeLocal
-		const keySpaceBytes = 2
+	var epoch = testclock.TestRecentTimeLocal
+	const keySpaceBytes = 2
 
+	mkReminder := func(id int, fresh bool, body string) *reminder.Reminder {
+		rem := &reminder.Reminder{}
+		rem.ID, _ = partition.FromInts(int64(id), int64(id)+1).QueryBounds(keySpaceBytes)
+		if fresh {
+			rem.FreshUntil = epoch.Add(5 * time.Second)
+		} else {
+			rem.FreshUntil = epoch.Add(-5 * time.Second)
+		}
+		rem.AttachPayload(&reminder.Payload{
+			CreateTaskRequest: &taskspb.CreateTaskRequest{Parent: body},
+		})
+		return rem
+	}
+
+	type distEnv struct {
+		ctx                 context.Context
+		sub                 *submitter
+		db                  *testutil.FakeDB
+		lessor              *fakeLessor
+		enqueued            []*tqpb.SweepTask
+		dist                Distributed
+		tasksPerScan        int
+		secondaryScanShards int
+		sweepTask           func(low, high int64, level int) *tqpb.SweepTask
+	}
+
+	setup := func() *distEnv {
 		ctx, _ := testclock.UseTime(context.Background(), epoch)
 		sub := &submitter{}
 
@@ -55,22 +80,24 @@ func TestDistributed(t *testing.T) {
 		ctx = lessor.Inject(ctx)
 
 		var mu sync.Mutex
-		var enqueued []*tqpb.SweepTask
-
-		dist := Distributed{
+		env := &distEnv{
+			ctx:                 ctx,
+			sub:                 sub,
+			db:                  db,
+			lessor:              lessor,
+			tasksPerScan:        10000,
+			secondaryScanShards: 2,
+		}
+		env.dist = Distributed{
 			EnqueueSweepTask: func(_ context.Context, task *tqpb.SweepTask) error {
 				mu.Lock()
-				enqueued = append(enqueued, task)
+				env.enqueued = append(env.enqueued, task)
 				mu.Unlock()
 				return nil
 			},
 			Submitter: sub,
 		}
-
-		tasksPerScan := 10000
-		secondaryScanShards := 2
-
-		sweepTask := func(low, high int64, level int) *tqpb.SweepTask {
+		env.sweepTask = func(low, high int64, level int) *tqpb.SweepTask {
 			return &tqpb.SweepTask{
 				Db:                  db.Kind(),
 				Partition:           partition.FromInts(low, high).String(),
@@ -80,118 +107,116 @@ func TestDistributed(t *testing.T) {
 				ShardIndex:          111,  // not really used
 				Level:               int32(level),
 				KeySpaceBytes:       keySpaceBytes, // for simpler total space
-				TasksPerScan:        int32(tasksPerScan),
-				SecondaryScanShards: int32(secondaryScanShards),
+				TasksPerScan:        int32(env.tasksPerScan),
+				SecondaryScanShards: int32(env.secondaryScanShards),
 			}
 		}
+		return env
+	}
 
-		mkReminder := func(id int, fresh bool, body string) *reminder.Reminder {
-			rem := &reminder.Reminder{}
-			rem.ID, _ = partition.FromInts(int64(id), int64(id)+1).QueryBounds(keySpaceBytes)
-			if fresh {
-				rem.FreshUntil = epoch.Add(5 * time.Second)
-			} else {
-				rem.FreshUntil = epoch.Add(-5 * time.Second)
-			}
-			rem.AttachPayload(&reminder.Payload{
-				CreateTaskRequest: &taskspb.CreateTaskRequest{Parent: body},
-			})
-			return rem
+	t.Run("No reminders", func(t *testing.T) {
+		env := setup()
+		err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, env.enqueued, should.BeEmpty)
+		assert.Loosely(t, env.sub.req, should.BeEmpty)
+	})
+
+	t.Run("Two reminders, one still fresh", func(t *testing.T) {
+		env := setup()
+		assert.Loosely(t, env.db.SaveReminder(env.ctx, mkReminder(77, true, "r1")), should.BeNil)
+		assert.Loosely(t, env.db.SaveReminder(env.ctx, mkReminder(111, false, "r2")), should.BeNil)
+
+		err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, env.enqueued, should.BeEmpty)
+		assert.Loosely(t, env.sub.req, should.HaveLength(1))
+		assert.Loosely(t, env.sub.req[0].CreateTaskRequest.Parent, should.Equal("r2"))
+
+		assert.Loosely(t, env.db.AllReminders(), should.HaveLength(1))
+	})
+
+	t.Run("With follow up tasks", func(t *testing.T) {
+		env := setup()
+		for i := range 64 {
+			assert.Loosely(t, env.db.SaveReminder(env.ctx, mkReminder(i, false, "")), should.BeNil)
 		}
 
-		t.Run("No reminders", func(t *ftt.Test) {
-			err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, enqueued, should.BeEmpty)
-			assert.Loosely(t, sub.req, should.BeEmpty)
+		env.tasksPerScan = 32
+		env.secondaryScanShards = 2
+
+		err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
+		assert.Loosely(t, err, should.BeNil)
+
+		sort.Slice(env.enqueued, func(i, j int) bool {
+			return env.enqueued[i].Partition < env.enqueued[j].Partition
 		})
+		assert.Loosely(t, env.enqueued, should.HaveLength(2))
+		assert.Loosely(t, env.enqueued[0], should.Match(env.sweepTask(32, 144, 1)))
+		assert.Loosely(t, env.enqueued[1], should.Match(env.sweepTask(144, 256, 1)))
 
-		t.Run("Two reminders, one still fresh", func(t *ftt.Test) {
-			assert.Loosely(t, db.SaveReminder(ctx, mkReminder(77, true, "r1")), should.BeNil)
-			assert.Loosely(t, db.SaveReminder(ctx, mkReminder(111, false, "r2")), should.BeNil)
+		assert.Loosely(t, env.sub.req, should.HaveLength(32))           // submitted up to the limit
+		assert.Loosely(t, env.db.AllReminders(), should.HaveLength(32)) // the rest are still there
+	})
 
-			err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, enqueued, should.BeEmpty)
-			assert.Loosely(t, sub.req, should.HaveLength(1))
-			assert.Loosely(t, sub.req[0].CreateTaskRequest.Parent, should.Equal("r2"))
-
-			assert.Loosely(t, db.AllReminders(), should.HaveLength(1))
-		})
-
-		t.Run("With follow up tasks", func(t *ftt.Test) {
-			for i := range 64 {
-				assert.Loosely(t, db.SaveReminder(ctx, mkReminder(i, false, "")), should.BeNil)
-			}
-
-			tasksPerScan = 32
-			secondaryScanShards = 2
-
-			err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
-			assert.Loosely(t, err, should.BeNil)
-
-			sort.Slice(enqueued, func(i, j int) bool {
-				return enqueued[i].Partition < enqueued[j].Partition
-			})
-			assert.Loosely(t, enqueued, should.HaveLength(2))
-			assert.Loosely(t, enqueued[0], should.Match(sweepTask(32, 144, 1)))
-			assert.Loosely(t, enqueued[1], should.Match(sweepTask(144, 256, 1)))
-
-			assert.Loosely(t, sub.req, should.HaveLength(32))           // submitted up to the limit
-			assert.Loosely(t, db.AllReminders(), should.HaveLength(32)) // the rest are still there
-		})
-
-		t.Run("With batching", func(t *ftt.Test) {
+	t.Run("With batching", func(t *testing.T) {
+		setupBatching := func(t *testing.T) *distEnv {
+			t.Helper()
+			env := setup()
 			for i := range 100 {
-				assert.Loosely(t, db.SaveReminder(ctx, mkReminder(i, false, "")), should.BeNil)
+				assert.Loosely(t, env.db.SaveReminder(env.ctx, mkReminder(i, false, "")), should.BeNil)
 			}
+			return env
+		}
 
-			t.Run("Success", func(t *ftt.Test) {
-				err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, enqueued, should.BeEmpty)
-				assert.Loosely(t, sub.req, should.HaveLength(100))
-				assert.Loosely(t, db.AllReminders(), should.BeEmpty) // submitted everything
-			})
-
-			t.Run("Transient errors", func(t *ftt.Test) {
-				sub.err = status.Errorf(codes.Internal, "boo")
-
-				err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
-				assert.Loosely(t, err, should.NotBeNil)
-				assert.Loosely(t, enqueued, should.BeEmpty)
-				assert.Loosely(t, sub.req, should.HaveLength(400))           // tried, with retries
-				assert.Loosely(t, db.AllReminders(), should.HaveLength(100)) // but failed and kept reminders
-			})
-		})
-
-		t.Run("Partial lease", func(t *ftt.Test) {
-			for i := range 100 {
-				assert.Loosely(t, db.SaveReminder(ctx, mkReminder(i, false, fmt.Sprintf("%04d", i))), should.BeNil)
-			}
-
-			lessor.leased = partition.SortedPartitions{
-				partition.FromInts(0, 5),   // [0, 5)
-				partition.FromInts(15, 16), // single 15
-				partition.FromInts(20, 25), // [20, 25)
-			}
-
-			err := dist.ExecSweepTask(ctx, sweepTask(0, 256, 0))
+		t.Run("Success", func(t *testing.T) {
+			env := setupBatching(t)
+			err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
 			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, enqueued, should.BeEmpty)
-			assert.Loosely(t, sub.req, should.HaveLength(5+1+5))
-
-			submitted := []string{}
-			for _, r := range sub.req {
-				submitted = append(submitted, r.CreateTaskRequest.Parent)
-			}
-			sort.Strings(submitted)
-			assert.Loosely(t, submitted, should.Match([]string{
-				"0000", "0001", "0002", "0003", "0004",
-				"0015",
-				"0020", "0021", "0022", "0023", "0024",
-			}))
+			assert.Loosely(t, env.enqueued, should.BeEmpty)
+			assert.Loosely(t, env.sub.req, should.HaveLength(100))
+			assert.Loosely(t, env.db.AllReminders(), should.BeEmpty) // submitted everything
 		})
+
+		t.Run("Transient errors", func(t *testing.T) {
+			env := setupBatching(t)
+			env.sub.err = status.Errorf(codes.Internal, "boo")
+
+			err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
+			assert.Loosely(t, err, should.NotBeNil)
+			assert.Loosely(t, env.enqueued, should.BeEmpty)
+			assert.Loosely(t, env.sub.req, should.HaveLength(400))           // tried, with retries
+			assert.Loosely(t, env.db.AllReminders(), should.HaveLength(100)) // but failed and kept reminders
+		})
+	})
+
+	t.Run("Partial lease", func(t *testing.T) {
+		env := setup()
+		for i := range 100 {
+			assert.Loosely(t, env.db.SaveReminder(env.ctx, mkReminder(i, false, fmt.Sprintf("%04d", i))), should.BeNil)
+		}
+
+		env.lessor.leased = partition.SortedPartitions{
+			partition.FromInts(0, 5),   // [0, 5)
+			partition.FromInts(15, 16), // single 15
+			partition.FromInts(20, 25), // [20, 25)
+		}
+
+		err := env.dist.ExecSweepTask(env.ctx, env.sweepTask(0, 256, 0))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, env.enqueued, should.BeEmpty)
+		assert.Loosely(t, env.sub.req, should.HaveLength(5+1+5))
+
+		submitted := []string{}
+		for _, r := range env.sub.req {
+			submitted = append(submitted, r.CreateTaskRequest.Parent)
+		}
+		sort.Strings(submitted)
+		assert.Loosely(t, submitted, should.Match([]string{
+			"0000", "0001", "0002", "0003", "0004",
+			"0015",
+			"0020", "0021", "0022", "0023", "0024",
+		}))
 	})
 }
 

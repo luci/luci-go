@@ -34,7 +34,6 @@ import (
 	"go.chromium.org/luci/common/clock/testclock"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -45,8 +44,19 @@ import (
 func TestScheduler(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With scheduler", t, func(t *ftt.Test) {
-		var epoch = testclock.TestRecentTimeUTC
+	var epoch = testclock.TestRecentTimeUTC
+
+	type schedEnv struct {
+		ctx     context.Context
+		tc      testclock.TestClock
+		exec    *testExecutor
+		sched   *Scheduler
+		run     func(untilCount int)
+		enqueue func(payload, name string, eta time.Time, taskClassID string) codes.Code
+	}
+
+	setup := func(t *testing.T) *schedEnv {
+		t.Helper()
 
 		ctx := context.Background()
 		if testing.Verbose() {
@@ -60,13 +70,14 @@ func TestScheduler(t *testing.T) {
 			}
 		})
 
-		exec := testExecutor{
+		exec := &testExecutor{
 			ctx: ctx,
 			ch:  make(chan *Task, 1000), // ~= infinite buffer
 		}
-		sched := Scheduler{Executor: &exec}
+		sched := &Scheduler{Executor: exec}
 
 		run := func(untilCount int) {
+			t.Helper()
 			ctx, cancel := context.WithCancel(ctx)
 
 			done := make(chan struct{})
@@ -108,229 +119,258 @@ func TestScheduler(t *testing.T) {
 			}))
 		}
 
-		t.Run("One by one tasks", func(t *ftt.Test) {
-			assert.Loosely(t, enqueue("1", "name", time.Time{}, ""), should.Equal(codes.OK))
-			assert.Loosely(t, enqueue("2", "name", time.Time{}, ""), should.Equal(codes.AlreadyExists))
-			assert.Loosely(t, enqueue("3", "", time.Time{}, ""), should.Equal(codes.OK))
-			assert.Loosely(t, enqueue("4", "", time.Time{}, ""), should.Equal(codes.OK))
+		return &schedEnv{
+			ctx:     ctx,
+			tc:      tc,
+			exec:    exec,
+			sched:   sched,
+			run:     run,
+			enqueue: enqueue,
+		}
+	}
 
-			run(3)
+	t.Run("One by one tasks", func(t *testing.T) {
+		env := setup(t)
+		assert.Loosely(t, env.enqueue("1", "name", time.Time{}, ""), should.Equal(codes.OK))
+		assert.Loosely(t, env.enqueue("2", "name", time.Time{}, ""), should.Equal(codes.AlreadyExists))
+		assert.Loosely(t, env.enqueue("3", "", time.Time{}, ""), should.Equal(codes.OK))
+		assert.Loosely(t, env.enqueue("4", "", time.Time{}, ""), should.Equal(codes.OK))
 
-			assert.Loosely(t, orderByPayload(exec.tasks), should.Match([]string{"1", "3", "4"}))
+		env.run(3)
+
+		assert.Loosely(t, orderByPayload(env.exec.tasks), should.Match([]string{"1", "3", "4"}))
+	})
+
+	t.Run("Task chain", func(t *testing.T) {
+		env := setup(t)
+		env.exec.execute = func(payload string, t *Task) bool {
+			if len(payload) < 3 {
+				env.enqueue(payload+".", "", time.Time{}, "")
+			}
+			return true
+		}
+		env.enqueue(".", "", time.Time{}, "")
+		env.run(3)
+		assert.Loosely(t, orderByPayload(env.exec.tasks), should.Match([]string{".", "..", "..."}))
+	})
+
+	t.Run("Tasks with ETA", func(t *testing.T) {
+		env := setup(t)
+		now := clock.Now(env.ctx)
+		for i := 2; i >= 0; i-- {
+			env.enqueue(fmt.Sprintf("B %d", i), fmt.Sprintf("B %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
+			env.enqueue(fmt.Sprintf("A %d", i), fmt.Sprintf("A %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
+		}
+		env.run(6)
+		assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"A 0", "B 0", "A 1", "B 1", "A 2", "B 2"}))
+	})
+
+	t.Run("Retries", func(t *testing.T) {
+		env := setup(t)
+		var capturedTask *Task
+		env.sched.TaskSucceeded = func(_ context.Context, t *Task) {
+			capturedTask = t
+		}
+
+		env.exec.execute = func(payload string, t *Task) bool {
+			return t.Attempts == 4
+		}
+
+		env.enqueue(".", "", time.Time{}, "")
+		env.run(4)
+		assert.Loosely(t, payloads(env.exec.tasks), should.HaveLength(4))
+
+		assert.Loosely(t, capturedTask, should.NotBeNil)
+		assert.Loosely(t, capturedTask.Attempts, should.Equal(4))
+	})
+
+	t.Run("Fails after multiple attempts", func(t *testing.T) {
+		env := setup(t)
+		env.sched.MaxAttempts = 10
+
+		var capturedTask *Task
+		env.sched.TaskFailed = func(_ context.Context, t *Task) {
+			capturedTask = t
+		}
+
+		env.exec.execute = func(payload string, t *Task) bool {
+			return false
+		}
+
+		env.enqueue(".", "", time.Time{}, "")
+		env.run(10)
+		assert.Loosely(t, payloads(env.exec.tasks), should.HaveLength(10))
+
+		assert.Loosely(t, capturedTask, should.NotBeNil)
+		assert.Loosely(t, capturedTask.Attempts, should.Equal(10))
+	})
+
+	t.Run("State capture", func(t *testing.T) {
+		env := setup(t)
+		var captured []*Task
+
+		env.exec.execute = func(payload string, t *Task) bool {
+			if payload == "A 1" {
+				captured = env.sched.Tasks()
+			}
+			return true
+		}
+
+		now := clock.Now(env.ctx)
+		for i := 2; i >= 0; i-- {
+			env.enqueue(fmt.Sprintf("B %d", i), fmt.Sprintf("B %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
+			env.enqueue(fmt.Sprintf("A %d", i), fmt.Sprintf("A %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
+		}
+		env.run(6)
+		assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"A 0", "B 0", "A 1", "B 1", "A 2", "B 2"}))
+
+		assert.Loosely(t, payloads(captured), should.Match([]string{"A 1", "B 1", "A 2", "B 2"}))
+		assert.Loosely(t, captured[0].Executing, should.BeTrue)
+		assert.Loosely(t, captured[1].Executing, should.BeFalse)
+	})
+
+	t.Run("Run(StopWhenDrained)", func(t *testing.T) {
+		t.Run("Noop if already drained", func(t *testing.T) {
+			env := setup(t)
+			env.exec.execute = func(string, *Task) bool { panic("must no be called") }
+			env.sched.Run(env.ctx, StopWhenDrained())
+			assert.Loosely(t, clock.Now(env.ctx).Equal(epoch), should.BeTrue)
 		})
 
-		t.Run("Task chain", func(t *ftt.Test) {
-			exec.execute = func(payload string, t *Task) bool {
-				if len(payload) < 3 {
-					enqueue(payload+".", "", time.Time{}, "")
+		t.Run("Stops after executing a pending task", func(t *testing.T) {
+			env := setup(t)
+			env.exec.execute = func(string, *Task) bool { return true }
+			env.enqueue("1", "", epoch.Add(5*time.Second), "")
+			env.sched.Run(env.ctx, StopWhenDrained())
+			assert.Loosely(t, clock.Now(env.ctx).Sub(epoch), should.Equal(5*time.Second))
+			assert.Loosely(t, env.exec.tasks, should.HaveLength(1))
+		})
+
+		t.Run("Stops after draining", func(t *testing.T) {
+			env := setup(t)
+			env.exec.execute = func(payload string, _ *Task) bool {
+				if payload == "1" {
+					env.enqueue("2", "", clock.Now(env.ctx).Add(5*time.Second), "")
 				}
 				return true
 			}
-			enqueue(".", "", time.Time{}, "")
-			run(3)
-			assert.Loosely(t, orderByPayload(exec.tasks), should.Match([]string{".", "..", "..."}))
+			env.enqueue("1", "", epoch.Add(5*time.Second), "")
+			env.sched.Run(env.ctx, StopWhenDrained())
+			assert.Loosely(t, clock.Now(env.ctx).Sub(epoch), should.Equal(10*time.Second))
+			assert.Loosely(t, env.exec.tasks, should.HaveLength(2))
+		})
+	})
+
+	t.Run("Run(StopAfterTask)", func(t *testing.T) {
+		t.Run("Stops immediately after the right task if ran serially", func(t *testing.T) {
+			env := setup(t)
+			env.enqueue("1", "", epoch.Add(3*time.Second), "classA")
+			env.enqueue("2", "", epoch.Add(6*time.Second), "classB")
+			env.enqueue("3", "", epoch.Add(9*time.Second), "classB")
+			env.sched.Run(env.ctx, StopAfterTask("classB"))
+			assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1", "2"}))
+
+			t.Run("Doesn't take into account previously executed tasks", func(t *testing.T) {
+				env.sched.Run(env.ctx, StopAfterTask("classB"))
+				assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1", "2", "3"}))
+			})
 		})
 
-		t.Run("Tasks with ETA", func(t *ftt.Test) {
-			now := clock.Now(ctx)
-			for i := 2; i >= 0; i-- {
-				enqueue(fmt.Sprintf("B %d", i), fmt.Sprintf("B %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
-				enqueue(fmt.Sprintf("A %d", i), fmt.Sprintf("A %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
-			}
-			run(6)
-			assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"A 0", "B 0", "A 1", "B 1", "A 2", "B 2"}))
-		})
-
-		t.Run("Retries", func(t *ftt.Test) {
-			var capturedTask *Task
-			sched.TaskSucceeded = func(_ context.Context, t *Task) {
-				capturedTask = t
-			}
-
-			exec.execute = func(payload string, t *Task) bool {
-				return t.Attempts == 4
-			}
-
-			enqueue(".", "", time.Time{}, "")
-			run(4)
-			assert.Loosely(t, payloads(exec.tasks), should.HaveLength(4))
-
-			assert.Loosely(t, capturedTask, should.NotBeNil)
-			assert.Loosely(t, capturedTask.Attempts, should.Equal(4))
-		})
-
-		t.Run("Fails after multiple attempts", func(t *ftt.Test) {
-			sched.MaxAttempts = 10
-
-			var capturedTask *Task
-			sched.TaskFailed = func(_ context.Context, t *Task) {
-				capturedTask = t
-			}
-
-			exec.execute = func(payload string, t *Task) bool {
-				return false
-			}
-
-			enqueue(".", "", time.Time{}, "")
-			run(10)
-			assert.Loosely(t, payloads(exec.tasks), should.HaveLength(10))
-
-			assert.Loosely(t, capturedTask, should.NotBeNil)
-			assert.Loosely(t, capturedTask.Attempts, should.Equal(10))
-		})
-
-		t.Run("State capture", func(t *ftt.Test) {
-			var captured []*Task
-
-			exec.execute = func(payload string, t *Task) bool {
-				if payload == "A 1" {
-					captured = sched.Tasks()
+		t.Run("Stops immediately after the right task in a chain if ran serially", func(t *testing.T) {
+			env := setup(t)
+			env.exec.execute = func(payload string, _ *Task) bool {
+				switch payload {
+				case "1":
+					env.enqueue("2", "", clock.Now(env.ctx).Add(5*time.Second), "classB")
+				case "2":
+					env.enqueue("3", "", clock.Now(env.ctx).Add(5*time.Second), "classB")
 				}
 				return true
 			}
+			env.enqueue("1", "", time.Time{}, "classA")
+			env.sched.Run(env.ctx, StopAfterTask("classB"))
+			assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1", "2"}))
+		})
 
-			now := clock.Now(ctx)
-			for i := 2; i >= 0; i-- {
-				enqueue(fmt.Sprintf("B %d", i), fmt.Sprintf("B %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
-				enqueue(fmt.Sprintf("A %d", i), fmt.Sprintf("A %d", i), now.Add(time.Duration(i)*time.Millisecond), "")
+		t.Run("Stops eventually if ran in parallel", func(t *testing.T) {
+			env := setup(t)
+			// Generate task tree:
+			//             Z
+			//       ZA         ZB
+			//    ZAA  ZAB   ZBA  ZBB
+			env.exec.execute = func(payload string, _ *Task) bool {
+				if len(payload) <= 3 {
+					env.enqueue(payload+"A", "", time.Time{}, "classA")
+					env.enqueue(payload+"B", "", time.Time{}, "classB")
+				}
+				return true
 			}
-			run(6)
-			assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"A 0", "B 0", "A 1", "B 1", "A 2", "B 2"}))
+			env.enqueue("Z", "", time.Time{}, "classZ")
 
-			assert.Loosely(t, payloads(captured), should.Match([]string{"A 1", "B 1", "A 2", "B 2"}))
-			assert.Loosely(t, captured[0].Executing, should.BeTrue)
-			assert.Loosely(t, captured[1].Executing, should.BeFalse)
-		})
-
-		t.Run("Run(StopWhenDrained)", func(t *ftt.Test) {
-			t.Run("Noop if already drained", func(t *ftt.Test) {
-				exec.execute = func(string, *Task) bool { panic("must no be called") }
-				sched.Run(ctx, StopWhenDrained())
-				assert.Loosely(t, clock.Now(ctx).Equal(epoch), should.BeTrue)
-			})
-
-			t.Run("Stops after executing a pending task", func(t *ftt.Test) {
-				exec.execute = func(string, *Task) bool { return true }
-				enqueue("1", "", epoch.Add(5*time.Second), "")
-				sched.Run(ctx, StopWhenDrained())
-				assert.Loosely(t, clock.Now(ctx).Sub(epoch), should.Equal(5*time.Second))
-				assert.Loosely(t, exec.tasks, should.HaveLength(1))
-			})
-
-			t.Run("Stops after draining", func(t *ftt.Test) {
-				exec.execute = func(payload string, _ *Task) bool {
-					if payload == "1" {
-						enqueue("2", "", clock.Now(ctx).Add(5*time.Second), "")
-					}
-					return true
+			env.sched.Run(env.ctx, StopAfterTask("classA"), ParallelExecute())
+			// At least Z and at least one of ZA, ZAA, ZBA must have been executed.
+			env.exec.waitForTasks(t, 2)
+			env.exec.m.Lock()
+			ps := payloads(env.exec.tasks)
+			env.exec.m.Unlock()
+			found := false
+			for _, p := range ps {
+				if strings.HasSuffix(p, "A") {
+					found = true
 				}
-				enqueue("1", "", epoch.Add(5*time.Second), "")
-				sched.Run(ctx, StopWhenDrained())
-				assert.Loosely(t, clock.Now(ctx).Sub(epoch), should.Equal(10*time.Second))
-				assert.Loosely(t, exec.tasks, should.HaveLength(2))
+			}
+			assert.Loosely(t, found, should.BeTrue)
+		})
+	})
+
+	t.Run("Run(StopBeforeTask)", func(t *testing.T) {
+		t.Run("Stops after the prior task if ran serially", func(t *testing.T) {
+			env := setup(t)
+			env.enqueue("1", "", epoch.Add(2*time.Second), "classA")
+			env.enqueue("2", "", epoch.Add(4*time.Second), "classB")
+			env.enqueue("3", "", epoch.Add(6*time.Second), "classA")
+			env.enqueue("4", "", epoch.Add(8*time.Second), "classB")
+			env.sched.Run(env.ctx, StopBeforeTask("classB"))
+			assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1"}))
+
+			t.Run("Even if it doesn't run anything", func(t *testing.T) {
+				env.sched.Run(env.ctx, StopBeforeTask("classB"))
+				// The payloasd must be exactly same.
+				assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1"}))
 			})
 		})
 
-		t.Run("Run(StopAfterTask)", func(t *ftt.Test) {
-			t.Run("Stops immediately after the right task if ran serially", func(t *ftt.Test) {
-				enqueue("1", "", epoch.Add(3*time.Second), "classA")
-				enqueue("2", "", epoch.Add(6*time.Second), "classB")
-				enqueue("3", "", epoch.Add(9*time.Second), "classB")
-				sched.Run(ctx, StopAfterTask("classB"))
-				assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1", "2"}))
-
-				t.Run("Doesn't take into account previously executed tasks", func(t *ftt.Test) {
-					sched.Run(ctx, StopAfterTask("classB"))
-					assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1", "2", "3"}))
-				})
-			})
-
-			t.Run("Stops immediately after the right task in a chain if ran serially", func(t *ftt.Test) {
-				exec.execute = func(payload string, _ *Task) bool {
+		t.Run("Takes into account newly scheduled tasks", func(t *testing.T) {
+			setupNewlyScheduled := func(t *testing.T) *schedEnv {
+				t.Helper()
+				env := setup(t)
+				env.exec.execute = func(payload string, _ *Task) bool {
 					switch payload {
 					case "1":
-						enqueue("2", "", clock.Now(ctx).Add(5*time.Second), "classB")
-					case "2":
-						enqueue("3", "", clock.Now(ctx).Add(5*time.Second), "classB")
-					}
-					return true
-				}
-				enqueue("1", "", time.Time{}, "classA")
-				sched.Run(ctx, StopAfterTask("classB"))
-				assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1", "2"}))
-			})
-
-			t.Run("Stops eventually if ran in parallel", func(t *ftt.Test) {
-				// Generate task tree:
-				//             Z
-				//       ZA         ZB
-				//    ZAA  ZAB   ZBA  ZBB
-				exec.execute = func(payload string, _ *Task) bool {
-					if len(payload) <= 3 {
-						enqueue(payload+"A", "", time.Time{}, "classA")
-						enqueue(payload+"B", "", time.Time{}, "classB")
-					}
-					return true
-				}
-				enqueue("Z", "", time.Time{}, "classZ")
-
-				sched.Run(ctx, StopAfterTask("classA"), ParallelExecute())
-				// At least Z and at least one of ZA, ZAA, ZBA must have been executed.
-				exec.waitForTasks(t, 2)
-				exec.m.Lock()
-				ps := payloads(exec.tasks)
-				exec.m.Unlock()
-				found := false
-				for _, p := range ps {
-					if strings.HasSuffix(p, "A") {
-						found = true
-					}
-				}
-				assert.Loosely(t, found, should.BeTrue)
-			})
-		})
-
-		t.Run("Run(StopBeforeTask)", func(t *ftt.Test) {
-			t.Run("Stops after the prior task if ran serially", func(t *ftt.Test) {
-				enqueue("1", "", epoch.Add(2*time.Second), "classA")
-				enqueue("2", "", epoch.Add(4*time.Second), "classB")
-				enqueue("3", "", epoch.Add(6*time.Second), "classA")
-				enqueue("4", "", epoch.Add(8*time.Second), "classB")
-				sched.Run(ctx, StopBeforeTask("classB"))
-				assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1"}))
-
-				t.Run("Even if it doesn't run anything", func(t *ftt.Test) {
-					sched.Run(ctx, StopBeforeTask("classB"))
-					// The payloasd must be exactly same.
-					assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1"}))
-				})
-			})
-
-			t.Run("Takes into account newly scheduled tasks", func(t *ftt.Test) {
-				exec.execute = func(payload string, _ *Task) bool {
-					switch payload {
-					case "1":
-						enqueue("2->a", "", clock.Now(ctx).Add(2*time.Second), "classA")
-						enqueue("2->b", "", clock.Now(ctx).Add(2*time.Second), "classA")
+						env.enqueue("2->a", "", clock.Now(env.ctx).Add(2*time.Second), "classA")
+						env.enqueue("2->b", "", clock.Now(env.ctx).Add(2*time.Second), "classA")
 					case "2->a":
-						enqueue("3a", "", clock.Now(ctx).Add(8*time.Second), "classA") // eta after 3b
+						env.enqueue("3a", "", clock.Now(env.ctx).Add(8*time.Second), "classA") // eta after 3b
 					case "2->b":
-						enqueue("3b", "", clock.Now(ctx).Add(6*time.Second), "classB") // eta before 3a
+						env.enqueue("3b", "", clock.Now(env.ctx).Add(6*time.Second), "classB") // eta before 3a
 					}
 					return true
 				}
-				enqueue("1", "", time.Time{}, "classA")
+				env.enqueue("1", "", time.Time{}, "classA")
+				return env
+			}
 
-				t.Run("Stops before 3a and 3b if run serially", func(t *ftt.Test) {
-					sched.Run(ctx, StopBeforeTask("classB"))
-					assert.Loosely(t, payloads(exec.tasks), should.Match([]string{"1", "2->a", "2->b"}))
-				})
-				t.Run("Stops before 3b, but 3a may be executed, if run in parallel", func(t *ftt.Test) {
-					sched.Run(ctx, StopBeforeTask("classB"), ParallelExecute())
-					ps := orderByPayload(exec.tasks)
-					assert.Loosely(t, ps[:3], should.Match([]string{"1", "2->a", "2->b"}))
-					assert.Loosely(t, ps[3:], should.NotContain("3b"))
-				})
+			t.Run("Stops before 3a and 3b if run serially", func(t *testing.T) {
+				env := setupNewlyScheduled(t)
+				env.sched.Run(env.ctx, StopBeforeTask("classB"))
+				assert.Loosely(t, payloads(env.exec.tasks), should.Match([]string{"1", "2->a", "2->b"}))
+			})
+			t.Run("Stops before 3b, but 3a may be executed, if run in parallel", func(t *testing.T) {
+				env := setupNewlyScheduled(t)
+				env.sched.Run(env.ctx, StopBeforeTask("classB"), ParallelExecute())
+				ps := orderByPayload(env.exec.tasks)
+				assert.Loosely(t, ps[:3], should.Match([]string{"1", "2->a", "2->b"}))
+				assert.Loosely(t, ps[3:], should.NotContain("3b"))
 			})
 		})
 	})
@@ -339,7 +379,7 @@ func TestScheduler(t *testing.T) {
 func TestTaskList(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("With task list", t, func(t *ftt.Test) {
+	t.Run("With task list", func(t *testing.T) {
 		var epoch = time.Unix(1442540000, 0)
 
 		task := func(payload int, exec bool, eta int, class, name string) *Task {
@@ -352,18 +392,21 @@ func TestTaskList(t *testing.T) {
 			}
 		}
 
-		tl := TaskList{
-			task(0, true, 3, "", ""),
-			task(1, false, 1, "", ""),
-			task(2, true, 2, "", ""),
-			task(3, false, 4, "", ""),
-			task(4, true, 5, "classB", ""),
-			task(5, true, 5, "classA", ""),
-			task(6, true, 5, "classA", "b"),
-			task(7, true, 5, "classA", "a"),
+		makeTaskList := func() TaskList {
+			return TaskList{
+				task(0, true, 3, "", ""),
+				task(1, false, 1, "", ""),
+				task(2, true, 2, "", ""),
+				task(3, false, 4, "", ""),
+				task(4, true, 5, "classB", ""),
+				task(5, true, 5, "classA", ""),
+				task(6, true, 5, "classA", "b"),
+				task(7, true, 5, "classA", "a"),
+			}
 		}
 
-		t.Run("Payloads", func(t *ftt.Test) {
+		t.Run("Payloads", func(t *testing.T) {
+			tl := makeTaskList()
 			assert.Loosely(t, tl.Payloads(), should.Match([]protoreflect.ProtoMessage{
 				&durationpb.Duration{Seconds: 0},
 				&durationpb.Duration{Seconds: 1},
@@ -376,7 +419,8 @@ func TestTaskList(t *testing.T) {
 			}))
 		})
 
-		t.Run("Executing/Pending", func(t *ftt.Test) {
+		t.Run("Executing/Pending", func(t *testing.T) {
+			tl := makeTaskList()
 			assert.Loosely(t, tl.Executing().Payloads(), should.Match([]protoreflect.ProtoMessage{
 				&durationpb.Duration{Seconds: 0},
 				&durationpb.Duration{Seconds: 2},
@@ -392,7 +436,8 @@ func TestTaskList(t *testing.T) {
 			}))
 		})
 
-		t.Run("SortByETA", func(t *ftt.Test) {
+		t.Run("SortByETA", func(t *testing.T) {
+			tl := makeTaskList()
 			assert.Loosely(t, tl.SortByETA().Payloads(), should.Match([]protoreflect.ProtoMessage{
 				&durationpb.Duration{Seconds: 2},
 				&durationpb.Duration{Seconds: 0},
@@ -406,7 +451,7 @@ func TestTaskList(t *testing.T) {
 		})
 	})
 
-	ftt.Run("TasksCollector", t, func(t *ftt.Test) {
+	t.Run("TasksCollector", func(t *testing.T) {
 		var tl TaskList
 		cb := TasksCollector(&tl)
 		cb(context.Background(), &Task{})

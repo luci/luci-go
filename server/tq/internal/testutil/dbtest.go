@@ -21,7 +21,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/registry"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -63,80 +62,84 @@ func RunDBAcceptance(ctx context.Context, db db.DB, t *testing.T) {
 		}
 	}
 
-	ftt.Run("Test DB "+db.Kind(), t, func(t *ftt.Test) {
-		t.Run("Save & Delete", func(t *ftt.Test) {
-			r := mkReminder(1, epoch, "payload")
-			assert.Loosely(t, db.SaveReminder(ctx, r), should.BeNil)
+	t.Run("Save & Delete", func(t *testing.T) {
+		r := mkReminder(1, epoch, "payload")
+		assert.Loosely(t, db.SaveReminder(ctx, r), should.BeNil)
+		assert.Loosely(t, db.DeleteReminder(ctx, r), should.BeNil)
+		t.Run("Delete non-existing is a noop", func(t *testing.T) {
 			assert.Loosely(t, db.DeleteReminder(ctx, r), should.BeNil)
-			t.Run("Delete non-existing is a noop", func(t *ftt.Test) {
-				assert.Loosely(t, db.DeleteReminder(ctx, r), should.BeNil)
-			})
+		})
+	})
+
+	t.Run("FetchRemindersMeta", func(t *testing.T) {
+		assert.Loosely(t, db.SaveReminder(ctx, mkReminder(254, epoch.Add(time.Second), "254")), should.BeNil)
+		assert.Loosely(t, db.SaveReminder(ctx, mkReminder(100, epoch.Add(time.Minute), "pay")), should.BeNil)
+		assert.Loosely(t, db.SaveReminder(ctx, mkReminder(255, epoch.Add(time.Hour), "load")), should.BeNil)
+
+		t.Run("All + sorted", func(t *testing.T) {
+			res, err := db.FetchRemindersMeta(ctx, "00", "g", 5)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match([]*reminder.Reminder{
+				mkReminder(100, epoch.Add(time.Minute), ""),
+				mkReminder(254, epoch.Add(time.Second), ""),
+				mkReminder(255, epoch.Add(time.Hour), ""),
+			}))
 		})
 
-		t.Run("FetchRemindersMeta", func(t *ftt.Test) {
-			assert.Loosely(t, db.SaveReminder(ctx, mkReminder(254, epoch.Add(time.Second), "254")), should.BeNil)
-			assert.Loosely(t, db.SaveReminder(ctx, mkReminder(100, epoch.Add(time.Minute), "pay")), should.BeNil)
-			assert.Loosely(t, db.SaveReminder(ctx, mkReminder(255, epoch.Add(time.Hour), "load")), should.BeNil)
-
-			t.Run("All + sorted", func(t *ftt.Test) {
-				res, err := db.FetchRemindersMeta(ctx, "00", "g", 5)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match([]*reminder.Reminder{
-					mkReminder(100, epoch.Add(time.Minute), ""),
-					mkReminder(254, epoch.Add(time.Second), ""),
-					mkReminder(255, epoch.Add(time.Hour), ""),
-				}))
-			})
-
-			t.Run("Limit", func(t *ftt.Test) {
-				res, err := db.FetchRemindersMeta(ctx, "00", "g", 2)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match([]*reminder.Reminder{
-					mkReminder(100, epoch.Add(time.Minute), ""),
-					mkReminder(254, epoch.Add(time.Second), ""),
-				}))
-			})
-
-			t.Run("Obey partition", func(t *ftt.Test) {
-				res, err := db.FetchRemindersMeta(ctx, "00", "ee", 5)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match([]*reminder.Reminder{
-					mkReminder(100, epoch.Add(time.Minute), ""),
-				}))
-			})
+		t.Run("Limit", func(t *testing.T) {
+			res, err := db.FetchRemindersMeta(ctx, "00", "g", 2)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match([]*reminder.Reminder{
+				mkReminder(100, epoch.Add(time.Minute), ""),
+				mkReminder(254, epoch.Add(time.Second), ""),
+			}))
 		})
 
-		t.Run("FetchReminderRawPayloads", func(t *ftt.Test) {
-			all := []*reminder.Reminder{
+		t.Run("Obey partition", func(t *testing.T) {
+			res, err := db.FetchRemindersMeta(ctx, "00", "ee", 5)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match([]*reminder.Reminder{
+				mkReminder(100, epoch.Add(time.Minute), ""),
+			}))
+		})
+	})
+
+	t.Run("FetchReminderRawPayloads", func(t *testing.T) {
+		setup := func(t *testing.T) (all, meta []*reminder.Reminder) {
+			t.Helper()
+			all = []*reminder.Reminder{
 				mkReminder(100, epoch.Add(time.Minute), "pay"),
 				mkReminder(254, epoch.Add(time.Second), "254"),
 				mkReminder(255, epoch.Add(time.Hour), "load"),
 			}
-			meta := make([]*reminder.Reminder, len(all))
+			meta = make([]*reminder.Reminder, len(all))
 			for i, r := range all {
 				meta[i] = &reminder.Reminder{ID: r.ID, FreshUntil: r.FreshUntil}
 				assert.Loosely(t, db.SaveReminder(ctx, r), should.BeNil)
 			}
+			return all, meta
+		}
 
-			t.Run("All", func(t *ftt.Test) {
-				res, err := db.FetchReminderRawPayloads(ctx, meta)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match(all))
-				t.Run("Re-use objects", func(t *ftt.Test) {
-					assert.Loosely(t, meta, should.Match(all))
-				})
+		t.Run("All", func(t *testing.T) {
+			all, meta := setup(t)
+			res, err := db.FetchReminderRawPayloads(ctx, meta)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match(all))
+			t.Run("Re-use objects", func(t *testing.T) {
+				assert.Loosely(t, meta, should.Match(all))
 			})
+		})
 
-			t.Run("Some", func(t *ftt.Test) {
-				second := &reminder.Reminder{ID: meta[1].ID, FreshUntil: meta[1].FreshUntil}
-				assert.Loosely(t, db.DeleteReminder(ctx, second), should.BeNil)
-				res, err := db.FetchReminderRawPayloads(ctx, meta)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, res, should.Match([]*reminder.Reminder{all[0], all[2]}))
-				t.Run("Re-use objects", func(t *ftt.Test) {
-					assert.Loosely(t, meta[0], should.Match(all[0]))
-					assert.Loosely(t, meta[2], should.Match(all[2]))
-				})
+		t.Run("Some", func(t *testing.T) {
+			all, meta := setup(t)
+			second := &reminder.Reminder{ID: meta[1].ID, FreshUntil: meta[1].FreshUntil}
+			assert.Loosely(t, db.DeleteReminder(ctx, second), should.BeNil)
+			res, err := db.FetchReminderRawPayloads(ctx, meta)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, res, should.Match([]*reminder.Reminder{all[0], all[2]}))
+			t.Run("Re-use objects", func(t *testing.T) {
+				assert.Loosely(t, meta[0], should.Match(all[0]))
+				assert.Loosely(t, meta[2], should.Match(all[2]))
 			})
 		})
 	})

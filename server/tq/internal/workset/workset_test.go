@@ -19,7 +19,6 @@ import (
 	"sync"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
@@ -27,57 +26,66 @@ import (
 func TestWorkSet(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("Smoke test", t, func(t *ftt.Test) {
+	t.Run("Smoke test", func(t *testing.T) {
 		const N = 100
 
-		items := []Item{}
-		for i := range N {
-			items = append(items, i)
-		}
-		ws := New(items, nil)
+		setup := func(t *testing.T) (func(context.Context), func()) {
+			t.Helper()
 
-		results := make(chan int, 1000)
-
-		// Worker takes a number K and
-		//   If K < N: produces two numbers 2*K+N and 2*K+N+1.
-		//   If N <= K < 2*N: produces a number K+2*N.
-		// As a result, when everything is done we should have processed
-		// a continuous range [0, 4*N).
-		worker := func(ctx context.Context) {
-			for {
-				item, done := ws.Pop(ctx)
-				if item == nil {
-					return
-				}
-				val := item.(int)
-				switch {
-				case val < N:
-					done([]Item{val*2 + N, val*2 + N + 1})
-				case val < 2*N:
-					done([]Item{val + 2*N})
-				default:
-					done(nil) // no new work
-				}
-				results <- val
+			items := []Item{}
+			for i := range N {
+				items = append(items, i)
 			}
-		}
+			ws := New(items, nil)
 
-		checkResult := func() {
-			close(results)
-			processed := map[int]bool{}
-			for i := range results {
-				assert.Loosely(t, processed[i], should.BeFalse) // no dups
-				processed[i] = true
+			results := make(chan int, 1000)
+
+			// Worker takes a number K and
+			//   If K < N: produces two numbers 2*K+N and 2*K+N+1.
+			//   If N <= K < 2*N: produces a number K+2*N.
+			// As a result, when everything is done we should have processed
+			// a continuous range [0, 4*N).
+			worker := func(ctx context.Context) {
+				for {
+					item, done := ws.Pop(ctx)
+					if item == nil {
+						return
+					}
+					val := item.(int)
+					switch {
+					case val < N:
+						done([]Item{val*2 + N, val*2 + N + 1})
+					case val < 2*N:
+						done([]Item{val + 2*N})
+					default:
+						done(nil) // no new work
+					}
+					results <- val
+				}
 			}
-			assert.Loosely(t, processed, should.HaveLength(4*N)) // finished everything
+
+			checkResult := func() {
+				t.Helper()
+				close(results)
+				processed := map[int]bool{}
+				for i := range results {
+					assert.Loosely(t, processed[i], should.BeFalse) // no dups
+					processed[i] = true
+				}
+				assert.Loosely(t, processed, should.HaveLength(4*N)) // finished everything
+			}
+
+			return worker, checkResult
 		}
 
-		t.Run("Single worker", func(t *ftt.Test) {
+		t.Run("Single worker", func(t *testing.T) {
+			worker, checkResult := setup(t)
 			worker(context.Background())
 			checkResult()
 		})
 
-		t.Run("Many workers", func(t *ftt.Test) {
+		t.Run("Many workers", func(t *testing.T) {
+			worker, checkResult := setup(t)
 			wg := sync.WaitGroup{}
 			wg.Add(5)
 			for range 5 {
@@ -91,7 +99,7 @@ func TestWorkSet(t *testing.T) {
 		})
 	})
 
-	ftt.Run("Many waiters", t, func(t *ftt.Test) {
+	t.Run("Many waiters", func(t *testing.T) {
 		results := make(chan int, 1000)
 
 		ws := New([]Item{0}, nil)
@@ -133,7 +141,7 @@ func TestWorkSet(t *testing.T) {
 		assert.Loosely(t, len(processed), should.Equal(8))
 	})
 
-	ftt.Run("Context cancellation", t, func(t *ftt.Test) {
+	t.Run("Context cancellation", func(t *testing.T) {
 		ws := New([]Item{0}, nil)
 
 		item, done := ws.Pop(context.Background())

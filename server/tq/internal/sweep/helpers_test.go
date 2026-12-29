@@ -17,7 +17,6 @@ package sweep
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,17 +29,15 @@ func TestHelpers(t *testing.T) {
 
 	const keySpaceBytes = 16
 
-	ftt.Run("OnlyLeased", t, func(t *ftt.Test) {
-		reminders := []*reminder.Reminder{
-			// Each key be exactly 2*keySpaceBytes chars long.
-			{ID: "00000000000000000000000000000001"},
-			{ID: "00000000000000000000000000000005"},
-			{ID: "00000000000000000000000000000009"},
-			{ID: "0000000000000000000000000000000f"}, // ie 15
-		}
-		leased := partition.SortedPartitions{partition.FromInts(5, 9)}
-		assert.Loosely(t, onlyLeased(reminders, leased, keySpaceBytes), should.Resemble([]*reminder.Reminder{
-			{ID: "00000000000000000000000000000005"},
-		}))
-	})
+	reminders := []*reminder.Reminder{
+		// Each key be exactly 2*keySpaceBytes chars long.
+		{ID: "00000000000000000000000000000001"},
+		{ID: "00000000000000000000000000000005"},
+		{ID: "00000000000000000000000000000009"},
+		{ID: "0000000000000000000000000000000f"}, // ie 15
+	}
+	leased := partition.SortedPartitions{partition.FromInts(5, 9)}
+	assert.Loosely(t, onlyLeased(reminders, leased, keySpaceBytes), should.Resemble([]*reminder.Reminder{
+		{ID: "00000000000000000000000000000005"},
+	}))
 }
