@@ -29,6 +29,7 @@ import { PriorityScoreCell } from '@/fleet/components/repair_queue/priority_scor
 import { RepairActionsCell } from '@/fleet/components/repair_queue/repair_actions_cell';
 import { RepairQueueRankCell } from '@/fleet/components/repair_queue/repair_queue_rank_cell';
 import { TimeBrokenCell } from '@/fleet/components/repair_queue/time_broken_cell';
+import { AutorepairStatus } from '@/fleet/components/repair_queue/use_autorepair_status';
 import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current_user_email';
 import {
   getBugUrl,
@@ -76,6 +77,8 @@ export interface UseRepairQueueColumnsOptions {
   pinnedRowIndices?: ReadonlySet<number>;
   onError?: (message: string) => void;
   lab?: string;
+  autorepairStatusByTaskId?: Readonly<Record<string, AutorepairStatus>>;
+  onAutorepairTriggered?: (taskId: string, url?: string) => void;
 }
 
 const BaseDeviceIdCell = renderCellWithLink<RepairQueueRow>({
@@ -104,6 +107,8 @@ export const useRepairQueueColumns = ({
   pinnedRowIndices,
   onError,
   lab,
+  autorepairStatusByTaskId,
+  onAutorepairTriggered,
 }: UseRepairQueueColumnsOptions = {}) => {
   const { mutate: claimTask, isPending: isClaimPending } = useClaimRepairTask({
     siteId: lab,
@@ -322,15 +327,19 @@ export const useRepairQueueColumns = ({
             {
               id: 'repair_actions',
               header: 'Repair Actions',
-              size: 160,
+              size: 195,
               minSize: 120,
-              maxSize: 420,
+              maxSize: 480,
               enableSorting: false,
               Cell: ({ row }: FC_CellProps<RepairQueueRow>) => (
                 <RepairActionsCell
                   row={row.original}
                   currentUser={currentUser}
+                  autorepairStatus={
+                    autorepairStatusByTaskId?.[row.original.taskId]
+                  }
                   onUpdateActions={updateRepairActions}
+                  onAutorepairTriggered={onAutorepairTriggered}
                   isPending={isUpdateActionsPending}
                 />
               ),
@@ -447,6 +456,8 @@ export const useRepairQueueColumns = ({
     claimTask,
     unclaimTask,
     updateRepairActions,
+    onAutorepairTriggered,
+    autorepairStatusByTaskId,
     currentUser,
     isPending,
     isUpdateActionsPending,

@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { extractBuildUrlFromTagData, getBuildUrlFromName } from './builds';
+import {
+  extractBuildUrlFromTagData,
+  getBuildUrlFromName,
+  getBuildUrlFromTask,
+} from './builds';
 
 describe('utils/builds', () => {
   describe('extractBuildUrlFromTagData', () => {
@@ -70,6 +74,46 @@ describe('utils/builds', () => {
       expect(result).toContain(
         '/p/chromeos/builders/labpack_runner/repair-clank/b8680155568887180465/infra',
       );
+    });
+  });
+
+  describe('getBuildUrlFromTask', () => {
+    it('prefers task name, falls back to tags, and ignores malformed tags', () => {
+      expect(
+        getBuildUrlFromTask(
+          {
+            name: 'bb-100-chromeos/labpack_runner/repair',
+            tags: ['malformed-tag'],
+          },
+          'ci.chromium.org',
+        ),
+      ).toBe(
+        'https://ci.chromium.org/p/chromeos/builders/labpack_runner/repair/b100/infra',
+      );
+
+      expect(
+        getBuildUrlFromTask(
+          {
+            name: 'custom-task-name',
+            tags: [
+              'malformed-tag',
+              'buildbucket_bucket:chromeos/labpack_runner',
+              'buildbucket_build_id:456',
+              'builder:verify',
+            ],
+          },
+          'ci.chromium.org',
+        ),
+      ).toBe(
+        'https://ci.chromium.org/p/chromeos/builders/labpack_runner/verify/b456/infra',
+      );
+
+      expect(
+        getBuildUrlFromTask({
+          name: 'custom-task-name',
+          tags: ['malformed-tag'],
+        }),
+      ).toBeUndefined();
     });
   });
 });

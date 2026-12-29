@@ -124,21 +124,36 @@ export function extractBuildUrlFromTagData(
 }
 
 /**
+ * Extracts a Milo build URL from a Swarming task's name or tags, returning
+ * `undefined` if the task is not backed by Buildbucket.
+ */
+export function getBuildUrlFromTask(
+  task: { readonly name?: string; readonly tags?: readonly string[] },
+  miloHost: string = FLEET_BUILDS_MILO_HOST,
+): string | undefined {
+  if (task.name) {
+    const buildUrl = getBuildUrlFromName(task.name, miloHost);
+    if (buildUrl) {
+      return buildUrl;
+    }
+  }
+  if (task.tags?.length) {
+    return extractBuildUrlFromTagData(task.tags, miloHost);
+  }
+  return undefined;
+}
+
+/**
  * Turn a list of tags in the format given by the Swarming Task API into
- * a Map.
- *
- * @param tags Array of key value pairs in the format `key:value`
- * @returns Map indexed by tag key where the value is the value.
+ * a Map. Ignores entries without a `key:value` separator.
  */
 export function tagsToMap(tags: readonly string[]): Map<string, string> {
-  const keyValues =
-    tags.map((tag) => {
-      if (!tag || !tag.includes(':')) {
-        throw new Error('Unexpected tag format.');
-      }
-      const [key, ...values] = tag.split(':');
-
-      return [key, values.join(':')] as [string, string];
-    }) || [];
-  return new Map(keyValues);
+  const entries: [string, string][] = [];
+  for (const tag of tags) {
+    const sepIdx = tag.indexOf(':');
+    if (sepIdx > 0) {
+      entries.push([tag.slice(0, sepIdx), tag.slice(sepIdx + 1)]);
+    }
+  }
+  return new Map(entries);
 }

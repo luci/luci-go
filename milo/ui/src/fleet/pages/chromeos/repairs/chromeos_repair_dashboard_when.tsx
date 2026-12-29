@@ -350,13 +350,12 @@ export const when = {
     await getUser().click(within(dialog).getByTestId('irm-filter-cancel'));
   },
 
-  async userOpensRepairActionsModal(dutId: string) {
-    const row = await fleetTable.findRowByText(dutId);
-    await getUser().click(
-      fleetTable
-        .withinRow(row)
-        .getByRole('button', { name: `Repair actions for ${dutId}` }),
+  async userOpensRepairActionsModal(hostLabel: string) {
+    const trigger = await screen.findByLabelText(
+      `Repair actions for ${hostLabel}`,
     );
+    expect(trigger.tagName).toBe('BUTTON');
+    await getUser().click(trigger);
   },
 
   async userSavesRepairActionsModal() {
@@ -426,5 +425,13 @@ export const when = {
     if (notes) {
       await getUser().type(input, notes);
     }
+  },
+
+  async userClicksRunAutorepairInModal() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const btn = await within(dialog).findByTestId('modal-run-autorepair-btn');
+    expect(btn).toHaveTextContent('Run autorepair');
+    await waitFor(() => expect(btn).toBeEnabled());
+    await getUser().click(btn);
   },
 };

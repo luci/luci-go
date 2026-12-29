@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { RepairIrmIncident } from '@/fleet/components/repair_queue/active_irm_table';
+import { extractDutIdFromTask } from '@/fleet/components/repair_queue/use_autorepair_status';
 import {
   enableChromeOsRepairActions,
   enablePhysicalSites,
@@ -32,7 +33,15 @@ import {
   IrmIncident,
   PriorityRule,
   QueueSuggestion,
+  ScheduleAutorepairResponse,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+import {
+  StateQuery,
+  TaskListResponse,
+  TaskResultResponse,
+  TasksRequest,
+  TaskState,
+} from '@/proto/go.chromium.org/luci/swarming/proto/api_v2/swarming.pb';
 
 const setupRepairDashboardTest = () => {
   beforeEach(() => {
@@ -41,6 +50,7 @@ const setupRepairDashboardTest = () => {
       'GetDeviceDimensions',
       DEFAULT_REPAIR_QUEUE_DIMENSIONS,
     );
+    fakeFleetConsoleBackend.setStaticResponse('ListTasks', { items: [] });
     fakeFleetConsoleBackend.priorityRules.seed([]);
     fakeFleetConsoleBackend.queueSuggestions.seed([]);
     fakeFleetConsoleBackend.irm.seed([]);
@@ -55,6 +65,65 @@ export const given = {
 
   userCanEditPriorityRules(canEdit: boolean) {
     genericGiven.permission(canEdit);
+  },
+
+  userCanRunAdminTasks(canRun: boolean) {
+    fakeFleetConsoleBackend.permissions.setGroupPermission(
+      'mdb/fleet-console-admin-tasks-policy',
+      canRun,
+    );
+  },
+
+  swarmingAutorepairTasks(tasks: readonly TaskResultResponse[]) {
+    fakeFleetConsoleBackend.setStaticResponse(
+      'ListTasks',
+      (payload: Record<string, unknown>) => {
+        const req = TasksRequest.fromJSON(payload);
+        const dutTag = req.tags.find((t) => t.startsWith('dut_id:'));
+        const allowedDutIds = new Set(
+          dutTag
+            ? dutTag
+                .slice('dut_id:'.length)
+                .split('|')
+                .map((id) => id.trim())
+                .filter(Boolean)
+            : [],
+        );
+        const activeOnly = req.state === StateQuery.QUERY_PENDING_RUNNING;
+        const requiresFconClient = req.tags.includes('client:fleet-console');
+        const filtered = tasks.filter((task) => {
+          const dutId = extractDutIdFromTask(task);
+          if (allowedDutIds.size > 0 && (!dutId || !allowedDutIds.has(dutId))) {
+            return false;
+          }
+          if (
+            requiresFconClient &&
+            !(task.tags ?? []).includes('client:fleet-console')
+          ) {
+            return false;
+          }
+          if (activeOnly) {
+            return (
+              task.state === TaskState.RUNNING ||
+              task.state === TaskState.PENDING
+            );
+          }
+          return true;
+        });
+        return TaskListResponse.toJSON(
+          TaskListResponse.fromPartial({ items: filtered }),
+        );
+      },
+    );
+  },
+
+  scheduleAutorepairResponse(resp: Partial<ScheduleAutorepairResponse>) {
+    fakeFleetConsoleBackend.setStaticResponse(
+      'ScheduleAutorepair',
+      ScheduleAutorepairResponse.toJSON(
+        ScheduleAutorepairResponse.fromPartial(resp),
+      ),
+    );
   },
 
   repairQueue(builders: RepairQueueItemBuilder[]) {

@@ -37,18 +37,25 @@ import {
   UpdateRepairActionsRequest,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { AutorepairStatusPill } from './autorepair_status_pill';
 import { RepairActionIcon } from './repair_action_icon';
 import { REPAIR_ACTION_BY_TYPE } from './repair_actions';
 import {
   RepairActionsDialog,
   RepairActionsUpdate,
 } from './repair_actions_dialog';
+import {
+  AutorepairStatus,
+  IDLE_AUTOREPAIR_STATUS,
+} from './use_autorepair_status';
 import { isClaimedByCurrentUser } from './utils';
 
 export interface RepairActionsCellProps {
   readonly row: RepairQueueItem;
   readonly currentUser?: string;
+  readonly autorepairStatus?: AutorepairStatus;
   readonly onUpdateActions?: (req: UpdateRepairActionsRequest) => void;
+  readonly onAutorepairTriggered?: (taskId: string, url?: string) => void;
   readonly isPending?: boolean;
 }
 
@@ -59,8 +66,10 @@ interface ClaimedRepairActionsTriggerProps {
   readonly actions: readonly RepairActionEntry[];
   readonly durationMinutes?: number;
   readonly notes: string;
+  readonly autorepairStatus: AutorepairStatus;
   readonly isPending: boolean;
   readonly onUpdate: (update: RepairActionsUpdate) => void;
+  readonly onAutorepairTriggered?: (url?: string) => void;
 }
 
 const ClaimedRepairActionsTrigger = ({
@@ -70,8 +79,10 @@ const ClaimedRepairActionsTrigger = ({
   actions,
   durationMinutes,
   notes,
+  autorepairStatus,
   isPending,
   onUpdate,
+  onAutorepairTriggered,
 }: ClaimedRepairActionsTriggerProps) => {
   const [open, setOpen] = useState(false);
 
@@ -123,8 +134,10 @@ const ClaimedRepairActionsTrigger = ({
           actions={actions}
           durationMinutes={durationMinutes}
           notes={notes}
+          autorepairStatus={autorepairStatus}
           isPending={isPending}
           onUpdate={onUpdate}
+          onAutorepairTriggered={onAutorepairTriggered}
           onClose={handleClose}
         />
       )}
@@ -145,7 +158,9 @@ const ClaimedRepairActionsTrigger = ({
 export const RepairActionsCell = ({
   row,
   currentUser = '',
+  autorepairStatus = IDLE_AUTOREPAIR_STATUS,
   onUpdateActions,
+  onAutorepairTriggered,
   isPending = false,
 }: RepairActionsCellProps) => {
   const actions = useMemo(() => row.repairActions ?? [], [row.repairActions]);
@@ -154,7 +169,10 @@ export const RepairActionsCell = ({
 
   const isMine = isClaimedByCurrentUser(row.claimedBy, currentUser);
   const hasMetadata = durationMinutes !== undefined || notes.trim().length > 0;
-  if (!isMine && actions.length === 0 && !hasMetadata) {
+  const hasAutorepairStatus =
+    autorepairStatus.status === 'running' ||
+    autorepairStatus.status === 'failed';
+  if (!isMine && actions.length === 0 && !hasMetadata && !hasAutorepairStatus) {
     return null;
   }
 
@@ -275,12 +293,22 @@ export const RepairActionsCell = ({
         );
       })}
 
+      {hasAutorepairStatus && (
+        <AutorepairStatusPill
+          status={autorepairStatus}
+          size="compact"
+          testId={`autorepair-status-pill-${autorepairStatus.status}-${row.taskId}`}
+        />
+      )}
+
       {durationMinutes !== undefined && (
         <Tooltip title={`Time spent: ${durationMinutes} min`} arrow>
           <Box
             component="span"
+            tabIndex={0}
             data-testid={`row-repair-duration-${row.taskId}`}
             sx={{
+              ...focusRingSx,
               display: 'inline-flex',
               alignItems: 'center',
               gap: 0.4,
@@ -337,8 +365,12 @@ export const RepairActionsCell = ({
           actions={actions}
           durationMinutes={durationMinutes}
           notes={notes}
+          autorepairStatus={autorepairStatus}
           isPending={isPending}
           onUpdate={handleUpdate}
+          onAutorepairTriggered={(url) =>
+            onAutorepairTriggered?.(row.taskId, url)
+          }
         />
       )}
     </Box>

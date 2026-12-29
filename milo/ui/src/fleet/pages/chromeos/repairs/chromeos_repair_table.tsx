@@ -17,6 +17,7 @@ import { MaterialReactTable } from 'material-react-table';
 import { useMemo, useState } from 'react';
 
 import { usePagerContext } from '@/common/components/params_pager';
+import { useFeatureFlag } from '@/common/feature_flags';
 import { FleetBottomToolbar } from '@/fleet/components/fc_data_table/fleet_bottom_toolbar';
 import {
   FC_TableOptions,
@@ -26,7 +27,9 @@ import {
   getPinnedRepairRowProps,
   usePinnedRepairRows,
 } from '@/fleet/components/repair_queue/pinned_rows';
+import { useAutorepairStatus } from '@/fleet/components/repair_queue/use_autorepair_status';
 import { useCurrentUserEmail } from '@/fleet/components/repair_queue/use_current_user_email';
+import { enableChromeOsRepairActions } from '@/fleet/features';
 import { useMrtColumnSizing } from '@/fleet/hooks/use_mrt_column_sizing';
 import { useMrtSortingState } from '@/fleet/hooks/use_mrt_sorting_state';
 import { usePager } from '@/fleet/hooks/use_pager';
@@ -96,12 +99,20 @@ export const ChromeOSRepairTable = ({
     getChromeOsRepairQueueRowId,
   );
 
+  const isRepairActionsEnabled = useFeatureFlag(enableChromeOsRepairActions);
+  const { autorepairStatusByTaskId, markAutorepairTriggered } =
+    useAutorepairStatus(repairQueueItems, {
+      enabled: isRepairActionsEnabled,
+    });
+
   const { columns: defaultColumns } = useRepairQueueColumns({
     pageIndex,
     pageSize,
     pinnedRowIndices,
     onError: setErrorMessage,
     lab: labProp,
+    autorepairStatusByTaskId,
+    onAutorepairTriggered: markAutorepairTriggered,
   });
   const columns = propColumns || defaultColumns;
 

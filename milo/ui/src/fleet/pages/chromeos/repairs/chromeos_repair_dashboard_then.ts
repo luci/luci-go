@@ -776,4 +776,112 @@ export const then = {
       `Repair note: ${expectedNote}`,
     );
   },
+
+  async rowShowsAutorepairPill(
+    dutId: string,
+    expectedStatus: 'running' | 'failed',
+    expectedUrl?: string,
+  ) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    const pill = await within(cell).findByTestId(
+      new RegExp(`^autorepair-status-pill-${expectedStatus}-`),
+    );
+    expect(pill).toHaveTextContent(
+      expectedStatus === 'running' ? 'Autorepair running' : 'Autorepair failed',
+    );
+    if (expectedUrl !== undefined) {
+      expect(pill).toHaveAttribute('href', expectedUrl);
+    }
+  },
+
+  async rowHasNoAutorepairPill(dutId: string) {
+    const row = await fleetTable.findRowByText(dutId);
+    const cell = fleetTable.getCell(row, 'Repair Actions');
+    await waitFor(() => {
+      expect(
+        within(cell).queryByTestId(/^autorepair-status-pill-/),
+      ).not.toBeInTheDocument();
+    });
+  },
+
+  async modalShowsAutorepairPill(
+    expectedStatus: 'running' | 'failed',
+    expectedUrl?: string,
+  ) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    const pill = await within(dialog).findByTestId(
+      `modal-autorepair-status-pill-${expectedStatus}`,
+    );
+    expect(pill).toHaveTextContent(
+      expectedStatus === 'running' ? 'Autorepair running' : 'Autorepair failed',
+    );
+    if (expectedUrl !== undefined) {
+      expect(pill).toHaveAttribute('href', expectedUrl);
+    }
+  },
+
+  async modalHasNoAutorepairPill() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByTestId(/^modal-autorepair-status-pill-/),
+      ).not.toBeInTheDocument();
+    });
+  },
+
+  async modalShowsScheduleError(expectedMessage: string) {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    expect(
+      await within(dialog).findByTestId('repair-actions-schedule-error'),
+    ).toHaveTextContent(expectedMessage);
+  },
+
+  async modalRunAutorepairIsDisabled() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await waitFor(() => {
+      const autorepairBtn = within(dialog).getByTestId(
+        'modal-run-autorepair-btn',
+      );
+      expect(autorepairBtn).toHaveTextContent('Run autorepair');
+      expect(autorepairBtn).toBeDisabled();
+    });
+  },
+
+  async modalRunAutorepairIsRunning() {
+    const dialog = await screen.findByTestId('repair-actions-modal');
+    await waitFor(() => {
+      const autorepairBtn = within(dialog).getByTestId(
+        'modal-run-autorepair-btn',
+      );
+      expect(autorepairBtn).toHaveTextContent('Autorepair running');
+      expect(autorepairBtn).toBeDisabled();
+    });
+  },
+
+  async adminAccessRequiredDialogIsShown() {
+    expect(
+      await screen.findByText('Admin access required'),
+    ).toBeInTheDocument();
+  },
+
+  scheduleAutorepairCalledWith(
+    expectedUnitName: string,
+    expectedFlags: readonly (string | number)[] = [],
+  ) {
+    const calls = fakeFleetConsoleBackend.getCalls('ScheduleAutorepair');
+    expect(calls.length).toBeGreaterThan(0);
+    const last = calls[calls.length - 1].payload as {
+      unitNames?: string[];
+      flags?: (string | number)[];
+    };
+    expect(last.unitNames).toEqual([expectedUnitName]);
+    expect(last.flags ?? []).toEqual(expectedFlags);
+  },
+
+  scheduleAutorepairNotCalled() {
+    expect(fakeFleetConsoleBackend.getCalls('ScheduleAutorepair')).toHaveLength(
+      0,
+    );
+  },
 };

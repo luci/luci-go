@@ -50,8 +50,7 @@ import { useFleetAnalytics } from '@/fleet/hooks/use_fleet_analytics';
 import { surfaceCardClippedSx } from '@/fleet/theme/recipes';
 import { fleetColors } from '@/fleet/theme/tokens';
 import {
-  extractBuildUrlFromTagData,
-  getBuildUrlFromName,
+  getBuildUrlFromTask,
   getBuilder,
   getProjectAndBucket,
   tagsToMap,
@@ -119,13 +118,10 @@ const TaskCell = ({
   const taskName = cell.getValue<string>();
   const { trackEvent } = useFleetAnalytics();
 
-  let url: string | undefined;
-  if (meta.miloHost) {
-    url = getBuildUrlFromName(taskName, meta.miloHost);
-    if (!url && task?.tags) {
-      url = extractBuildUrlFromTagData(task.tags, meta.miloHost);
-    }
-  }
+  const url =
+    meta.miloHost && task
+      ? getBuildUrlFromTask({ name: taskName, tags: task.tags }, meta.miloHost)
+      : undefined;
 
   return (
     <EllipsisTooltip tooltip={taskName}>

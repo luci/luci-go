@@ -18,7 +18,10 @@ import { useEffect } from 'react';
 import { logging } from '@/common/tools/logging';
 import { useFleetConsoleClient } from '@/fleet/hooks/prpc_clients';
 
-export function usePermission(group: string) {
+export function usePermission(
+  group: string,
+  options?: { readonly enabled?: boolean },
+) {
   const fleetConsoleClient = useFleetConsoleClient();
 
   const queryOptions = fleetConsoleClient.CheckPermission.query({
@@ -27,6 +30,7 @@ export function usePermission(group: string) {
 
   const { data, isPending, isError, error } = useQuery({
     ...queryOptions,
+    enabled: options?.enabled ?? true,
     staleTime: 1 * 60 * 1000, // 1 minute
     retry: false,
     refetchOnWindowFocus: false,
@@ -57,8 +61,10 @@ export function usePermission(group: string) {
   };
 }
 
-export function useAdminTaskPermission() {
-  return usePermission('mdb/fleet-console-admin-tasks-policy');
+export function useAdminTaskPermission(options?: {
+  readonly enabled?: boolean;
+}) {
+  return usePermission('mdb/fleet-console-admin-tasks-policy', options);
 }
 
 export const PRIORITY_RULES_ADMINS_GROUP =

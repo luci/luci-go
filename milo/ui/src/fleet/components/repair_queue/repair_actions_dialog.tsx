@@ -14,6 +14,7 @@
 
 import CloseIcon from '@mui/icons-material/Close';
 import {
+  Alert,
   Box,
   Button,
   ButtonBase,
@@ -47,11 +48,17 @@ import {
   RepairActionType,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { AutorepairStatusPill } from './autorepair_status_pill';
 import { RepairActionIcon, RepairOperationLegend } from './repair_action_icon';
 import {
   REPAIR_ACTION_BY_TYPE,
   REPAIR_ACTION_SECTIONS,
 } from './repair_actions';
+import { RunAutorepairFooterAction } from './run_autorepair_footer_action';
+import {
+  AutorepairStatus,
+  IDLE_AUTOREPAIR_STATUS,
+} from './use_autorepair_status';
 
 const DURATION_PRESET_MINUTES = [5, 10, 15, 30, 60] as const;
 const MAX_DURATION_MINUTES = 1440;
@@ -104,15 +111,18 @@ export interface RepairActionsDialogProps {
   readonly actions: readonly RepairActionEntry[];
   readonly durationMinutes?: number;
   readonly notes?: string;
+  readonly autorepairStatus?: AutorepairStatus;
   readonly isPending: boolean;
   readonly onUpdate: (update: RepairActionsUpdate) => void;
+  readonly onAutorepairTriggered?: (url?: string) => void;
   readonly onClose: () => void;
 }
 
 /**
  * Modal for recording and undoing manual ChromeOS repair actions on a claimed
  * repair task. Displays the ordered Done sequence strip above the 8-section
- * action tile grid, plus optional hands-on time and shift-handoff notes.
+ * action tile grid, optional hands-on time and shift-handoff notes, and a
+ * direct `Run Autorepair` trigger in the footer.
  */
 export const RepairActionsDialog = ({
   open,
@@ -121,8 +131,10 @@ export const RepairActionsDialog = ({
   actions,
   durationMinutes,
   notes = '',
+  autorepairStatus = IDLE_AUTOREPAIR_STATUS,
   isPending,
   onUpdate,
+  onAutorepairTriggered,
   onClose,
 }: RepairActionsDialogProps) => {
   const [actionsDraft, setActionsDraft] =
@@ -134,6 +146,7 @@ export const RepairActionsDialog = ({
     formatCustomDuration(durationMinutes),
   );
   const [notesDraft, setNotesDraft] = useState(notes);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const prevOpenRef = useRef(open);
 
   useEffect(() => {
@@ -145,6 +158,12 @@ export const RepairActionsDialog = ({
     }
     prevOpenRef.current = open;
   }, [open, actions, durationMinutes, notes]);
+
+  useEffect(() => {
+    if (!open) {
+      setScheduleError(null);
+    }
+  }, [open]);
 
   const countsByType = useMemo(() => {
     const counts = new Map<RepairActionType, number>();
@@ -207,16 +226,17 @@ export const RepairActionsDialog = ({
 
   const handleSave = () => {
     const nextDuration = resolveEffectiveDuration();
+    const nextNotes = notesDraft.trim();
     const hasChanges =
       !actionsEqual(actionsDraft, actions) ||
       nextDuration !== durationMinutes ||
-      notesDraft !== notes;
+      nextNotes !== notes;
 
     if (hasChanges) {
       onUpdate({
         repairActions: actionsDraft,
         repairDurationMinutes: nextDuration,
-        repairNotes: notesDraft,
+        repairNotes: nextNotes,
       });
     }
     onClose();
@@ -312,18 +332,35 @@ export const RepairActionsDialog = ({
             gap: 0.75,
           }}
         >
-          <Typography
-            variant="caption"
+          <Box
             sx={{
-              fontSize: fontSizes.caption,
-              fontWeight: 600,
-              color: fleetColors.textTertiary,
-              lineHeight: 1.2,
-              px: 0.25,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
             }}
           >
-            Done
-          </Typography>
+            <Typography
+              variant="caption"
+              sx={{
+                fontSize: fontSizes.caption,
+                fontWeight: 600,
+                color: fleetColors.textTertiary,
+                lineHeight: 1.2,
+                px: 0.25,
+              }}
+            >
+              Done
+            </Typography>
+            <AutorepairStatusPill
+              status={autorepairStatus}
+              testId={
+                autorepairStatus.status === 'idle'
+                  ? undefined
+                  : `modal-autorepair-status-pill-${autorepairStatus.status}`
+              }
+            />
+          </Box>
 
           {actionsDraft.length === 0 ? (
             <Typography
@@ -764,30 +801,53 @@ export const RepairActionsDialog = ({
         </Box>
       </DialogContent>
 
+      {scheduleError && (
+        <Alert
+          severity="error"
+          onClose={() => setScheduleError(null)}
+          data-testid="repair-actions-schedule-error"
+          sx={{ mx: 2.5, my: 1, py: 0.25 }}
+        >
+          {scheduleError}
+        </Alert>
+      )}
+
       <DialogActions
         sx={{
           px: 2.5,
           py: 1.25,
           borderTop: borders.divider,
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 1.25,
         }}
       >
-        <Button
-          onClick={onClose}
-          data-testid="repair-actions-cancel-btn"
-          sx={{ textTransform: 'none' }}
-        >
-          Cancel
-        </Button>
-        <Button
-          disableElevation
-          variant="contained"
-          disabled={isPending}
-          onClick={handleSave}
-          data-testid="repair-actions-save-btn"
-          sx={{ textTransform: 'none' }}
-        >
-          Save
-        </Button>
+        <RunAutorepairFooterAction
+          deviceId={deviceId}
+          autorepairStatus={autorepairStatus}
+          onError={setScheduleError}
+          onTriggered={onAutorepairTriggered}
+        />
+
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Button
+            onClick={onClose}
+            data-testid="repair-actions-cancel-btn"
+            sx={{ textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            disableElevation
+            variant="contained"
+            disabled={isPending}
+            onClick={handleSave}
+            data-testid="repair-actions-save-btn"
+            sx={{ textTransform: 'none' }}
+          >
+            Save
+          </Button>
+        </Box>
       </DialogActions>
     </Dialog>
   );

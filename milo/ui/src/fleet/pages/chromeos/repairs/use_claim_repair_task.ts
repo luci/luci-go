@@ -102,12 +102,17 @@ export const useUpdateRepairActions = (
     queryKey: REPAIR_QUEUE_QUERY_KEY,
     mutationFn: (req: UpdateRepairActionsRequest) =>
       client.UpdateRepairActions(req),
-    updateItem: (item, req) => ({
-      ...item,
-      repairActions: req.repairActions,
-      repairDurationMinutes: req.repairDurationMinutes,
-      repairNotes: req.repairNotes,
-    }),
+    updateItem: (item, req) => {
+      const optimisticNow = new Date().toISOString();
+      return {
+        ...item,
+        repairActions: req.repairActions.map((entry) =>
+          entry.recordedAt ? entry : { ...entry, recordedAt: optimisticNow },
+        ),
+        repairDurationMinutes: req.repairDurationMinutes,
+        repairNotes: req.repairNotes,
+      };
+    },
     onError: options?.onError,
   });
 };
