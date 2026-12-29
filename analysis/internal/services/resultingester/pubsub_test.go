@@ -15,9 +15,9 @@
 package resultingester
 
 import (
+	"context"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -33,7 +33,17 @@ import (
 )
 
 func TestHandlePubsub(t *testing.T) {
-	ftt.Run(`TestHandlePubsub`, t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx            context.Context
+		testIngestor   *testIngester
+		o              *Orchestrator
+		notification   *rdbpb.TestResultsNotification
+		expectedInputs RootInvocationInputs
+		cfg            *configpb.Config
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = memory.Use(ctx) // For config cache.
 
@@ -58,35 +68,47 @@ func TestHandlePubsub(t *testing.T) {
 		err := config.SetTestConfig(ctx, cfg)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Baseline`, func(t *ftt.Test) {
-			err := o.HandlePubSub(ctx, notification)
-			assert.Loosely(t, err, should.BeNil)
+		return &fixture{
+			ctx:            ctx,
+			testIngestor:   testIngestor,
+			o:              o,
+			notification:   notification,
+			expectedInputs: expectedInputs,
+			cfg:            cfg,
+		}
+	}
 
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotRootInvocationInputs, should.Match(expectedInputs))
-		})
-		t.Run(`Without actual sources`, func(t *ftt.Test) {
-			notification.RootInvocationMetadata.Sources = &rdbpb.Sources{IsDirty: true}
-			expectedInputs.Sources = &analysispb.Sources{IsDirty: true}
+	t.Run(`Baseline`, func(t *testing.T) {
+		f := setup(t)
+		err := f.o.HandlePubSub(f.ctx, f.notification)
+		assert.Loosely(t, err, should.BeNil)
 
-			err := o.HandlePubSub(ctx, notification)
-			assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotRootInvocationInputs, should.Match(f.expectedInputs))
+	})
+	t.Run(`Without actual sources`, func(t *testing.T) {
+		f := setup(t)
+		f.notification.RootInvocationMetadata.Sources = &rdbpb.Sources{IsDirty: true}
+		f.expectedInputs.Sources = &analysispb.Sources{IsDirty: true}
 
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotRootInvocationInputs, should.Match(expectedInputs))
-		})
-		t.Run(`Project not allowlisted for ingestion`, func(t *ftt.Test) {
-			cfg.Ingestion = &configpb.Ingestion{
-				ProjectAllowlistEnabled: true,
-				ProjectAllowlist:        []string{"other"},
-			}
-			err := config.SetTestConfig(ctx, cfg)
-			assert.Loosely(t, err, should.BeNil)
+		err := f.o.HandlePubSub(f.ctx, f.notification)
+		assert.Loosely(t, err, should.BeNil)
 
-			err = o.HandlePubSub(ctx, notification)
-			assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotRootInvocationInputs, should.Match(f.expectedInputs))
+	})
+	t.Run(`Project not allowlisted for ingestion`, func(t *testing.T) {
+		f := setup(t)
+		f.cfg.Ingestion = &configpb.Ingestion{
+			ProjectAllowlistEnabled: true,
+			ProjectAllowlist:        []string{"other"},
+		}
+		err := config.SetTestConfig(f.ctx, f.cfg)
+		assert.Loosely(t, err, should.BeNil)
 
-			assert.Loosely(t, testIngestor.called, should.BeFalse)
-		})
+		err = f.o.HandlePubSub(f.ctx, f.notification)
+		assert.Loosely(t, err, should.BeNil)
+
+		assert.Loosely(t, f.testIngestor.called, should.BeFalse)
 	})
 }

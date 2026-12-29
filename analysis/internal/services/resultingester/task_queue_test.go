@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -47,47 +46,61 @@ import (
 )
 
 func TestSchedule(t *testing.T) {
-	ftt.Run(`TestSchedule`, t, func(t *ftt.Test) {
-		ctx := testutil.IntegrationTestContext(t)
-		ctx, skdr := tq.TestingContext(ctx, nil)
+	ctx := testutil.IntegrationTestContext(t)
+	ctx, skdr := tq.TestingContext(ctx, nil)
 
-		task := &taskspb.IngestTestResults{
-			Notification: &rdbpb.InvocationReadyForExportNotification{
-				RootInvocation:      "invocations/build-123456",
-				RootInvocationRealm: "testproject:ci",
-				Invocation:          "invocations/build-987654",
-				InvocationRealm:     "testproject:test_runner",
-				Sources: &rdbpb.Sources{
-					BaseSources: &rdbpb.Sources_GitilesCommit{
-						GitilesCommit: &rdbpb.GitilesCommit{
-							Host:       "testproject.googlesource.com",
-							Project:    "testproject/src",
-							Ref:        "refs/heads/main",
-							CommitHash: "1234567890123456789012345678901234567890",
-							Position:   123,
-						},
+	task := &taskspb.IngestTestResults{
+		Notification: &rdbpb.InvocationReadyForExportNotification{
+			RootInvocation:      "invocations/build-123456",
+			RootInvocationRealm: "testproject:ci",
+			Invocation:          "invocations/build-987654",
+			InvocationRealm:     "testproject:test_runner",
+			Sources: &rdbpb.Sources{
+				BaseSources: &rdbpb.Sources_GitilesCommit{
+					GitilesCommit: &rdbpb.GitilesCommit{
+						Host:       "testproject.googlesource.com",
+						Project:    "testproject/src",
+						Ref:        "refs/heads/main",
+						CommitHash: "1234567890123456789012345678901234567890",
+						Position:   123,
 					},
 				},
 			},
-			PageToken: "",
-			TaskIndex: 1,
-		}
-		expected := proto.Clone(task).(*taskspb.IngestTestResults)
+		},
+		PageToken: "",
+		TaskIndex: 1,
+	}
+	expected := proto.Clone(task).(*taskspb.IngestTestResults)
 
-		Schedule(ctx, task)
+	Schedule(ctx, task)
 
-		assert.Loosely(t, skdr.Tasks().Payloads()[0], should.Match(expected))
-	})
+	assert.Loosely(t, skdr.Tasks().Payloads()[0], should.Match(expected))
 }
 
 func TestHandleTask(t *testing.T) {
-	ftt.Run(`TestHandleTask`, t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx                           context.Context
+		skdr                          *tqtesting.Scheduler
+		setupGetParentInvocationMock  func()
+		setupQueryRunTestVariantsMock func(modifiers ...func(*rdbpb.QueryRunTestVerdictsResponse))
+		testIngestor                  *testIngester
+		o                             *Orchestrator
+		notification                  *rdbpb.InvocationReadyForExportNotification
+		expectedInputs                LegacyInputs
+		task                          *taskspb.IngestTestResults
+		expectedContinuationTask      *taskspb.IngestTestResults
+		expectedCheckpoint            checkpoints.Checkpoint
+		cfg                           *configpb.Config
+	}
+
+	setup := func(t *testing.T) *fixture {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 		ctx = memory.Use(ctx)
 
 		ctl := gomock.NewController(t)
-		defer ctl.Finish()
+		t.Cleanup(ctl.Finish)
 
 		mrc := resultdb.NewMockedClient(ctx, ctl)
 		mbc := buildbucket.NewMockedClient(mrc.Ctx, ctl)
@@ -174,82 +187,102 @@ func TestHandleTask(t *testing.T) {
 		err := config.SetTestConfig(ctx, cfg)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Baseline`, func(t *ftt.Test) {
-			setupGetParentInvocationMock()
-			setupQueryRunTestVariantsMock()
-			err := o.handleTask(ctx, task)
-			assert.Loosely(t, err, should.BeNil)
+		return &fixture{
+			ctx:                           ctx,
+			skdr:                          skdr,
+			setupGetParentInvocationMock:  setupGetParentInvocationMock,
+			setupQueryRunTestVariantsMock: setupQueryRunTestVariantsMock,
+			testIngestor:                  testIngestor,
+			o:                             o,
+			notification:                  notification,
+			expectedInputs:                expectedInputs,
+			task:                          task,
+			expectedContinuationTask:      expectedContinuationTask,
+			expectedCheckpoint:            expectedCheckpoint,
+			cfg:                           cfg,
+		}
+	}
 
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotInputs, should.Match(expectedInputs))
+	t.Run(`Baseline`, func(t *testing.T) {
+		f := setup(t)
+		f.setupGetParentInvocationMock()
+		f.setupQueryRunTestVariantsMock()
+		err := f.o.handleTask(f.ctx, f.task)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Expect continuation task.
-			verifyContinuationTask(t, skdr, expectedContinuationTask)
-			assert.Loosely(t, verifyCheckpoints(ctx, t, expectedCheckpoint), should.BeNil)
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotInputs, should.Match(f.expectedInputs))
+
+		// Expect continuation task.
+		verifyContinuationTask(t, f.skdr, f.expectedContinuationTask)
+		assert.Loosely(t, verifyCheckpoints(f.ctx, t, f.expectedCheckpoint), should.BeNil)
+	})
+	t.Run(`Without sources`, func(t *testing.T) {
+		f := setup(t)
+		f.notification.Sources = nil
+		f.expectedInputs.Sources = nil
+
+		f.setupGetParentInvocationMock()
+		f.setupQueryRunTestVariantsMock()
+		err := f.o.handleTask(f.ctx, f.task)
+		assert.Loosely(t, err, should.BeNil)
+
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotInputs, should.Match(f.expectedInputs))
+
+		// Expect continuation task.
+		verifyContinuationTask(t, f.skdr, f.expectedContinuationTask)
+		assert.Loosely(t, verifyCheckpoints(f.ctx, t, f.expectedCheckpoint), should.BeNil)
+	})
+	t.Run(`Continuation task previously scheduled`, func(t *testing.T) {
+		f := setup(t)
+		// Create a checkpoint for the previous scheduling
+		// of the continuation task.
+		err := checkpoints.SetForTesting(f.ctx, t, f.expectedCheckpoint)
+		assert.Loosely(t, err, should.BeNil)
+
+		f.setupGetParentInvocationMock()
+		f.setupQueryRunTestVariantsMock()
+		err = f.o.handleTask(f.ctx, f.task)
+		assert.Loosely(t, err, should.BeNil)
+
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotInputs, should.Match(f.expectedInputs))
+
+		// Expect no further continuation task.
+		verifyContinuationTask(t, f.skdr, nil)
+		assert.Loosely(t, verifyCheckpoints(f.ctx, t, f.expectedCheckpoint), should.BeNil)
+	})
+	t.Run(`Final page of results`, func(t *testing.T) {
+		f := setup(t)
+		f.setupGetParentInvocationMock()
+		f.setupQueryRunTestVariantsMock(func(qrtvr *rdbpb.QueryRunTestVerdictsResponse) {
+			qrtvr.NextPageToken = ""
 		})
-		t.Run(`Without sources`, func(t *ftt.Test) {
-			notification.Sources = nil
-			expectedInputs.Sources = nil
+		err := f.o.handleTask(f.ctx, f.task)
+		assert.Loosely(t, err, should.BeNil)
 
-			setupGetParentInvocationMock()
-			setupQueryRunTestVariantsMock()
-			err := o.handleTask(ctx, task)
-			assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, f.testIngestor.called, should.BeTrue)
+		assert.Loosely(t, f.testIngestor.gotInputs, should.Match(f.expectedInputs))
 
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotInputs, should.Match(expectedInputs))
+		// Expect no continuation task.
+		verifyContinuationTask(t, f.skdr, nil)
+		// Expect no checkpoint.
+		assert.Loosely(t, verifyCheckpoints(f.ctx, t), should.BeNil)
+	})
+	t.Run(`Project not allowlisted for ingestion`, func(t *testing.T) {
+		f := setup(t)
+		f.cfg.Ingestion = &configpb.Ingestion{
+			ProjectAllowlistEnabled: true,
+			ProjectAllowlist:        []string{"other"},
+		}
+		err := config.SetTestConfig(f.ctx, f.cfg)
+		assert.Loosely(t, err, should.BeNil)
 
-			// Expect continuation task.
-			verifyContinuationTask(t, skdr, expectedContinuationTask)
-			assert.Loosely(t, verifyCheckpoints(ctx, t, expectedCheckpoint), should.BeNil)
-		})
-		t.Run(`Continuation task previously scheduled`, func(t *ftt.Test) {
-			// Create a checkpoint for the previous scheduling
-			// of the continuation task.
-			err := checkpoints.SetForTesting(ctx, t, expectedCheckpoint)
-			assert.Loosely(t, err, should.BeNil)
+		err = f.o.handleTask(f.ctx, f.task)
+		assert.Loosely(t, err, should.BeNil)
 
-			setupGetParentInvocationMock()
-			setupQueryRunTestVariantsMock()
-			err = o.handleTask(ctx, task)
-			assert.Loosely(t, err, should.BeNil)
-
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotInputs, should.Match(expectedInputs))
-
-			// Expect no further continuation task.
-			verifyContinuationTask(t, skdr, nil)
-			assert.Loosely(t, verifyCheckpoints(ctx, t, expectedCheckpoint), should.BeNil)
-		})
-		t.Run(`Final page of results`, func(t *ftt.Test) {
-			setupGetParentInvocationMock()
-			setupQueryRunTestVariantsMock(func(qrtvr *rdbpb.QueryRunTestVerdictsResponse) {
-				qrtvr.NextPageToken = ""
-			})
-			err := o.handleTask(ctx, task)
-			assert.Loosely(t, err, should.BeNil)
-
-			assert.Loosely(t, testIngestor.called, should.BeTrue)
-			assert.Loosely(t, testIngestor.gotInputs, should.Match(expectedInputs))
-
-			// Expect no continuation task.
-			verifyContinuationTask(t, skdr, nil)
-			// Expect no checkpoint.
-			assert.Loosely(t, verifyCheckpoints(ctx, t), should.BeNil)
-		})
-		t.Run(`Project not allowlisted for ingestion`, func(t *ftt.Test) {
-			cfg.Ingestion = &configpb.Ingestion{
-				ProjectAllowlistEnabled: true,
-				ProjectAllowlist:        []string{"other"},
-			}
-			err := config.SetTestConfig(ctx, cfg)
-			assert.Loosely(t, err, should.BeNil)
-
-			err = o.handleTask(ctx, task)
-			assert.Loosely(t, err, should.BeNil)
-
-			assert.Loosely(t, testIngestor.called, should.BeFalse)
-		})
+		assert.Loosely(t, f.testIngestor.called, should.BeFalse)
 	})
 }
 

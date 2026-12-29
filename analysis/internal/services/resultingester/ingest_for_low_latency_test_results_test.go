@@ -15,10 +15,10 @@
 package resultingester
 
 import (
+	"context"
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -33,248 +33,255 @@ import (
 )
 
 func TestIngestForExonerationLegacy(t *testing.T) {
-	ftt.Run("TestIngestForExoneration - IngestLegacy", t, func(t *ftt.Test) {
-		ctx := testutil.IntegrationTestContext(t)
-
-		inputs := testLegacyInputs()
-
-		sources := testresults.Sources{
-			RefHash: pbutil.SourceRefHash(&analysispb.SourceRef{
-				System: &analysispb.SourceRef_Gitiles{
-					Gitiles: &analysispb.GitilesRef{
-						Host:    "project.googlesource.com",
-						Project: "myproject/src",
-						Ref:     "refs/heads/main",
-					},
-				},
-			}),
-			Position: 16801,
-			Changelists: []testresults.Changelist{
-				{
-					Host:      "project-review.googlesource.com",
-					Change:    9991,
-					Patchset:  82,
-					OwnerKind: analysispb.ChangelistOwnerKind_HUMAN,
+	sources := testresults.Sources{
+		RefHash: pbutil.SourceRefHash(&analysispb.SourceRef{
+			System: &analysispb.SourceRef_Gitiles{
+				Gitiles: &analysispb.GitilesRef{
+					Host:    "project.googlesource.com",
+					Project: "myproject/src",
+					Ref:     "refs/heads/main",
 				},
 			},
+		}),
+		Position: 16801,
+		Changelists: []testresults.Changelist{
+			{
+				Host:      "project-review.googlesource.com",
+				Change:    9991,
+				Patchset:  82,
+				OwnerKind: analysispb.ChangelistOwnerKind_HUMAN,
+			},
+		},
+		IsDirty: true,
+	}
+
+	partitionTime := time.Date(2020, 2, 3, 4, 5, 6, 7, time.UTC)
+
+	expectedResults := []*lowlatency.TestResult{
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_expected",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			Status:           analysispb.TestResultStatus_PASS,
+			StatusV2:         analysispb.TestResult_PASSED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_flaky",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			IsUnexpected:     true,
+			Status:           analysispb.TestResultStatus_FAIL,
+			StatusV2:         analysispb.TestResult_FAILED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_flaky",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
+			ResultID:         "two",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			Status:           analysispb.TestResultStatus_PASS,
+			StatusV2:         analysispb.TestResult_PASSED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_skip",
+			VariantHash:      "d70268c39e188014",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			IsUnexpected:     false,
+			Status:           analysispb.TestResultStatus_SKIP,
+			StatusV2:         analysispb.TestResult_SKIPPED,
+		},
+	}
+
+	setup := func(t *testing.T) (context.Context, LegacyInputs) {
+		t.Helper()
+		ctx := testutil.IntegrationTestContext(t)
+		inputs := testLegacyInputs()
+		return ctx, inputs
+	}
+
+	t.Run(`With full sources`, func(t *testing.T) {
+		ctx, inputs := setup(t)
+		// Base case should already have sources set.
+		assert.Loosely(t, inputs.Sources, should.NotBeNil)
+
+		ingester := IngestForLowLatencyTestResults{}
+		err := ingester.IngestLegacy(ctx, inputs)
+		assert.Loosely(t, err, should.BeNil)
+
+		results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, results, should.Match(expectedResults))
+	})
+	t.Run(`With limited sources`, func(t *testing.T) {
+		ctx, inputs := setup(t)
+		inputs.Sources = &analysispb.Sources{
 			IsDirty: true,
 		}
 
-		partitionTime := time.Date(2020, 2, 3, 4, 5, 6, 7, time.UTC)
+		// Base case should already have sources set.
+		assert.Loosely(t, inputs.Sources, should.NotBeNil)
 
-		expectedResults := []*lowlatency.TestResult{
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_expected",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				Status:           analysispb.TestResultStatus_PASS,
-				StatusV2:         analysispb.TestResult_PASSED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_flaky",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				IsUnexpected:     true,
-				Status:           analysispb.TestResultStatus_FAIL,
-				StatusV2:         analysispb.TestResult_FAILED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_flaky",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
-				ResultID:         "two",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				Status:           analysispb.TestResultStatus_PASS,
-				StatusV2:         analysispb.TestResult_PASSED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_skip",
-				VariantHash:      "d70268c39e188014",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-name", IsLegacy: true},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "test-invocation-name", IsLegacy: true},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				IsUnexpected:     false,
-				Status:           analysispb.TestResultStatus_SKIP,
-				StatusV2:         analysispb.TestResult_SKIPPED,
-			},
-		}
+		ingester := IngestForLowLatencyTestResults{}
+		err := ingester.IngestLegacy(ctx, inputs)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`With full sources`, func(t *ftt.Test) {
-			// Base case should already have sources set.
-			assert.Loosely(t, inputs.Sources, should.NotBeNil)
+		results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, results, should.HaveLength(0))
+	})
+	t.Run(`Without sources`, func(t *testing.T) {
+		ctx, inputs := setup(t)
+		inputs.Sources = nil
 
-			ingester := IngestForLowLatencyTestResults{}
-			err := ingester.IngestLegacy(ctx, inputs)
-			assert.Loosely(t, err, should.BeNil)
+		ingester := IngestForLowLatencyTestResults{}
+		err := ingester.IngestLegacy(ctx, inputs)
+		assert.Loosely(t, err, should.BeNil)
 
-			results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match(expectedResults))
-		})
-		t.Run(`With limited sources`, func(t *ftt.Test) {
-			inputs.Sources = &analysispb.Sources{
-				IsDirty: true,
-			}
-
-			// Base case should already have sources set.
-			assert.Loosely(t, inputs.Sources, should.NotBeNil)
-
-			ingester := IngestForLowLatencyTestResults{}
-			err := ingester.IngestLegacy(ctx, inputs)
-			assert.Loosely(t, err, should.BeNil)
-
-			results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.HaveLength(0))
-		})
-		t.Run(`Without sources`, func(t *ftt.Test) {
-			inputs.Sources = nil
-
-			ingester := IngestForLowLatencyTestResults{}
-			err := ingester.IngestLegacy(ctx, inputs)
-			assert.Loosely(t, err, should.BeNil)
-
-			results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.HaveLength(0))
-		})
+		results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, results, should.HaveLength(0))
 	})
 }
 
 func TestIngestForExoneration(t *testing.T) {
-	ftt.Run("TestIngestForExoneration - IngestRootInvocation", t, func(t *ftt.Test) {
-		ctx := testutil.IntegrationTestContext(t)
-
-		inputs := testRootInvocationInputs()
-
-		sources := testresults.Sources{
-			RefHash: pbutil.SourceRefHash(&analysispb.SourceRef{
-				System: &analysispb.SourceRef_Gitiles{
-					Gitiles: &analysispb.GitilesRef{
-						Host:    "project.googlesource.com",
-						Project: "myproject/src",
-						Ref:     "refs/heads/main",
-					},
-				},
-			}),
-			Position: 16801,
-			Changelists: []testresults.Changelist{
-				{
-					Host:      "project-review.googlesource.com",
-					Change:    9991,
-					Patchset:  82,
-					OwnerKind: analysispb.ChangelistOwnerKind_HUMAN,
+	sources := testresults.Sources{
+		RefHash: pbutil.SourceRefHash(&analysispb.SourceRef{
+			System: &analysispb.SourceRef_Gitiles{
+				Gitiles: &analysispb.GitilesRef{
+					Host:    "project.googlesource.com",
+					Project: "myproject/src",
+					Ref:     "refs/heads/main",
 				},
 			},
+		}),
+		Position: 16801,
+		Changelists: []testresults.Changelist{
+			{
+				Host:      "project-review.googlesource.com",
+				Change:    9991,
+				Patchset:  82,
+				OwnerKind: analysispb.ChangelistOwnerKind_HUMAN,
+			},
+		},
+		IsDirty: true,
+	}
+
+	partitionTime := time.Date(2020, 2, 3, 4, 5, 6, 7, time.UTC)
+
+	expectedResults := []*lowlatency.TestResult{
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_flaky",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-one"},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			IsUnexpected:     true,
+			Status:           analysispb.TestResultStatus_FAIL,
+			StatusV2:         analysispb.TestResult_FAILED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_flaky",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-two"},
+			ResultID:         "two",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			Status:           analysispb.TestResultStatus_PASS,
+			StatusV2:         analysispb.TestResult_PASSED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_passed",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-one"},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			Status:           analysispb.TestResultStatus_PASS,
+			StatusV2:         analysispb.TestResult_PASSED,
+		},
+		{
+			Project:          "rootproject",
+			TestID:           ":module!junit:package:class#test_skipped",
+			VariantHash:      "hash",
+			Sources:          sources,
+			RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
+			WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-two"},
+			ResultID:         "one",
+			PartitionTime:    partitionTime,
+			SubRealm:         "root",
+			IsUnexpected:     false,
+			Status:           analysispb.TestResultStatus_SKIP,
+			StatusV2:         analysispb.TestResult_SKIPPED,
+		},
+	}
+
+	setup := func(t *testing.T) (context.Context, RootInvocationInputs) {
+		t.Helper()
+		ctx := testutil.IntegrationTestContext(t)
+		inputs := testRootInvocationInputs()
+		return ctx, inputs
+	}
+
+	t.Run(`With full sources`, func(t *testing.T) {
+		ctx, inputs := setup(t)
+		// Base case should already have sources set.
+		assert.Loosely(t, inputs.Sources, should.NotBeNil)
+
+		ingester := IngestForLowLatencyTestResults{}
+		err := ingester.IngestRootInvocation(ctx, inputs)
+		assert.Loosely(t, err, should.BeNil)
+
+		results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, results, should.Match(expectedResults))
+	})
+	t.Run(`With no actual sources`, func(t *testing.T) {
+		ctx, inputs := setup(t)
+		inputs.Sources = &analysispb.Sources{
 			IsDirty: true,
 		}
 
-		partitionTime := time.Date(2020, 2, 3, 4, 5, 6, 7, time.UTC)
+		// Base case should already have sources set.
+		assert.Loosely(t, inputs.Sources, should.NotBeNil)
 
-		expectedResults := []*lowlatency.TestResult{
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_flaky",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-one"},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				IsUnexpected:     true,
-				Status:           analysispb.TestResultStatus_FAIL,
-				StatusV2:         analysispb.TestResult_FAILED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_flaky",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-two"},
-				ResultID:         "two",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				Status:           analysispb.TestResultStatus_PASS,
-				StatusV2:         analysispb.TestResult_PASSED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_passed",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-one"},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				Status:           analysispb.TestResultStatus_PASS,
-				StatusV2:         analysispb.TestResult_PASSED,
-			},
-			{
-				Project:          "rootproject",
-				TestID:           ":module!junit:package:class#test_skipped",
-				VariantHash:      "hash",
-				Sources:          sources,
-				RootInvocationID: lowlatency.RootInvocationID{Value: "test-root-invocation-id"},
-				WorkUnitID:       lowlatency.WorkUnitID{Value: "work-unit-two"},
-				ResultID:         "one",
-				PartitionTime:    partitionTime,
-				SubRealm:         "root",
-				IsUnexpected:     false,
-				Status:           analysispb.TestResultStatus_SKIP,
-				StatusV2:         analysispb.TestResult_SKIPPED,
-			},
-		}
+		ingester := IngestForLowLatencyTestResults{}
+		err := ingester.IngestRootInvocation(ctx, inputs)
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`With full sources`, func(t *ftt.Test) {
-			// Base case should already have sources set.
-			assert.Loosely(t, inputs.Sources, should.NotBeNil)
-
-			ingester := IngestForLowLatencyTestResults{}
-			err := ingester.IngestRootInvocation(ctx, inputs)
-			assert.Loosely(t, err, should.BeNil)
-
-			results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.Match(expectedResults))
-		})
-		t.Run(`With no actual sources`, func(t *ftt.Test) {
-			inputs.Sources = &analysispb.Sources{
-				IsDirty: true,
-			}
-
-			// Base case should already have sources set.
-			assert.Loosely(t, inputs.Sources, should.NotBeNil)
-
-			ingester := IngestForLowLatencyTestResults{}
-			err := ingester.IngestRootInvocation(ctx, inputs)
-			assert.Loosely(t, err, should.BeNil)
-
-			results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, results, should.HaveLength(0))
-		})
+		results, err := lowlatency.ReadAllForTesting(span.Single(ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, results, should.HaveLength(0))
 	})
 }
