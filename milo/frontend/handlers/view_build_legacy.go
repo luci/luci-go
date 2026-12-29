@@ -19,9 +19,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/julienschmidt/httprouter"
-
-	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/logdog/common/types"
 	"go.chromium.org/luci/server/router"
 	"go.chromium.org/luci/server/templates"
@@ -82,17 +79,4 @@ func renderBuildLegacy(c *router.Context, build *ui.MiloBuildLegacy, renderTimel
 		"Build": build,
 	})
 	return nil
-}
-
-// makeBuild partially populates a buildbucketpb.Build. Currently it attempts to
-// make available .Builder.Project, .Builder.Bucket, and .Builder.Builder.
-func makeBuild(params httprouter.Params, build *ui.MiloBuildLegacy) *buildbucketpb.Build {
-	// NOTE: on led builds, some of these params may not be populated.
-	return &buildbucketpb.Build{
-		Builder: &buildbucketpb.BuilderID{
-			Project: params.ByName("project"), // equivalent build.Trigger.Project
-			Bucket:  params.ByName("bucket"),  // way to get from ui.MiloBuildLegacy so don't need params here?
-			Builder: params.ByName("builder"), // build.Summary.ParentLabel.Label
-		},
-	}
 }
