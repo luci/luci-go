@@ -17,7 +17,6 @@ package testname
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -43,17 +42,17 @@ func TestAlgorithm(t *testing.T) {
 		},
 	}
 
-	ftt.Run(`Name`, t, func(t *ftt.Test) {
+	t.Run(`Name`, func(t *testing.T) {
 		// Algorithm name should be valid.
 		a := &Algorithm{}
 		assert.Loosely(t, clustering.AlgorithmRe.MatchString(a.Name()), should.BeTrue)
 	})
-	ftt.Run(`Cluster`, t, func(t *ftt.Test) {
+	t.Run(`Cluster`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`ID of appropriate length`, func(t *ftt.Test) {
+		t.Run(`ID of appropriate length`, func(t *testing.T) {
 			id := a.Cluster(cfg, &clustering.Failure{
 				TestID: "://module!junit:package:class#method_name",
 			})
@@ -61,8 +60,8 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, len(id), should.BeGreaterThan(0))
 			assert.Loosely(t, len(id), should.BeLessThanOrEqual(clustering.MaxClusterIDBytes))
 		})
-		t.Run(`Same ID for same test name`, func(t *ftt.Test) {
-			t.Run(`No matching rules`, func(t *ftt.Test) {
+		t.Run(`Same ID for same test name`, func(t *testing.T) {
+			t.Run(`No matching rules`, func(t *testing.T) {
 				id1 := a.Cluster(cfg, &clustering.Failure{
 					TestID: "://module!junit:package:class#method_name",
 					Reason: &pb.FailureReason{PrimaryErrorMessage: "A"},
@@ -73,7 +72,7 @@ func TestAlgorithm(t *testing.T) {
 				})
 				assert.Loosely(t, id2, should.Match(id1))
 			})
-			t.Run(`Matching rules`, func(t *ftt.Test) {
+			t.Run(`Matching rules`, func(t *testing.T) {
 				id1 := a.Cluster(cfg, &clustering.Failure{
 					TestID: `://\:blink_web_tests!webtest::virtual/abc/folder#test-name.html`,
 					Reason: &pb.FailureReason{PrimaryErrorMessage: "A"},
@@ -85,8 +84,8 @@ func TestAlgorithm(t *testing.T) {
 				assert.Loosely(t, id2, should.Match(id1))
 			})
 		})
-		t.Run(`Different ID for different clusters`, func(t *ftt.Test) {
-			t.Run(`No matching rules`, func(t *ftt.Test) {
+		t.Run(`Different ID for different clusters`, func(t *testing.T) {
+			t.Run(`No matching rules`, func(t *testing.T) {
 				id1 := a.Cluster(cfg, &clustering.Failure{
 					TestID: "://module!junit:package:class#method_one",
 				})
@@ -95,7 +94,7 @@ func TestAlgorithm(t *testing.T) {
 				})
 				assert.Loosely(t, id2, should.NotResemble(id1))
 			})
-			t.Run(`Matching rules`, func(t *ftt.Test) {
+			t.Run(`Matching rules`, func(t *testing.T) {
 				id1 := a.Cluster(cfg, &clustering.Failure{
 					TestID: `://\::blink_web_tests!webtest::virtual/abc/folder#test-name-a.html`,
 					Reason: &pb.FailureReason{PrimaryErrorMessage: "A"},
@@ -108,12 +107,13 @@ func TestAlgorithm(t *testing.T) {
 			})
 		})
 	})
-	ftt.Run(`Failure Association Rule`, t, func(t *ftt.Test) {
+	t.Run(`Failure Association Rule`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		test := func(failure *clustering.Failure, expectedRule string) {
+		test := func(t *testing.T, failure *clustering.Failure, expectedRule string) {
+			t.Helper()
 			rule := a.FailureAssociationRule(cfg, failure)
 			assert.Loosely(t, rule, should.Equal(expectedRule), truth.LineContext(1))
 
@@ -122,47 +122,47 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, expr.Evaluate(lang.Failure{Test: failure.TestID}), should.BeTrue)
 		}
-		t.Run(`No matching rules`, func(t *ftt.Test) {
+		t.Run(`No matching rules`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: "://module!junit:package:class#method_name",
 			}
-			test(failure, `test = "://module!junit:package:class#method_name"`)
+			test(t, failure, `test = "://module!junit:package:class#method_name"`)
 		})
-		t.Run(`Matching rule`, func(t *ftt.Test) {
+		t.Run(`Matching rule`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: `://\:blink_web_tests!webtest::virtual/dark-color-scheme/fast/forms/color-scheme/select#select-multiple-hover-unselected.html`,
 			}
-			test(failure, `test LIKE "://\\\\:blink\\_web\\_tests!webtest::%fast/forms/color-scheme/select#select-multiple-hover-unselected.html%"`)
+			test(t, failure, `test LIKE "://\\\\:blink\\_web\\_tests!webtest::%fast/forms/color-scheme/select#select-multiple-hover-unselected.html%"`)
 		})
-		t.Run(`Escapes LIKE syntax`, func(t *ftt.Test) {
+		t.Run(`Escapes LIKE syntax`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: `://\:blink_web_tests!webtest::a#b_\%c.html`,
 			}
 			// _, \ and % needs to be escaped in LIKE expressions for literal match to occur.
 			// Because the LIKE expression is in a double-quoted string (""), the \ used for
 			// escaping themselves needs to be escaped.
-			test(failure, `test LIKE "://\\\\:blink\\_web\\_tests!webtest::%a#b\\_\\\\\\%c.html%"`)
+			test(t, failure, `test LIKE "://\\\\:blink\\_web\\_tests!webtest::%a#b\\_\\\\\\%c.html%"`)
 		})
-		t.Run(`Escapes non-graphic Unicode characters`, func(t *ftt.Test) {
+		t.Run(`Escapes non-graphic Unicode characters`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: "\u0000\r\n\v\u202E\u2066",
 			}
-			test(failure, `test = "\x00\r\n\v\u202e\u2066"`)
+			test(t, failure, `test = "\x00\r\n\v\u202e\u2066"`)
 		})
 	})
-	ftt.Run(`Cluster Title`, t, func(t *ftt.Test) {
+	t.Run(`Cluster Title`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`No matching rules`, func(t *ftt.Test) {
+		t.Run(`No matching rules`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: "://module!junit:package:class#method_name",
 			}
 			title := a.ClusterTitle(cfg, failure)
 			assert.Loosely(t, title, should.Equal("://module!junit:package:class#method_name"))
 		})
-		t.Run(`Matching rule`, func(t *ftt.Test) {
+		t.Run(`Matching rule`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				TestID: `://\:blink_web_tests!webtest::virtual/dark-color-scheme/fast/forms/color-scheme/select#select-multiple-hover-unselected.html`,
 			}
@@ -170,12 +170,12 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, title, should.Equal(`://\\\\:blink\\_web\\_tests!webtest::%fast/forms/color-scheme/select#select-multiple-hover-unselected.html%`))
 		})
 	})
-	ftt.Run(`Cluster Description`, t, func(t *ftt.Test) {
+	t.Run(`Cluster Description`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`No matching rules`, func(t *ftt.Test) {
+		t.Run(`No matching rules`, func(t *testing.T) {
 			summary := &clustering.ClusterSummary{
 				Example: clustering.Failure{
 					TestID: "://module!junit:package:class#method_name",
@@ -186,7 +186,7 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, description.Title, should.Equal("://module!junit:package:class#method_name"))
 			assert.Loosely(t, description.Description, should.ContainSubstring("://module!junit:package:class#method_name"))
 		})
-		t.Run(`Matching rule`, func(t *ftt.Test) {
+		t.Run(`Matching rule`, func(t *testing.T) {
 			summary := &clustering.ClusterSummary{
 				Example: clustering.Failure{
 					TestID: `://\:blink_web_tests!webtest::virtual/dark-color-scheme/fast/forms/color-scheme/select#select-multiple-hover-unselected.html`,

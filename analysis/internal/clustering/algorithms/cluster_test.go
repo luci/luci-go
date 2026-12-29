@@ -23,7 +23,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -39,100 +38,62 @@ import (
 )
 
 func TestCluster(t *testing.T) {
-	ftt.Run(`Cluster`, t, func(t *ftt.Test) {
-		t.Run(`From scratch`, func(t *ftt.Test) {
-			s := fromScratchScenario(1)
+	verify := func(t *testing.T, s *scenario) {
+		t.Helper()
+		results := Cluster(s.config, s.ruleset, s.existing, s.failures)
 
-			results := Cluster(s.config, s.ruleset, s.existing, s.failures)
+		assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
+		assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
+		assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
+		assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
+	}
 
-			assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-			assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-			assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-			assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-		})
-		t.Run(`Incrementally`, func(t *ftt.Test) {
-			t.Run(`From already up-to-date clustering`, func(t *ftt.Test) {
-				s := upToDateScenario(1)
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
+	t.Run(`From scratch`, func(t *testing.T) {
+		verify(t, fromScratchScenario(1))
+	})
+	t.Run(`Incrementally`, func(t *testing.T) {
+		cases := []struct {
+			name     string
+			scenario func() *scenario
+		}{
+			{
+				name:     `From already up-to-date clustering`,
+				scenario: func() *scenario { return upToDateScenario(1) },
+			},
+			{
+				name:     `From older suggested clustering algorithm`,
+				scenario: fromOlderSuggestedClusteringScenario,
+			},
+			{
+				name:     `Incrementally from older rule-based clustering`,
+				scenario: fromOlderRuleAlgorithmScenario,
+			},
+			{
+				name:     `Incrementally from later clustering algorithms`,
+				scenario: fromLaterAlgorithmsScenario,
+			},
+			{
+				name:     `Incrementally from older rules version`,
+				scenario: func() *scenario { return fromOlderRulesVersionScenario(1) },
+			},
+			{
+				name:     `Incrementally from newer rules version`,
+				scenario: fromNewerRulesVersionScenario,
+			},
+			{
+				name:     `Incrementally from older config version`,
+				scenario: fromOlderConfigVersionScenario,
+			},
+			{
+				name:     `Incrementally from newer config version`,
+				scenario: fromNewerConfigVersionScenario,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				verify(t, tc.scenario())
 			})
-
-			t.Run(`From older suggested clustering algorithm`, func(t *ftt.Test) {
-				s := fromOlderSuggestedClusteringScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from older rule-based clustering`, func(t *ftt.Test) {
-				s := fromOlderRuleAlgorithmScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from later clustering algorithms`, func(t *ftt.Test) {
-				s := fromLaterAlgorithmsScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from older rules version`, func(t *ftt.Test) {
-				s := fromOlderRulesVersionScenario(1)
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from newer rules version`, func(t *ftt.Test) {
-				s := fromNewerRulesVersionScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from older config version`, func(t *ftt.Test) {
-				s := fromOlderConfigVersionScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-			t.Run(`Incrementally from newer config version`, func(t *ftt.Test) {
-				s := fromNewerConfigVersionScenario()
-
-				results := Cluster(s.config, s.ruleset, s.existing, s.failures)
-
-				assert.Loosely(t, results.AlgorithmsVersion, should.Equal(s.expected.AlgorithmsVersion))
-				assert.That(t, results.RulesVersion, should.Match(s.expected.RulesVersion))
-				assert.Loosely(t, results.Algorithms, should.Match(s.expected.Algorithms))
-				assert.Loosely(t, diffClusters(results.Clusters, s.expected.Clusters), should.BeZero)
-			})
-		})
+		}
 	})
 }
 

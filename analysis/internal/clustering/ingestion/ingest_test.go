@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -52,7 +51,16 @@ import (
 )
 
 func TestIngest(t *testing.T) {
-	ftt.Run(`With Ingestor`, t, func(t *ftt.Test) {
+	type testEnv struct {
+		opts          *Options
+		ruleOnReason  *rules.Entry
+		ruleOnTestID  *rules.Entry
+		cfg           *compiledcfg.ProjectConfig
+		testIngestion func(t *testing.T, input []TestVerdict, expectedCFs []*bqpb.ClusteredFailureRow)
+		chunkCount    func() int
+	}
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx = caching.WithEmptyProcessCache(ctx) // For rules cache.
 		ctx = memory.Use(ctx)                    // For project config in datastore.
@@ -78,7 +86,8 @@ func TestIngest(t *testing.T) {
 			BuildCritical:          true,
 			BuildGardenerRotations: []string{"gardener-rotation1", "gardener-rotation2"},
 		}
-		testIngestion := func(input []TestVerdict, expectedCFs []*bqpb.ClusteredFailureRow) {
+		testIngestion := func(t *testing.T, input []TestVerdict, expectedCFs []*bqpb.ClusteredFailureRow) {
+			t.Helper()
 			err := ingestor.Ingest(ctx, opts, input)
 			assert.Loosely(t, err, should.BeNil)
 
@@ -129,394 +138,452 @@ func TestIngest(t *testing.T) {
 		cfg, err := compiledcfg.NewConfig(projectCfg)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Ingest one failure`, func(t *ftt.Test) {
-			const uniqifier = 1
-			const testRunCount = 1
-			const resultsPerTestRun = 1
+		return &testEnv{
+			opts:          &opts,
+			ruleOnReason:  ruleOnReason,
+			ruleOnTestID:  ruleOnTestID,
+			cfg:           cfg,
+			testIngestion: testIngestion,
+			chunkCount:    func() int { return len(chunkStore.Contents) },
+		}
+	}
+
+	t.Run(`Ingest one failure`, func(t *testing.T) {
+		const uniqifier = 1
+		const testRunCount = 1
+		const resultsPerTestRun = 1
+		const testRunNum = 0
+		const resultNum = 0
+
+		type oneFailureEnv struct {
+			*testEnv
+			tv          TestVerdict
+			tvs         []TestVerdict
+			regexpCF    *bqpb.ClusteredFailureRow
+			testnameCF  *bqpb.ClusteredFailureRow
+			ruleCF      *bqpb.ClusteredFailureRow
+			expectedCFs []*bqpb.ClusteredFailureRow
+		}
+		setupOneFailure := func(t *testing.T) *oneFailureEnv {
+			t.Helper()
+			env := setup(t)
 			tv := newTestVerdict(uniqifier, testRunCount, resultsPerTestRun, nil)
 			tvs := []TestVerdict{tv}
 
 			// Expect the test result to be clustered by both reason and test name.
-			const testRunNum = 0
-			const resultNum = 0
 			regexpCF := expectedClusteredFailure(uniqifier, testRunCount, testRunNum, resultsPerTestRun, resultNum)
-			setRegexpClustered(cfg, regexpCF)
+			setRegexpClustered(env.cfg, regexpCF)
 			testnameCF := expectedClusteredFailure(uniqifier, testRunCount, testRunNum, resultsPerTestRun, resultNum)
-			setTestNameClustered(cfg, testnameCF)
+			setTestNameClustered(env.cfg, testnameCF)
 			ruleCF := expectedClusteredFailure(uniqifier, testRunCount, testRunNum, resultsPerTestRun, resultNum)
-			setRuleClustered(ruleCF, ruleOnReason)
+			setRuleClustered(ruleCF, env.ruleOnReason)
 			expectedCFs := []*bqpb.ClusteredFailureRow{regexpCF, testnameCF, ruleCF}
 
-			t.Run(`Unexpected failure`, func(t *ftt.Test) {
-				tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_FAIL
-				tv.Verdict.Results[0].Result.Expected = false
+			return &oneFailureEnv{
+				testEnv:     env,
+				tv:          tv,
+				tvs:         tvs,
+				regexpCF:    regexpCF,
+				testnameCF:  testnameCF,
+				ruleCF:      ruleCF,
+				expectedCFs: expectedCFs,
+			}
+		}
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Expected failure`, func(t *ftt.Test) {
-				tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_FAIL
-				tv.Verdict.Results[0].Result.Expected = true
+		t.Run(`Unexpected failure`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_FAIL
+			e.tv.Verdict.Results[0].Result.Expected = false
 
-				// Expect no test results ingested for an expected
-				// failure.
-				expectedCFs = nil
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Expected failure`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_FAIL
+			e.tv.Verdict.Results[0].Result.Expected = true
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.BeZero)
-			})
-			t.Run(`Unexpected pass`, func(t *ftt.Test) {
-				tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_PASS
-				tv.Verdict.Results[0].Result.Expected = false
+			// Expect no test results ingested for an expected
+			// failure.
+			e.expectedCFs = nil
 
-				// Expect no test results ingested for a passed test
-				// (even if unexpected).
-				expectedCFs = nil
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.BeZero)
-			})
-			t.Run(`Unexpected skip`, func(t *ftt.Test) {
-				tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_SKIP
-				tv.Verdict.Results[0].Result.Expected = false
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.BeZero)
+		})
+		t.Run(`Unexpected pass`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_PASS
+			e.tv.Verdict.Results[0].Result.Expected = false
 
-				// Expect no test results ingested for a skipped test
-				// (even if unexpected).
-				expectedCFs = nil
+			// Expect no test results ingested for a passed test
+			// (even if unexpected).
+			e.expectedCFs = nil
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.BeZero)
+		})
+		t.Run(`Unexpected skip`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Verdict.Results[0].Result.Status = rdbpb.TestStatus_SKIP
+			e.tv.Verdict.Results[0].Result.Expected = false
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.BeZero)
-			})
-			t.Run(`Failure with no tags`, func(t *ftt.Test) {
-				// Tests are allowed to have no tags.
-				tv.Verdict.Results[0].Result.Tags = nil
+			// Expect no test results ingested for a skipped test
+			// (even if unexpected).
+			e.expectedCFs = nil
 
-				for _, cf := range expectedCFs {
-					cf.Tags = nil
-					cf.BugTrackingComponent = nil
-				}
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.BeZero)
+		})
+		t.Run(`Failure with no tags`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			// Tests are allowed to have no tags.
+			e.tv.Verdict.Results[0].Result.Tags = nil
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure without variant`, func(t *ftt.Test) {
-				// Tests are allowed to have no variant.
-				tv.Verdict.Variant = nil
-				tv.Verdict.Results[0].Result.Variant = nil
+			for _, cf := range e.expectedCFs {
+				cf.Tags = nil
+				cf.BugTrackingComponent = nil
+			}
 
-				for _, cf := range expectedCFs {
-					cf.Variant = nil
-					cf.TestIdStructured.ModuleVariant = `{}`
-					cf.TestIdStructured.ModuleVariantHash = pbutil.VariantHash(pbutil.Variant()) // hash of the empty variant.
-				}
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure without variant`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			// Tests are allowed to have no variant.
+			e.tv.Verdict.Variant = nil
+			e.tv.Verdict.Results[0].Result.Variant = nil
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure without failure reason`, func(t *ftt.Test) {
-				// Failures may not have a failure reason.
-				tv.Verdict.Results[0].Result.FailureReason = nil
-				testnameCF.FailureReason = nil
+			for _, cf := range e.expectedCFs {
+				cf.Variant = nil
+				cf.TestIdStructured.ModuleVariant = `{}`
+				cf.TestIdStructured.ModuleVariantHash = pbutil.VariantHash(pbutil.Variant()) // hash of the empty variant.
+			}
 
-				// As the test result does not match any rules, the
-				// test result is included in the suggested cluster
-				// with high priority.
-				testnameCF.IsIncludedWithHighPriority = true
-				expectedCFs = []*bqpb.ClusteredFailureRow{testnameCF}
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure without failure reason`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			// Failures may not have a failure reason.
+			e.tv.Verdict.Results[0].Result.FailureReason = nil
+			e.testnameCF.FailureReason = nil
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure without presubmit run`, func(t *ftt.Test) {
-				opts.PresubmitRun = nil
-				for _, cf := range expectedCFs {
-					cf.PresubmitRunId = nil
-					cf.PresubmitRunMode = ""
-					cf.PresubmitRunOwner = ""
-					cf.PresubmitRunStatus = ""
-					cf.BuildCritical = false
-				}
+			// As the test result does not match any rules, the
+			// test result is included in the suggested cluster
+			// with high priority.
+			e.testnameCF.IsIncludedWithHighPriority = true
+			e.expectedCFs = []*bqpb.ClusteredFailureRow{e.testnameCF}
 
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure with multiple exoneration`, func(t *ftt.Test) {
-				tv.Verdict.Exonerations = []*rdbpb.TestExoneration{
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure without presubmit run`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.opts.PresubmitRun = nil
+			for _, cf := range e.expectedCFs {
+				cf.PresubmitRunId = nil
+				cf.PresubmitRunMode = ""
+				cf.PresubmitRunOwner = ""
+				cf.PresubmitRunStatus = ""
+				cf.BuildCritical = false
+			}
+
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure with multiple exoneration`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Verdict.Exonerations = []*rdbpb.TestExoneration{
+				{
+					Name:            fmt.Sprintf("invocations/testrun-mytestrun/tests/test-name-%v/exonerations/exon-1", uniqifier),
+					TestId:          e.tv.Verdict.TestId,
+					Variant:         proto.Clone(e.tv.Verdict.Variant).(*rdbpb.Variant),
+					VariantHash:     "hash",
+					ExonerationId:   "exon-1",
+					ExplanationHtml: "<p>Some description</p>",
+					Reason:          rdbpb.ExonerationReason_OCCURS_ON_MAINLINE,
+				},
+				{
+					Name:            fmt.Sprintf("invocations/testrun-mytestrun/tests/test-name-%v/exonerations/exon-1", uniqifier),
+					TestId:          e.tv.Verdict.TestId,
+					Variant:         proto.Clone(e.tv.Verdict.Variant).(*rdbpb.Variant),
+					VariantHash:     "hash",
+					ExonerationId:   "exon-1",
+					ExplanationHtml: "<p>Some description</p>",
+					Reason:          rdbpb.ExonerationReason_OCCURS_ON_OTHER_CLS,
+				},
+			}
+
+			for _, cf := range e.expectedCFs {
+				cf.Exonerations = []*bqpb.ClusteredFailureRow_TestExoneration{
 					{
-						Name:            fmt.Sprintf("invocations/testrun-mytestrun/tests/test-name-%v/exonerations/exon-1", uniqifier),
-						TestId:          tv.Verdict.TestId,
-						Variant:         proto.Clone(tv.Verdict.Variant).(*rdbpb.Variant),
-						VariantHash:     "hash",
-						ExonerationId:   "exon-1",
-						ExplanationHtml: "<p>Some description</p>",
-						Reason:          rdbpb.ExonerationReason_OCCURS_ON_MAINLINE,
-					},
-					{
-						Name:            fmt.Sprintf("invocations/testrun-mytestrun/tests/test-name-%v/exonerations/exon-1", uniqifier),
-						TestId:          tv.Verdict.TestId,
-						Variant:         proto.Clone(tv.Verdict.Variant).(*rdbpb.Variant),
-						VariantHash:     "hash",
-						ExonerationId:   "exon-1",
-						ExplanationHtml: "<p>Some description</p>",
-						Reason:          rdbpb.ExonerationReason_OCCURS_ON_OTHER_CLS,
+						Reason: pb.ExonerationReason_OCCURS_ON_MAINLINE,
+					}, {
+						Reason: pb.ExonerationReason_OCCURS_ON_OTHER_CLS,
 					},
 				}
+			}
 
-				for _, cf := range expectedCFs {
-					cf.Exonerations = []*bqpb.ClusteredFailureRow_TestExoneration{
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure with only suggested clusters`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			reason := &pb.FailureReason{
+				PrimaryErrorMessage: "Should not match rule",
+			}
+			e.tv.Verdict.Results[0].Result.FailureReason = &rdbpb.FailureReason{
+				PrimaryErrorMessage: "Should not match rule",
+			}
+			e.testnameCF.FailureReason = reason
+			e.regexpCF.FailureReason = reason
+
+			// Recompute the cluster ID to reflect the different
+			// failure reason.
+			setRegexpClustered(e.cfg, e.regexpCF)
+
+			// As the test result does not match any rules, the
+			// test result should be included in the suggested clusters
+			// with high priority.
+			e.testnameCF.IsIncludedWithHighPriority = true
+			e.regexpCF.IsIncludedWithHighPriority = true
+			e.expectedCFs = []*bqpb.ClusteredFailureRow{e.testnameCF, e.regexpCF}
+
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure without test metadata`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			// Confirm nothing blows up due to assuming this is always set.
+			e.tv.Verdict.TestMetadata = nil
+
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure with prior test ID`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			// Test setting the previous test ID triggers matching an additional rule.
+			e.tv.Verdict.TestMetadata.PreviousTestId = "MyNeedleTest"
+
+			additionalRuleCF := expectedClusteredFailure(uniqifier, testRunCount, testRunNum, resultsPerTestRun, resultNum)
+			setRuleClustered(additionalRuleCF, e.ruleOnTestID)
+			e.expectedCFs = append(e.expectedCFs, additionalRuleCF)
+
+			for _, cf := range e.expectedCFs {
+				cf.PreviousTestId = "MyNeedleTest"
+			}
+			e.testIngestion(t, e.tvs, e.expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
+		})
+		t.Run(`Failure with bug component metadata`, func(t *testing.T) {
+			t.Run(`With monorail bug system`, func(t *testing.T) {
+				e := setupOneFailure(t)
+				e.tv.Verdict.TestMetadata.BugComponent = &rdbpb.BugComponent{
+					System: &rdbpb.BugComponent_Monorail{
+						Monorail: &rdbpb.MonorailComponent{
+							Project: "chromium",
+							Value:   "Blink>Component",
+						},
+					},
+				}
+				for _, cf := range e.expectedCFs {
+					cf.BugTrackingComponent.System = "monorail"
+					cf.BugTrackingComponent.Component = "Blink>Component"
+				}
+				e.testIngestion(t, e.tvs, e.expectedCFs)
+				assert.Loosely(t, e.chunkCount(), should.Equal(1))
+			})
+			t.Run(`With Buganizer bug system`, func(t *testing.T) {
+				e := setupOneFailure(t)
+				e.tv.Verdict.TestMetadata.BugComponent = &rdbpb.BugComponent{
+					System: &rdbpb.BugComponent_IssueTracker{
+						IssueTracker: &rdbpb.IssueTrackerComponent{
+							ComponentId: 12345,
+						},
+					},
+				}
+				for _, cf := range e.expectedCFs {
+					cf.BugTrackingComponent.System = "buganizer"
+					cf.BugTrackingComponent.Component = "12345"
+				}
+				e.testIngestion(t, e.tvs, e.expectedCFs)
+				assert.Loosely(t, e.chunkCount(), should.Equal(1))
+			})
+			t.Run(`No BugComponent metadata, but public_buganizer_component tag present`, func(t *testing.T) {
+				e := setupOneFailure(t)
+				e.tv.Verdict.TestMetadata.BugComponent = nil
+
+				for _, result := range e.tv.Verdict.Results {
+					result.Result.Tags = []*rdbpb.StringPair{
 						{
-							Reason: pb.ExonerationReason_OCCURS_ON_MAINLINE,
-						}, {
-							Reason: pb.ExonerationReason_OCCURS_ON_OTHER_CLS,
+							Key:   "public_buganizer_component",
+							Value: "654321",
 						},
 					}
 				}
-
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure with only suggested clusters`, func(t *ftt.Test) {
-				reason := &pb.FailureReason{
-					PrimaryErrorMessage: "Should not match rule",
-				}
-				tv.Verdict.Results[0].Result.FailureReason = &rdbpb.FailureReason{
-					PrimaryErrorMessage: "Should not match rule",
-				}
-				testnameCF.FailureReason = reason
-				regexpCF.FailureReason = reason
-
-				// Recompute the cluster ID to reflect the different
-				// failure reason.
-				setRegexpClustered(cfg, regexpCF)
-
-				// As the test result does not match any rules, the
-				// test result should be included in the suggested clusters
-				// with high priority.
-				testnameCF.IsIncludedWithHighPriority = true
-				regexpCF.IsIncludedWithHighPriority = true
-				expectedCFs = []*bqpb.ClusteredFailureRow{testnameCF, regexpCF}
-
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure without test metadata`, func(t *ftt.Test) {
-				// Confirm nothing blows up due to assuming this is always set.
-				tv.Verdict.TestMetadata = nil
-
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure with prior test ID`, func(t *ftt.Test) {
-				// Test setting the previous test ID triggers matching an additional rule.
-				tv.Verdict.TestMetadata.PreviousTestId = "MyNeedleTest"
-
-				additionalRuleCF := expectedClusteredFailure(uniqifier, testRunCount, testRunNum, resultsPerTestRun, resultNum)
-				setRuleClustered(additionalRuleCF, ruleOnTestID)
-				expectedCFs = append(expectedCFs, additionalRuleCF)
-
-				for _, cf := range expectedCFs {
-					cf.PreviousTestId = "MyNeedleTest"
-				}
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
-			t.Run(`Failure with bug component metadata`, func(t *ftt.Test) {
-				t.Run(`With monorail bug system`, func(t *ftt.Test) {
-					tv.Verdict.TestMetadata.BugComponent = &rdbpb.BugComponent{
-						System: &rdbpb.BugComponent_Monorail{
-							Monorail: &rdbpb.MonorailComponent{
-								Project: "chromium",
-								Value:   "Blink>Component",
-							},
+				for _, cf := range e.expectedCFs {
+					cf.BugTrackingComponent.System = "buganizer"
+					cf.BugTrackingComponent.Component = "654321"
+					cf.Tags = []*pb.StringPair{
+						{
+							Key:   "public_buganizer_component",
+							Value: "654321",
 						},
 					}
-					for _, cf := range expectedCFs {
-						cf.BugTrackingComponent.System = "monorail"
-						cf.BugTrackingComponent.Component = "Blink>Component"
-					}
-					testIngestion(tvs, expectedCFs)
-					assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-				})
-				t.Run(`With Buganizer bug system`, func(t *ftt.Test) {
-					tv.Verdict.TestMetadata.BugComponent = &rdbpb.BugComponent{
-						System: &rdbpb.BugComponent_IssueTracker{
-							IssueTracker: &rdbpb.IssueTrackerComponent{
-								ComponentId: 12345,
-							},
-						},
-					}
-					for _, cf := range expectedCFs {
-						cf.BugTrackingComponent.System = "buganizer"
-						cf.BugTrackingComponent.Component = "12345"
-					}
-					testIngestion(tvs, expectedCFs)
-					assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-				})
-				t.Run(`No BugComponent metadata, but public_buganizer_component tag present`, func(t *ftt.Test) {
-					tv.Verdict.TestMetadata.BugComponent = nil
+				}
+				e.testIngestion(t, e.tvs, e.expectedCFs)
+				assert.Loosely(t, e.chunkCount(), should.Equal(1))
+			})
+			t.Run(`No BugComponent metadata, both public_buganizer_component and monorail_component present`, func(t *testing.T) {
+				setupBothTags := func(t *testing.T) *oneFailureEnv {
+					t.Helper()
+					e := setupOneFailure(t)
+					e.tv.Verdict.TestMetadata.BugComponent = nil
 
-					for _, result := range tv.Verdict.Results {
+					for _, result := range e.tv.Verdict.Results {
 						result.Result.Tags = []*rdbpb.StringPair{
+							{
+								Key:   "monorail_component",
+								Value: "Component>MyComponent",
+							},
 							{
 								Key:   "public_buganizer_component",
 								Value: "654321",
 							},
 						}
 					}
-					for _, cf := range expectedCFs {
+					for _, cf := range e.expectedCFs {
+						cf.Tags = []*pb.StringPair{
+							{
+								Key:   "monorail_component",
+								Value: "Component>MyComponent",
+							},
+							{
+								Key:   "public_buganizer_component",
+								Value: "654321",
+							},
+						}
+					}
+					return e
+				}
+
+				t.Run("With monorail as preferred system", func(t *testing.T) {
+					e := setupBothTags(t)
+					e.opts.PreferBuganizerComponents = false
+
+					for _, cf := range e.expectedCFs {
+						cf.BugTrackingComponent.System = "monorail"
+						cf.BugTrackingComponent.Component = "Component>MyComponent"
+					}
+					e.testIngestion(t, e.tvs, e.expectedCFs)
+					assert.Loosely(t, e.chunkCount(), should.Equal(1))
+				})
+				t.Run("With buganizer as preferred system", func(t *testing.T) {
+					e := setupBothTags(t)
+					e.opts.PreferBuganizerComponents = true
+
+					for _, cf := range e.expectedCFs {
 						cf.BugTrackingComponent.System = "buganizer"
 						cf.BugTrackingComponent.Component = "654321"
-						cf.Tags = []*pb.StringPair{
-							{
-								Key:   "public_buganizer_component",
-								Value: "654321",
-							},
-						}
 					}
-					testIngestion(tvs, expectedCFs)
-					assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
+					e.testIngestion(t, e.tvs, e.expectedCFs)
+					assert.Loosely(t, e.chunkCount(), should.Equal(1))
 				})
-				t.Run(`No BugComponent metadata, both public_buganizer_component and monorail_component present`, func(t *ftt.Test) {
-					tv.Verdict.TestMetadata.BugComponent = nil
-
-					for _, result := range tv.Verdict.Results {
-						result.Result.Tags = []*rdbpb.StringPair{
-							{
-								Key:   "monorail_component",
-								Value: "Component>MyComponent",
-							},
-							{
-								Key:   "public_buganizer_component",
-								Value: "654321",
-							},
-						}
-					}
-					for _, cf := range expectedCFs {
-						cf.Tags = []*pb.StringPair{
-							{
-								Key:   "monorail_component",
-								Value: "Component>MyComponent",
-							},
-							{
-								Key:   "public_buganizer_component",
-								Value: "654321",
-							},
-						}
-					}
-
-					t.Run("With monorail as preferred system", func(t *ftt.Test) {
-						opts.PreferBuganizerComponents = false
-
-						for _, cf := range expectedCFs {
-							cf.BugTrackingComponent.System = "monorail"
-							cf.BugTrackingComponent.Component = "Component>MyComponent"
-						}
-						testIngestion(tvs, expectedCFs)
-						assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-					})
-					t.Run("With buganizer as preferred system", func(t *ftt.Test) {
-						opts.PreferBuganizerComponents = true
-
-						for _, cf := range expectedCFs {
-							cf.BugTrackingComponent.System = "buganizer"
-							cf.BugTrackingComponent.Component = "654321"
-						}
-						testIngestion(tvs, expectedCFs)
-						assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-					})
-				})
-			})
-			t.Run(`Failure with no sources`, func(t *ftt.Test) {
-				tv.Sources = nil
-				for _, cf := range expectedCFs {
-					cf.Sources = nil
-					cf.SourceRef = nil
-					cf.SourceRefHash = "<fix me>"
-				}
-				// No sources also means no test variant branch analysis.
-				tv.TestVariantBranch = nil
 			})
 		})
-		t.Run(`Ingest multiple failures`, func(t *ftt.Test) {
-			const uniqifier = 1
-			const testRunsPerVariant = 2
-			const resultsPerTestRun = 2
-			tv := newTestVerdict(uniqifier, testRunsPerVariant, resultsPerTestRun, nil)
-			tvs := []TestVerdict{tv}
-
-			// Setup a scenario as follows:
-			// - A test was run four times in total, consisting of two test
-			//   runs with two tries each.
-			// - The test failed on all tries.
-			var expectedCFs []*bqpb.ClusteredFailureRow
-			var expectedCFsByTestRun [][]*bqpb.ClusteredFailureRow
-			for t := range testRunsPerVariant {
-				var testRunExp []*bqpb.ClusteredFailureRow
-				for j := range resultsPerTestRun {
-					regexpCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-					setRegexpClustered(cfg, regexpCF)
-					testnameCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-					setTestNameClustered(cfg, testnameCF)
-					ruleCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-					setRuleClustered(ruleCF, ruleOnReason)
-					testRunExp = append(testRunExp, regexpCF, testnameCF, ruleCF)
-				}
-				expectedCFsByTestRun = append(expectedCFsByTestRun, testRunExp)
-				expectedCFs = append(expectedCFs, testRunExp...)
+		t.Run(`Failure with no sources`, func(t *testing.T) {
+			e := setupOneFailure(t)
+			e.tv.Sources = nil
+			for _, cf := range e.expectedCFs {
+				cf.Sources = nil
+				cf.SourceRef = nil
+				cf.SourceRefHash = "<fix me>"
 			}
+			// No sources also means no test variant branch analysis.
+			e.tv.TestVariantBranch = nil
+		})
+	})
+	t.Run(`Ingest multiple failures`, func(t *testing.T) {
+		e := setup(t)
+		const uniqifier = 1
+		const testRunsPerVariant = 2
+		const resultsPerTestRun = 2
+		tv := newTestVerdict(uniqifier, testRunsPerVariant, resultsPerTestRun, nil)
+		tvs := []TestVerdict{tv}
 
-			// Expectation: all test results show both the test run and
-			// invocation blocked by failures.
-			for _, exp := range expectedCFs {
-				exp.IsIngestedInvocationBlocked = true
+		// Setup a scenario as follows:
+		// - A test was run four times in total, consisting of two test
+		//   runs with two tries each.
+		// - The test failed on all tries.
+		var expectedCFs []*bqpb.ClusteredFailureRow
+		var expectedCFsByTestRun [][]*bqpb.ClusteredFailureRow
+		for tr := range testRunsPerVariant {
+			var testRunExp []*bqpb.ClusteredFailureRow
+			for j := range resultsPerTestRun {
+				regexpCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+				setRegexpClustered(e.cfg, regexpCF)
+				testnameCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+				setTestNameClustered(e.cfg, testnameCF)
+				ruleCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+				setRuleClustered(ruleCF, e.ruleOnReason)
+				testRunExp = append(testRunExp, regexpCF, testnameCF, ruleCF)
+			}
+			expectedCFsByTestRun = append(expectedCFsByTestRun, testRunExp)
+			expectedCFs = append(expectedCFs, testRunExp...)
+		}
+
+		// Expectation: all test results show both the test run and
+		// invocation blocked by failures.
+		for _, exp := range expectedCFs {
+			exp.IsIngestedInvocationBlocked = true
+			exp.IsTestRunBlocked = true
+		}
+
+		t.Run(`Some test runs blocked and presubmit run not blocked`, func(t *testing.T) {
+			// Let the last retry of the last test run pass.
+			tv.Verdict.Results[testRunsPerVariant*resultsPerTestRun-1].Result.Status = rdbpb.TestStatus_PASS
+			// Drop the expected clustered failures for the last test result.
+			expectedCFs = expectedCFs[0 : (testRunsPerVariant*resultsPerTestRun-1)*3]
+
+			// First test run should be blocked.
+			for _, exp := range expectedCFsByTestRun[0] {
+				exp.IsIngestedInvocationBlocked = false
 				exp.IsTestRunBlocked = true
 			}
-
-			t.Run(`Some test runs blocked and presubmit run not blocked`, func(t *ftt.Test) {
-				// Let the last retry of the last test run pass.
-				tv.Verdict.Results[testRunsPerVariant*resultsPerTestRun-1].Result.Status = rdbpb.TestStatus_PASS
-				// Drop the expected clustered failures for the last test result.
-				expectedCFs = expectedCFs[0 : (testRunsPerVariant*resultsPerTestRun-1)*3]
-
-				// First test run should be blocked.
-				for _, exp := range expectedCFsByTestRun[0] {
-					exp.IsIngestedInvocationBlocked = false
-					exp.IsTestRunBlocked = true
-				}
-				// Last test run should not be blocked.
-				for _, exp := range expectedCFsByTestRun[testRunsPerVariant-1] {
-					exp.IsIngestedInvocationBlocked = false
-					exp.IsTestRunBlocked = false
-				}
-				testIngestion(tvs, expectedCFs)
-				assert.Loosely(t, len(chunkStore.Contents), should.Equal(1))
-			})
+			// Last test run should not be blocked.
+			for _, exp := range expectedCFsByTestRun[testRunsPerVariant-1] {
+				exp.IsIngestedInvocationBlocked = false
+				exp.IsTestRunBlocked = false
+			}
+			e.testIngestion(t, tvs, expectedCFs)
+			assert.Loosely(t, e.chunkCount(), should.Equal(1))
 		})
-		t.Run(`Ingest many failures`, func(t *ftt.Test) {
-			var tvs []TestVerdict
-			var expectedCFs []*bqpb.ClusteredFailureRow
+	})
+	t.Run(`Ingest many failures`, func(t *testing.T) {
+		e := setup(t)
+		var tvs []TestVerdict
+		var expectedCFs []*bqpb.ClusteredFailureRow
 
-			const variantCount = 20
-			const testRunsPerVariant = 10
-			const resultsPerTestRun = 10
-			for uniqifier := range variantCount {
-				tv := newTestVerdict(uniqifier, testRunsPerVariant, resultsPerTestRun, nil)
-				tvs = append(tvs, tv)
-				for t := range testRunsPerVariant {
-					for j := range resultsPerTestRun {
-						regexpCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-						setRegexpClustered(cfg, regexpCF)
-						testnameCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-						setTestNameClustered(cfg, testnameCF)
-						ruleCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, t, resultsPerTestRun, j)
-						setRuleClustered(ruleCF, ruleOnReason)
-						expectedCFs = append(expectedCFs, regexpCF, testnameCF, ruleCF)
-					}
+		const variantCount = 20
+		const testRunsPerVariant = 10
+		const resultsPerTestRun = 10
+		for uniqifier := range variantCount {
+			tv := newTestVerdict(uniqifier, testRunsPerVariant, resultsPerTestRun, nil)
+			tvs = append(tvs, tv)
+			for tr := range testRunsPerVariant {
+				for j := range resultsPerTestRun {
+					regexpCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+					setRegexpClustered(e.cfg, regexpCF)
+					testnameCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+					setTestNameClustered(e.cfg, testnameCF)
+					ruleCF := expectedClusteredFailure(uniqifier, testRunsPerVariant, tr, resultsPerTestRun, j)
+					setRuleClustered(ruleCF, e.ruleOnReason)
+					expectedCFs = append(expectedCFs, regexpCF, testnameCF, ruleCF)
 				}
 			}
-			// Verify more than one chunk is ingested.
-			testIngestion(tvs, expectedCFs)
-			assert.Loosely(t, len(chunkStore.Contents), should.BeGreaterThan(1))
-		})
+		}
+		// Verify more than one chunk is ingested.
+		e.testIngestion(t, tvs, expectedCFs)
+		assert.Loosely(t, e.chunkCount(), should.BeGreaterThan(1))
 	})
 }
 

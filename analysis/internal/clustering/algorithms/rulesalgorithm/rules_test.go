@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -30,22 +29,22 @@ import (
 )
 
 func TestAlgorithm(t *testing.T) {
-	ftt.Run(`Name`, t, func(t *ftt.Test) {
+	t.Run(`Name`, func(t *testing.T) {
 		// Algorithm name should be valid.
 		assert.Loosely(t, clustering.AlgorithmRe.MatchString(AlgorithmName), should.BeTrue)
 	})
-	ftt.Run(`Cluster from scratch`, t, func(t *ftt.Test) {
+	t.Run(`Cluster from scratch`, func(t *testing.T) {
 		a := &Algorithm{}
 		existingRulesVersion := rules.StartingEpoch
-		ids := make(map[string]struct{})
-		t.Run(`Empty Rules`, func(t *ftt.Test) {
+		t.Run(`Empty Rules`, func(t *testing.T) {
+			ids := make(map[string]struct{})
 			ruleset := &cache.Ruleset{}
 			a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Null pointer exception at ip 0x45637271"},
 			})
 			assert.Loosely(t, ids, should.BeEmpty)
 		})
-		t.Run(`With Rules`, func(t *ftt.Test) {
+		t.Run(`With Rules`, func(t *testing.T) {
 			ruleOnTest, err := cache.NewCachedRule(
 				rules.NewRule(100).
 					WithRuleDefinition(`test = "://module!junit:package:class#method_one"`).
@@ -97,8 +96,9 @@ func TestAlgorithm(t *testing.T) {
 			}
 			ruleset := cache.NewRuleset("myproject", rules, rulesVersion, lastUpdated)
 
-			t.Run(`Without failure reason`, func(t *ftt.Test) {
-				t.Run(`Matching`, func(t *ftt.Test) {
+			t.Run(`Without failure reason`, func(t *testing.T) {
+				t.Run(`Matching`, func(t *testing.T) {
+					ids := make(map[string]struct{})
 					a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 						TestID: "://module!junit:package:class#method_one",
 					})
@@ -106,14 +106,16 @@ func TestAlgorithm(t *testing.T) {
 						ruleOnTest.Rule.RuleID: {},
 					}))
 				})
-				t.Run(`Non-matcing`, func(t *ftt.Test) {
+				t.Run(`Non-matcing`, func(t *testing.T) {
+					ids := make(map[string]struct{})
 					a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 						TestID: "://module!junit:package:class#method_two",
 					})
 					assert.Loosely(t, ids, should.BeEmpty)
 				})
 			})
-			t.Run(`Matches one`, func(t *ftt.Test) {
+			t.Run(`Matches one`, func(t *testing.T) {
+				ids := make(map[string]struct{})
 				a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 					TestID: "://module!junit:package:class#method_three",
 					Reason: &pb.FailureReason{
@@ -124,7 +126,8 @@ func TestAlgorithm(t *testing.T) {
 					ruleOnReason.Rule.RuleID: {},
 				}))
 			})
-			t.Run(`Matches multiple`, func(t *ftt.Test) {
+			t.Run(`Matches multiple`, func(t *testing.T) {
+				ids := make(map[string]struct{})
 				a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 					TestID: "://module!junit:package:class#method_one",
 					Reason: &pb.FailureReason{
@@ -138,7 +141,8 @@ func TestAlgorithm(t *testing.T) {
 					ruleOnReason.Rule.RuleID: {},
 				}))
 			})
-			t.Run(`Matches on PreviousTestID, if set`, func(t *ftt.Test) {
+			t.Run(`Matches on PreviousTestID, if set`, func(t *testing.T) {
+				ids := make(map[string]struct{})
 				a.Cluster(ruleset, existingRulesVersion, ids, &clustering.Failure{
 					TestID:         "://module!junit:package:class#new_method",
 					PreviousTestID: "://module!junit:package:class#method_one",
@@ -149,7 +153,8 @@ func TestAlgorithm(t *testing.T) {
 					ruleOnTest.Rule.RuleID: {},
 				}))
 			})
-			t.Run(`Multi-error failure reason`, func(t *ftt.Test) {
+			t.Run(`Multi-error failure reason`, func(t *testing.T) {
+				ids := make(map[string]struct{})
 				failure := &clustering.Failure{
 					TestID: "://module!junit:package:class#other_method",
 					Reason: &pb.FailureReason{
@@ -180,7 +185,8 @@ func TestAlgorithm(t *testing.T) {
 					ruleOnAnyRegexp.Rule.RuleID:      {},
 				}))
 			})
-			t.Run(`Multi-error failure reason with PreviousTestID`, func(t *ftt.Test) {
+			t.Run(`Multi-error failure reason with PreviousTestID`, func(t *testing.T) {
+				ids := make(map[string]struct{})
 				failure := &clustering.Failure{
 					TestID:         "://module!junit:package:class#new_method",
 					PreviousTestID: "://module!junit:package:class#method_one",
@@ -202,7 +208,7 @@ func TestAlgorithm(t *testing.T) {
 			})
 		})
 	})
-	ftt.Run(`Cluster incrementally`, t, func(t *ftt.Test) {
+	t.Run(`Cluster incrementally`, func(t *testing.T) {
 		a := &Algorithm{}
 		originalRulesVersion := time.Date(2020, time.January, 1, 1, 0, 0, 0, time.UTC)
 		testFailure := &clustering.Failure{

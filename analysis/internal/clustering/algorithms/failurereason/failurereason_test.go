@@ -17,7 +17,6 @@ package failurereason
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,21 +35,21 @@ func TestAlgorithm(t *testing.T) {
 			},
 		},
 	}
-	ftt.Run(`Name`, t, func(t *ftt.Test) {
+	t.Run(`Name`, func(t *testing.T) {
 		// Algorithm name should be valid.
 		a := &Algorithm{}
 		assert.Loosely(t, clustering.AlgorithmRe.MatchString(a.Name()), should.BeTrue)
 	})
-	ftt.Run(`Cluster`, t, func(t *ftt.Test) {
+	t.Run(`Cluster`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Does not cluster test result without failure reason`, func(t *ftt.Test) {
+		t.Run(`Does not cluster test result without failure reason`, func(t *testing.T) {
 			id := a.Cluster(cfg, &clustering.Failure{})
 			assert.Loosely(t, id, should.BeNil)
 		})
-		t.Run(`ID of appropriate length`, func(t *ftt.Test) {
+		t.Run(`ID of appropriate length`, func(t *testing.T) {
 			id := a.Cluster(cfg, &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "abcd this is a test failure message"},
 			})
@@ -58,7 +57,7 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, len(id), should.BeGreaterThan(0))
 			assert.Loosely(t, len(id), should.BeLessThanOrEqual(clustering.MaxClusterIDBytes))
 		})
-		t.Run(`Same ID for same cluster with different numbers`, func(t *ftt.Test) {
+		t.Run(`Same ID for same cluster with different numbers`, func(t *testing.T) {
 			id1 := a.Cluster(cfg, &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Null pointer exception at ip 0x45637271"},
 			})
@@ -67,7 +66,7 @@ func TestAlgorithm(t *testing.T) {
 			})
 			assert.Loosely(t, id2, should.Match(id1))
 		})
-		t.Run(`Different ID for different clusters`, func(t *ftt.Test) {
+		t.Run(`Different ID for different clusters`, func(t *testing.T) {
 			id1 := a.Cluster(cfg, &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Exception in TestMethod"},
 			})
@@ -77,12 +76,13 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, id2, should.NotResemble(id1))
 		})
 	})
-	ftt.Run(`Failure Association Rule`, t, func(t *ftt.Test) {
+	t.Run(`Failure Association Rule`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		test := func(failure *clustering.Failure, expectedRule string) {
+		test := func(t *testing.T, failure *clustering.Failure, expectedRule string) {
+			t.Helper()
 			rule := a.FailureAssociationRule(cfg, failure)
 			assert.Loosely(t, rule, should.Equal(expectedRule))
 
@@ -91,39 +91,39 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, expr.Evaluate(lang.Failure{Reason: failure.Reason.GetPrimaryErrorMessage()}), should.BeTrue)
 		}
-		t.Run(`Hexadecimal`, func(t *ftt.Test) {
+		t.Run(`Hexadecimal`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Null pointer exception at ip 0x45637271"},
 			}
-			test(failure, `reason LIKE "Null pointer exception at ip %"`)
+			test(t, failure, `reason LIKE "Null pointer exception at ip %"`)
 		})
-		t.Run(`Numeric`, func(t *ftt.Test) {
+		t.Run(`Numeric`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Could not connect to 127.1.2.1: connection refused"},
 			}
-			test(failure, `reason LIKE "Could not connect to %.%.%.%: connection refused"`)
+			test(t, failure, `reason LIKE "Could not connect to %.%.%.%: connection refused"`)
 		})
-		t.Run(`Base64`, func(t *ftt.Test) {
+		t.Run(`Base64`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Received unexpected response: AdafdxAAD17917+/="},
 			}
-			test(failure, `reason LIKE "Received unexpected response: %"`)
+			test(t, failure, `reason LIKE "Received unexpected response: %"`)
 		})
-		t.Run(`Escaping`, func(t *ftt.Test) {
+		t.Run(`Escaping`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: `_%"'+[]|` + "\u0000\r\n\v\u202E\u2066 AdafdxAAD17917+/="},
 			}
-			test(failure, `reason LIKE "\\_\\%\"'+[]|\x00\r\n\v\u202e\u2066 %"`)
+			test(t, failure, `reason LIKE "\\_\\%\"'+[]|\x00\r\n\v\u202e\u2066 %"`)
 		})
-		t.Run(`Escaping of unicode replacement character / error rune (U+FFFD)`, func(t *ftt.Test) {
+		t.Run(`Escaping of unicode replacement character / error rune (U+FFFD)`, func(t *testing.T) {
 			reason := "a\ufffdb\ufffd"
 
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: string(reason)},
 			}
-			test(failure, `reason LIKE "a\ufffdb\ufffd"`)
+			test(t, failure, `reason LIKE "a\ufffdb\ufffd"`)
 		})
-		t.Run(`Multiline`, func(t *ftt.Test) {
+		t.Run(`Multiline`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{
 					// Previously "ce\n ... Ac" matched the hexadecimal format
@@ -131,35 +131,35 @@ func TestAlgorithm(t *testing.T) {
 					PrimaryErrorMessage: "Expected: to be called once\n          Actual: never called",
 				},
 			}
-			test(failure, `reason LIKE "Expected: to be called once\n          Actual: never called"`)
+			test(t, failure, `reason LIKE "Expected: to be called once\n          Actual: never called"`)
 		})
-		t.Run(`User-defined masking`, func(t *ftt.Test) {
+		t.Run(`User-defined masking`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: `[Fixture failure] crostiniBuster: Failed to install Crostini: 3 is not 5`},
 			}
-			test(failure, `reason LIKE "[Fixture failure] %: Failed to install Crostini: % is not %"`)
+			test(t, failure, `reason LIKE "[Fixture failure] %: Failed to install Crostini: % is not %"`)
 		})
 	})
-	ftt.Run(`Cluster Title`, t, func(t *ftt.Test) {
+	t.Run(`Cluster Title`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Baseline`, func(t *ftt.Test) {
+		t.Run(`Baseline`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: "Null pointer exception at ip 0x45637271"},
 			}
 			title := a.ClusterTitle(cfg, failure)
 			assert.Loosely(t, title, should.Equal(`Null pointer exception at ip %`))
 		})
-		t.Run(`Escaping`, func(t *ftt.Test) {
+		t.Run(`Escaping`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: `_%"'+[]|` + "\u0000\r\n\v\u202E\u2066 AdafdxAAD17917+/="},
 			}
 			title := a.ClusterTitle(cfg, failure)
 			assert.Loosely(t, title, should.Equal(`_%\"'+[]|\x00\r\n\v\u202e\u2066 %`))
 		})
-		t.Run(`User-defined masking`, func(t *ftt.Test) {
+		t.Run(`User-defined masking`, func(t *testing.T) {
 			failure := &clustering.Failure{
 				Reason: &pb.FailureReason{PrimaryErrorMessage: `[Fixture failure] crostiniBuster: Failed to install Crostini: 3 is not 5`},
 			}
@@ -167,12 +167,12 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, title, should.Equal(`[Fixture failure] %: Failed to install Crostini: % is not %`))
 		})
 	})
-	ftt.Run(`Cluster Description`, t, func(t *ftt.Test) {
+	t.Run(`Cluster Description`, func(t *testing.T) {
 		a := &Algorithm{}
 		cfg, err := compiledcfg.NewConfig(cfgpb)
 		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Baseline`, func(t *ftt.Test) {
+		t.Run(`Baseline`, func(t *testing.T) {
 			failure := &clustering.ClusterSummary{
 				Example: clustering.Failure{
 					Reason: &pb.FailureReason{PrimaryErrorMessage: "Null pointer exception at ip 0x45637271"},
@@ -191,7 +191,7 @@ func TestAlgorithm(t *testing.T) {
 			assert.Loosely(t, description.Description, should.ContainSubstring(`- test_three`))
 			assert.Loosely(t, description.Description, should.ContainSubstring(`- test_three`))
 		})
-		t.Run(`Escaping`, func(t *ftt.Test) {
+		t.Run(`Escaping`, func(t *testing.T) {
 			summary := &clustering.ClusterSummary{
 				Example: clustering.Failure{
 					Reason: &pb.FailureReason{PrimaryErrorMessage: `_%"'+[]|` + "\u0000\r\n\v\u202E\u2066 AdafdxAAD17917+/="},

@@ -18,46 +18,61 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestValidate(t *testing.T) {
-	ftt.Run(`Validate`, t, func(t *ftt.Test) {
-		id := ClusterID{
+	newValidID := func() ClusterID {
+		return ClusterID{
 			Algorithm: "blah-v2",
 			ID:        hex.EncodeToString([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
 		}
-		t.Run(`Algorithm missing`, func(t *ftt.Test) {
-			id.Algorithm = ""
+	}
+	cases := []struct {
+		name    string
+		mutate  func(*ClusterID)
+		wantErr string
+	}{
+		{
+			name:    `Algorithm missing`,
+			mutate:  func(id *ClusterID) { id.Algorithm = "" },
+			wantErr: `algorithm not valid`,
+		},
+		{
+			name:    `Algorithm invalid`,
+			mutate:  func(id *ClusterID) { id.Algorithm = "!!!" },
+			wantErr: `algorithm not valid`,
+		},
+		{
+			name:    `ID missing`,
+			mutate:  func(id *ClusterID) { id.ID = "" },
+			wantErr: `ID is empty`,
+		},
+		{
+			name:    `ID invalid`,
+			mutate:  func(id *ClusterID) { id.ID = "!!!" },
+			wantErr: `ID is not valid lowercase hexadecimal bytes`,
+		},
+		{
+			name:    `ID not lowercase`,
+			mutate:  func(id *ClusterID) { id.ID = "AA" },
+			wantErr: `ID is not valid lowercase hexadecimal bytes`,
+		},
+		{
+			name: `ID too long`,
+			mutate: func(id *ClusterID) {
+				id.ID = hex.EncodeToString([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17})
+			},
+			wantErr: `ID is too long (got 17 bytes, want at most 16 bytes)`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := newValidID()
+			tc.mutate(&id)
 			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`algorithm not valid`))
+			assert.Loosely(t, err, should.ErrLike(tc.wantErr))
 		})
-		t.Run("Algorithm invalid", func(t *ftt.Test) {
-			id.Algorithm = "!!!"
-			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`algorithm not valid`))
-		})
-		t.Run("ID missing", func(t *ftt.Test) {
-			id.ID = ""
-			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`ID is empty`))
-		})
-		t.Run("ID invalid", func(t *ftt.Test) {
-			id.ID = "!!!"
-			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`ID is not valid lowercase hexadecimal bytes`))
-		})
-		t.Run("ID not lowercase", func(t *ftt.Test) {
-			id.ID = "AA"
-			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`ID is not valid lowercase hexadecimal bytes`))
-		})
-		t.Run("ID too long", func(t *ftt.Test) {
-			id.ID = hex.EncodeToString([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17})
-			err := id.Validate()
-			assert.Loosely(t, err, should.ErrLike(`ID is too long (got 17 bytes, want at most 16 bytes)`))
-		})
-	})
+	}
 }
