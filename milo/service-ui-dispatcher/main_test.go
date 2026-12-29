@@ -217,9 +217,10 @@ func TestGCSStaticDemoServing(t *testing.T) {
 		f.d.dispatch(&router.Context{Writer: rec, Request: req})
 
 		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
-		assert.Loosely(t, rec.Header().Get("Content-Security-Policy"), should.Equal("frame-ancestors 'self'"))
-		assert.Loosely(t, rec.Header().Get("X-Frame-Options"), should.Equal("SAMEORIGIN"))
-		assert.Loosely(t, rec.Header().Get("X-Content-Type-Options"), should.Equal("nosniff"))
+		assert.Loosely(t, rec.Header().Values("Content-Security-Policy"), should.Match([]string{"frame-ancestors 'self'"}))
+		assert.Loosely(t, rec.Header().Values("X-Frame-Options"), should.Match([]string{"SAMEORIGIN"}))
+		assert.Loosely(t, rec.Header().Values("X-Content-Type-Options"), should.Match([]string{"nosniff"}))
+		assert.Loosely(t, rec.Header().Values("Cross-Origin-Opener-Policy"), should.Match([]string{"same-origin-allow-popups"}))
 		assert.Loosely(t, rec.Body.String(), should.ContainSubstring("self.UI_VERSION = 'c8509444-p2';"))
 	})
 
@@ -584,6 +585,57 @@ func TestMissingDemoFallbackGuard(t *testing.T) {
 		proxyDispatcher.dispatch(&router.Context{Writer: rec, Request: req})
 		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
 		assert.Loosely(t, upstreamPath, should.Equal("/old-ui/ui/labs/p/chromium/tests/ninja://chrome/test:browser_tests/MyTest.Case/variants"))
-		assert.Loosely(t, rec.Header().Get("Content-Security-Policy"), should.Equal("frame-ancestors 'self'"))
+		assert.Loosely(t, rec.Header().Values("Content-Security-Policy"), should.Match([]string{"frame-ancestors 'self'"}))
+		assert.Loosely(t, rec.Header().Values("X-Frame-Options"), should.Match([]string{"SAMEORIGIN"}))
+		assert.Loosely(t, rec.Header().Values("X-Content-Type-Options"), should.Match([]string{"nosniff"}))
+		assert.Loosely(t, rec.Header().Values("Cross-Origin-Opener-Policy"), should.Match([]string{"same-origin-allow-popups"}))
+	})
+}
+
+func TestDispatchSecurityHeaders(t *testing.T) {
+	t.Parallel()
+
+	t.Run("proxied responses emit single security headers and override upstream duplicates", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Cross-Origin-Opener-Policy", "unsafe-none")
+			w.Header().Add("Cross-Origin-Opener-Policy", "unsafe-none")
+			w.Header().Add("X-Frame-Options", "DENY")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("<!doctype html>"))
+		}))
+		defer upstream.Close()
+
+		u, err := url.Parse(upstream.URL)
+		assert.Loosely(t, err, should.BeNil)
+
+		proxyDispatcher := &dispatcher{
+			upstreamScheme: u.Scheme,
+			upstreamHost:   u.Host,
+			httpClient:     upstream.Client(),
+		}
+		req := httptest.NewRequest(http.MethodGet, "https://ci.chromium.org/ui/fleet/redirects/singledevice", nil)
+		req.Host = "ci.chromium.org"
+		rec := httptest.NewRecorder()
+
+		proxyDispatcher.dispatch(&router.Context{Writer: rec, Request: req})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusOK))
+		assert.Loosely(t, rec.Header().Values("Content-Security-Policy"), should.Match([]string{"frame-ancestors 'self'"}))
+		assert.Loosely(t, rec.Header().Values("X-Frame-Options"), should.Match([]string{"SAMEORIGIN"}))
+		assert.Loosely(t, rec.Header().Values("X-Content-Type-Options"), should.Match([]string{"nosniff"}))
+		assert.Loosely(t, rec.Header().Values("Cross-Origin-Opener-Policy"), should.Match([]string{"same-origin-allow-popups"}))
+	})
+
+	t.Run("invalid request host error still sets security headers", func(t *testing.T) {
+		proxyDispatcher := &dispatcher{}
+		req := httptest.NewRequest(http.MethodGet, "https://ci.chromium.org/ui/", nil)
+		req.Host = "ci.chromium.org:9999"
+		rec := httptest.NewRecorder()
+
+		proxyDispatcher.dispatch(&router.Context{Writer: rec, Request: req})
+		assert.Loosely(t, rec.Code, should.Equal(http.StatusBadRequest))
+		assert.Loosely(t, rec.Header().Values("Content-Security-Policy"), should.Match([]string{"frame-ancestors 'self'"}))
+		assert.Loosely(t, rec.Header().Values("X-Frame-Options"), should.Match([]string{"SAMEORIGIN"}))
+		assert.Loosely(t, rec.Header().Values("X-Content-Type-Options"), should.Match([]string{"nosniff"}))
+		assert.Loosely(t, rec.Header().Values("Cross-Origin-Opener-Policy"), should.Match([]string{"same-origin-allow-popups"}))
 	})
 }

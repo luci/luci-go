@@ -258,6 +258,7 @@ func setSecurityHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 }
 
 // contentTypeForAsset returns the deterministic Content-Type for an allowed
@@ -359,8 +360,6 @@ func (d *dispatcher) buildGCSObjectURL(demo demoTarget, assetPath string) (*url.
 }
 
 func (d *dispatcher) dispatch(c *router.Context) {
-	setSecurityHeaders(c.Writer.Header())
-
 	demo, isDemo := parseDemoHost(c.Request.Host)
 	if isDemo && d.demoGCSBucket != "" {
 		if d.tryServeGCSDemo(c, demo) {
@@ -381,6 +380,7 @@ func (d *dispatcher) dispatch(c *router.Context) {
 	default:
 		cleanHost, ok := sanitizeUpstreamHost(c.Request.Host)
 		if !ok {
+			setSecurityHeaders(c.Writer.Header())
 			http.Error(c.Writer, "invalid request host", http.StatusBadRequest)
 			return
 		}
