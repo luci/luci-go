@@ -21,7 +21,6 @@ import (
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -45,7 +44,6 @@ func TestAcceptance(t *testing.T) {
 func TestAcceptablePrecision(t *testing.T) {
 	t.Parallel()
 
-	ftt.Run("ds supports up to Microsecond precision", t, func(t *ftt.Test) {
-		assert.Loosely(t, reminder.FreshUntilPrecision, should.BeGreaterThanOrEqual(time.Microsecond))
-	})
+	// ds supports up to Microsecond precision.
+	assert.Loosely(t, reminder.FreshUntilPrecision, should.BeGreaterThanOrEqual(time.Microsecond))
 }
