@@ -150,38 +150,3 @@ func TimeoutExpiredBuilds(ctx context.Context) error {
 		})
 	})
 }
-
-func updateBuildStatuses(ctx context.Context, builds []*model.Build, status pb.Status) error {
-	buildStatuses := make([]*model.BuildStatus, 0, len(builds))
-	for _, b := range builds {
-		buildStatuses = append(buildStatuses, &model.BuildStatus{
-			Build: datastore.KeyForObj(ctx, b),
-		})
-	}
-	err := datastore.Get(ctx, buildStatuses)
-	if err == nil {
-		for _, s := range buildStatuses {
-			s.Status = status
-		}
-		return datastore.Put(ctx, buildStatuses)
-	}
-
-	merr, ok := err.(errors.MultiError)
-	if !ok {
-		return err
-	}
-	existBuildStatuses := make([]*model.BuildStatus, 0, len(buildStatuses))
-	for i, me := range merr {
-		if me == nil {
-			existBuildStatuses = append(existBuildStatuses, buildStatuses[i])
-		}
-		// It is allowed for build created before BuildStatus rollout to not have
-		// BuildStatus.
-		// TODO(crbug.com/1430324): also disallow ErrNoSuchEntity for BuildStatus.
-	}
-
-	for _, s := range existBuildStatuses {
-		s.Status = status
-	}
-	return datastore.Put(ctx, existBuildStatuses)
-}
