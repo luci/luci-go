@@ -103,6 +103,76 @@ func TestLog(t *testing.T) {
 	})
 }
 
+func TestLogToleratesInvalidCommitTimestamps(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	commitYear10000Author := `{
+		"commit": "1111111111111111111111111111111111111111",
+		"tree": "3c6f95bc757698cd6aca3c49f88f640fd145ea69",
+		"parents": ["0b2c5409e58a71c691b05454b55cc5580cc822d1"],
+		"author": {
+			"name": "Future Author",
+			"email": "future@example.com",
+			"time": "Sat Jan 01 00:00:00 10000 +0000"
+		},
+		"committer": {
+			"name": "Commit Bot",
+			"email": "commit-bot@chromium.org",
+			"time": "Mon Jul 17 15:02:43 2017 +0000"
+		},
+		"message": "commit with year-10000 author date"
+	}`
+	commitLocal9999UTC10000Committer := `{
+		"commit": "2222222222222222222222222222222222222222",
+		"tree": "3c6f95bc757698cd6aca3c49f88f640fd145ea69",
+		"parents": ["1111111111111111111111111111111111111111"],
+		"author": {
+			"name": "Author 3",
+			"email": "author3@example.com",
+			"time": "Mon Jul 17 15:02:43 2017 +0000"
+		},
+		"committer": {
+			"name": "Future Committer",
+			"email": "committer@example.com",
+			"time": "Fri Dec 31 23:59:59 9999 -1200"
+		},
+		"message": "commit with UTC year-10000 committer date"
+	}`
+
+	srv, c := newMockClient(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		fmt.Fprintf(w, ")]}'\n{\"log\": [%s, %s, %s]}\n", fakeCommit1Str, commitYear10000Author, commitLocal9999UTC10000Committer)
+	})
+	defer srv.Close()
+
+	res, err := c.Log(ctx, &gitiles.LogRequest{
+		Project:    "repo",
+		Committish: "main",
+		PageSize:   10,
+	})
+	assert.NoErr(t, err)
+	assert.Loosely(t, res.Log, should.HaveLength(3))
+
+	// First commit is completely valid.
+	assert.That(t, res.Log[0].Id, should.Equal("0b2c5409e58a71c691b05454b55cc5580cc822d1"))
+	assert.Loosely(t, res.Log[0].Author.Time, should.NotBeNil)
+	assert.Loosely(t, res.Log[0].Committer.Time, should.NotBeNil)
+
+	// Second commit has nil author time, but valid committer time.
+	assert.That(t, res.Log[1].Id, should.Equal("1111111111111111111111111111111111111111"))
+	assert.That(t, res.Log[1].Author.Name, should.Equal("Future Author"))
+	assert.Loosely(t, res.Log[1].Author.Time, should.BeNil)
+	assert.Loosely(t, res.Log[1].Committer.Time, should.NotBeNil)
+
+	// Third commit has valid author time, but nil committer time.
+	assert.That(t, res.Log[2].Id, should.Equal("2222222222222222222222222222222222222222"))
+	assert.Loosely(t, res.Log[2].Author.Time, should.NotBeNil)
+	assert.That(t, res.Log[2].Committer.Name, should.Equal("Future Committer"))
+	assert.Loosely(t, res.Log[2].Committer.Time, should.BeNil)
+}
+
 func TestRefs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -112,11 +112,7 @@ func (c *client) Log(ctx context.Context, req *gitiles.LogRequest, opts ...grpc.
 		NextPageToken: resp.Next,
 	}
 	for i, c := range resp.Log {
-		var err error
-		ret.Log[i], err = c.Proto()
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "could not parse commit %#v: %s", c, err)
-		}
+		ret.Log[i] = c.Proto(ctx)
 	}
 	return ret, nil
 }
