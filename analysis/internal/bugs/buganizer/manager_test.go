@@ -49,7 +49,12 @@ func TestBugManager(t *testing.T) {
 		ctx := context.Background()
 		fakeClient := NewFakeClient()
 		fakeStore := fakeClient.FakeStore
-		buganizerCfg := ChromeOSTestConfig()
+		buganizerCfg := &configpb.BuganizerProject{
+			DefaultComponent: &configpb.BuganizerComponent{
+				Id: 1234567,
+			},
+			FileWithoutLimitViewTrusted: true,
+		}
 
 		policyA := config.CreatePlaceholderBugManagementPolicy("policy-a")
 		policyA.HumanReadableName = "Problem A"

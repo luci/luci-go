@@ -1475,7 +1475,12 @@ func createProjectConfig() *configpb.ProjectConfig {
 	return &configpb.ProjectConfig{
 		BugManagement: &configpb.BugManagement{
 			DefaultBugSystem: configpb.BugSystem_BUGANIZER,
-			Buganizer:        buganizer.ChromeOSTestConfig(),
+			Buganizer: &configpb.BuganizerProject{
+				DefaultComponent: &configpb.BuganizerComponent{
+					Id: 1234567,
+				},
+				FileWithoutLimitViewTrusted: true,
+			},
 			Policies: []*configpb.BugManagementPolicy{
 				createExonerationPolicy(),
 				createCLsRejectedPolicy(),
