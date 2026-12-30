@@ -23,7 +23,7 @@ export const protobufPackage = "turboci.graph.orchestrator.v1";
 /**
  * Request message for TurboCIGraphService.QueryNodes.
  *
- * Next ID: 12
+ * Next ID: 13
  */
 export interface QueryNodesRequest {
   /**
@@ -94,13 +94,9 @@ export interface QueryNodesRequest {
    * types within type.googleapis.com/turboci.graph.* such as Check or Stage
    * are returned.
    *
-   * `Value` messages whose type_url does not match a valid wildcard pattern
-   * listed in this TypeInfo's `wanted` list will have their data omitted and
-   * their OMIT_REASON_UNWANTED value set. See TypeInfo for a restrictions on
-   * the patterns we support filtering on.
+   * DEPRECATED. Use `value_filter` instead.
    *
-   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
-   * as soon as replacement functionality is implemented.
+   * @deprecated
    */
   readonly typeInfo?:
     | TypeInfo
@@ -118,10 +114,27 @@ export interface QueryNodesRequest {
   /**
    * One or more Queries to select nodes to return.
    *
-   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
-   * as soon as replacement functionality is implemented.
+   * DEPRECATED. Use `filter` instead.
+   *
+   * @deprecated
    */
   readonly query: readonly Query[];
+  /**
+   * Maximum number of nodes (stages and checks) to return **across all pages**.
+   *
+   * This is useful to improve performance of the query when it is known that
+   * only few results will be needed. If unset or zero, there will be no limit.
+   *
+   * Note nodes are always returned in a predefined order:
+   * * When using NodeSetWorkplan: ordered by creation time (most recent first).
+   * * When using NodeSetSelected: ordered by ID.
+   *
+   * It means `max_nodes` is mostly useful when you need to grab a most recent
+   * node (or a bunch of nodes) matching some filter.
+   */
+  readonly maxNodes?:
+    | number
+    | undefined;
   /**
    * Maximum page size in ***bytes**.
    *
@@ -161,6 +174,10 @@ export interface QueryNodesRequest_NodeSetWorkplan {
    *
    * If the workplan ID encoded in the token doesn't match the ID of the
    * workplan being read, the request will be authorized as an external read.
+   *
+   * Nodes will be returned ordered by their creation time (most recent
+   * first), followed by their ID (if multiple matching nodes were created by
+   * the same transaction).
    */
   readonly workplanId?: WorkPlan | undefined;
 }
@@ -175,7 +192,7 @@ export interface QueryNodesRequest_NodeSetSelected {
    * This is treated as a set (i.e. duplicates are ignored, ordering doesn't
    * matter). The nodes will be returned ordered by their IDs (all checks
    * first, followed by all stages). This matters if the response is
-   * paginated.
+   * paginated or uses `max_nodes`.
    *
    * All nodes in this set will have a corresponding SelectedNode populated in
    * QueryNodesResponse.selected (perhaps spread out across multiple pages).
@@ -235,6 +252,7 @@ function createBaseQueryNodesRequest(): QueryNodesRequest {
     typeInfo: undefined,
     version: undefined,
     query: [],
+    maxNodes: undefined,
     pageSize: undefined,
     pageToken: undefined,
   };
@@ -268,6 +286,9 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
     }
     for (const v of message.query) {
       Query.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.maxNodes !== undefined) {
+      writer.uint32(96).int32(message.maxNodes);
     }
     if (message.pageSize !== undefined) {
       writer.uint32(40).int32(message.pageSize);
@@ -363,6 +384,14 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
             message.query.push(Query.decode(reader, reader.uint32()));
             continue;
           }
+          case 12: {
+            if (tag !== 96) {
+              break;
+            }
+
+            message.maxNodes = reader.int32();
+            continue;
+          }
           case 5: {
             if (tag !== 40) {
               break;
@@ -414,6 +443,11 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
         : undefined,
       version: isSet(object.version) ? QueryNodesRequest_VersionRestriction.fromJSON(object.version) : undefined,
       query: globalThis.Array.isArray(object?.query) ? object.query.map((e: any) => Query.fromJSON(e)) : [],
+      maxNodes: isSet(object.maxNodes)
+        ? globalThis.Number(object.maxNodes)
+        : isSet(object.max_nodes)
+        ? globalThis.Number(object.max_nodes)
+        : undefined,
       pageSize: isSet(object.pageSize)
         ? globalThis.Number(object.pageSize)
         : isSet(object.page_size)
@@ -456,6 +490,9 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
     if (message.query?.length) {
       obj.query = message.query.map((e) => Query.toJSON(e));
     }
+    if (message.maxNodes !== undefined) {
+      obj.maxNodes = Math.round(message.maxNodes);
+    }
     if (message.pageSize !== undefined) {
       obj.pageSize = Math.round(message.pageSize);
     }
@@ -491,6 +528,7 @@ export const QueryNodesRequest: MessageFns<QueryNodesRequest> = {
       ? QueryNodesRequest_VersionRestriction.fromPartial(object.version)
       : undefined;
     message.query = object.query?.map((e) => Query.fromPartial(e)) || [];
+    message.maxNodes = object.maxNodes ?? undefined;
     message.pageSize = object.pageSize ?? undefined;
     message.pageToken = object.pageToken ?? undefined;
     return message;

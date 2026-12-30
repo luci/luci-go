@@ -27,8 +27,9 @@ export interface QueryNodesResponse {
    * will need to be recursively merged into previous responses to collect
    * the full result.
    *
-   * DO NOT USE. Will be deleted once no longer used. Will be marked deprecated
-   * as soon as replacement functionality is implemented.
+   * DEPRECATED. Use `workplan` instead.
+   *
+   * @deprecated
    */
   readonly workplans: readonly WorkPlan[];
   /**
@@ -78,7 +79,9 @@ export interface QueryNodesResponse {
    * Opaque pagination token, so follow-on queries can resume consuming nodes
    * with the next node in the stream. Callers looking to retrieve additional
    * pages of results can do so by providing this token. If omitted, there are
-   * no further pages of results so no further queries are needed.
+   * no further pages of results so no further queries are needed. This can
+   * happen when the query either exhausted all matching nodes or it hit its
+   * `max_nodes` limit.
    *
    * It is possible for QueryNodesResponse to return a completely empty page
    * (with empty `workplans`), but with populated `next_page_token`. The caller

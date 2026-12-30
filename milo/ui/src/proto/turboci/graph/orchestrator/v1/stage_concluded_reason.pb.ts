@@ -31,10 +31,13 @@ export enum StageConcludedReason {
   STAGE_CONCLUDED_REASON_FINAL_ATTEMPT_BLOCKED_RETRY = 3,
   /**
    * STAGE_CONCLUDED_REASON_TIMEOUT - There's no time left to run an attempt per `stage_timeout` in
-   * StageExecutionPolicy.
+   * StageExecutionPolicy, or the stage was still in PLANNED state when
+   * `stage_timeout` elapsed.
    *
-   * Can either happen after retrying an incomplete attempt or before the first
-   * attempt (if the stage was in PLANNING state for too long).
+   * Can either happen after an incomplete attempt (instead of retrying) or
+   * before the first attempt (if the stage was in PLANNED state for too long).
+   * Not set when a stage times out while waiting in AWAITING_GROUP state (the
+   * existing `concluded_reason` is preserved).
    *
    * See StageExecutionPolicy for details.
    */

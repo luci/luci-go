@@ -32,31 +32,40 @@ export interface StageExecutionPolicy {
    * An approximate cap on the maximum amount of time the Stage itself can stay
    * in a non-FINAL state.
    *
-   * This timeout starts from the time the Stage is *created*.
+   * This timeout starts from the time the Stage is *created* and is enforced
+   * as follows:
    *
-   * When launching an attempt, the orchestrator will estimate when the attempt
-   * will finish executing in the most pessimistic scenario (e.g. hitting all
-   * possible StageAttemptExecutionPolicy timeouts). A new attempt will be
-   * allowed to run if its estimated completion time still fits within the stage
-   * timeout. Retrying an attempt has extra conditions (see Retry for details).
-   * If `execute_at_least_one_attempt` is true, then this timeout will be
-   * totally ignored when launching the first attempt.
+   *   * While in PLANNED state (blocked on `dependencies`): if `stage_timeout`
+   *     elapses, the orchestrator stops waiting for dependencies and moves
+   *     the stage directly into FINAL state with StageConcludedReason TIMEOUT.
+   *     This happens even if `execute_at_least_one_attempt` is true. Because
+   *     timer delivery is approximate, a stage whose dependencies are
+   *     satisfied before the timer fires is handled under the attempt-launch
+   *     rule below.
+   *   * When launching an attempt: the orchestrator estimates when the attempt
+   *     will finish executing in the most pessimistic scenario (starting no
+   *     earlier than `throttle_first_attempt_until` for the first attempt, and
+   *     hitting all possible StageAttemptExecutionPolicy timeouts). A new
+   *     attempt is allowed to run only if its estimated completion time still
+   *     fits within the stage timeout; otherwise the stage concludes with
+   *     StageConcludedReason TIMEOUT. Retrying an attempt has extra conditions
+   *     (see Retry for details). If `execute_at_least_one_attempt` is true,
+   *     this check is skipped when launching the first attempt (once the stage
+   *     has been unblocked).
+   *   * While an attempt is already in progress: this timeout is NOT enforced.
+   *     An already-launched attempt is allowed to run to completion (or hit a
+   *     timeout per its own StageAttemptExecutionPolicy).
+   *   * While in AWAITING_GROUP state (blocked on `continuation_group`): if
+   *     `stage_timeout` elapses while the stage is still AWAITING_GROUP (or
+   *     has already elapsed upon entering it), the orchestrator stops waiting
+   *     for the continuation group and moves the stage into FINAL state. The
+   *     existing `concluded_reason` is preserved, and stages referenced by the
+   *     continuation group are not cancelled.
    *
    * This timeout normally should be greater than the cumulative timeouts in
-   * StageAttemptExecutionPolicy. It should also account for some amount of time
-   * for this Stage to enter the ATTEMPTING state in the first place.
-   *
-   * Note this timeout is enforced only when launching an attempt, i.e. if
-   * a stage attempt is already running, it will always be allowed to run to its
-   * completion (or an attempt timeout per its own StageAttemptExecutionPolicy).
-   *
-   * Note that the timeout enforcement doesn't apply to stages that are still
-   * blocked on their dependencies: if a stage timeout is reached while the
-   * stage is still in PLANNED state, nothing will happen to the stage state at
-   * that particular moment. The stage will remain in PLANNED state until its
-   * dependencies are resolved (just like happens in a normal scenario). Only
-   * then will it potentially move into FINAL state due to hitting the stage
-   * timeout (depending on `execute_at_least_one_attempt`).
+   * StageAttemptExecutionPolicy. It should also account for some amount of
+   * time for this Stage to enter the ATTEMPTING state in the first place (and,
+   * if applicable, for its `continuation_group` to resolve).
    *
    * If unset, this timeout will not apply at all (i.e. logically this timeout
    * will be infinite).
@@ -65,12 +74,19 @@ export interface StageExecutionPolicy {
     | Duration
     | undefined;
   /**
-   * If true, always launch the first attempt, totally ignoring `stage_timeout`.
+   * If true, skip the `stage_timeout` check when launching the first attempt
+   * after the stage's dependencies are satisfied (i.e. launch the first
+   * attempt even if its estimated completion time exceeds `stage_timeout`).
    *
-   * If false or unset, and the estimated stage attempt completion time exceeds
-   * the stage timeout (see `stage_timeout` for details), the stage (when its
-   * dependencies are unblocked) will move into FINAL state immediately without
-   * running any attempts at all. StageConcludedReason will be TIMEOUT.
+   * Note this does NOT prevent a stage from timing out while still in PLANNED
+   * state: if `stage_timeout` elapses before dependencies are satisfied, the
+   * stage still moves directly into FINAL state with StageConcludedReason
+   * TIMEOUT without running any attempts.
+   *
+   * If false or unset, and the estimated first attempt completion time does
+   * not fit within `stage_timeout` (see `stage_timeout` for details), the
+   * stage moves directly to the FINAL state when its unblocked without running
+   * any attempts, with StageConcludedReason TIMEOUT.
    */
   readonly executeAtLeastOneAttempt?:
     | boolean
