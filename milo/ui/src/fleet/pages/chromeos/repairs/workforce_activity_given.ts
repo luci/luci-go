@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  enableChromeOsRepairHistory,
   enablePhysicalSites,
   enableWorkforceInProgressRepairs,
   enableWorkforcePickupRank,
@@ -109,6 +110,10 @@ export const given = {
 
   timeframeFilterEnabled(enabled = true) {
     genericGiven.featureFlag(enableWorkforceTimeframeFilter, enabled);
+  },
+
+  repairHistoryEnabled(enabled = true) {
+    genericGiven.featureFlag(enableChromeOsRepairHistory, enabled);
   },
 
   storedRepairLab(lab: RepairLab) {

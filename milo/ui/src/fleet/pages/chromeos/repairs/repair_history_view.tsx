@@ -31,6 +31,7 @@ import {
   useFCDataTable,
 } from '@/fleet/components/fc_data_table/use_fc_data_table';
 import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
+import { DateFilterCategoryDataBuilder } from '@/fleet/components/filters/date_filter';
 import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
 import { useFilters } from '@/fleet/components/filters/use_filters';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
@@ -44,6 +45,7 @@ import {
   generateChromeOsDeviceDetailsURL,
   generateRepairsURL,
   platformToURL,
+  WORKFORCE_SUBROUTE,
 } from '@/fleet/constants/paths';
 import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
 import { usePager } from '@/fleet/hooks/use_pager';
@@ -62,8 +64,10 @@ import {
   RepairHistoryItem,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
+import { LabSelector } from './lab_selector';
 import { PeripheralsCell } from './peripheral_state_indicator';
 import { useRepairHistory } from './use_repair_history';
+import { buildRepairLabQuery, useRepairLab } from './use_repair_lab';
 
 const EMPTY_HISTORY_ITEMS: readonly RepairHistoryItem[] = [];
 const getRepairHistoryRowId = (row: RepairHistoryItem) => row.id;
@@ -88,6 +92,7 @@ export function RepairHistoryView() {
   const location = useLocation();
   const navigate = useNavigate();
   const currentPlatform = useCurrentPlatform();
+  const { lab, isPending: isLabPending, searchParamKey } = useRepairLab();
   const locationReturnTo =
     typeof location.state === 'object' &&
     location.state !== null &&
@@ -98,6 +103,9 @@ export function RepairHistoryView() {
       : undefined;
   const initialReturnToRef = useRef(locationReturnTo);
   const returnTo = locationReturnTo ?? initialReturnToRef.current;
+  const isReturningToWorkforce = Boolean(
+    returnTo?.split('?')[0].endsWith(`/${WORKFORCE_SUBROUTE}`),
+  );
   const pagerCtx = usePagerContext({
     pageSizeOptions: [25, 50, 100],
     defaultPageSize: 50,
@@ -163,6 +171,9 @@ export function RepairHistoryView() {
         )
         .setIsLoading(isFieldsLoading)
         .setAllowUnknownOptions(true),
+      closed_at: new DateFilterCategoryDataBuilder()
+        .setLabel('Closed')
+        .disableFuture(),
     };
   }, [getValues, isFieldsLoading, knownOptions]);
 
@@ -186,11 +197,12 @@ export function RepairHistoryView() {
         pageSize,
         pageToken,
         filter: filterString,
+        siteId: lab,
       }),
-    [pageSize, pageToken, filterString],
+    [pageSize, pageToken, filterString, lab],
   );
 
-  const historyQuery = useRepairHistory(request);
+  const historyQuery = useRepairHistory(request, { enabled: !isLabPending });
   const items = historyQuery.data?.items ?? EMPTY_HISTORY_ITEMS;
   const totalSize = historyQuery.data?.totalSize ?? 0;
   const nextPageToken = historyQuery.data?.nextPageToken ?? '';
@@ -441,22 +453,34 @@ export function RepairHistoryView() {
           </Typography>
         </div>
 
-        <Button
-          variant="toolbar"
-          startIcon={<ArrowBackIcon sx={{ fontSize: iconSizes.control }} />}
-          onClick={() =>
-            navigate(
-              returnTo ??
-                generateRepairsURL(
-                  currentPlatform
-                    ? platformToURL(currentPlatform)
-                    : CHROMEOS_PLATFORM,
-                ),
-            )
-          }
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5,
+            flexWrap: 'wrap',
+          }}
         >
-          Manual Repair Queue
-        </Button>
+          <LabSelector />
+          <Button
+            variant="toolbar"
+            startIcon={<ArrowBackIcon sx={{ fontSize: iconSizes.control }} />}
+            onClick={() =>
+              navigate(
+                returnTo ??
+                  generateRepairsURL(
+                    currentPlatform
+                      ? platformToURL(currentPlatform)
+                      : CHROMEOS_PLATFORM,
+                  ) + buildRepairLabQuery(lab, searchParamKey),
+              )
+            }
+          >
+            {isReturningToWorkforce
+              ? 'Workforce Activity'
+              : 'Manual Repair Queue'}
+          </Button>
+        </Box>
       </Box>
 
       <Box sx={{ mb: 2 }}>

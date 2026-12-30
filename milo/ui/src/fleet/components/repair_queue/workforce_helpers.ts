@@ -19,6 +19,31 @@ import { Duration as ProtoDuration } from '@/proto/google/protobuf/duration.pb';
 
 export type TimeframeOption = '1D' | '7D' | '30D' | 'YTD';
 
+export interface CompletedRepairsLink {
+  readonly to: string;
+  readonly state?: unknown;
+}
+
+/**
+ * Converts a Workforce Activity timeframe to its inclusive UTC cutoff date,
+ * mirroring the backend GetWorkforceActivity window calculation.
+ */
+export const timeframeToCutoff = (
+  timeframe: TimeframeOption,
+  now: Date = new Date(),
+): Date => {
+  switch (timeframe) {
+    case '1D':
+      return new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    case '7D':
+      return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    case '30D':
+      return new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    case 'YTD':
+      return new Date(Date.UTC(now.getUTCFullYear(), 0, 1, 0, 0, 0, 0));
+  }
+};
+
 /**
  * Customizable copy slots so each platform can tailor Workforce Activity
  * terminology (e.g. "DUT" vs. "device") without branching inside shared UI.

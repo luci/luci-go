@@ -132,6 +132,28 @@ describe('data_table_search_param_utils', () => {
           ]).toString(),
       );
     });
+
+    it('serializes DateFilterValue bounds alongside string list filters', () => {
+      const min = new Date('2026-12-20T00:00:00.000Z');
+      const max = new Date('2026-12-21T12:30:00.000Z');
+      const result = getFilterQueryString(
+        {
+          claimed_by: ['tech@google.com'],
+          closed_at: { min, max },
+        },
+        new URLSearchParams({ site: 'IAD65' }),
+      );
+      expect(result).toEqual(
+        '?' +
+          new URLSearchParams([
+            ['site', 'IAD65'],
+            [
+              'filters',
+              '(claimed_by = "tech@google.com") AND closed_at >= "2026-12-20T00:00:00.000Z" AND closed_at <= "2026-12-21T12:30:00.000Z"',
+            ],
+          ]).toString(),
+      );
+    });
   });
 
   describe('getVisibilityModel', () => {

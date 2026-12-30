@@ -1329,6 +1329,11 @@ export interface ListRepairHistoryRequest {
    * (e.g. `device_id = "..." AND model = "kohaku"`).
    */
   readonly filter: string;
+  /**
+   * Optional canonical PhysicalSite ID (or legacy lab code) to scope repair
+   * history to a single site. Empty returns closed tasks across all sites.
+   */
+  readonly siteId: string;
 }
 
 export interface ListRepairHistoryResponse {
@@ -11590,7 +11595,7 @@ export const RepairHistoryItem: MessageFns<RepairHistoryItem> = {
 };
 
 function createBaseListRepairHistoryRequest(): ListRepairHistoryRequest {
-  return { pageSize: 0, pageToken: "", filter: "" };
+  return { pageSize: 0, pageToken: "", filter: "", siteId: "" };
 }
 
 export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
@@ -11603,6 +11608,9 @@ export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
     }
     if (message.filter !== "") {
       writer.uint32(26).string(message.filter);
+    }
+    if (message.siteId !== "") {
+      writer.uint32(34).string(message.siteId);
     }
     return writer;
   },
@@ -11644,6 +11652,14 @@ export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
             message.filter = reader.string();
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.siteId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -11669,6 +11685,11 @@ export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
         ? globalThis.String(object.page_token)
         : "",
       filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
+      siteId: isSet(object.siteId)
+        ? globalThis.String(object.siteId)
+        : isSet(object.site_id)
+        ? globalThis.String(object.site_id)
+        : "",
     };
   },
 
@@ -11683,6 +11704,9 @@ export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
     if (message.filter !== "") {
       obj.filter = message.filter;
     }
+    if (message.siteId !== "") {
+      obj.siteId = message.siteId;
+    }
     return obj;
   },
 
@@ -11694,6 +11718,7 @@ export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
     message.pageSize = object.pageSize ?? 0;
     message.pageToken = object.pageToken ?? "";
     message.filter = object.filter ?? "";
+    message.siteId = object.siteId ?? "";
     return message;
   },
 };

@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import {
@@ -523,5 +526,82 @@ describe('<WorkforceActivityView /> (Full Page Integration with Fake pRPC Backen
     then.navigatedTo('/ui/fleet/p/chromeos/repairs');
     then.searchParamIs('site', 'SITE-ALPHA');
     then.searchParamIs('lab', null);
+  });
+
+  it('links Completed Repairs to Repair History filtered by technician, timeframe cutoff, and active site', async () => {
+    given.mountedPath('/p/:platform/repairs/workforce');
+    given.initialUrl('/p/chromeos/repairs/workforce?site=SITE-ALPHA');
+    given.repairHistoryEnabled(true);
+    given.physicalSites([
+      {
+        id: 'SITE-ALPHA',
+        name: 'Alpha Test Lab',
+        platformFilters: [
+          { platform: Platform.CHROMEOS, filter: 'model = "mock-model-alpha"' },
+        ],
+      },
+    ]);
+    given.workforceActivity({
+      technicians: [
+        aTechnicianActivity({
+          id: 'tech-1',
+          name: 'Andrew Miller',
+          email: 'andrew@google.com',
+          completedRepairs: 5,
+        }),
+        aTechnicianActivity({
+          id: 'tech-2',
+          name: 'Zero Tech',
+          email: 'zero@google.com',
+          completedRepairs: 0,
+        }),
+      ],
+    });
+
+    when.viewIsRendered();
+
+    const completedLink = await screen.findByRole('link', {
+      name: '5 devices',
+    });
+    const zeroLink = screen.getByRole('link', { name: '0 devices' });
+    expect(
+      new URL(
+        zeroLink.getAttribute('href') ?? '',
+        'https://example.test',
+      ).searchParams.get('filters'),
+    ).toMatch(/^\(claimed_by = "zero@google\.com"\) AND closed_at >= "/);
+
+    const href = completedLink.getAttribute('href') ?? '';
+    const parsed = new URL(href, 'https://example.test');
+    expect(parsed.pathname).toBe('/ui/fleet/p/chromeos/repairs/history');
+    expect(parsed.searchParams.get('site')).toBe('SITE-ALPHA');
+    expect(parsed.searchParams.get('filters')).toMatch(
+      /^\(claimed_by = "andrew@google\.com"\) AND closed_at >= "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"$/,
+    );
+
+    const user = userEvent.setup();
+    await user.click(completedLink);
+
+    then.navigatedTo('/ui/fleet/p/chromeos/repairs/history');
+    then.searchParamIs('site', 'SITE-ALPHA');
+  });
+
+  it('renders Completed Repairs as plain text when Repair History feature flag is disabled', async () => {
+    given.repairHistoryEnabled(false);
+    given.workforceActivity({
+      technicians: [
+        aTechnicianActivity({
+          name: 'Andrew Miller',
+          email: 'andrew@google.com',
+          completedRepairs: 5,
+        }),
+      ],
+    });
+
+    when.viewIsRendered();
+
+    await then.technicianIsVisible('Andrew Miller');
+    expect(screen.queryByRole('link', { name: '5 devices' })).toBeNull();
+    expect(screen.getByText('5 devices')).toBeInTheDocument();
   });
 });

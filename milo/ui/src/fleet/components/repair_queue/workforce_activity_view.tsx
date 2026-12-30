@@ -33,10 +33,12 @@ import {
 import { getErrorMessage } from '@/fleet/utils/errors';
 
 import {
+  CompletedRepairsLink,
   DEFAULT_WORKFORCE_LABELS,
   TimeframeOption,
   WorkforceActivityData,
   WorkforceActivityLabels,
+  WorkforceTechnician,
 } from './workforce_helpers';
 import { WorkforceKpiCards } from './workforce_kpi_cards';
 import { WorkforceTechniciansTable } from './workforce_technicians_table';
@@ -59,6 +61,9 @@ export interface SharedWorkforceActivityViewProps {
   onBackToQueue: () => void;
   onUnclaimTask?: (taskId: string) => Promise<unknown>;
   isUnclaimPending?: boolean;
+  getCompletedRepairsLink?: (
+    tech: WorkforceTechnician,
+  ) => CompletedRepairsLink | undefined;
   headerActions?: ReactNode;
   labels?: Partial<WorkforceActivityLabels>;
 }
@@ -73,6 +78,7 @@ export const SharedWorkforceActivityView = ({
   onBackToQueue,
   onUnclaimTask,
   isUnclaimPending = false,
+  getCompletedRepairsLink,
   headerActions,
   labels,
 }: SharedWorkforceActivityViewProps) => {
@@ -242,6 +248,7 @@ export const SharedWorkforceActivityView = ({
         showInProgressRepairs={showInProgressRepairs}
         onUnclaimTask={handleUnclaimTask}
         isUnclaimPending={isUnclaimPending}
+        getCompletedRepairsLink={getCompletedRepairsLink}
         labels={resolvedLabels}
       />
 

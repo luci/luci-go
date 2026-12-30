@@ -17,7 +17,9 @@ import {
   PagerContext,
 } from '@/common/components/params_pager';
 import { FILTERS_PARAM_KEY } from '@/fleet/constants/param_keys';
+import { DateFilterValue, SelectedOptions } from '@/fleet/types';
 
+import { DateFilterCategoryData } from '../components/filters/date_filter';
 import { StringListFilterCategoryBuilder } from '../components/filters/string_list_filter';
 import { OrderBy, OrderByDirection } from '../hooks/order_by';
 
@@ -202,8 +204,19 @@ export function getLegacyFilterOrQuery(
   return raw;
 }
 
+export function formatDateAipClause(
+  name: string,
+  value: DateFilterValue,
+): string {
+  const qName = quoteAipKey(name);
+  const result = DateFilterCategoryData.create(name, qName, () => {}, null);
+  if (result.isError) return '';
+  result.value.value = value;
+  return result.value.toAIP160();
+}
+
 export function getFilterQueryString(
-  filters: Record<string, string[]>,
+  filters: SelectedOptions,
   searchParams: URLSearchParams | undefined,
   pagerContext?: PagerContext,
 ): string {
@@ -213,7 +226,9 @@ export function getFilterQueryString(
   }
   let currentFilters = newSearchParams.get(FILTERS_PARAM_KEY) ?? '';
   for (const [name, values] of Object.entries(filters)) {
-    const clause = formatAipClause(name, values);
+    const clause = Array.isArray(values)
+      ? formatAipClause(name, values)
+      : formatDateAipClause(name, values);
     currentFilters = combineAipFilters(currentFilters, clause);
   }
   if (currentFilters) {

@@ -141,7 +141,7 @@ export const ChromeOSRepairDashboard = () => {
                     currentPlatform
                       ? platformToURL(currentPlatform)
                       : CHROMEOS_PLATFORM,
-                  ),
+                  ) + buildRepairLabQuery(lab, searchParamKey),
                   {
                     state: {
                       returnTo: `${location.pathname}${location.search}`,

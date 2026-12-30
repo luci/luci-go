@@ -14,8 +14,10 @@
 
 import { render, screen } from '@testing-library/react';
 
+import { getFeatureFlagLocalStorageKey } from '@/common/feature_flags';
 import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
+import { enablePhysicalSites } from '@/fleet/features';
 import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns';
 import { prettyDateTime } from '@/fleet/utils/dates';
 import {
@@ -209,6 +211,65 @@ describe('RepairHistoryView', () => {
       expect.objectContaining({
         filter: '(model = "barla")',
       }),
+      { enabled: true },
     );
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(
+      getFeatureFlagLocalStorageKey(enablePhysicalSites),
+    );
+  });
+
+  it('parses claimed_by, closed_at, and site params from URL into ListRepairHistory request', () => {
+    window.localStorage.setItem(
+      getFeatureFlagLocalStorageKey(enablePhysicalSites),
+      'off',
+    );
+    mockUseRepairHistory.mockReturnValue({
+      data: {
+        items: [makeHistoryItem()],
+        totalSize: 1,
+        nextPageToken: '',
+      },
+      isPending: false,
+      isPlaceholderData: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+    });
+
+    render(
+      <FakeContextProvider
+        routerOptions={{
+          initialEntries: [
+            {
+              pathname: '/',
+              search:
+                '?lab=IAD65&filters=claimed_by+%3D+%22tech%40google.com%22+AND+closed_at+%3E%3D+%222026-12-20T00%3A00%3A00.000Z%22',
+              state: { returnTo: '/ui/fleet/p/chromeos/repairs/workforce' },
+            },
+          ],
+        }}
+      >
+        <SettingsProvider>
+          <ShortcutProvider>
+            <RepairHistoryView />
+          </ShortcutProvider>
+        </SettingsProvider>
+      </FakeContextProvider>,
+    );
+
+    expect(mockUseRepairHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        siteId: 'IAD65',
+        filter:
+          '(claimed_by = "tech@google.com") AND closed_at >= "2026-12-20T00:00:00.000Z"',
+      }),
+      { enabled: true },
+    );
+    expect(
+      screen.getByRole('button', { name: 'Workforce Activity' }),
+    ).toBeInTheDocument();
   });
 });

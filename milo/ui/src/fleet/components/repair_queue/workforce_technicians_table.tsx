@@ -18,6 +18,7 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Link,
   Paper,
   Table,
   TableBody,
@@ -29,11 +30,13 @@ import {
   Typography,
 } from '@mui/material';
 import { ReactNode, useState } from 'react';
+import { Link as RouterLink } from 'react-router';
 
 import { fleetColors, toneColors } from '@/fleet/theme/tokens';
 
 import { UserAvatar } from './user_avatar';
 import {
+  CompletedRepairsLink,
   DEFAULT_WORKFORCE_LABELS,
   formatWorkforceChipDuration,
   formatWorkforceDuration,
@@ -63,6 +66,9 @@ export interface WorkforceTechniciansTableProps {
   showInProgressRepairs: boolean;
   onUnclaimTask?: (taskId: string) => void;
   isUnclaimPending?: boolean;
+  getCompletedRepairsLink?: (
+    tech: WorkforceTechnician,
+  ) => CompletedRepairsLink | undefined;
   labels?: WorkforceActivityLabels;
 }
 
@@ -75,6 +81,7 @@ export const WorkforceTechniciansTable = ({
   showInProgressRepairs,
   onUnclaimTask,
   isUnclaimPending = false,
+  getCompletedRepairsLink,
   labels = DEFAULT_WORKFORCE_LABELS,
 }: WorkforceTechniciansTableProps) => {
   const columns: WorkforceColumn[] = [
@@ -188,11 +195,29 @@ export const WorkforceTechniciansTable = ({
       id: 'completedRepairs',
       align: 'center',
       header: `Completed Repairs (${timeframe})`,
-      renderCell: (tech) => (
-        <Typography variant="body2" sx={{ fontWeight: 700 }}>
-          {tech.completedRepairs} {labels.completedUnit}
-        </Typography>
-      ),
+      renderCell: (tech) => {
+        const text = `${tech.completedRepairs} ${labels.completedUnit}`;
+        const link = getCompletedRepairsLink?.(tech);
+        if (link) {
+          return (
+            <Link
+              component={RouterLink}
+              to={link.to}
+              state={link.state}
+              variant="body2"
+              underline="hover"
+              sx={{ fontWeight: 700 }}
+            >
+              {text}
+            </Link>
+          );
+        }
+        return (
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+            {text}
+          </Typography>
+        );
+      },
     },
     {
       id: 'mttr',
