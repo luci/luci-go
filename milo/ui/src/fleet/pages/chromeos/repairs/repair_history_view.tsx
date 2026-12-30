@@ -15,11 +15,14 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { MaterialReactTable, MRT_ColumnDef } from 'material-react-table';
-import { useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
-import { usePagerContext } from '@/common/components/params_pager';
+import {
+  emptyPageTokenUpdater,
+  usePagerContext,
+} from '@/common/components/params_pager';
 import { labelValuesToString } from '@/fleet/components/device_table/dimensions';
 import { EllipsisTooltip } from '@/fleet/components/ellipsis_tooltip';
 import { FleetBottomToolbar } from '@/fleet/components/fc_data_table/fleet_bottom_toolbar';
@@ -27,6 +30,9 @@ import {
   FC_TableOptions,
   useFCDataTable,
 } from '@/fleet/components/fc_data_table/use_fc_data_table';
+import { FilterBar } from '@/fleet/components/filter_dropdown/filter_bar';
+import { StringListFilterCategoryBuilder } from '@/fleet/components/filters/string_list_filter';
+import { useFilters } from '@/fleet/components/filters/use_filters';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { AssigneeCell } from '@/fleet/components/repair_queue/assignee_cell';
 import { HealthPairCell } from '@/fleet/components/repair_queue/health_metric_cell';
@@ -42,11 +48,14 @@ import {
 import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
 import { usePager } from '@/fleet/hooks/use_pager';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
+import { formatDutStateLabel } from '@/fleet/pages/device_list_page/chromeos/dut_state';
 import { DutStateCell } from '@/fleet/pages/device_list_page/chromeos/dut_state_cell';
+import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns';
 import { fleetColors, fontSizes, iconSizes } from '@/fleet/theme/tokens';
 import { FC_CellProps } from '@/fleet/types/table';
 import { prettyDateTime, prettySeconds } from '@/fleet/utils/dates';
 import { getErrorMessage } from '@/fleet/utils/errors';
+import { WarningNotifications } from '@/fleet/utils/use_warnings';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
   ListRepairHistoryRequest,
@@ -94,20 +103,138 @@ export function RepairHistoryView() {
     defaultPageSize: 50,
   });
   const { pageSize, pageToken } = usePager(pagerCtx);
+  const { getValues, isLoading: isFieldsLoading } = useChromeOSFields();
+
+  const [knownOptions, setKnownOptions] = useState<{
+    devices: string[];
+    models: string[];
+    pools: string[];
+    assignees: string[];
+    states: string[];
+  }>({
+    devices: [],
+    models: [],
+    pools: [],
+    assignees: [],
+    states: [],
+  });
+
+  const filterCategoryBuilders = useMemo(() => {
+    const mergeSorted = (
+      base: readonly string[],
+      extra: readonly string[],
+    ): string[] => Array.from(new Set([...base, ...extra])).sort();
+    const toOpts = (vals: string[], labelFn?: (v: string) => string) =>
+      vals.map((v) => ({ value: v, label: labelFn ? labelFn(v) : v }));
+
+    return {
+      device_id: new StringListFilterCategoryBuilder()
+        .setLabel('Device ID')
+        .setOptions(toOpts(mergeSorted(getValues('id'), knownOptions.devices)))
+        .setIsLoading(isFieldsLoading)
+        .setAllowUnknownOptions(true),
+      model: new StringListFilterCategoryBuilder()
+        .setLabel('Model')
+        .setOptions(
+          toOpts(mergeSorted(getValues('label-model'), knownOptions.models)),
+        )
+        .setIsLoading(isFieldsLoading)
+        .setAllowUnknownOptions(true),
+      pools: new StringListFilterCategoryBuilder()
+        .setLabel('Pool')
+        .setOptions(
+          toOpts(mergeSorted(getValues('label-pool'), knownOptions.pools)),
+        )
+        .setIsLoading(isFieldsLoading)
+        .setAllowUnknownOptions(true),
+      claimed_by: new StringListFilterCategoryBuilder()
+        .setLabel('Assignee')
+        .setOptions(
+          toOpts(knownOptions.assignees, (v) => v.replace(/^user:/, '')),
+        )
+        .setAllowUnknownOptions(true),
+      dut_state: new StringListFilterCategoryBuilder()
+        .setLabel('State')
+        .setOptions(
+          toOpts(
+            mergeSorted(getValues('dut_state'), knownOptions.states),
+            (v) => formatDutStateLabel(v.toUpperCase()),
+          ),
+        )
+        .setIsLoading(isFieldsLoading)
+        .setAllowUnknownOptions(true),
+    };
+  }, [getValues, isFieldsLoading, knownOptions]);
+
+  const handleFilterChange = useCallback(
+    (searchParams: URLSearchParams) =>
+      emptyPageTokenUpdater(pagerCtx)(searchParams),
+    [pagerCtx],
+  );
+
+  const { filterValues, aip160, warnings } = useFilters(
+    filterCategoryBuilders,
+    {
+      onFilterChange: handleFilterChange,
+    },
+  );
+  const filterString = aip160();
 
   const request = useMemo(
     () =>
       ListRepairHistoryRequest.fromPartial({
         pageSize,
         pageToken,
+        filter: filterString,
       }),
-    [pageSize, pageToken],
+    [pageSize, pageToken, filterString],
   );
 
   const historyQuery = useRepairHistory(request);
   const items = historyQuery.data?.items ?? EMPTY_HISTORY_ITEMS;
   const totalSize = historyQuery.data?.totalSize ?? 0;
   const nextPageToken = historyQuery.data?.nextPageToken ?? '';
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    setKnownOptions((prev) => {
+      const devices = new Set(prev.devices);
+      const models = new Set(prev.models);
+      const pools = new Set(prev.pools);
+      const assignees = new Set(prev.assignees);
+      const states = new Set(prev.states);
+      let changed = false;
+
+      const add = (set: Set<string>, v?: string) => {
+        if (v && !set.has(v)) {
+          set.add(v);
+          changed = true;
+        }
+      };
+
+      for (const item of items) {
+        add(devices, item.deviceId);
+        add(models, item.model);
+        for (const p of item.pools) add(pools, p);
+        add(assignees, item.claimedBy);
+        add(states, item.dutState);
+      }
+
+      if (!changed) return prev;
+      return {
+        devices: Array.from(devices).sort(),
+        models: Array.from(models).sort(),
+        pools: Array.from(pools).sort(),
+        assignees: Array.from(assignees).sort(),
+        states: Array.from(states).sort(),
+      };
+    });
+  }, [items]);
+
+  const filterCategoryDatas = useMemo(
+    () => (filterValues ? Object.values(filterValues) : []),
+    [filterValues],
+  );
 
   const columns = useMemo<MRT_ColumnDef<RepairHistoryItem>[]>(
     () => [
@@ -330,6 +457,14 @@ export function RepairHistoryView() {
         >
           Manual Repair Queue
         </Button>
+      </Box>
+
+      <Box sx={{ mb: 2 }}>
+        <FilterBar
+          filterCategoryDatas={filterCategoryDatas}
+          searchPlaceholder='Add a filter (e.g. "device_id:..." or "model:barla")'
+        />
+        <WarningNotifications warnings={warnings} />
       </Box>
 
       {historyQuery.isError && (

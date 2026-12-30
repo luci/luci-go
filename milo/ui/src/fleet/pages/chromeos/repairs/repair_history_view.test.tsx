@@ -14,7 +14,9 @@
 
 import { render, screen } from '@testing-library/react';
 
+import { ShortcutProvider } from '@/fleet/components/shortcut_provider';
 import { SettingsProvider } from '@/fleet/context/providers';
+import { useChromeOSFields } from '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns';
 import { prettyDateTime } from '@/fleet/utils/dates';
 import {
   PeripheralState,
@@ -26,9 +28,16 @@ import { RepairHistoryView } from './repair_history_view';
 import * as useRepairHistoryModule from './use_repair_history';
 
 jest.mock('./use_repair_history');
+jest.mock(
+  '@/fleet/pages/device_list_page/chromeos/use_chromeos_available_columns',
+  () => ({
+    useChromeOSFields: jest.fn(),
+  }),
+);
 
 const mockUseRepairHistory =
   useRepairHistoryModule.useRepairHistory as jest.Mock;
+const mockUseChromeOSFields = useChromeOSFields as jest.Mock;
 
 function makeHistoryItem(
   overrides: Partial<RepairHistoryItem> = {},
@@ -60,6 +69,11 @@ function makeHistoryItem(
 describe('RepairHistoryView', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockUseChromeOSFields.mockReturnValue({
+      availableFields: [],
+      getValues: () => [],
+      isLoading: false,
+    });
   });
 
   it('renders closed repair history rows with Repair Queue columns', () => {
@@ -79,7 +93,9 @@ describe('RepairHistoryView', () => {
     render(
       <FakeContextProvider>
         <SettingsProvider>
-          <RepairHistoryView />
+          <ShortcutProvider>
+            <RepairHistoryView />
+          </ShortcutProvider>
         </SettingsProvider>
       </FakeContextProvider>,
     );
@@ -115,7 +131,9 @@ describe('RepairHistoryView', () => {
     render(
       <FakeContextProvider>
         <SettingsProvider>
-          <RepairHistoryView />
+          <ShortcutProvider>
+            <RepairHistoryView />
+          </ShortcutProvider>
         </SettingsProvider>
       </FakeContextProvider>,
     );
@@ -148,12 +166,49 @@ describe('RepairHistoryView', () => {
     render(
       <FakeContextProvider>
         <SettingsProvider>
-          <RepairHistoryView />
+          <ShortcutProvider>
+            <RepairHistoryView />
+          </ShortcutProvider>
         </SettingsProvider>
       </FakeContextProvider>,
     );
 
     expect(screen.queryByText('asset-only-id')).not.toBeInTheDocument();
     expect(screen.queryByText('0s')).not.toBeInTheDocument();
+  });
+
+  it('passes URL filters as AIP-160 filter to ListRepairHistory', () => {
+    mockUseRepairHistory.mockReturnValue({
+      data: {
+        items: [makeHistoryItem()],
+        totalSize: 1,
+        nextPageToken: '',
+      },
+      isPending: false,
+      isPlaceholderData: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+    });
+
+    render(
+      <FakeContextProvider
+        routerOptions={{
+          initialEntries: ['/?filters=model+%3D+%22barla%22'],
+        }}
+      >
+        <SettingsProvider>
+          <ShortcutProvider>
+            <RepairHistoryView />
+          </ShortcutProvider>
+        </SettingsProvider>
+      </FakeContextProvider>,
+    );
+
+    expect(mockUseRepairHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filter: '(model = "barla")',
+      }),
+    );
   });
 });
