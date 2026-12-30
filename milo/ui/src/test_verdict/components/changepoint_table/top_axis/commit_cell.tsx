@@ -101,6 +101,10 @@ export function CommitCell({ position }: CommitCellProps) {
     throw error;
   }
 
+  const commitTime = commit?.committer?.time
+    ? DateTime.fromISO(commit.committer.time)
+    : null;
+
   return (
     <HtmlTooltip
       placement="top"
@@ -124,9 +128,11 @@ export function CommitCell({ position }: CommitCellProps) {
                   Commit Time:
                 </td>
                 <td>
-                  <Timestamp
-                    datetime={DateTime.fromISO(commit.committer.time)}
-                  />
+                  {commitTime?.isValid ? (
+                    <Timestamp datetime={commitTime} />
+                  ) : (
+                    '-'
+                  )}
                 </td>
               </tr>
             </tbody>
@@ -156,10 +162,10 @@ export function CommitCell({ position }: CommitCellProps) {
           </Link>
         </Box>
         <Box className="commit-time">
-          {commit ? (
+          {commitTime?.isValid ? (
             // Do not use a <Timestamp /> here. If we display a tooltip, it's
             // better to display more commit metadata on the tooltip.
-            DateTime.fromISO(commit.committer.time).toFormat('MMM dd HH:mm')
+            commitTime.toFormat('MMM dd HH:mm')
           ) : (
             <></>
           )}

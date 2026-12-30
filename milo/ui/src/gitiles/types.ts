@@ -13,10 +13,23 @@
 // limitations under the License.
 
 import { DeepNonNullable } from '@/generic_libs/types';
-import { Commit } from '@/proto/go.chromium.org/luci/common/proto/git/commit.pb';
+import {
+  Commit,
+  Commit_User,
+} from '@/proto/go.chromium.org/luci/common/proto/git/commit.pb';
 import { LogResponse } from '@/proto/go.chromium.org/luci/common/proto/gitiles/gitiles.pb';
 
-export type OutputCommit = DeepNonNullable<Commit>;
+export type OutputCommitUser = Omit<DeepNonNullable<Commit_User>, 'time'> & {
+  readonly time: string | undefined;
+};
+
+export type OutputCommit = Omit<
+  DeepNonNullable<Commit>,
+  'author' | 'committer'
+> & {
+  readonly author: OutputCommitUser;
+  readonly committer: OutputCommitUser;
+};
 
 export interface OutputLogResponse extends LogResponse {
   readonly log: readonly OutputCommit[];

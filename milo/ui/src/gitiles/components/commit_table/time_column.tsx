@@ -32,29 +32,35 @@ export function TimeHeadCell() {
 
 export function TimeContentCell() {
   const commit = useCommit();
-  const commitTime = commit && DateTime.fromISO(commit.committer.time);
+  const commitTime = commit?.committer?.time
+    ? DateTime.fromISO(commit.committer.time)
+    : null;
 
   return (
     <TableCell sx={{ minWidth: '120px' }}>
-      {commitTime ? (
-        <Timestamp
-          datetime={commitTime}
-          // Use a more compact format to display the timestamp.
-          format={SHORT_TIME_FORMAT}
-          extraTimezones={{
-            // Use a more detailed format in the tooltip.
-            format: NUMERIC_TIME_FORMAT,
-            zones: [
-              // Add a local timezone to display the timestamp in local timezone
-              // with a more detailed format.
-              {
-                label: 'LOCAL',
-                zone: 'local',
-              },
-              ...DEFAULT_EXTRA_ZONE_CONFIGS,
-            ],
-          }}
-        />
+      {commit ? (
+        commitTime?.isValid ? (
+          <Timestamp
+            datetime={commitTime}
+            // Use a more compact format to display the timestamp.
+            format={SHORT_TIME_FORMAT}
+            extraTimezones={{
+              // Use a more detailed format in the tooltip.
+              format: NUMERIC_TIME_FORMAT,
+              zones: [
+                // Add a local timezone to display the timestamp in local timezone
+                // with a more detailed format.
+                {
+                  label: 'LOCAL',
+                  zone: 'local',
+                },
+                ...DEFAULT_EXTRA_ZONE_CONFIGS,
+              ],
+            }}
+          />
+        ) : (
+          '-'
+        )
       ) : (
         <Skeleton />
       )}

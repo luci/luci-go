@@ -43,7 +43,7 @@ export const RestUser = {
           const dt = DateTime.fromFormat(rest.time, format, {
             zone: 'UTC',
           });
-          if (dt.isValid) {
+          if (dt.isValid && dt.year >= 1 && dt.year <= 9999) {
             parsedTime = dt;
             break;
           }
@@ -52,8 +52,9 @@ export const RestUser = {
         }
       }
       if (!parsedTime) {
-        throw new Error(
-          `Failed to parse Gitiles rest.time "${rest.time}": expected format 'ccc LLL dd HH:mm:ss yyyy[ ZZZ]'.`,
+        // eslint-disable-next-line no-console
+        console.warn(
+          `Failed to parse Gitiles rest.time "${rest.time}"; leaving time unset.`,
         );
       }
     }

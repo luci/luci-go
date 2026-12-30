@@ -335,17 +335,55 @@ describe('RestUser', () => {
       expect(user.time).toBe('2026-05-20T23:10:55.000Z');
     });
 
-    it('should throw an error for unparsable formats', () => {
-      expect(() =>
-        RestUser.toProto({
+    it('should warn and leave time unset for unparsable formats', () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const user = RestUser.toProto({
           name: 'Author 2',
           email: 'author@chromium.org',
           time: 'Wed May 20 2026 16:10:55',
-        }),
-      ).toThrow(
-        'Failed to parse Gitiles rest.time "Wed May 20 2026 16:10:55": ' +
-          "expected format 'ccc LLL dd HH:mm:ss yyyy[ ZZZ]'.",
-      );
+        });
+        expect(user).toEqual({
+          name: 'Author 2',
+          email: 'author@chromium.org',
+          time: undefined,
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+          'Failed to parse Gitiles rest.time "Wed May 20 2026 16:10:55"; leaving time unset.',
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
+
+    it.each([
+      ['year 10000 with timezone', 'Sat Jan 01 00:00:00 10000 +0000'],
+      ['year 10000 without timezone', 'Sat Jan 01 00:00:00 10000'],
+      ['local year 9999 UTC year 10000', 'Fri Dec 31 23:59:59 9999 -1200'],
+      ['year 0000', 'Sat Jan 01 00:00:00 0000 +0000'],
+      ['local year 0001 UTC year 0000', 'Mon Jan 01 00:00:00 0001 +0100'],
+    ])(
+      'should warn and leave time unset for out-of-range timestamp (%s)',
+      (_label, rawTime) => {
+        const warnSpy = jest
+          .spyOn(console, 'warn')
+          .mockImplementation(() => {});
+        try {
+          const user = RestUser.toProto({
+            name: 'Future Author',
+            email: 'future@chromium.org',
+            time: rawTime,
+          });
+          expect(user).toEqual({
+            name: 'Future Author',
+            email: 'future@chromium.org',
+            time: undefined,
+          });
+          expect(warnSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          warnSpy.mockRestore();
+        }
+      },
+    );
   });
 });
