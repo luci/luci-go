@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"net/url"
 	"sort"
 	"strings"
@@ -276,9 +277,9 @@ func (ae *artifactExporter) exportArtifacts(ctx context.Context, invID invocatio
 	project, _ := realms.Split(inv.Realm)
 
 	// Query for checkpoints.
-	cps, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), project, string(invID), CheckpointProcessID)
+	cps, err := readCheckpoints(ctx, project, invID)
 	if err != nil {
-		return errors.Fmt("read all uniquifiers: %w", err)
+		return errors.Fmt("read checkpoints: %w", err)
 	}
 	if len(cps) > 0 {
 		logging.Infof(ctx, "Found %d checkpoints for invocation %v", len(cps), invID)
@@ -423,6 +424,30 @@ func (ae *artifactExporter) exportToBigQuery(ctx context.Context, rowC chan *Row
 	return nil
 }
 
+// readCheckpoints returns all checkpoint uniquifiers recorded for the given
+// invocation.
+func readCheckpoints(ctx context.Context, project string, invID invocations.ID) (map[string]bool, error) {
+	roCtx, cancel := span.ReadOnlyTransaction(ctx)
+	defer cancel()
+
+	cps, err := checkpoints.ReadAllUniquifiers(roCtx, project, invID.RowID(), CheckpointProcessID)
+	if err != nil {
+		return nil, errors.Fmt("read uniquifiers: %w", err)
+	}
+	// Also read checkpoints written under the legacy unhashed invocation ID so
+	// retries of partially exported invocations during rollout do not re-export
+	// already-checkpointed rows. Both keys are disjoint because RowID prepends
+	// an 8-hex-char SHA-256 prefix and colon, while valid invocation IDs do not.
+	// TODO(b/598484977): Remove this legacy read once CheckpointTTL (7 days) has
+	// elapsed after this change is rolled out.
+	legacyCps, err := checkpoints.ReadAllUniquifiers(roCtx, project, string(invID), CheckpointProcessID)
+	if err != nil {
+		return nil, errors.Fmt("read legacy uniquifiers: %w", err)
+	}
+	maps.Copy(cps, legacyCps)
+	return cps, nil
+}
+
 // createCheckPoints create CheckPoint in spanner for rows.
 // If an artifact has been fully exported, a row with the artifactUniquifier is created.
 // If only part of it has been exported, only those shardUniquifier will be exported.
@@ -444,8 +469,11 @@ func (ae *artifactExporter) createCheckPoints(ctx context.Context, rows []*Row) 
 		}
 
 		checkpointKey := checkpoints.Key{
-			Project:    bqrow.Project,
-			ResourceID: bqrow.InvocationId,
+			Project: bqrow.Project,
+			// Use RowID (hash-prefixed) instead of the raw invocation ID so
+			// monotonically increasing IDs (e.g. Swarming task IDs) do not
+			// hotspot the trailing key range of Checkpoints within a project.
+			ResourceID: invocations.ID(bqrow.InvocationId).RowID(),
 			ProcessID:  CheckpointProcessID,
 			Uniquifier: uniquifier,
 		}

@@ -42,6 +42,7 @@ import (
 	artifactcontenttest "go.chromium.org/luci/resultdb/internal/artifactcontent/testutil"
 	"go.chromium.org/luci/resultdb/internal/checkpoints"
 	"go.chromium.org/luci/resultdb/internal/config"
+	"go.chromium.org/luci/resultdb/internal/invocations"
 	"go.chromium.org/luci/resultdb/internal/testutil"
 	"go.chromium.org/luci/resultdb/internal/testutil/insert"
 	bqpb "go.chromium.org/luci/resultdb/proto/bq"
@@ -582,9 +583,9 @@ func TestExportArtifacts(t *testing.T) {
 			// a3 should not be exported again since it has checkpoint.
 			insert.Artifact("inv-1", "tr/testid/0", "a3", map[string]any{"ContentType": "text/html", "Size": "4", "RBECASHash": "deadbeef"}),
 			insert.Artifact("inv-1", "tr/testid/0", "a4", map[string]any{"ContentType": "text/html", "Size": "15000000", "RBECASHash": "hash4"}),
-			insert.Checkpoint(ctx, "testproject", "inv-1", CheckpointProcessID, "testid/0/a3"),
+			insert.Checkpoint(ctx, "testproject", invocations.ID("inv-1").RowID(), CheckpointProcessID, "testid/0/a3"),
 			// Only part of the a4 should be exported.
-			insert.Checkpoint(ctx, "testproject", "inv-1", CheckpointProcessID, "testid/0/a4/0"),
+			insert.Checkpoint(ctx, "testproject", invocations.ID("inv-1").RowID(), CheckpointProcessID, "testid/0/a4/0"),
 		)
 
 		testutil.MustApply(ctx, t, testutil.CombineMutations(
@@ -680,8 +681,8 @@ func TestExportArtifacts(t *testing.T) {
 			assert.Loosely(t, artifactExportCounter.Get(ctx, "testproject", "success"), should.Equal(3))
 			assert.Loosely(t, artifactInvocationCounter.Get(ctx, "testproject", "success"), should.Equal(1))
 
-			// Check that new checkpoints are created.
-			uqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "testproject", "inv-1", CheckpointProcessID)
+			// Check that new checkpoints are created under the hash-prefixed RowID.
+			uqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "testproject", invocations.ID("inv-1").RowID(), CheckpointProcessID)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, uqs, should.Resemble(map[string]bool{
 				"//a0":          true,
@@ -690,6 +691,9 @@ func TestExportArtifacts(t *testing.T) {
 				"testid/0/a4/0": true,
 				"testid/0/a4":   true,
 			}))
+			legacyUqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "testproject", "inv-1", CheckpointProcessID)
+			assert.NoErr(t, err)
+			assert.Loosely(t, legacyUqs, should.BeEmpty)
 		})
 	})
 }
@@ -749,14 +753,17 @@ func TestExportArtifactsToBigQuery(t *testing.T) {
 			}))
 
 			assert.Loosely(t, artifactExportCounter.Get(ctx, "project", "success"), should.Equal(3))
-			// Check that new checkpoints are created.
-			uqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "project", "inv", CheckpointProcessID)
+			// Check that new checkpoints are created under the hash-prefixed RowID.
+			uqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "project", invocations.ID("inv").RowID(), CheckpointProcessID)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, uqs, should.Resemble(map[string]bool{
 				"test/result/artifact0":   true,
 				"test/result/artifact1/0": true,
 				"test/result/artifact2/0": true,
 			}))
+			legacyUqs, err := checkpoints.ReadAllUniquifiers(span.Single(ctx), "project", "inv", CheckpointProcessID)
+			assert.NoErr(t, err)
+			assert.Loosely(t, legacyUqs, should.BeEmpty)
 		})
 	})
 }
@@ -861,6 +868,37 @@ func TestThrottleArtifacts(t *testing.T) {
 				ArtifactID: "artifact341", // Hash value 91
 			},
 		}))
+	})
+}
+
+func TestReadCheckpoints(t *testing.T) {
+	t.Run("merges hashed and legacy checkpoints", func(t *testing.T) {
+		ctx := testutil.SpannerTestContext(t)
+		invID := invocations.ID("inv-1")
+		testutil.MustApply(ctx, t,
+			insert.Checkpoint(ctx, "testproject", invID.RowID(), CheckpointProcessID, "testid/0/a0"),
+			insert.Checkpoint(ctx, "testproject", string(invID), CheckpointProcessID, "testid/0/a1"),
+			// Overlap across both keys and unrelated rows that should be ignored.
+			insert.Checkpoint(ctx, "testproject", string(invID), CheckpointProcessID, "testid/0/a0"),
+			insert.Checkpoint(ctx, "otherproject", invID.RowID(), CheckpointProcessID, "testid/0/other-proj"),
+			insert.Checkpoint(ctx, "testproject", invocations.ID("inv-2").RowID(), CheckpointProcessID, "testid/0/other-inv"),
+			insert.Checkpoint(ctx, "testproject", invID.RowID(), "other-process", "testid/0/other-proc"),
+		)
+
+		cps, err := readCheckpoints(ctx, "testproject", invID)
+		assert.NoErr(t, err)
+		assert.That(t, cps, should.Match(map[string]bool{
+			"testid/0/a0": true,
+			"testid/0/a1": true,
+		}))
+	})
+
+	t.Run("empty when no checkpoints exist", func(t *testing.T) {
+		ctx := testutil.SpannerTestContext(t)
+
+		cps, err := readCheckpoints(ctx, "testproject", invocations.ID("inv-missing"))
+		assert.NoErr(t, err)
+		assert.Loosely(t, cps, should.BeEmpty)
 	})
 }
 
