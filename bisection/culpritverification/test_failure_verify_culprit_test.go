@@ -75,6 +75,7 @@ func TestProcessTestFailureTask(t *testing.T) {
 	suspect := testutil.CreateSuspect(c, t, &testutil.SuspectCreationOption{
 		ParentKey: datastore.KeyForObj(c, nsa),
 		CommitID:  "3425",
+		Ref:       "refs/heads/main",
 	})
 	tf := testutil.CreateTestFailure(c, t, &testutil.TestFailureCreationOption{IsPrimary: true, Analysis: tfa})
 	gitilesResponse := model.ChangeLogResponse{

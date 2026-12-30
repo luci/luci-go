@@ -20,8 +20,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -33,6 +35,7 @@ import (
 
 	"go.chromium.org/luci/bisection/internal/buildbucket"
 	"go.chromium.org/luci/bisection/internal/config"
+	"go.chromium.org/luci/bisection/internal/gitiles"
 	"go.chromium.org/luci/bisection/model"
 	pb "go.chromium.org/luci/bisection/proto/v1"
 	"go.chromium.org/luci/bisection/testfailureanalysis"
@@ -64,17 +67,24 @@ func TriggerRerun(c context.Context, options *TriggerOptions) (*buildbucketpb.Bu
 		return nil, errors.Fmt("validate rerun options: %w", err)
 	}
 	logging.Infof(c, "triggerRerun with commit %s", options.GitilesCommit.Id)
-	properties, dimensions, err := getRerunPropertiesAndDimensions(c, options.SampleBuildID, options.Builder, options.ExtraProperties, options.ExtraDimensions)
+	properties, dimensions, sampleProject, err := getRerunPropertiesAndDimensions(c, options.SampleBuildID, options.Builder, options.ExtraProperties, options.ExtraDimensions)
 	if err != nil {
 		logging.Errorf(c, "Failed getRerunPropertiesAndDimension for build %d", options.SampleBuildID)
 		return nil, err
 	}
+	if err := config.ValidateGitilesCommit(sampleProject, options.GitilesCommit); err != nil {
+		return nil, errors.Fmt("validate rerun gitiles commit: %w", err)
+	}
+	// Normalize Host casing on a clone so downstream case-sensitive consumers
+	// (such as bot_update and bootstrapper) see the same host Gitiles verified.
+	gitilesCommit := proto.Clone(options.GitilesCommit).(*buildbucketpb.GitilesCommit)
+	gitilesCommit.Host = strings.ToLower(gitilesCommit.Host)
 	req := &buildbucketpb.ScheduleBuildRequest{
 		Builder:       options.Builder,
 		Properties:    properties,
 		Dimensions:    dimensions,
 		Tags:          getRerunTags(c, options.SampleBuildID),
-		GitilesCommit: options.GitilesCommit,
+		GitilesCommit: gitilesCommit,
 		Priority:      options.Priority,
 	}
 	build, err := buildbucket.ScheduleBuild(c, req)
@@ -99,7 +109,16 @@ func validateOptions(options *TriggerOptions) error {
 	if options.SampleBuildID == 0 {
 		return errors.New("sample build id must be specified")
 	}
-	return nil
+	if err := gitiles.ValidateHost(options.GitilesCommit.Host); err != nil {
+		return err
+	}
+	if err := gitiles.ValidateProject(options.GitilesCommit.Project); err != nil {
+		return err
+	}
+	if err := gitiles.ValidateCommitID(options.GitilesCommit.Id); err != nil {
+		return err
+	}
+	return gitiles.ValidateRef(options.GitilesCommit.Ref)
 }
 
 // getRerunTags returns the build bucket tags for the rerun build
@@ -113,9 +132,10 @@ func getRerunTags(c context.Context, bbid int64) []*buildbucketpb.StringPair {
 	}
 }
 
-// getRerunPropertiesAndDimensions returns the properties and dimensions for a rerun of a buildID.
+// getRerunPropertiesAndDimensions returns the properties, dimensions, and sample
+// project for a rerun of a buildID.
 // If the builder is a tester, the dimension will be derived from its parent build.
-func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilder *buildbucketpb.BuilderID, props map[string]any, dims map[string]string) (*structpb.Struct, []*buildbucketpb.RequestedDimension, error) {
+func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilder *buildbucketpb.BuilderID, props map[string]any, dims map[string]string) (*structpb.Struct, []*buildbucketpb.RequestedDimension, string, error) {
 	mask := &buildbucketpb.BuildMask{
 		Fields: &fieldmaskpb.FieldMask{
 			Paths: []string{"input.properties", "builder", "infra.swarming.task_dimensions", "infra.backend.task_dimensions"},
@@ -123,48 +143,48 @@ func getRerunPropertiesAndDimensions(c context.Context, bbid int64, targetBuilde
 	}
 	build, err := buildbucket.GetBuild(c, bbid, mask)
 	if err != nil {
-		return nil, nil, errors.Fmt("failed to get properties for build %d: %w", bbid, err)
+		return nil, nil, "", errors.Fmt("failed to get properties for build %d: %w", bbid, err)
 	}
 	sampleBuilder := build.GetBuilder()
 	sampleProject := sampleBuilder.GetProject()
 	targetProject := targetBuilder.GetProject()
 	if !config.IsRerunBuilderProjectAllowed(sampleProject, targetProject) {
-		return nil, nil, errors.Fmt("sample build %d in project %q is not allowed to trigger rerun on builder in project %q", bbid, sampleProject, targetProject)
+		return nil, nil, "", errors.Fmt("sample build %d in project %q is not allowed to trigger rerun on builder in project %q", bbid, sampleProject, targetProject)
 	}
 
 	// Derive static builder properties ($bootstrap/properties, $build/chromium_tests_builder_config,
 	// and builder_group) from Buildbucket's trusted BuilderConfig rather than copied from the sample build's input properties.
 	builderItem, err := buildbucket.GetBuilder(c, sampleBuilder)
 	if err != nil {
-		return nil, nil, errors.Fmt("failed to get builder config for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
+		return nil, nil, "", errors.Fmt("failed to get builder config for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
 	}
 	builderProps, err := getBuilderConfigProperties(builderItem.GetConfig())
 	if err != nil {
-		return nil, nil, errors.Fmt("failed to parse builder config properties for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
+		return nil, nil, "", errors.Fmt("failed to parse builder config properties for %s/%s/%s: %w", sampleProject, sampleBuilder.GetBucket(), sampleBuilder.GetBuilder(), err)
 	}
 
 	properties, err := getRerunProperties(c, sampleBuilder, builderProps, targetBuilder, props)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	parentBuildIDStr, found := build.GetInput().GetProperties().GetFields()["parent_build_id"]
 
 	// If builder is not a tester, return the dimension derived by this build.
 	if !found {
 		dimens := getRerunDimensions(c, build, dims)
-		return properties, dimens, nil
+		return properties, dimens, sampleProject, nil
 	}
 	parentBuildID, err := strconv.Atoi(parentBuildIDStr.GetStringValue())
 	if err != nil {
-		return nil, nil, errors.Fmt("parse parent_build_id %s: %w", parentBuildIDStr, err)
+		return nil, nil, "", errors.Fmt("parse parent_build_id %s: %w", parentBuildIDStr, err)
 	}
 	// If builder is a tester, return the dimension derived by the parent build.
 	parentBuild, err := buildbucket.GetBuild(c, int64(parentBuildID), mask)
 	if err != nil {
-		return nil, nil, errors.Fmt("failed to get properties for parent build %d: %w", int64(parentBuildID), err)
+		return nil, nil, "", errors.Fmt("failed to get properties for parent build %d: %w", int64(parentBuildID), err)
 	}
 	dimens := getRerunDimensions(c, parentBuild, dims)
-	return properties, dimens, nil
+	return properties, dimens, sampleProject, nil
 }
 
 // getBuilderConfigProperties parses the static properties from a Buildbucket

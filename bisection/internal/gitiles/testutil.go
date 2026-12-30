@@ -16,17 +16,43 @@ package gitiles
 
 import (
 	"context"
+	"fmt"
+	"strings"
 )
 
 type MockedGitilesClient struct {
-	Data map[string]string // Data for MockedGitilesClient to return
+	Data   map[string]string // Data for MockedGitilesClient to return
+	Errors map[string]error  // Errors for MockedGitilesClient to return
 }
 
 func (cl *MockedGitilesClient) sendRequest(c context.Context, url string, params map[string]string) (string, error) {
+	if err := validateRequestURL(url); err != nil {
+		return "", err
+	}
+	if err, ok := cl.Errors[url]; ok {
+		return "", err
+	}
 	if val, ok := cl.Data[url]; ok {
 		return val, nil
 	}
+	// Fail closed for unmocked ref and ancestry lookups so tests must register
+	// expected refs and reachable commits explicitly.
+	if strings.Contains(url, "/+refs/") {
+		return "", nil
+	}
 	return `{"logs":[]}`, nil
+}
+
+// MockBranchAncestry returns mock Gitiles responses resolving ref to tipOID and
+// marking each listed commit as reachable from ref.
+func MockBranchAncestry(repoURL, ref, tipOID string, commits ...string) map[string]string {
+	data := map[string]string{
+		fmt.Sprintf("%s/+%s", repoURL, ref): fmt.Sprintf("%s %s\n", tipOID, ref),
+	}
+	for _, commit := range commits {
+		data[getChangeLogsUrl(repoURL, tipOID, commit)] = ")]}'\n{\"log\":[]}"
+	}
+	return data
 }
 
 func MockedGitilesClientContext(c context.Context, data map[string]string) context.Context {

@@ -358,11 +358,13 @@ func TestAnalyze(t *testing.T) {
 			LastPassed: &bbpb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
+				Ref:     "refs/heads/main",
 				Id:      "12345",
 			},
 			FirstFailed: &bbpb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
+				Ref:     "refs/heads/main",
 				Id:      "23456",
 			},
 		}

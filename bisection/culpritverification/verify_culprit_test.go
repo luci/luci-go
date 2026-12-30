@@ -178,6 +178,7 @@ func TestVerifySuspect(t *testing.T) {
 			GitilesCommit: bbpb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
+				Ref:     "refs/heads/main",
 				Id:      "3425",
 			},
 		}
@@ -306,6 +307,7 @@ func TestVerifySuspect(t *testing.T) {
 			GitilesCommit: bbpb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
+				Ref:     "refs/heads/main",
 				Id:      "3425",
 			},
 			ActionDetails: model.ActionDetails{
@@ -336,6 +338,7 @@ func TestVerifySuspect(t *testing.T) {
 			GitilesCommit: bbpb.GitilesCommit{
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
+				Ref:     "refs/heads/main",
 				Id:      "3425",
 			},
 		}

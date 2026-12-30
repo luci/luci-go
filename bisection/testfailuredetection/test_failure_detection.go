@@ -24,6 +24,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
@@ -33,6 +34,7 @@ import (
 	"go.chromium.org/luci/server/tq"
 
 	"go.chromium.org/luci/bisection/internal/config"
+	"go.chromium.org/luci/bisection/internal/gitiles"
 	"go.chromium.org/luci/bisection/internal/lucianalysis"
 	"go.chromium.org/luci/bisection/model"
 	configpb "go.chromium.org/luci/bisection/proto/config"
@@ -122,6 +124,17 @@ func Run(ctx context.Context, client analysisClient, task *tpb.TestFailureDetect
 	bundles := []*model.TestFailureBundle{}
 	skippedBundleLogLines := []string{}
 	for _, g := range groups {
+		if g.Ref == nil || g.Ref.Gitiles == nil ||
+			!g.Ref.Gitiles.Host.Valid || !g.Ref.Gitiles.Project.Valid || !g.Ref.Gitiles.Ref.Valid {
+			logging.Warningf(ctx, "Skipping test failure group for project %q: missing Gitiles ref", task.Project)
+			continue
+		}
+		gitilesRef := g.Ref.Gitiles
+		if err := config.ValidateGitilesRef(task.Project, gitilesRef.Host.String(), gitilesRef.Project.String(), gitilesRef.Ref.String()); err != nil {
+			logging.Warningf(ctx, "Skipping test failure group for project %q with invalid Gitiles ref (%q, %q, %q): %v",
+				task.Project, gitilesRef.Host.String(), gitilesRef.Project.String(), gitilesRef.Ref.String(), err)
+			continue
+		}
 		bundle, err := newTestFailureBundle(task.Project, g)
 		if err != nil {
 			return errors.Fmt("new test failure bundle: %w", err)
@@ -187,6 +200,9 @@ func Run(ctx context.Context, client analysisClient, task *tpb.TestFailureDetect
 
 	testFailureAnalysis, err := prepareFailureAnalysis(ctx, client, bestBundle)
 	if err != nil {
+		if transient.Tag.In(err) {
+			return errors.Fmt("prepare failure analysis: %w", err)
+		}
 		// If there is a failure in preparing, in particular, in reading build info,
 		// we should store the analysis, so subsequent runs will not consider this
 		// test failure again.
@@ -305,6 +321,36 @@ func prepareFailureAnalysis(ctx context.Context, client analysisClient, bundle *
 	buildInfo, err := client.ReadBuildInfo(ctx, tf)
 	if err != nil {
 		return nil, errors.Fmt("read build info: %w", err)
+	}
+	if err := gitiles.ValidateCommitID(buildInfo.StartCommitHash); err != nil {
+		return nil, errors.Fmt("invalid start commit hash: %w", err)
+	}
+	if err := gitiles.ValidateCommitID(buildInfo.EndCommitHash); err != nil {
+		return nil, errors.Fmt("invalid end commit hash: %w", err)
+	}
+	gitilesRef := tf.Ref.GetGitiles()
+	if gitilesRef == nil {
+		return nil, errors.New("no gitiles info in primary failure")
+	}
+	// prepareFailureAnalysis runs only on the selected bundle, so checking
+	// ancestry here avoids Gitiles RPCs for skipped or unselected groups.
+	startCommit := &buildbucketpb.GitilesCommit{
+		Host:    gitilesRef.Host,
+		Project: gitilesRef.Project,
+		Ref:     gitilesRef.Ref,
+		Id:      buildInfo.StartCommitHash,
+	}
+	if err := gitiles.VerifyCommitInRef(ctx, startCommit); err != nil {
+		return nil, errors.Fmt("verify start commit in ref: %w", err)
+	}
+	endCommit := &buildbucketpb.GitilesCommit{
+		Host:    gitilesRef.Host,
+		Project: gitilesRef.Project,
+		Ref:     gitilesRef.Ref,
+		Id:      buildInfo.EndCommitHash,
+	}
+	if err := gitiles.VerifyCommitInRef(ctx, endCommit); err != nil {
+		return nil, errors.Fmt("verify end commit in ref: %w", err)
 	}
 	testFailureAnalysis := &model.TestFailureAnalysis{
 		Project:          tf.Project,

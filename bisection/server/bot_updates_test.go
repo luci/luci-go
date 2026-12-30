@@ -319,7 +319,7 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 				GitilesCommit: bbpb.GitilesCommit{
 					Host:    "chromium.googlesource.com",
 					Project: "chromium/src",
-					Ref:     "ref",
+					Ref:     "refs/heads/main",
 					Id:      "commit5",
 				},
 				Status:             pb.RerunStatus_RERUN_STATUS_IN_PROGRESS,
@@ -337,7 +337,7 @@ func TestUpdateAnalysisProgress(t *testing.T) {
 				GitilesCommit: &bbpb.GitilesCommit{
 					Host:    "chromium.googlesource.com",
 					Project: "chromium/src",
-					Ref:     "ref",
+					Ref:     "refs/heads/main",
 					Id:      "commit5",
 				},
 				RerunResult: &pb.RerunResult{

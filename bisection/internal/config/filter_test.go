@@ -18,6 +18,7 @@ import (
 	"context"
 	"testing"
 
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/gae/impl/memory"
@@ -180,4 +181,59 @@ func TestIsSupportedCompileProjectBucket(t *testing.T) {
 	assert.Loosely(t, IsSupportedCompileProjectBucket("chromium", "official"), should.BeFalse)
 	assert.Loosely(t, IsSupportedCompileProjectBucket("dawn", "try"), should.BeFalse)
 	assert.Loosely(t, IsSupportedCompileProjectBucket("attacker", "ci"), should.BeFalse)
+}
+
+func TestValidateGitilesRef(t *testing.T) {
+	t.Parallel()
+
+	assert.NoErr(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/heads/main"))
+	assert.NoErr(t, ValidateGitilesRef("chrome", "chromium.googlesource.com", "chromium/src", "refs/heads/main"))
+	assert.NoErr(t, ValidateGitilesRef("chrome", "chromium.googlesource.com", "chromium/src", "refs/branch-heads/7922"))
+	assert.NoErr(t, ValidateGitilesRef("chrome", "chromium.googlesource.com", "chromium/src", "refs/tags/150.0.7000.1"))
+	assert.NoErr(t, ValidateGitilesRef("dawn", "dawn.googlesource.com", "dawn", "refs/heads/main"))
+
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/branch-heads/6778"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/tags/v1.0"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/tags/150.0.7000.1"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/heads/main2"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/heads/main/x"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/changes/45/12345/1"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chrome", "chromium.googlesource.com", "chromium/src", "refs/changes/45/12345/1"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chrome", "chromium.googlesource.com", "chromium/src", "refs/branch-heads/"), "invalid gitiles ref")
+	assert.ErrIsLike(t, ValidateGitilesRef("turquoise", "fuchsia.googlesource.com", "integration", "refs/heads/main"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "chromium.googlesource.com", "chromium/src", "refs/heads/main\u2028refs/changes/1/2/3"), "invalid gitiles ref")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "attacker.example.com", "chromium/src", "refs/heads/main"), "unsupported gitiles host")
+	assert.ErrIsLike(t, ValidateGitilesRef("chromium", "dawn.googlesource.com", "dawn", "refs/heads/main"), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesRef("unknown", "chromium.googlesource.com", "chromium/src", "refs/heads/main"), "is not allowed for project")
+
+	assert.NoErr(t, ValidateGitilesCommit("chrome", &buildbucketpb.GitilesCommit{
+		Host:    "chromium.googlesource.com",
+		Project: "chromium/src",
+		Ref:     "refs/tags/150.0.7000.1",
+		Id:      "abc123",
+	}))
+	assert.ErrIsLike(t, ValidateGitilesCommit("chromium", &buildbucketpb.GitilesCommit{
+		Host:    "chromium.googlesource.com",
+		Project: "chromium/src",
+		Id:      "abc123",
+	}), "invalid gitiles ref")
+	assert.ErrIsLike(t, ValidateGitilesCommit("chromium", nil), "must not be nil")
+	assert.ErrIsLike(t, ValidateGitilesCommit("chromium", &buildbucketpb.GitilesCommit{
+		Host:    "chromium.googlesource.com",
+		Project: "chromium/src",
+		Ref:     "refs/tags/150.0.7000.1",
+		Id:      "abc123",
+	}), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesCommit("chrome", &buildbucketpb.GitilesCommit{
+		Host:    "chromium.googlesource.com",
+		Project: "chromium/src",
+		Ref:     "refs/changes/45/12345/1",
+		Id:      "abc123",
+	}), "is not allowed for project")
+	assert.ErrIsLike(t, ValidateGitilesCommit("chromium", &buildbucketpb.GitilesCommit{
+		Host:    "chromium.googlesource.com",
+		Project: "chromium/src",
+		Ref:     "refs/heads/main",
+		Id:      "--bad-commit",
+	}), "invalid gitiles commit ID")
 }

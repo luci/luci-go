@@ -39,8 +39,26 @@ var repoURLRe = regexp.MustCompile(`https://([a-zA-Z0-9.\-]+)/(.+)`)
 // If shouldIncludeLastPass is true, the result should also include the last pass revision.
 // The result will be in descending order of recency (i.e. first failed revision at index 0).
 func GetChangeLogs(c context.Context, rr *pb.RegressionRange, shouldIncludeLastPass bool) ([]*model.ChangeLog, error) {
-	if rr.LastPassed.Host != rr.FirstFailed.Host || rr.LastPassed.Project != rr.FirstFailed.Project {
+	if rr == nil || rr.LastPassed == nil || rr.FirstFailed == nil {
+		return nil, errors.New("regression range and its commits must not be nil")
+	}
+	if !strings.EqualFold(rr.LastPassed.Host, rr.FirstFailed.Host) || rr.LastPassed.Project != rr.FirstFailed.Project {
 		return nil, fmt.Errorf("RepoURL for last pass and first failed commits must be same, but aren't: %v and %v", rr.LastPassed, rr.FirstFailed)
+	}
+	if err := gitiles.ValidateHost(rr.LastPassed.Host); err != nil {
+		return nil, err
+	}
+	if err := gitiles.ValidateHost(rr.FirstFailed.Host); err != nil {
+		return nil, err
+	}
+	if err := gitiles.ValidateProject(rr.FirstFailed.Project); err != nil {
+		return nil, err
+	}
+	if err := gitiles.ValidateCommitID(rr.LastPassed.Id); err != nil {
+		return nil, fmt.Errorf("invalid last passed commit ID: %w", err)
+	}
+	if err := gitiles.ValidateCommitID(rr.FirstFailed.Id); err != nil {
+		return nil, fmt.Errorf("invalid first failed commit ID: %w", err)
 	}
 	repoURL := gitiles.GetRepoUrl(c, rr.FirstFailed)
 	lastPassID := rr.LastPassed.Id

@@ -1157,7 +1157,7 @@ func TestScheduleNewRerun(t *testing.T) {
 			Id:      "commit0",
 			Host:    "chromium.googlesource.com",
 			Project: "chromium/src",
-			Ref:     "ref",
+			Ref:     "refs/heads/main",
 		}))
 		assert.Loosely(t, suspects[0].ParentAnalysis, should.Match(datastore.KeyForObj(ctx, nsa)))
 		assert.Loosely(t, suspects[0].Type, should.Equal(model.SuspectType_NthSection))
@@ -1342,7 +1342,7 @@ func setupTestAnalysisForTesting(ctx context.Context, t testing.TB, numTest int)
 					Gitiles: &pb.GitilesRef{
 						Host:    "chromium.googlesource.com",
 						Project: "chromium/src",
-						Ref:     "ref",
+						Ref:     "refs/heads/main",
 					},
 				},
 			},
@@ -1458,7 +1458,7 @@ func mockBuildBucket(mc *buildbucket.MockedClient, withBotID bool) {
 				Host:    "chromium.googlesource.com",
 				Project: "chromium/src",
 				Id:      "commit1",
-				Ref:     "ref",
+				Ref:     "refs/heads/main",
 			},
 			Properties: &structpb.Struct{
 				Fields: map[string]*structpb.Value{

@@ -38,6 +38,15 @@ var MockedGitilesClientKey = "mocked gitiles client"
 // GetChangeLogs gets a list of ChangeLogs in revision range by batch.
 // The changelogs contain revisions in (startRevision, endRevision]
 func GetChangeLogs(c context.Context, repoUrl string, startRevision string, endRevision string) ([]*model.ChangeLog, error) {
+	if err := ValidateRepoURL(repoUrl); err != nil {
+		return nil, err
+	}
+	if err := ValidateRevision(startRevision); err != nil {
+		return nil, fmt.Errorf("invalid start revision: %w", err)
+	}
+	if err := ValidateRevision(endRevision); err != nil {
+		return nil, fmt.Errorf("invalid end revision: %w", err)
+	}
 	changeLogs := []*model.ChangeLog{}
 	gitilesClient := GetClient(c)
 	for {
@@ -75,9 +84,109 @@ func GetChangeLogs(c context.Context, repoUrl string, startRevision string, endR
 		if resp.Next == "" { // No more revision
 			break
 		}
+		if err := ValidateRevision(resp.Next); err != nil {
+			return nil, fmt.Errorf("invalid pagination token %q: %w", resp.Next, err)
+		}
 		endRevision = resp.Next // Gitiles returns the most recent revision first
 	}
 	return changeLogs, nil
+}
+
+// VerifyCommitInRef checks via Gitiles that commit.Id is reachable from the
+// exact ref commit.Ref. Callers must enforce per-project ref allowlists first.
+func VerifyCommitInRef(c context.Context, commit *buildbucketpb.GitilesCommit) error {
+	if commit == nil {
+		return fmt.Errorf("gitiles commit must not be nil")
+	}
+	if err := ValidateHost(commit.Host); err != nil {
+		return err
+	}
+	if err := ValidateProject(commit.Project); err != nil {
+		return err
+	}
+	if err := ValidateCommitID(commit.Id); err != nil {
+		return err
+	}
+	if err := ValidateRef(commit.Ref); err != nil {
+		return err
+	}
+	// Resolve commit.Ref to its exact object ID first. Passing a ref containing
+	// '/' straight into +log/<ref>..<id> lets Gitiles split on an existing ref
+	// prefix (e.g. refs/heads/main/x) and treat the remainder as a path filter,
+	// returning an empty log for any commit.Id.
+	repoURL := GetRepoUrl(c, commit)
+	gitilesClient := GetClient(c)
+	refOID, err := resolveExactRef(c, gitilesClient, repoURL, commit.Ref)
+	if err != nil {
+		return fmt.Errorf("resolve ref %q: %w", commit.Ref, err)
+	}
+	// Querying +log/<refOID>..<id> returns commits reachable from <id> that are
+	// not reachable from <refOID>, so an empty log proves <id> is an ancestor of
+	// commit.Ref. Non-transient 404 errors are intentionally not retried here so
+	// nonexistent or unresolvable commits fail fast.
+	queryURL := getChangeLogsUrl(repoURL, refOID, commit.Id)
+	params := map[string]string{"n": "1", "format": "json"}
+	var data string
+	err = retry.Retry(c, transient.Only(retry.Default), func() error {
+		var err error
+		data, err = gitilesClient.sendRequest(c, queryURL, params)
+		return err
+	}, retry.LogCallback(c, "gitiles.VerifyCommitInRef"))
+	if err != nil {
+		return fmt.Errorf("verify commit %q in ref %q: %w", commit.Id, commit.Ref, err)
+	}
+	data = strings.TrimPrefix(data, ")]}'\n")
+	resp := &model.ChangeLogResponse{}
+	if err := json.Unmarshal([]byte(data), resp); err != nil {
+		return fmt.Errorf("failed to unmarshal gitiles ancestry response: %w", err)
+	}
+	if resp.Log == nil {
+		return fmt.Errorf("gitiles ancestry response missing log field for commit %q in ref %q", commit.Id, commit.Ref)
+	}
+	if len(resp.Log) > 0 || resp.Next != "" {
+		return fmt.Errorf("commit %q is not reachable from ref %q in %s", commit.Id, commit.Ref, repoURL)
+	}
+	return nil
+}
+
+// resolveExactRef resolves a full Git ref name to its exact hex object ID via
+// Gitiles RefServlet, failing if the ref does not exist as an exact entry.
+func resolveExactRef(c context.Context, client Client, repoURL, ref string) (string, error) {
+	// Use format=text because it emits full ref names ("<oid> <ref>"), avoiding
+	// format=json prefix-stripping ambiguity on directory prefixes.
+	queryURL := fmt.Sprintf("%s/+%s", repoURL, ref)
+	params := map[string]string{"format": "text"}
+	var data string
+	err := retry.Retry(c, transient.Only(retry.Default), func() error {
+		var err error
+		data, err = client.sendRequest(c, queryURL, params)
+		return err
+	}, retry.LogCallback(c, "gitiles.resolveExactRef"))
+	if err != nil {
+		return "", err
+	}
+	var resolved string
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, " ")
+		if len(fields) != 2 || fields[1] != ref {
+			continue
+		}
+		if !objectIDPattern.MatchString(fields[0]) {
+			return "", fmt.Errorf("invalid object ID %q for ref %q in %s", fields[0], ref, repoURL)
+		}
+		if resolved != "" && resolved != fields[0] {
+			return "", fmt.Errorf("conflicting object IDs for ref %q in %s", ref, repoURL)
+		}
+		resolved = fields[0]
+	}
+	if resolved == "" {
+		return "", fmt.Errorf("ref %q not found in %s", ref, repoURL)
+	}
+	return resolved, nil
 }
 
 // GetChangeLogsForSingleRevision returns the change log for a single revision
@@ -117,7 +226,7 @@ func GetClient(c context.Context) Client {
 }
 
 func GetRepoUrl(c context.Context, commit *buildbucketpb.GitilesCommit) string {
-	return fmt.Sprintf("https://%s/%s", commit.Host, commit.Project)
+	return fmt.Sprintf("https://%s/%s", strings.ToLower(commit.Host), commit.Project)
 }
 
 // getChangeLogsUrl generates a URL for change logs in (startRevision, endRevision]
@@ -127,6 +236,15 @@ func getChangeLogsUrl(repoUrl string, startRevision string, endRevision string) 
 
 // DownloadFile downloads a file from Gitiles and decodes the base64 content.
 func DownloadFile(c context.Context, repoUrl string, revision string, path string) (string, error) {
+	if err := ValidateRepoURL(repoUrl); err != nil {
+		return "", err
+	}
+	if err := ValidateRevision(revision); err != nil {
+		return "", err
+	}
+	if err := validateGitilesPath(path, false); err != nil {
+		return "", err
+	}
 	gitilesClient := GetClient(c)
 	url := fmt.Sprintf("%s/+/%s/%s", repoUrl, revision, path)
 	params := map[string]string{
@@ -162,6 +280,15 @@ type TreeResponse struct {
 
 // GetDirectoryTree downloads a directory's tree from Gitiles and returns the filenames of files (blobs) within it.
 func GetDirectoryTree(c context.Context, repoUrl string, revision string, dirPath string) ([]string, error) {
+	if err := ValidateRepoURL(repoUrl); err != nil {
+		return nil, err
+	}
+	if err := ValidateRevision(revision); err != nil {
+		return nil, err
+	}
+	if err := validateGitilesPath(dirPath, true); err != nil {
+		return nil, err
+	}
 	gitilesClient := GetClient(c)
 	url := fmt.Sprintf("%s/+/%s/%s", repoUrl, revision, dirPath)
 	params := map[string]string{
@@ -199,8 +326,11 @@ type Client interface {
 
 type GitilesClient struct{}
 
-func (cl *GitilesClient) sendRequest(c context.Context, url string, params map[string]string) (string, error) {
-	req, err := http.NewRequest("GET", url, nil)
+func (cl *GitilesClient) sendRequest(c context.Context, rawURL string, params map[string]string) (string, error) {
+	if err := validateRequestURL(rawURL); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return "", err
 	}

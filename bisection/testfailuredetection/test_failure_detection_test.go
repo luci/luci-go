@@ -26,6 +26,7 @@ import (
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/clock/testclock"
+	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -36,6 +37,7 @@ import (
 	"go.chromium.org/luci/server/tq/tqtesting"
 
 	"go.chromium.org/luci/bisection/internal/config"
+	"go.chromium.org/luci/bisection/internal/gitiles"
 	"go.chromium.org/luci/bisection/internal/lucianalysis"
 	"go.chromium.org/luci/bisection/model"
 	configpb "go.chromium.org/luci/bisection/proto/config"
@@ -151,14 +153,14 @@ func TestFailureDetection(t *testing.T) {
 			analysisClient := &fakeLUCIAnalysisClient{
 				testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
 				buildInfoByProject: map[string]lucianalysis.BuildInfo{
-					"testProject": {
+					"chromium": {
 						BuildID:         1,
 						StartCommitHash: "startCommitHash",
 						EndCommitHash:   "endCommitHash",
 					},
 				},
 				failureByProject: map[string]map[lucianalysis.TestVerdictKey]*lucianalysis.TestFailure{
-					"testProject": {
+					"chromium": {
 						// Failure info for primary test variant (testID, varianthash3)
 						{TestID: "testID", VariantHash: "varianthash3", RefHash: "testRefHash"}: {
 							TestID:              bqString("testID"),
@@ -172,7 +174,7 @@ func TestFailureDetection(t *testing.T) {
 				},
 			}
 			task := &tpb.TestFailureDetectionTask{
-				Project: "testProject",
+				Project: "chromium",
 			}
 			verify := func(selectedGroup *lucianalysis.BuilderRegressionGroup, redundancyScore float64) {
 				t.Helper()
@@ -185,7 +187,7 @@ func TestFailureDetection(t *testing.T) {
 				// Verify TestFailures are saved.
 				var primaryFailureKey *datastore.Key
 				for i, tv := range selectedGroup.TestVariants {
-					testFailureDB, err := datastoreutil.GetTestFailures(ctx, "testProject", tv.TestID.String(), selectedGroup.RefHash.String(), tv.VariantHash.String())
+					testFailureDB, err := datastoreutil.GetTestFailures(ctx, "chromium", tv.TestID.String(), selectedGroup.RefHash.String(), tv.VariantHash.String())
 					assert.Loosely(t, err, should.BeNil)
 					assert.Loosely(t, testFailureDB, should.HaveLength(1))
 					if i == 0 {
@@ -209,7 +211,7 @@ func TestFailureDetection(t *testing.T) {
 				assert.Loosely(t, err, should.BeNil)
 				expected := &model.TestFailureAnalysis{
 					ID:               resultsTask.AnalysisId,
-					Project:          "testProject",
+					Project:          "chromium",
 					Bucket:           "bucket",
 					Builder:          "builder",
 					TestFailure:      primaryFailureKey,
@@ -229,13 +231,14 @@ func TestFailureDetection(t *testing.T) {
 		t.Run("send the most recent test failure", func(t *testing.T) {
 			ctx, analysisClient, verify := setup(t)
 			selectedGroup := fakeBuilderRegressionGroup("testID", "varianthash3", 200, 201, time.Unix(3600*24*100, 0))
-			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 100, 101, time.Unix(3600*24*99, 0)),
 				selectedGroup,
 				fakeBuilderRegressionGroup("testID", "varianthash2", 99, 101, time.Unix(3600*24*99, 0)),
 			}
 			// Existing test failure.
 			failureInDB := fakeTestFailure(101, "testID", "varianthash4")
+			failureInDB.Project = "chromium"
 			failureInDB.RegressionStartPosition = 201
 			failureInDB.RegressionEndPosition = 202
 			assert.Loosely(t, datastore.Put(ctx, failureInDB), should.BeNil)
@@ -247,13 +250,14 @@ func TestFailureDetection(t *testing.T) {
 		t.Run("send the least redundant test failure when recency is the same", func(t *testing.T) {
 			ctx, analysisClient, verify := setup(t)
 			selectedGroup := fakeBuilderRegressionGroup("testID", "varianthash3", 200, 201, time.Unix(3600*24*100, 0))
-			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 100, 101, time.Unix(3600*24*100, 0)),
 				selectedGroup,
 				fakeBuilderRegressionGroup("testID", "varianthash2", 99, 101, time.Unix(3600*24*100, 0)),
 			}
 			// Existing test failure.
 			failureInDB := fakeTestFailure(101, "testID", "varianthash4")
+			failureInDB.Project = "chromium"
 			failureInDB.RegressionStartPosition = 99
 			failureInDB.RegressionEndPosition = 101
 			assert.Loosely(t, datastore.Put(ctx, failureInDB), should.BeNil)
@@ -270,7 +274,7 @@ func TestFailureDetection(t *testing.T) {
 			analysisClient := &fakeLUCIAnalysisClient{
 				testFailuresByProject: map[string][]*lucianalysis.BuilderRegressionGroup{},
 				buildInfoByProject: map[string]lucianalysis.BuildInfo{
-					"testProject": {
+					"chromium": {
 						BuildID:         1,
 						StartCommitHash: "startCommitHash",
 						EndCommitHash:   "endCommitHash",
@@ -278,7 +282,7 @@ func TestFailureDetection(t *testing.T) {
 				},
 			}
 			task := &tpb.TestFailureDetectionTask{
-				Project: "testProject",
+				Project: "chromium",
 			}
 			return ctx, skdr, analysisClient, task
 		}
@@ -292,11 +296,12 @@ func TestFailureDetection(t *testing.T) {
 
 		t.Run("all groups are redundant", func(t *testing.T) {
 			ctx, skdr, analysisClient, task := setup(t)
-			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup("testID", "varianthash", 99, 100, time.Unix(0, 0)),
 			}
 			// Existing test failure.
 			failureInDB := fakeTestFailure(101, "testID", "varianthash")
+			failureInDB.Project = "chromium"
 			failureInDB.RegressionStartPosition = 100
 			failureInDB.RegressionEndPosition = 102
 			assert.Loosely(t, datastore.Put(ctx, failureInDB), should.BeNil)
@@ -307,9 +312,145 @@ func TestFailureDetection(t *testing.T) {
 			assert.Loosely(t, len(skdr.Tasks().Payloads()), should.BeZero)
 		})
 
+		t.Run("skips groups with unallowed gitiles host, project, or ref", func(t *testing.T) {
+			t.Parallel()
+			ctx, skdr, analysisClient, task := setup(t)
+
+			badRefGroup := fakeBuilderRegressionGroup("testIDBadRef", "v1", 99, 100, time.Unix(3600*24*100, 0))
+			badRefGroup.Ref.Gitiles.Ref = bqString("refs/changes/45/12345/1")
+
+			badHostGroup := fakeBuilderRegressionGroup("testIDBadHost", "v2", 99, 100, time.Unix(3600*24*100, 0))
+			badHostGroup.Ref.Gitiles.Host = bqString("attacker.example.com")
+
+			badProjectGroup := fakeBuilderRegressionGroup("testIDBadProj", "v3", 99, 100, time.Unix(3600*24*100, 0))
+			badProjectGroup.Ref.Gitiles.Project = bqString("unallowed/repo")
+
+			nilRefGroup := fakeBuilderRegressionGroup("testIDNilRef", "v5", 99, 100, time.Unix(3600*24*100, 0))
+			nilRefGroup.Ref = nil
+
+			nilGitilesGroup := fakeBuilderRegressionGroup("testIDNilGitiles", "v6", 99, 100, time.Unix(3600*24*100, 0))
+			nilGitilesGroup.Ref = &lucianalysis.Ref{}
+
+			nullFieldGroup := fakeBuilderRegressionGroup("testIDNullField", "v7", 99, 100, time.Unix(3600*24*100, 0))
+			nullFieldGroup.Ref.Gitiles.Ref = bigquery.NullString{Valid: false}
+
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				badRefGroup,
+				badHostGroup,
+				badProjectGroup,
+				nilRefGroup,
+				nilGitilesGroup,
+				nullFieldGroup,
+			}
+
+			err := Run(ctx, analysisClient, task)
+			assert.NoErr(t, err)
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(0))
+
+			validGroup := fakeBuilderRegressionGroup("testIDValid", "v4", 99, 100, time.Unix(3600*24*99, 0))
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				badRefGroup,
+				validGroup,
+			}
+			err = Run(ctx, analysisClient, task)
+			assert.NoErr(t, err)
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(1))
+		})
+
+		t.Run("rejects malformed commit hashes from build info", func(t *testing.T) {
+			t.Parallel()
+			ctx, skdr, analysisClient, task := setup(t)
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				fakeBuilderRegressionGroup("testIDBadCommit", "v1", 99, 100, time.Unix(3600*24*100, 0)),
+			}
+			analysisClient.buildInfoByProject["chromium"] = lucianalysis.BuildInfo{
+				BuildID:         123,
+				StartCommitHash: "validstart",
+				EndCommitHash:   "bad..commit",
+			}
+
+			err := Run(ctx, analysisClient, task)
+			assert.ErrIsLike(t, err, "invalid end commit hash")
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(0))
+		})
+
+		t.Run("rejects commit not reachable from ref", func(t *testing.T) {
+			t.Parallel()
+			const tipOID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			ctx, skdr, analysisClient, task := setup(t)
+			ctx = gitiles.MockedGitilesClientContext(ctx, map[string]string{
+				"https://chromium.googlesource.com/chromium/src/+refs/heads/main":               tipOID + " refs/heads/main\n",
+				"https://chromium.googlesource.com/chromium/src/+log/" + tipOID + "..start123":  ")]}'\n{\"log\":[]}",
+				"https://chromium.googlesource.com/chromium/src/+log/" + tipOID + "..badstart":  ")]}'\n{\"log\":[{\"commit\":\"badstart\"}]}",
+				"https://chromium.googlesource.com/chromium/src/+log/" + tipOID + "..unmerged1": ")]}'\n{\"log\":[{\"commit\":\"unmerged1\"}]}",
+			})
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				fakeBuilderRegressionGroup("testIDUnmergedEnd", "v1", 99, 100, time.Unix(3600*24*100, 0)),
+			}
+			analysisClient.buildInfoByProject["chromium"] = lucianalysis.BuildInfo{
+				BuildID:         123,
+				StartCommitHash: "start123",
+				EndCommitHash:   "unmerged1",
+			}
+
+			err := Run(ctx, analysisClient, task)
+			assert.ErrIsLike(t, err, "verify end commit in ref")
+			assert.ErrIsLike(t, err, "not reachable from ref")
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(0))
+
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				fakeBuilderRegressionGroup("testIDUnmergedStart", "v1", 99, 100, time.Unix(3600*24*100, 0)),
+			}
+			analysisClient.buildInfoByProject["chromium"] = lucianalysis.BuildInfo{
+				BuildID:         124,
+				StartCommitHash: "badstart",
+				EndCommitHash:   "unmerged1",
+			}
+			err = Run(ctx, analysisClient, task)
+			assert.ErrIsLike(t, err, "verify start commit in ref")
+			assert.ErrIsLike(t, err, "not reachable from ref")
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(0))
+		})
+
+		t.Run("transient gitiles error does not save insufficient data", func(t *testing.T) {
+			ctx, skdr, analysisClient, task := setup(t)
+			tc := clock.Get(ctx).(testclock.TestClock)
+			tc.SetTimerCallback(func(d time.Duration, _ clock.Timer) {
+				tc.Add(d)
+			})
+			transientCtx := context.WithValue(ctx, gitiles.MockedGitilesClientKey, &gitiles.MockedGitilesClient{
+				Errors: map[string]error{
+					"https://chromium.googlesource.com/chromium/src/+refs/heads/main": transient.Tag.Apply(errors.New("Bad response code: 503")),
+				},
+			})
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
+				fakeBuilderRegressionGroup("testIDTransientGitiles", "v1", 99, 100, time.Unix(3600*24*100, 0)),
+			}
+
+			err := Run(transientCtx, analysisClient, task)
+			assert.ErrIsLike(t, err, "verify start commit in ref")
+			assert.That(t, transient.Tag.In(err), should.BeTrue)
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(0))
+
+			analyses, err := datastore.RunQuery[*model.TestFailureAnalysis](ctx, datastore.NewQuery("TestFailureAnalysis")).AsSlice()
+			assert.NoErr(t, err)
+			assert.That(t, len(analyses), should.Equal(0))
+			tfs, err := datastore.RunQuery[*model.TestFailure](ctx, datastore.NewQuery("TestFailure")).AsSlice()
+			assert.NoErr(t, err)
+			assert.That(t, len(tfs), should.Equal(0))
+
+			// A subsequent retry once Gitiles recovers should process the regression.
+			assert.NoErr(t, Run(ctx, analysisClient, task))
+			analyses, err = datastore.RunQuery[*model.TestFailureAnalysis](ctx, datastore.NewQuery("TestFailureAnalysis")).AsSlice()
+			assert.NoErr(t, err)
+			assert.That(t, len(analyses), should.Equal(1))
+			assert.That(t, analyses[0].Status, should.Equal(pb.AnalysisStatus_CREATED))
+			assert.That(t, len(skdr.Tasks().Payloads()), should.Equal(1))
+		})
+
 		t.Run("insufficient data", func(t *testing.T) {
 			ctx, skdr, analysisClient, task := setup(t)
-			analysisClient.testFailuresByProject["testProject"] = []*lucianalysis.BuilderRegressionGroup{
+			analysisClient.testFailuresByProject["chromium"] = []*lucianalysis.BuilderRegressionGroup{
 				fakeBuilderRegressionGroup(insufficientDataTestID, "varianthash", 99, 100, time.Unix(1689343797, 0)),
 			}
 
@@ -329,7 +470,7 @@ func TestFailureDetection(t *testing.T) {
 
 			assert.Loosely(t, analyses[0], should.Match(&model.TestFailureAnalysis{
 				ID:               analyses[0].ID,
-				Project:          "testProject",
+				Project:          "chromium",
 				CreateTime:       time.Unix(10000, 0).UTC(),
 				Status:           pb.AnalysisStatus_INSUFFICENTDATA,
 				RunStatus:        pb.AnalysisRunStatus_ENDED,
@@ -340,7 +481,7 @@ func TestFailureDetection(t *testing.T) {
 
 			assert.Loosely(t, tfs[0], should.Match(&model.TestFailure{
 				ID:          tfs[0].ID,
-				Project:     "testProject",
+				Project:     "chromium",
 				TestID:      insufficientDataTestID,
 				VariantHash: "varianthash",
 				Variant: &pb.Variant{
@@ -354,9 +495,9 @@ func TestFailureDetection(t *testing.T) {
 				Ref: &pb.SourceRef{
 					System: &pb.SourceRef_Gitiles{
 						Gitiles: &pb.GitilesRef{
-							Host:    "testHost",
-							Project: "testProject",
-							Ref:     "testRef",
+							Host:    "chromium.googlesource.com",
+							Project: "chromium/src",
+							Ref:     "refs/heads/main",
 						},
 					},
 				},
@@ -420,9 +561,9 @@ func fakeBuilderRegressionGroup(primaryTestID, primaryVariantHash string, start,
 		RefHash: bqString("testRefHash"),
 		Ref: &lucianalysis.Ref{
 			Gitiles: &lucianalysis.Gitiles{
-				Host:    bqString("testHost"),
-				Project: bqString("testProject"),
-				Ref:     bqString("testRef"),
+				Host:    bqString("chromium.googlesource.com"),
+				Project: bqString("chromium/src"),
+				Ref:     bqString("refs/heads/main"),
 			},
 		},
 		RegressionStartPosition: bigquery.NullInt64{Int64: start, Valid: true},
@@ -480,8 +621,15 @@ func setupTestingContext(t testing.TB) (context.Context, *tqtesting.Scheduler) {
 	projectCfg.TestAnalysisConfig.FailureIngestionFilter = &configpb.FailureIngestionFilter{
 		ExcludedBuckets: []string{"try", "findit", "reviver"},
 	}
-	cfg := map[string]*configpb.ProjectConfig{"testProject": projectCfg}
+	cfg := map[string]*configpb.ProjectConfig{"chromium": projectCfg}
 	assert.Loosely(t, config.SetTestProjectConfig(ctx, cfg), should.BeNil, truth.LineContext())
 	datastore.GetTestable(ctx).Consistent(true)
+	ctx = gitiles.MockedGitilesClientContext(ctx, gitiles.MockBranchAncestry(
+		"https://chromium.googlesource.com/chromium/src",
+		"refs/heads/main",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"startCommitHash",
+		"endCommitHash",
+	))
 	return tq.TestingContext(txndefer.FilterRDS(ctx), nil)
 }

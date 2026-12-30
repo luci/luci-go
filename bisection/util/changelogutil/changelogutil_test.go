@@ -18,11 +18,13 @@ import (
 	"context"
 	"testing"
 
+	bbpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
 	"go.chromium.org/luci/bisection/internal/gitiles"
 	"go.chromium.org/luci/bisection/model"
+	pb "go.chromium.org/luci/bisection/proto/v1"
 )
 
 func TestParseRollURL(t *testing.T) {
@@ -275,4 +277,47 @@ func TestIsRevert(t *testing.T) {
 	assert.Loosely(t, IsRevert("Revert: Roll Skia"), should.BeTrue)
 	assert.Loosely(t, IsRevert("Roll Skia"), should.BeFalse)
 	assert.Loosely(t, IsRevert("Fix bug"), should.BeFalse)
+}
+
+func TestGetChangeLogsValidation(t *testing.T) {
+	t.Parallel()
+	c := gitiles.MockedGitilesClientContext(context.Background(), nil)
+
+	_, err := GetChangeLogs(c, nil, false)
+	assert.ErrIsLike(t, err, "must not be nil")
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed: &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/src", Id: "rev1"},
+	}, false)
+	assert.ErrIsLike(t, err, "must not be nil")
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed:  &bbpb.GitilesCommit{Host: "CHROMIUM.googlesource.com", Project: "chromium/src", Id: "rev1"},
+		FirstFailed: &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/src", Id: "rev2"},
+	}, true)
+	assert.NoErr(t, err)
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed:  &bbpb.GitilesCommit{Host: "chromium.google\u017fource.com", Project: "chromium/src", Id: "rev1"},
+		FirstFailed: &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/src", Id: "rev2"},
+	}, false)
+	assert.ErrIsLike(t, err, "unsupported gitiles host")
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed:  &bbpb.GitilesCommit{Host: "attacker.example.com", Project: "chromium/src", Id: "rev1"},
+		FirstFailed: &bbpb.GitilesCommit{Host: "attacker.example.com", Project: "chromium/src", Id: "rev2"},
+	}, false)
+	assert.ErrIsLike(t, err, "unsupported gitiles host")
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed:  &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/../secret", Id: "rev1"},
+		FirstFailed: &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/../secret", Id: "rev2"},
+	}, false)
+	assert.ErrIsLike(t, err, "invalid path segment")
+
+	_, err = GetChangeLogs(c, &pb.RegressionRange{
+		LastPassed:  &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/src", Id: "rev1?x=1"},
+		FirstFailed: &bbpb.GitilesCommit{Host: "chromium.googlesource.com", Project: "chromium/src", Id: "rev2"},
+	}, false)
+	assert.ErrIsLike(t, err, "invalid last passed commit ID")
 }

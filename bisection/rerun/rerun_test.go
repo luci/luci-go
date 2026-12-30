@@ -163,8 +163,9 @@ func TestRerun(t *testing.T) {
 			"id": "bot-12345",
 		}
 
-		props, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, extraProps, extraDimens)
+		props, dimens, sampleProject, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, extraProps, extraDimens)
 		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, sampleProject, should.Equal("chromium"))
 		assert.Loosely(t, props, should.Match(&structpb.Struct{
 			Fields: map[string]*structpb.Value{
 				"builder_group":  structpb.NewStringValue("buildergroup1"),
@@ -221,7 +222,7 @@ func TestRerun(t *testing.T) {
 		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(spoofedBuild, nil).Times(1)
 		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil).Times(1)
 
-		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		props, _, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, props, should.Match(&structpb.Struct{
 			Fields: map[string]*structpb.Value{
@@ -242,7 +243,7 @@ func TestRerun(t *testing.T) {
 		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).Times(1)
 		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("builder not found")).Times(1)
 
-		_, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		_, _, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.ErrLike("failed to get builder config"))
 	})
 
@@ -262,7 +263,7 @@ func TestRerun(t *testing.T) {
 			},
 		}, nil).Times(1)
 
-		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		props, _, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, props.GetFields()["builder_group"].GetStringValue(), should.Equal("legacy-group"))
 		assert.Loosely(t, props.GetFields()["$bootstrap/properties"].GetStructValue().GetFields()["bs_key_1"].GetStringValue(), should.Equal("legacy_val"))
@@ -273,7 +274,7 @@ func TestRerun(t *testing.T) {
 		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).AnyTimes()
 		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil).Times(1)
 
-		_, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		_, dimens, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
 			{
@@ -300,7 +301,7 @@ func TestRerun(t *testing.T) {
 			f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(parentBuild, nil),
 		)
 
-		_, dimens, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		_, dimens, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, dimens, should.Match([]*bbpb.RequestedDimension{
 			{
@@ -331,8 +332,9 @@ func TestRerun(t *testing.T) {
 			},
 		}, nil).Times(1)
 
-		props, _, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
+		props, _, sampleProject, err := getRerunPropertiesAndDimensions(f.c, 1234, f.targetBuilderID, nil, nil)
 		assert.Loosely(t, err, should.BeNil)
+		assert.That(t, sampleProject, should.Equal("dawn"))
 		assert.Loosely(t, props.GetFields(), should.NotContainKey("$bootstrap/properties"))
 		assert.Loosely(t, props.GetFields()["$build/chromium_tests_builder_config"], should.Match(structpb.NewStructValue(f.builderConfig)))
 	})
@@ -369,6 +371,143 @@ func TestRerun(t *testing.T) {
 			SampleBuildID: 1234,
 		})
 		assert.Loosely(t, err, should.ErrLike(`sample build 1234 in project "attacker-project" is not allowed to trigger rerun on builder in project "chromium"`))
+	})
+
+	t.Run("disallowed gitiles host, project, or ref is rejected before scheduling", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.res, nil).AnyTimes()
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).Return(f.builderItemRes, nil).AnyTimes()
+		f.mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		_, err := TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Id:      "rev1",
+				Ref:     "refs/changes/45/12345/1",
+			},
+			SampleBuildID: 1234,
+		})
+		assert.ErrIsLike(t, err, "is not allowed for project")
+
+		_, err = TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "attacker.example.com",
+				Project: "chromium/src",
+				Id:      "rev1",
+				Ref:     "refs/heads/main",
+			},
+			SampleBuildID: 1234,
+		})
+		assert.ErrIsLike(t, err, "unsupported gitiles host")
+
+		_, err = TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "unallowed/repo",
+				Id:      "rev1",
+				Ref:     "refs/heads/main",
+			},
+			SampleBuildID: 1234,
+		})
+		assert.ErrIsLike(t, err, "is not allowed for project")
+
+		_, err = TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Id:      "rev1",
+				Ref:     "",
+			},
+			SampleBuildID: 1234,
+		})
+		assert.ErrIsLike(t, err, "invalid gitiles ref")
+	})
+
+	t.Run("schedules commit with lowercased host and enforces per-project allowed refs", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		chromeBuilder := &bbpb.BuilderID{
+			Project: "chrome",
+			Bucket:  f.targetBuilderID.Bucket,
+			Builder: f.targetBuilderID.Builder,
+		}
+		chromeRes := &bbpb.Build{
+			Builder: chromeBuilder,
+			Input:   f.res.Input,
+		}
+		chromeBuilderItem := &bbpb.BuilderItem{
+			Id:     chromeBuilder,
+			Config: f.builderItemRes.Config,
+		}
+		f.mc.Client.EXPECT().GetBuild(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *bbpb.GetBuildRequest, _ ...any) (*bbpb.Build, error) {
+				if req.GetId() == 5678 {
+					return chromeRes, nil
+				}
+				return f.res, nil
+			},
+		).Times(3)
+		f.mc.BuildersClient.EXPECT().GetBuilder(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *bbpb.GetBuilderRequest, _ ...any) (*bbpb.BuilderItem, error) {
+				if req.GetId().GetProject() == "chrome" {
+					return chromeBuilderItem, nil
+				}
+				return f.builderItemRes, nil
+			},
+		).Times(3)
+
+		var scheduled []*bbpb.GitilesCommit
+		f.mc.Client.EXPECT().ScheduleBuild(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req *bbpb.ScheduleBuildRequest, _ ...any) (*bbpb.Build, error) {
+				scheduled = append(scheduled, req.GetGitilesCommit())
+				return &bbpb.Build{Id: 999}, nil
+			},
+		).Times(2)
+
+		inputCommit := &bbpb.GitilesCommit{
+			Host:    "CHROMIUM.googlesource.com",
+			Project: "chromium/src",
+			Id:      "rev1",
+			Ref:     "refs/heads/main",
+		}
+		_, err := TriggerRerun(f.c, &TriggerOptions{
+			Builder:       f.targetBuilderID,
+			GitilesCommit: inputCommit,
+			SampleBuildID: 1234,
+		})
+		assert.NoErr(t, err)
+		assert.That(t, inputCommit.Host, should.Equal("CHROMIUM.googlesource.com"))
+		assert.That(t, scheduled[0].Host, should.Equal("chromium.googlesource.com"))
+
+		_, err = TriggerRerun(f.c, &TriggerOptions{
+			Builder: chromeBuilder,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Id:      "rev2",
+				Ref:     "refs/tags/150.0.7000.1",
+			},
+			SampleBuildID: 5678,
+		})
+		assert.NoErr(t, err)
+
+		_, err = TriggerRerun(f.c, &TriggerOptions{
+			Builder: f.targetBuilderID,
+			GitilesCommit: &bbpb.GitilesCommit{
+				Host:    "chromium.googlesource.com",
+				Project: "chromium/src",
+				Id:      "rev2",
+				Ref:     "refs/tags/150.0.7000.1",
+			},
+			SampleBuildID: 1234,
+		})
+		assert.ErrIsLike(t, err, "is not allowed for project")
 	})
 }
 
