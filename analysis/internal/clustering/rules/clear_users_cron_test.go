@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/span"
@@ -27,86 +26,87 @@ import (
 )
 
 func TestClearRuleUsers(t *testing.T) {
-	ftt.Run(`With Spanner Test Database`, t, func(t *ftt.Test) {
+	t.Run(`Rules older than 30 days should have their CreationUser cleared`, func(t *testing.T) {
 		ctx := testutil.IntegrationTestContext(t)
+		expectedRule := NewRule(101).
+			WithCreateTime(time.Now().AddDate(0, 0, -31)).
+			WithCreateUser("user@example.com").
+			Build()
+		err := SetForTesting(ctx, t, []*Entry{expectedRule})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Rules older than 30 days should have their CreationUser cleared`, func(t *ftt.Test) {
-			expectedRule := NewRule(101).
-				WithCreateTime(time.Now().AddDate(0, 0, -31)).
-				WithCreateUser("user@example.com").
-				Build()
-			err := SetForTesting(ctx, t, []*Entry{expectedRule})
-			assert.Loosely(t, err, should.BeNil)
+		rows, err := clearCreationUserColumn(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rows, should.Equal(1))
 
-			rows, err := clearCreationUserColumn(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rows, should.Equal(1))
+		rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rule.CreateUser, should.BeEmpty)
+	})
 
-			rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rule.CreateUser, should.BeEmpty)
-		})
+	t.Run(`Rules created less than 30 days ago should not change`, func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		expectedRule := NewRule(101).
+			WithCreateTime(time.Now()).
+			WithCreateUser("user@example.com").
+			Build()
+		err := SetForTesting(ctx, t, []*Entry{expectedRule})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Rules created less than 30 days ago should not change`, func(t *ftt.Test) {
-			expectedRule := NewRule(101).
-				WithCreateTime(time.Now()).
-				WithCreateUser("user@example.com").
-				Build()
-			err := SetForTesting(ctx, t, []*Entry{expectedRule})
-			assert.Loosely(t, err, should.BeNil)
+		rows, err := clearCreationUserColumn(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rows, should.BeZero)
+	})
 
-			rows, err := clearCreationUserColumn(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rows, should.BeZero)
-		})
+	t.Run(`Rules with auditable updates more than 30 days ago have their LastAuditableUpdateUser cleared`, func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		expectedRule := NewRule(101).
+			WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -31)).
+			WithLastAuditableUpdateUser("user@example.com").
+			Build()
+		err := SetForTesting(ctx, t, []*Entry{expectedRule})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Rules with auditable updates more than 30 days ago have their LastAuditableUpdateUser cleared`, func(t *ftt.Test) {
-			expectedRule := NewRule(101).
-				WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -31)).
-				WithLastAuditableUpdateUser("user@example.com").
-				Build()
-			err := SetForTesting(ctx, t, []*Entry{expectedRule})
-			assert.Loosely(t, err, should.BeNil)
+		rows, err := clearLastUpdatedUserColumn(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rows, should.Equal(1))
 
-			rows, err := clearLastUpdatedUserColumn(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rows, should.Equal(1))
+		rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rule.LastAuditableUpdateUser, should.BeEmpty)
+	})
 
-			rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rule.LastAuditableUpdateUser, should.BeEmpty)
-		})
+	t.Run(`Rules with auditable updates less than 30 days ago should not change`, func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		expectedRule := NewRule(101).
+			WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -29)).
+			WithLastAuditableUpdateUser("user@example.com").
+			Build()
+		err := SetForTesting(ctx, t, []*Entry{expectedRule})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`Rules with auditable updates less than 30 days ago should not change`, func(t *ftt.Test) {
-			expectedRule := NewRule(101).
-				WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -29)).
-				WithLastAuditableUpdateUser("user@example.com").
-				Build()
-			err := SetForTesting(ctx, t, []*Entry{expectedRule})
-			assert.Loosely(t, err, should.BeNil)
+		rows, err := clearLastUpdatedUserColumn(ctx)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rows, should.BeZero)
+	})
 
-			rows, err := clearLastUpdatedUserColumn(ctx)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rows, should.BeZero)
-		})
+	t.Run(`ClearRulesUsers clears both LastAuditableUpdateUser and CreationUser`, func(t *testing.T) {
+		ctx := testutil.IntegrationTestContext(t)
+		expectedRule := NewRule(101).
+			WithCreateTime(time.Now().AddDate(0, 0, -31)).
+			WithCreateUser("user@example.com").
+			WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -31)).
+			WithLastAuditableUpdateUser("user@example.com").
+			Build()
+		err := SetForTesting(ctx, t, []*Entry{expectedRule})
+		assert.Loosely(t, err, should.BeNil)
 
-		t.Run(`ClearRulesUsers clears both LastAuditableUpdateUser and CreationUser`, func(t *ftt.Test) {
-			expectedRule := NewRule(101).
-				WithCreateTime(time.Now().AddDate(0, 0, -31)).
-				WithCreateUser("user@example.com").
-				WithLastAuditableUpdateTime(time.Now().AddDate(0, 0, -31)).
-				WithLastAuditableUpdateUser("user@example.com").
-				Build()
-			err := SetForTesting(ctx, t, []*Entry{expectedRule})
-			assert.Loosely(t, err, should.BeNil)
+		err = ClearRulesUsers(ctx)
+		assert.Loosely(t, err, should.BeNil)
 
-			err = ClearRulesUsers(ctx)
-			assert.Loosely(t, err, should.BeNil)
-
-			rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, rule.CreateUser, should.BeEmpty)
-			assert.Loosely(t, rule.LastAuditableUpdateUser, should.BeEmpty)
-		})
+		rule, err := Read(span.Single(ctx), testProject, expectedRule.RuleID)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, rule.CreateUser, should.BeEmpty)
+		assert.Loosely(t, rule.LastAuditableUpdateUser, should.BeEmpty)
 	})
 }

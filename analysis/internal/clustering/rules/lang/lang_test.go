@@ -19,14 +19,14 @@ import (
 	"strings"
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestRules(t *testing.T) {
-	ftt.Run(`Syntax Parsing`, t, func(t *ftt.Test) {
-		parse := func(input string) error {
+	t.Run(`Syntax Parsing`, func(t *testing.T) {
+		parse := func(t *testing.T, input string) error {
+			t.Helper()
 			expr, err := Parse(input)
 			if err != nil {
 				assert.Loosely(t, expr, should.BeNil)
@@ -35,7 +35,7 @@ func TestRules(t *testing.T) {
 			}
 			return err
 		}
-		t.Run(`Valid inputs`, func(t *ftt.Test) {
+		t.Run(`Valid inputs`, func(t *testing.T) {
 			validInputs := []string{
 				`false`,
 				`true`,
@@ -80,10 +80,10 @@ func TestRules(t *testing.T) {
 				`test = "arc.Boot" AND failure_reason.kind = "CRASH" AND ANY_LIKE(failure_reason.errors.message, "%failed%")`,
 			}
 			for _, v := range validInputs {
-				assert.Loosely(t, parse(v), should.BeNil)
+				assert.Loosely(t, parse(t, v), should.BeNil)
 			}
 		})
-		t.Run(`Invalid inputs`, func(t *ftt.Test) {
+		t.Run(`Invalid inputs`, func(t *testing.T) {
 			invalidInputs := []string{
 				`'' = 'foo'`,                                      // Uses single quotes.
 				`"" = "\xff"`,                                     // Illegal Unicode string.
@@ -144,12 +144,13 @@ func TestRules(t *testing.T) {
 				`ANY_REGEXP_CONTAINS(failure_reason.errors.message, "[")`,    // invalid regex in ANY_REGEXP_CONTAINS.
 			}
 			for _, v := range invalidInputs {
-				assert.Loosely(t, parse(v), should.NotBeNil)
+				assert.Loosely(t, parse(t, v), should.NotBeNil)
 			}
 		})
 	})
-	ftt.Run(`Semantics`, t, func(t *ftt.Test) {
-		eval := func(input string, failure Failure) bool {
+	t.Run(`Semantics`, func(t *testing.T) {
+		eval := func(t *testing.T, input string, failure Failure) bool {
+			t.Helper()
 			eval, err := Parse(input)
 			assert.Loosely(t, err, should.BeNil)
 			return eval.eval(failure)
@@ -182,174 +183,175 @@ func TestRules(t *testing.T) {
 				"dbus.go:50",
 			},
 		}
-		t.Run(`String Expression`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`test = "tast.arc.Boot"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`test = "tast.arc.Boot"`, dbus), should.BeFalse)
-			assert.Loosely(t, eval(`test = test`, dbus), should.BeTrue)
+		t.Run(`String Expression`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `test = "tast.arc.Boot"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `test = "tast.arc.Boot"`, dbus), should.BeFalse)
+			assert.Loosely(t, eval(t, `test = test`, dbus), should.BeTrue)
 			escaping := Failure{
 				Test: "\a\b\f\n\r\t\v\"\101\x42\u0042\U00000042",
 			}
-			assert.Loosely(t, eval(`test = "\a\b\f\n\r\t\v\"\101\x42\u0042\U00000042"`, escaping), should.BeTrue)
-			assert.Loosely(t, eval(`variant.os = "linux"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`variant.os = "windows"`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`variant.arch = "x86"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`variant.missing = ""`, boot), should.BeTrue)  // Missing variant keys return empty string.
-			assert.Loosely(t, eval(`variant.os = "linux"`, dbus), should.BeFalse) // Nil variant map returns empty string.
+			assert.Loosely(t, eval(t, `test = "\a\b\f\n\r\t\v\"\101\x42\u0042\U00000042"`, escaping), should.BeTrue)
+			assert.Loosely(t, eval(t, `variant.os = "linux"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `variant.os = "windows"`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `variant.arch = "x86"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `variant.missing = ""`, boot), should.BeTrue)  // Missing variant keys return empty string.
+			assert.Loosely(t, eval(t, `variant.os = "linux"`, dbus), should.BeFalse) // Nil variant map returns empty string.
 		})
-		t.Run(`Failure Kind`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`failure_reason.kind = "CRASH"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind = "TIMEOUT"`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`failure_reason.kind != "TIMEOUT"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind <> "TIMEOUT"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind IN ("CRASH", "TIMEOUT")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind IN ("ORDINARY", "TIMEOUT")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`failure_reason.kind NOT IN ("ORDINARY", "TIMEOUT")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind LIKE "CR%"`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`REGEXP_CONTAINS(failure_reason.kind, "^(CRASH|TIMEOUT)$")`, boot), should.BeTrue)
+		t.Run(`Failure Kind`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `failure_reason.kind = "CRASH"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind = "TIMEOUT"`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `failure_reason.kind != "TIMEOUT"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind <> "TIMEOUT"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind IN ("CRASH", "TIMEOUT")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind IN ("ORDINARY", "TIMEOUT")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `failure_reason.kind NOT IN ("ORDINARY", "TIMEOUT")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind LIKE "CR%"`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `REGEXP_CONTAINS(failure_reason.kind, "^(CRASH|TIMEOUT)$")`, boot), should.BeTrue)
 
 			emptyKind := Failure{}
-			assert.Loosely(t, eval(`failure_reason.kind = ""`, emptyKind), should.BeTrue)
-			assert.Loosely(t, eval(`failure_reason.kind = "CRASH"`, emptyKind), should.BeFalse)
+			assert.Loosely(t, eval(t, `failure_reason.kind = ""`, emptyKind), should.BeTrue)
+			assert.Loosely(t, eval(t, `failure_reason.kind = "CRASH"`, emptyKind), should.BeFalse)
 		})
-		t.Run(`Boolean Constants`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`TRUE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`tRue`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`FALSE`, boot), should.BeFalse)
+		t.Run(`Boolean Constants`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `TRUE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `tRue`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `FALSE`, boot), should.BeFalse)
 		})
-		t.Run(`Boolean Item`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`(((TRUE)))`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`(FALSE)`, boot), should.BeFalse)
+		t.Run(`Boolean Item`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `(((TRUE)))`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `(FALSE)`, boot), should.BeFalse)
 		})
-		t.Run(`Boolean Predicate`, func(t *ftt.Test) {
-			t.Run(`Comp`, func(t *ftt.Test) {
-				assert.Loosely(t, eval(`test = "tast.arc.Boot"`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test = "tast.arc.Boot"`, dbus), should.BeFalse)
-				assert.Loosely(t, eval(`test <> "tast.arc.Boot"`, boot), should.BeFalse)
-				assert.Loosely(t, eval(`test <> "tast.arc.Boot"`, dbus), should.BeTrue)
-				assert.Loosely(t, eval(`test != "tast.arc.Boot"`, boot), should.BeFalse)
-				assert.Loosely(t, eval(`test != "tast.arc.Boot"`, dbus), should.BeTrue)
+		t.Run(`Boolean Predicate`, func(t *testing.T) {
+			t.Run(`Comp`, func(t *testing.T) {
+				assert.Loosely(t, eval(t, `test = "tast.arc.Boot"`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test = "tast.arc.Boot"`, dbus), should.BeFalse)
+				assert.Loosely(t, eval(t, `test <> "tast.arc.Boot"`, boot), should.BeFalse)
+				assert.Loosely(t, eval(t, `test <> "tast.arc.Boot"`, dbus), should.BeTrue)
+				assert.Loosely(t, eval(t, `test != "tast.arc.Boot"`, boot), should.BeFalse)
+				assert.Loosely(t, eval(t, `test != "tast.arc.Boot"`, dbus), should.BeTrue)
 			})
-			t.Run(`Negatable`, func(t *ftt.Test) {
-				assert.Loosely(t, eval(`test NOT LIKE "tast.arc.%"`, boot), should.BeFalse)
-				assert.Loosely(t, eval(`test NOT LIKE "tast.arc.%"`, dbus), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "tast.arc.%"`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "tast.arc.%"`, dbus), should.BeFalse)
+			t.Run(`Negatable`, func(t *testing.T) {
+				assert.Loosely(t, eval(t, `test NOT LIKE "tast.arc.%"`, boot), should.BeFalse)
+				assert.Loosely(t, eval(t, `test NOT LIKE "tast.arc.%"`, dbus), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "tast.arc.%"`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "tast.arc.%"`, dbus), should.BeFalse)
 			})
-			t.Run(`Like`, func(t *ftt.Test) {
-				assert.Loosely(t, eval(`test LIKE "tast.arc.%"`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "tast.arc.%"`, dbus), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "arc.%"`, boot), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE ".Boot"`, boot), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "%arc.%"`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "%.Boot"`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "tast.%.Boot"`, boot), should.BeTrue)
+			t.Run(`Like`, func(t *testing.T) {
+				assert.Loosely(t, eval(t, `test LIKE "tast.arc.%"`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "tast.arc.%"`, dbus), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "arc.%"`, boot), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE ".Boot"`, boot), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "%arc.%"`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "%.Boot"`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "tast.%.Boot"`, boot), should.BeTrue)
 
 				escapeTest := Failure{
 					Test: "a\\.+*?()|[]{}^$a",
 				}
-				assert.Loosely(t, eval(`test LIKE "\\\\.+*?()|[]{}^$a"`, escapeTest), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$"`, escapeTest), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$a"`, escapeTest), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$_"`, escapeTest), should.BeTrue)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$%"`, escapeTest), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "\\\\.+*?()|[]{}^$a"`, escapeTest), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$"`, escapeTest), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$a"`, escapeTest), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$_"`, escapeTest), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$%"`, escapeTest), should.BeTrue)
 
 				escapeTest2 := Failure{
 					Test: "a\\.+*?()|[]{}^$_",
 				}
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$\\_"`, escapeTest), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$\\_"`, escapeTest2), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$\\_"`, escapeTest), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$\\_"`, escapeTest2), should.BeTrue)
 
 				escapeTest3 := Failure{
 					Test: "a\\.+*?()|[]{}^$%",
 				}
 
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$\\%"`, escapeTest), should.BeFalse)
-				assert.Loosely(t, eval(`test LIKE "a\\\\.+*?()|[]{}^$\\%"`, escapeTest3), should.BeTrue)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$\\%"`, escapeTest), should.BeFalse)
+				assert.Loosely(t, eval(t, `test LIKE "a\\\\.+*?()|[]{}^$\\%"`, escapeTest3), should.BeTrue)
 
 				escapeTest4 := Failure{
 					Reason: "a\nb",
 				}
-				assert.Loosely(t, eval(`reason LIKE "a"`, escapeTest4), should.BeFalse)
-				assert.Loosely(t, eval(`reason LIKE "%"`, escapeTest4), should.BeTrue)
-				assert.Loosely(t, eval(`reason LIKE "a%b"`, escapeTest4), should.BeTrue)
-				assert.Loosely(t, eval(`reason LIKE "a_b"`, escapeTest4), should.BeTrue)
+				assert.Loosely(t, eval(t, `reason LIKE "a"`, escapeTest4), should.BeFalse)
+				assert.Loosely(t, eval(t, `reason LIKE "%"`, escapeTest4), should.BeTrue)
+				assert.Loosely(t, eval(t, `reason LIKE "a%b"`, escapeTest4), should.BeTrue)
+				assert.Loosely(t, eval(t, `reason LIKE "a_b"`, escapeTest4), should.BeTrue)
 			})
-			t.Run(`In`, func(t *ftt.Test) {
-				assert.Loosely(t, eval(`test IN ("tast.arc.Boot")`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test IN ("tast.arc.Clipboard", "tast.arc.Boot")`, boot), should.BeTrue)
-				assert.Loosely(t, eval(`test IN ("tast.arc.Clipboard", "tast.arc.Boot")`, dbus), should.BeFalse)
+			t.Run(`In`, func(t *testing.T) {
+				assert.Loosely(t, eval(t, `test IN ("tast.arc.Boot")`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test IN ("tast.arc.Clipboard", "tast.arc.Boot")`, boot), should.BeTrue)
+				assert.Loosely(t, eval(t, `test IN ("tast.arc.Clipboard", "tast.arc.Boot")`, dbus), should.BeFalse)
 			})
 		})
-		t.Run(`Boolean Function`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, dbus), should.BeFalse)
+		t.Run(`Boolean Function`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, dbus), should.BeFalse)
 		})
-		t.Run(`ANY_LIKE`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.message, "%kernel panic%")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.message, "%annotation 1%")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.message, "%not found%")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.trace, "%panic.c:20%")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.trace, "%main.go%boot.go%")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.trace, "%missing.go%")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_LIKE(failure_reason.errors.message, "%kernel panic%")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_LIKE(failure_reason.errors.message, "%not found%")`, boot), should.BeTrue)
+		t.Run(`ANY_LIKE`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.message, "%kernel panic%")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.message, "%annotation 1%")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.message, "%not found%")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.trace, "%panic.c:20%")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.trace, "%main.go%boot.go%")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.trace, "%missing.go%")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_LIKE(failure_reason.errors.message, "%kernel panic%")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_LIKE(failure_reason.errors.message, "%not found%")`, boot), should.BeTrue)
 		})
-		t.Run(`ANY_EQUALS`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.message, "secondary error: kernel panic")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.message, "kernel panic")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.trace, "dbus.go:50")`, dbus), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.trace, "dbus.go")`, dbus), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_EQUALS(failure_reason.errors.message, "secondary error: kernel panic")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_EQUALS(failure_reason.errors.message, "kernel panic")`, boot), should.BeTrue)
+		t.Run(`ANY_EQUALS`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.message, "secondary error: kernel panic")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.message, "kernel panic")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.trace, "dbus.go:50")`, dbus), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.trace, "dbus.go")`, dbus), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_EQUALS(failure_reason.errors.message, "secondary error: kernel panic")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_EQUALS(failure_reason.errors.message, "kernel panic")`, boot), should.BeTrue)
 		})
-		t.Run(`ANY_REGEXP_CONTAINS`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.message, "kernel (panic|oops)")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^secondary")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^kernel")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "(?s)main\\.go.*boot\\.go")`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "^panic\\.c")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_REGEXP_CONTAINS(failure_reason.errors.message, "kernel (panic|oops)")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^kernel")`, boot), should.BeTrue)
+		t.Run(`ANY_REGEXP_CONTAINS`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.message, "kernel (panic|oops)")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^secondary")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^kernel")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "(?s)main\\.go.*boot\\.go")`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "^panic\\.c")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_REGEXP_CONTAINS(failure_reason.errors.message, "kernel (panic|oops)")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^kernel")`, boot), should.BeTrue)
 		})
-		t.Run(`Empty or nil ErrorMessages and ErrorTraces`, func(t *ftt.Test) {
+		t.Run(`Empty or nil ErrorMessages and ErrorTraces`, func(t *testing.T) {
 			onlyReasonFailure := Failure{
 				Reason: "primary error only",
 			}
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.message, "%primary%")`, onlyReasonFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.message, "primary error only")`, onlyReasonFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^primary")`, onlyReasonFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.trace, "%primary%")`, onlyReasonFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.trace, "primary error only")`, onlyReasonFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "^primary")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.message, "%primary%")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.message, "primary error only")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.message, "^primary")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.trace, "%primary%")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.trace, "primary error only")`, onlyReasonFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.trace, "^primary")`, onlyReasonFailure), should.BeFalse)
 
 			emptyFailure := Failure{}
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.message, "%")`, emptyFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.message, "")`, emptyFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.message, ".*")`, emptyFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_LIKE(failure_reason.errors.trace, "%")`, emptyFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_EQUALS(failure_reason.errors.trace, "")`, emptyFailure), should.BeFalse)
-			assert.Loosely(t, eval(`ANY_REGEXP_CONTAINS(failure_reason.errors.trace, ".*")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.message, "%")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.message, "")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.message, ".*")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_LIKE(failure_reason.errors.trace, "%")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_EQUALS(failure_reason.errors.trace, "")`, emptyFailure), should.BeFalse)
+			assert.Loosely(t, eval(t, `ANY_REGEXP_CONTAINS(failure_reason.errors.trace, ".*")`, emptyFailure), should.BeFalse)
 		})
-		t.Run(`Boolean Factor`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`NOT TRUE`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT FALSE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`NOT REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, dbus), should.BeTrue)
+		t.Run(`Boolean Factor`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `NOT TRUE`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT FALSE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `NOT REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT REGEXP_CONTAINS(test, "tast\\.arc\\..*")`, dbus), should.BeTrue)
 		})
-		t.Run(`Boolean Term`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`TRUE AND TRUE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`TRUE AND FALSE`, boot), should.BeFalse)
-			assert.Loosely(t, eval(`NOT FALSE AND NOT FALSE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`NOT FALSE AND NOT FALSE AND NOT FALSE`, boot), should.BeTrue)
+		t.Run(`Boolean Term`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `TRUE AND TRUE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `TRUE AND FALSE`, boot), should.BeFalse)
+			assert.Loosely(t, eval(t, `NOT FALSE AND NOT FALSE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `NOT FALSE AND NOT FALSE AND NOT FALSE`, boot), should.BeTrue)
 		})
-		t.Run(`Boolean Expression`, func(t *ftt.Test) {
-			assert.Loosely(t, eval(`TRUE OR FALSE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`FALSE AND FALSE OR TRUE`, boot), should.BeTrue)
-			assert.Loosely(t, eval(`FALSE AND TRUE OR FALSE OR FALSE AND TRUE`, boot), should.BeFalse)
+		t.Run(`Boolean Expression`, func(t *testing.T) {
+			assert.Loosely(t, eval(t, `TRUE OR FALSE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `FALSE AND FALSE OR TRUE`, boot), should.BeTrue)
+			assert.Loosely(t, eval(t, `FALSE AND TRUE OR FALSE OR FALSE AND TRUE`, boot), should.BeFalse)
 		})
 	})
-	ftt.Run(`Formatting`, t, func(t *ftt.Test) {
-		roundtrip := func(input string) string {
+	t.Run(`Formatting`, func(t *testing.T) {
+		roundtrip := func(t *testing.T, input string) string {
+			t.Helper()
 			eval, err := Parse(input)
 			assert.Loosely(t, err, should.BeNil)
 			return eval.String()
@@ -386,7 +388,7 @@ func TestRules(t *testing.T) {
 			`NOT any_regexp_contains(failure_reason.errors.trace, "^arc\\.")`,
 		}
 		for _, input := range inputs {
-			assert.Loosely(t, roundtrip(input), should.Equal(input))
+			assert.Loosely(t, roundtrip(t, input), should.Equal(input))
 		}
 	})
 }

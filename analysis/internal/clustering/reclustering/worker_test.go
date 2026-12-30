@@ -31,7 +31,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -90,7 +89,17 @@ type scenario struct {
 }
 
 func TestReclustering(t *testing.T) {
-	ftt.Run(`With Worker`, t, func(t *ftt.Test) {
+	type workerEnv struct {
+		ctx                      context.Context
+		tc                       testclock.TestClock
+		worker                   *Worker
+		task                     *taskspb.ReclusterChunks
+		setupScenario            func(t *testing.T, s *scenario)
+		bqInsertions             func() []*bqpb.ClusteredFailureRow
+		setChunkStoreGetCallback func(func(objectID string))
+	}
+	setup := func(t *testing.T) *workerEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 		ctx = caching.WithEmptyProcessCache(ctx) // For rules cache.
@@ -121,7 +130,8 @@ func TestReclustering(t *testing.T) {
 			AlgorithmsVersion: algorithms.AlgorithmsVersion,
 		}
 
-		setupScenario := func(s *scenario) {
+		setupScenario := func(t *testing.T, s *scenario) {
+			t.Helper()
 			task.RulesVersion = timestamppb.New(s.rulesVersion.Predicates)
 			task.ConfigVersion = timestamppb.New(s.configVersion)
 
@@ -155,226 +165,248 @@ func TestReclustering(t *testing.T) {
 			assert.Loosely(t, err, should.BeNil)
 		}
 
-		t.Run(`Re-clustering`, func(t *ftt.Test) {
-			testReclustering := func(initial *scenario, expected *scenario) {
-				setupScenario(initial)
+		return &workerEnv{
+			ctx:           ctx,
+			tc:            tc,
+			worker:        worker,
+			task:          task,
+			setupScenario: setupScenario,
+			bqInsertions:  func() []*bqpb.ClusteredFailureRow { return clusteredFailures.Insertions },
+			setChunkStoreGetCallback: func(cb func(objectID string)) {
+				chunkStore.GetCallback = cb
+			},
+		}
+	}
 
-				// Run the task.
-				continuation, err := worker.Do(ctx, task, TargetTaskDuration)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, continuation, should.BeNil)
-
-				// Final clustering state should be equal expected state.
-				actualState, err := state.ReadAllForTesting(ctx, testProject)
-				assert.Loosely(t, err, should.BeNil)
-				for _, as := range actualState {
-					// Clear last updated time to compare actual vs expected
-					// state based on row contents, not when the row was updated.
-					as.LastUpdated = time.Time{}
-				}
-				assert.Loosely(t, actualState, should.Match(expected.clusteringState))
-
-				// BigQuery exports should correctly reflect the new
-				// test result-cluster inclusions.
-				exports := clusteredFailures.Insertions
-				sortBQExport(exports)
-				netExports := flattenBigQueryExports(append(initial.netBQExports, exports...))
-				assert.Loosely(t, netExports, should.Match(expected.netBQExports))
-
-				// Run is reported as complete.
-				actualShards, err := shards.ReadAll(span.Single(ctx))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actualShards, should.HaveLength(1))
-				assert.Loosely(t, actualShards[0].Progress, should.Match(spanner.NullInt64{Valid: true, Int64: 1000}))
-			}
-
-			t.Run("Already up-to-date", func(t *ftt.Test) {
-				expected := newScenario().build(t)
-
-				// Start with up-to-date clustering.
-				s := newScenario().build(t)
-
-				testReclustering(s, expected)
-
-				// Further bound the expected behaviour. Not only
-				// should there be zero net changes to the BigQuery
-				// export, no changes should be written to BigQuery
-				// at all.
-				assert.Loosely(t, clusteredFailures.Insertions, should.BeEmpty)
-			})
-			t.Run("From old algorithms", func(t *ftt.Test) {
-				expected := newScenario().build(t)
-
-				// Start with an out of date clustering.
-				s := newScenario().withOldAlgorithms(true).build(t)
-
-				testReclustering(s, expected)
-			})
-			t.Run("From old configuration", func(t *ftt.Test) {
-				expected := newScenario().build(t)
-
-				// Start with clustering based on old configuration.
-				s := newScenario().withOldConfig(true).build(t)
-				s.config = expected.config
-				s.configVersion = expected.configVersion
-
-				testReclustering(s, expected)
-			})
-			t.Run("From old rules", func(t *ftt.Test) {
-				expected := newScenario().build(t)
-
-				// Start with clustering based on old rules.
-				s := newScenario().withOldRules(true).build(t)
-				s.rules = expected.rules
-				s.rulesVersion = expected.rulesVersion
-
-				testReclustering(s, expected)
-			})
-			t.Run("From old rules with no project config", func(t *ftt.Test) {
-				expected := newScenario().withNoConfig(true).build(t)
-
-				// Start with clustering based on old rules.
-				s := newScenario().withNoConfig(true).withOldRules(true).build(t)
-				s.rules = expected.rules
-				s.rulesVersion = expected.rulesVersion
-
-				testReclustering(s, expected)
-			})
-		})
-		t.Run(`Worker respects end time`, func(t *ftt.Test) {
-			expected := newScenario().build(t)
-
-			// Start with an out of date clustering.
-			s := newScenario().withOldAlgorithms(true).build(t)
-			s.rules = expected.rules
-			s.rulesVersion = expected.rulesVersion
-			setupScenario(s)
-
-			// Start the worker after the run end time.
-			tc.Add(11 * time.Minute)
-			assert.Loosely(t, tc.Now(), should.HappenAfter(task.AttemptTime.AsTime()))
+	t.Run(`Re-clustering`, func(t *testing.T) {
+		testReclustering := func(t *testing.T, e *workerEnv, initial *scenario, expected *scenario) {
+			t.Helper()
+			e.setupScenario(t, initial)
 
 			// Run the task.
-			continuation, err := worker.Do(ctx, task, TargetTaskDuration)
+			continuation, err := e.worker.Do(e.ctx, e.task, TargetTaskDuration)
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, continuation, should.BeNil)
 
-			// Clustering state should be same as the initial state.
-			actualState, err := state.ReadAllForTesting(ctx, testProject)
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, actualState, should.Match(s.clusteringState))
-
-			// No changes written to BigQuery.
-			assert.Loosely(t, clusteredFailures.Insertions, should.BeEmpty)
-
-			// No progress is reported.
-			actualShards, err := shards.ReadAll(span.Single(ctx))
-			assert.Loosely(t, err, should.BeNil)
-			assert.Loosely(t, actualShards, should.HaveLength(1))
-			assert.Loosely(t, actualShards[0].Progress, should.Match(spanner.NullInt64{Valid: false, Int64: 0}))
-		})
-		t.Run(`Handles update/update races`, func(t *ftt.Test) {
-			finalState := newScenario().build(t)
-
-			// Start with an out of date clustering.
-			s := newScenario().withOldAlgorithms(true).build(t)
-			s.rules = finalState.rules
-			s.rulesVersion = finalState.rulesVersion
-			setupScenario(s)
-
-			// Make reading a chunk's test results trigger updating
-			// its clustering state Spanner, to simulate an update/update race.
-			chunkIDByObjectID := make(map[string]string)
-			for _, state := range s.clusteringState {
-				chunkIDByObjectID[state.ObjectID] = state.ChunkID
-			}
-			var m sync.Mutex
-			chunkStore.GetCallback = func(objectID string) {
-				m.Lock()
-				defer m.Unlock()
-
-				chunkID, ok := chunkIDByObjectID[objectID]
-
-				// Only simulate the update/update race once per chunk.
-				if !ok {
-					return
-				}
-				delete(chunkIDByObjectID, objectID)
-
-				_, err := span.ReadWriteTransaction(ctx, func(ctx context.Context) error {
-					span.BufferWrite(ctx, spanutil.UpdateMap("ClusteringState", map[string]any{
-						"Project": testProject,
-						"ChunkID": chunkID,
-						// Simulate a race with another update, that
-						// re-clustered the chunk to an algorithms version
-						// later than the one we know about.
-						"AlgorithmsVersion": algorithms.AlgorithmsVersion + 1,
-						"LastUpdated":       spanner.CommitTimestamp,
-					}))
-					return nil
-				})
-				if err != nil {
-					panic(err)
-				}
-			}
-
-			// Run the worker with time advancing at 100 times speed,
-			// as the transaction retry logic sets timers which must be
-			// triggered.
-			runWithTimeAdvancing(tc, func() {
-				continuation, err := worker.Do(ctx, task, TargetTaskDuration)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, continuation, should.BeNil)
-			})
-
-			// Because of update races, none of the chunks should have been
-			// re-clustered further.
-			expected := newScenario().withOldAlgorithms(true).build(t)
-			for _, es := range expected.clusteringState {
-				es.Clustering.AlgorithmsVersion = algorithms.AlgorithmsVersion + 1
-			}
-
-			actualState, err := state.ReadAllForTesting(ctx, testProject)
+			// Final clustering state should be equal expected state.
+			actualState, err := state.ReadAllForTesting(e.ctx, testProject)
 			assert.Loosely(t, err, should.BeNil)
 			for _, as := range actualState {
+				// Clear last updated time to compare actual vs expected
+				// state based on row contents, not when the row was updated.
 				as.LastUpdated = time.Time{}
 			}
 			assert.Loosely(t, actualState, should.Match(expected.clusteringState))
 
-			// No changes written to BigQuery.
-			assert.Loosely(t, clusteredFailures.Insertions, should.BeEmpty)
+			// BigQuery exports should correctly reflect the new
+			// test result-cluster inclusions.
+			exports := e.bqInsertions()
+			sortBQExport(exports)
+			netExports := flattenBigQueryExports(append(initial.netBQExports, exports...))
+			assert.Loosely(t, netExports, should.Match(expected.netBQExports))
 
-			// Shard is reported as complete.
-			actualShards, err := shards.ReadAll(span.Single(ctx))
+			// Run is reported as complete.
+			actualShards, err := shards.ReadAll(span.Single(e.ctx))
 			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, actualShards, should.HaveLength(1))
 			assert.Loosely(t, actualShards[0].Progress, should.Match(spanner.NullInt64{Valid: true, Int64: 1000}))
-		})
-		t.Run(`Worker running out of date algorithms`, func(t *ftt.Test) {
-			task.AlgorithmsVersion = algorithms.AlgorithmsVersion + 1
-			task.ConfigVersion = timestamppb.New(config.StartingEpoch)
-			task.RulesVersion = timestamppb.New(rules.StartingEpoch)
+		}
 
-			continuation, err := worker.Do(ctx, task, TargetTaskDuration)
-			assert.Loosely(t, err, should.ErrLike("running out-of-date algorithms version"))
+		t.Run("Already up-to-date", func(t *testing.T) {
+			e := setup(t)
+			expected := newScenario().build(t)
+
+			// Start with up-to-date clustering.
+			s := newScenario().build(t)
+
+			testReclustering(t, e, s, expected)
+
+			// Further bound the expected behaviour. Not only
+			// should there be zero net changes to the BigQuery
+			// export, no changes should be written to BigQuery
+			// at all.
+			assert.Loosely(t, e.bqInsertions(), should.BeEmpty)
+		})
+		t.Run("From old algorithms", func(t *testing.T) {
+			e := setup(t)
+			expected := newScenario().build(t)
+
+			// Start with an out of date clustering.
+			s := newScenario().withOldAlgorithms(true).build(t)
+
+			testReclustering(t, e, s, expected)
+		})
+		t.Run("From old configuration", func(t *testing.T) {
+			e := setup(t)
+			expected := newScenario().build(t)
+
+			// Start with clustering based on old configuration.
+			s := newScenario().withOldConfig(true).build(t)
+			s.config = expected.config
+			s.configVersion = expected.configVersion
+
+			testReclustering(t, e, s, expected)
+		})
+		t.Run("From old rules", func(t *testing.T) {
+			e := setup(t)
+			expected := newScenario().build(t)
+
+			// Start with clustering based on old rules.
+			s := newScenario().withOldRules(true).build(t)
+			s.rules = expected.rules
+			s.rulesVersion = expected.rulesVersion
+
+			testReclustering(t, e, s, expected)
+		})
+		t.Run("From old rules with no project config", func(t *testing.T) {
+			e := setup(t)
+			expected := newScenario().withNoConfig(true).build(t)
+
+			// Start with clustering based on old rules.
+			s := newScenario().withNoConfig(true).withOldRules(true).build(t)
+			s.rules = expected.rules
+			s.rulesVersion = expected.rulesVersion
+
+			testReclustering(t, e, s, expected)
+		})
+	})
+	t.Run(`Worker respects end time`, func(t *testing.T) {
+		e := setup(t)
+		expected := newScenario().build(t)
+
+		// Start with an out of date clustering.
+		s := newScenario().withOldAlgorithms(true).build(t)
+		s.rules = expected.rules
+		s.rulesVersion = expected.rulesVersion
+		e.setupScenario(t, s)
+
+		// Start the worker after the run end time.
+		e.tc.Add(11 * time.Minute)
+		assert.Loosely(t, e.tc.Now(), should.HappenAfter(e.task.AttemptTime.AsTime()))
+
+		// Run the task.
+		continuation, err := e.worker.Do(e.ctx, e.task, TargetTaskDuration)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, continuation, should.BeNil)
+
+		// Clustering state should be same as the initial state.
+		actualState, err := state.ReadAllForTesting(e.ctx, testProject)
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, actualState, should.Match(s.clusteringState))
+
+		// No changes written to BigQuery.
+		assert.Loosely(t, e.bqInsertions(), should.BeEmpty)
+
+		// No progress is reported.
+		actualShards, err := shards.ReadAll(span.Single(e.ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, actualShards, should.HaveLength(1))
+		assert.Loosely(t, actualShards[0].Progress, should.Match(spanner.NullInt64{Valid: false, Int64: 0}))
+	})
+	t.Run(`Handles update/update races`, func(t *testing.T) {
+		e := setup(t)
+		finalState := newScenario().build(t)
+
+		// Start with an out of date clustering.
+		s := newScenario().withOldAlgorithms(true).build(t)
+		s.rules = finalState.rules
+		s.rulesVersion = finalState.rulesVersion
+		e.setupScenario(t, s)
+
+		// Make reading a chunk's test results trigger updating
+		// its clustering state Spanner, to simulate an update/update race.
+		chunkIDByObjectID := make(map[string]string)
+		for _, state := range s.clusteringState {
+			chunkIDByObjectID[state.ObjectID] = state.ChunkID
+		}
+		var m sync.Mutex
+		e.setChunkStoreGetCallback(func(objectID string) {
+			m.Lock()
+			defer m.Unlock()
+
+			chunkID, ok := chunkIDByObjectID[objectID]
+
+			// Only simulate the update/update race once per chunk.
+			if !ok {
+				return
+			}
+			delete(chunkIDByObjectID, objectID)
+
+			_, err := span.ReadWriteTransaction(e.ctx, func(ctx context.Context) error {
+				span.BufferWrite(ctx, spanutil.UpdateMap("ClusteringState", map[string]any{
+					"Project": testProject,
+					"ChunkID": chunkID,
+					// Simulate a race with another update, that
+					// re-clustered the chunk to an algorithms version
+					// later than the one we know about.
+					"AlgorithmsVersion": algorithms.AlgorithmsVersion + 1,
+					"LastUpdated":       spanner.CommitTimestamp,
+				}))
+				return nil
+			})
+			if err != nil {
+				panic(err)
+			}
+		})
+
+		// Run the worker with time advancing at 100 times speed,
+		// as the transaction retry logic sets timers which must be
+		// triggered.
+		runWithTimeAdvancing(e.tc, func() {
+			continuation, err := e.worker.Do(e.ctx, e.task, TargetTaskDuration)
+			assert.Loosely(t, err, should.BeNil)
 			assert.Loosely(t, continuation, should.BeNil)
 		})
-		t.Run(`Continuation correctly scheduled`, func(t *ftt.Test) {
-			task.RulesVersion = timestamppb.New(rules.StartingEpoch)
-			task.ConfigVersion = timestamppb.New(config.StartingEpoch)
 
-			// Leave no time for the task to run.
-			continuation, err := worker.Do(ctx, task, 0*time.Second)
-			assert.Loosely(t, err, should.BeNil)
+		// Because of update races, none of the chunks should have been
+		// re-clustered further.
+		expected := newScenario().withOldAlgorithms(true).build(t)
+		for _, es := range expected.clusteringState {
+			es.Clustering.AlgorithmsVersion = algorithms.AlgorithmsVersion + 1
+		}
 
-			// Continuation should be scheduled, matching original task.
-			assert.Loosely(t, continuation, should.Match(task))
-		})
+		actualState, err := state.ReadAllForTesting(e.ctx, testProject)
+		assert.Loosely(t, err, should.BeNil)
+		for _, as := range actualState {
+			as.LastUpdated = time.Time{}
+		}
+		assert.Loosely(t, actualState, should.Match(expected.clusteringState))
+
+		// No changes written to BigQuery.
+		assert.Loosely(t, e.bqInsertions(), should.BeEmpty)
+
+		// Shard is reported as complete.
+		actualShards, err := shards.ReadAll(span.Single(e.ctx))
+		assert.Loosely(t, err, should.BeNil)
+		assert.Loosely(t, actualShards, should.HaveLength(1))
+		assert.Loosely(t, actualShards[0].Progress, should.Match(spanner.NullInt64{Valid: true, Int64: 1000}))
+	})
+	t.Run(`Worker running out of date algorithms`, func(t *testing.T) {
+		e := setup(t)
+		e.task.AlgorithmsVersion = algorithms.AlgorithmsVersion + 1
+		e.task.ConfigVersion = timestamppb.New(config.StartingEpoch)
+		e.task.RulesVersion = timestamppb.New(rules.StartingEpoch)
+
+		continuation, err := e.worker.Do(e.ctx, e.task, TargetTaskDuration)
+		assert.Loosely(t, err, should.ErrLike("running out-of-date algorithms version"))
+		assert.Loosely(t, continuation, should.BeNil)
+	})
+	t.Run(`Continuation correctly scheduled`, func(t *testing.T) {
+		e := setup(t)
+		e.task.RulesVersion = timestamppb.New(rules.StartingEpoch)
+		e.task.ConfigVersion = timestamppb.New(config.StartingEpoch)
+
+		// Leave no time for the task to run.
+		continuation, err := e.worker.Do(e.ctx, e.task, 0*time.Second)
+		assert.Loosely(t, err, should.BeNil)
+
+		// Continuation should be scheduled, matching original task.
+		assert.Loosely(t, continuation, should.Match(e.task))
 	})
 }
 
 func TestProgress(t *testing.T) {
-	ftt.Run(`Task assigned entire keyspace`, t, func(t *ftt.Test) {
+	t.Run(`Task assigned entire keyspace`, func(t *testing.T) {
 		task := &taskspb.ReclusterChunks{
 			StartChunkId: "",
 			EndChunkId:   strings.Repeat("ff", 16),
@@ -392,7 +424,7 @@ func TestProgress(t *testing.T) {
 		assert.Loosely(t, err, should.BeNil)
 		assert.Loosely(t, progress, should.Equal(999))
 	})
-	ftt.Run(`Task assigned partial keyspace`, t, func(t *ftt.Test) {
+	t.Run(`Task assigned partial keyspace`, func(t *testing.T) {
 		// Consistent with the second shard, if the keyspace is split into
 		// three.
 		task := &taskspb.ReclusterChunks{

@@ -15,12 +15,12 @@
 package cache
 
 import (
+	"context"
 	"sort"
 	"testing"
 	"time"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/caching"
@@ -33,7 +33,13 @@ import (
 var cache = caching.RegisterLRUCache[string, *Ruleset](50)
 
 func TestRulesCache(t *testing.T) {
-	ftt.Run(`With Spanner Test Database`, t, func(t *ftt.Test) {
+	type cacheEnv struct {
+		ctx  context.Context
+		tc   testclock.TestClock
+		test func(t *testing.T, minimumPredicatesVerison time.Time, expectedRules []*rules.Entry, expectedVersion rules.Version)
+	}
+	setup := func(t *testing.T) *cacheEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, tc := testclock.UseTime(ctx, testclock.TestRecentTimeUTC)
 		ctx = caching.WithEmptyProcessCache(ctx)
@@ -42,7 +48,8 @@ func TestRulesCache(t *testing.T) {
 		err := rules.SetForTesting(ctx, t, nil)
 		assert.Loosely(t, err, should.BeNil)
 
-		test := func(minimumPredicatesVerison time.Time, expectedRules []*rules.Entry, expectedVersion rules.Version) {
+		test := func(t *testing.T, minimumPredicatesVerison time.Time, expectedRules []*rules.Entry, expectedVersion rules.Version) {
+			t.Helper()
 			// Tests the content of the cache is as expected.
 			ruleset, err := rc.Ruleset(ctx, "myproject", minimumPredicatesVerison)
 			assert.Loosely(t, err, should.BeNil)
@@ -81,21 +88,37 @@ func TestRulesCache(t *testing.T) {
 			assert.Loosely(t, len(ruleset.ActiveRulesWithPredicateUpdatedSince(time.Date(2100, time.January, 1, 1, 0, 0, 0, time.UTC))), should.BeZero)
 		}
 
-		t.Run(`Initially Empty`, func(t *ftt.Test) {
-			err := rules.SetForTesting(ctx, t, nil)
+		return &cacheEnv{
+			ctx:  ctx,
+			tc:   tc,
+			test: test,
+		}
+	}
+
+	t.Run(`Initially Empty`, func(t *testing.T) {
+		setupInitiallyEmpty := func(t *testing.T) *cacheEnv {
+			t.Helper()
+			e := setup(t)
+			err := rules.SetForTesting(e.ctx, t, nil)
 			assert.Loosely(t, err, should.BeNil)
-			test(rules.StartingEpoch, nil, rules.StartingVersion)
+			e.test(t, rules.StartingEpoch, nil, rules.StartingVersion)
+			return e
+		}
 
-			t.Run(`Then Empty`, func(t *ftt.Test) {
-				// Test cache.
-				test(rules.StartingEpoch, nil, rules.StartingVersion)
+		t.Run(`Then Empty`, func(t *testing.T) {
+			e := setupInitiallyEmpty(t)
+			// Test cache.
+			e.test(t, rules.StartingEpoch, nil, rules.StartingVersion)
 
-				tc.Add(refreshInterval)
+			e.tc.Add(refreshInterval)
 
-				test(rules.StartingEpoch, nil, rules.StartingVersion)
-				test(rules.StartingEpoch, nil, rules.StartingVersion)
-			})
-			t.Run(`Then Non-Empty`, func(t *ftt.Test) {
+			e.test(t, rules.StartingEpoch, nil, rules.StartingVersion)
+			e.test(t, rules.StartingEpoch, nil, rules.StartingVersion)
+		})
+		t.Run(`Then Non-Empty`, func(t *testing.T) {
+			setupThenNonEmpty := func(t *testing.T) (*cacheEnv, []*rules.Entry, rules.Version) {
+				t.Helper()
+				e := setupInitiallyEmpty(t)
 				// Spanner commit timestamps are in microsecond
 				// (not nanosecond) granularity, and some Spanner timestamp
 				// operators truncates to microseconds. For this
@@ -113,34 +136,51 @@ func TestRulesCache(t *testing.T) {
 						WithPredicateLastUpdateTime(reference).
 						Build(),
 				}
-				err := rules.SetForTesting(ctx, t, rs)
+				err := rules.SetForTesting(e.ctx, t, rs)
 				assert.Loosely(t, err, should.BeNil)
 
 				expectedRulesVersion := rules.Version{
 					Total:      reference.Add(1 * time.Hour),
 					Predicates: reference,
 				}
+				return e, rs, expectedRulesVersion
+			}
 
-				t.Run(`By Strong Read`, func(t *ftt.Test) {
-					test(StrongRead, rs, expectedRulesVersion)
-					test(StrongRead, rs, expectedRulesVersion)
-				})
-				t.Run(`By Requesting Version`, func(t *ftt.Test) {
-					test(expectedRulesVersion.Predicates, rs, expectedRulesVersion)
-				})
-				t.Run(`By Cache Expiry`, func(t *ftt.Test) {
-					// Test cache is working and still returning the old value.
-					tc.Add(refreshInterval / 2)
-					test(rules.StartingEpoch, nil, rules.StartingVersion)
+			t.Run(`By Strong Read`, func(t *testing.T) {
+				e, rs, expectedRulesVersion := setupThenNonEmpty(t)
+				e.test(t, StrongRead, rs, expectedRulesVersion)
+				e.test(t, StrongRead, rs, expectedRulesVersion)
+			})
+			t.Run(`By Requesting Version`, func(t *testing.T) {
+				e, rs, expectedRulesVersion := setupThenNonEmpty(t)
+				e.test(t, expectedRulesVersion.Predicates, rs, expectedRulesVersion)
+			})
+			t.Run(`By Cache Expiry`, func(t *testing.T) {
+				e, rs, expectedRulesVersion := setupThenNonEmpty(t)
+				// Test cache is working and still returning the old value.
+				e.tc.Add(refreshInterval / 2)
+				e.test(t, rules.StartingEpoch, nil, rules.StartingVersion)
 
-					tc.Add(refreshInterval)
+				e.tc.Add(refreshInterval)
 
-					test(rules.StartingEpoch, rs, expectedRulesVersion)
-					test(rules.StartingEpoch, rs, expectedRulesVersion)
-				})
+				e.test(t, rules.StartingEpoch, rs, expectedRulesVersion)
+				e.test(t, rules.StartingEpoch, rs, expectedRulesVersion)
 			})
 		})
-		t.Run(`Initially Non-Empty`, func(t *ftt.Test) {
+	})
+	t.Run(`Initially Non-Empty`, func(t *testing.T) {
+		type nonEmptyEnv struct {
+			*cacheEnv
+			reference            time.Time
+			ruleOne              *rules.RuleBuilder
+			ruleTwo              *rules.RuleBuilder
+			ruleThree            *rules.RuleBuilder
+			rs                   []*rules.Entry
+			expectedRulesVersion rules.Version
+		}
+		setupInitiallyNonEmpty := func(t *testing.T) *nonEmptyEnv {
+			t.Helper()
+			e := setup(t)
 			reference := time.Date(2021, 1, 2, 3, 4, 5, 6000, time.UTC)
 
 			ruleOne := rules.NewRule(100).
@@ -158,112 +198,137 @@ func TestRulesCache(t *testing.T) {
 				ruleTwo.Build(),
 				ruleThree.Build(),
 			}
-			err := rules.SetForTesting(ctx, t, rs)
+			err := rules.SetForTesting(e.ctx, t, rs)
 			assert.Loosely(t, err, should.BeNil)
 
 			expectedRulesVersion := rules.Version{
 				Total:      reference,
 				Predicates: reference.Add(-1 * time.Hour),
 			}
-			test(rules.StartingEpoch, rs, expectedRulesVersion)
+			e.test(t, rules.StartingEpoch, rs, expectedRulesVersion)
+			return &nonEmptyEnv{
+				cacheEnv:             e,
+				reference:            reference,
+				ruleOne:              ruleOne,
+				ruleTwo:              ruleTwo,
+				ruleThree:            ruleThree,
+				rs:                   rs,
+				expectedRulesVersion: expectedRulesVersion,
+			}
+		}
 
-			t.Run(`Then Empty`, func(t *ftt.Test) {
+		t.Run(`Then Empty`, func(t *testing.T) {
+			setupThenEmpty := func(t *testing.T) (*nonEmptyEnv, []*rules.Entry, rules.Version, rules.Version) {
+				t.Helper()
+				e := setupInitiallyNonEmpty(t)
 				// Mark all rules inactive.
 				newRules := []*rules.Entry{
-					ruleOne.WithActive(false).
-						WithLastUpdateTime(reference.Add(4 * time.Hour)).
-						WithPredicateLastUpdateTime(reference.Add(3 * time.Hour)).
+					e.ruleOne.WithActive(false).
+						WithLastUpdateTime(e.reference.Add(4 * time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(3 * time.Hour)).
 						Build(),
-					ruleTwo.WithActive(false).
-						WithLastUpdateTime(reference.Add(2 * time.Hour)).
-						WithPredicateLastUpdateTime(reference.Add(1 * time.Hour)).
+					e.ruleTwo.WithActive(false).
+						WithLastUpdateTime(e.reference.Add(2 * time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(1 * time.Hour)).
 						Build(),
-					ruleThree.WithActive(false).
-						WithLastUpdateTime(reference.Add(2 * time.Hour)).
-						WithPredicateLastUpdateTime(reference.Add(1 * time.Hour)).
+					e.ruleThree.WithActive(false).
+						WithLastUpdateTime(e.reference.Add(2 * time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(1 * time.Hour)).
 						Build(),
 				}
-				err := rules.SetForTesting(ctx, t, newRules)
+				err := rules.SetForTesting(e.ctx, t, newRules)
 				assert.Loosely(t, err, should.BeNil)
 
-				oldRulesVersion := expectedRulesVersion
+				oldRulesVersion := e.expectedRulesVersion
 				expectedRulesVersion := rules.Version{
-					Total:      reference.Add(4 * time.Hour),
-					Predicates: reference.Add(3 * time.Hour),
+					Total:      e.reference.Add(4 * time.Hour),
+					Predicates: e.reference.Add(3 * time.Hour),
 				}
+				return e, newRules, oldRulesVersion, expectedRulesVersion
+			}
 
-				t.Run(`By Strong Read`, func(t *ftt.Test) {
-					test(StrongRead, newRules, expectedRulesVersion)
-					test(StrongRead, newRules, expectedRulesVersion)
-				})
-				t.Run(`By Requesting Version`, func(t *ftt.Test) {
-					test(expectedRulesVersion.Predicates, newRules, expectedRulesVersion)
-				})
-				t.Run(`By Cache Expiry`, func(t *ftt.Test) {
-					// Test cache is working and still returning the old value.
-					tc.Add(refreshInterval / 2)
-					test(rules.StartingEpoch, rs, oldRulesVersion)
-
-					tc.Add(refreshInterval)
-
-					test(rules.StartingEpoch, newRules, expectedRulesVersion)
-					test(rules.StartingEpoch, newRules, expectedRulesVersion)
-				})
+			t.Run(`By Strong Read`, func(t *testing.T) {
+				e, newRules, _, expectedRulesVersion := setupThenEmpty(t)
+				e.test(t, StrongRead, newRules, expectedRulesVersion)
+				e.test(t, StrongRead, newRules, expectedRulesVersion)
 			})
-			t.Run(`Then Non-Empty`, func(t *ftt.Test) {
+			t.Run(`By Requesting Version`, func(t *testing.T) {
+				e, newRules, _, expectedRulesVersion := setupThenEmpty(t)
+				e.test(t, expectedRulesVersion.Predicates, newRules, expectedRulesVersion)
+			})
+			t.Run(`By Cache Expiry`, func(t *testing.T) {
+				e, newRules, oldRulesVersion, expectedRulesVersion := setupThenEmpty(t)
+				// Test cache is working and still returning the old value.
+				e.tc.Add(refreshInterval / 2)
+				e.test(t, rules.StartingEpoch, e.rs, oldRulesVersion)
+
+				e.tc.Add(refreshInterval)
+
+				e.test(t, rules.StartingEpoch, newRules, expectedRulesVersion)
+				e.test(t, rules.StartingEpoch, newRules, expectedRulesVersion)
+			})
+		})
+		t.Run(`Then Non-Empty`, func(t *testing.T) {
+			setupThenNonEmpty := func(t *testing.T) (*nonEmptyEnv, []*rules.Entry, rules.Version, rules.Version) {
+				t.Helper()
+				e := setupInitiallyNonEmpty(t)
 				newRules := []*rules.Entry{
 					// Mark an existing rule inactive.
-					ruleOne.WithActive(false).
-						WithLastUpdateTime(reference.Add(time.Hour)).
-						WithPredicateLastUpdateTime(reference.Add(time.Hour)).
+					e.ruleOne.WithActive(false).
+						WithLastUpdateTime(e.reference.Add(time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(time.Hour)).
 						Build(),
 					// Make a non-predicate change on an active rule.
-					ruleTwo.
+					e.ruleTwo.
 						WithBug(bugs.BugID{System: "monorail", ID: "project/123"}).
-						WithLastUpdateTime(reference.Add(time.Hour)).
+						WithLastUpdateTime(e.reference.Add(time.Hour)).
 						Build(),
 					// Make an existing rule active.
-					ruleThree.WithActive(true).
-						WithLastUpdateTime(reference.Add(time.Hour)).
-						WithPredicateLastUpdateTime(reference.Add(time.Hour)).
+					e.ruleThree.WithActive(true).
+						WithLastUpdateTime(e.reference.Add(time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(time.Hour)).
 						Build(),
 					// Add a new active rule.
 					rules.NewRule(103).
-						WithPredicateLastUpdateTime(reference.Add(time.Hour)).
-						WithLastUpdateTime(reference.Add(time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(time.Hour)).
+						WithLastUpdateTime(e.reference.Add(time.Hour)).
 						Build(),
 					// Add a new inactive rule.
 					rules.NewRule(104).WithActive(false).
-						WithPredicateLastUpdateTime(reference.Add(2 * time.Hour)).
-						WithLastUpdateTime(reference.Add(3 * time.Hour)).
+						WithPredicateLastUpdateTime(e.reference.Add(2 * time.Hour)).
+						WithLastUpdateTime(e.reference.Add(3 * time.Hour)).
 						Build(),
 				}
-				err := rules.SetForTesting(ctx, t, newRules)
+				err := rules.SetForTesting(e.ctx, t, newRules)
 				assert.Loosely(t, err, should.BeNil)
 
-				oldRulesVersion := expectedRulesVersion
+				oldRulesVersion := e.expectedRulesVersion
 				expectedRulesVersion := rules.Version{
-					Total:      reference.Add(3 * time.Hour),
-					Predicates: reference.Add(2 * time.Hour),
+					Total:      e.reference.Add(3 * time.Hour),
+					Predicates: e.reference.Add(2 * time.Hour),
 				}
+				return e, newRules, oldRulesVersion, expectedRulesVersion
+			}
 
-				t.Run(`By Strong Read`, func(t *ftt.Test) {
-					test(StrongRead, newRules, expectedRulesVersion)
-					test(StrongRead, newRules, expectedRulesVersion)
-				})
-				t.Run(`By Forced Eviction`, func(t *ftt.Test) {
-					test(expectedRulesVersion.Predicates, newRules, expectedRulesVersion)
-				})
-				t.Run(`By Cache Expiry`, func(t *ftt.Test) {
-					// Test cache is working and still returning the old value.
-					tc.Add(refreshInterval / 2)
-					test(rules.StartingEpoch, rs, oldRulesVersion)
+			t.Run(`By Strong Read`, func(t *testing.T) {
+				e, newRules, _, expectedRulesVersion := setupThenNonEmpty(t)
+				e.test(t, StrongRead, newRules, expectedRulesVersion)
+				e.test(t, StrongRead, newRules, expectedRulesVersion)
+			})
+			t.Run(`By Forced Eviction`, func(t *testing.T) {
+				e, newRules, _, expectedRulesVersion := setupThenNonEmpty(t)
+				e.test(t, expectedRulesVersion.Predicates, newRules, expectedRulesVersion)
+			})
+			t.Run(`By Cache Expiry`, func(t *testing.T) {
+				e, newRules, oldRulesVersion, expectedRulesVersion := setupThenNonEmpty(t)
+				// Test cache is working and still returning the old value.
+				e.tc.Add(refreshInterval / 2)
+				e.test(t, rules.StartingEpoch, e.rs, oldRulesVersion)
 
-					tc.Add(refreshInterval)
+				e.tc.Add(refreshInterval)
 
-					test(rules.StartingEpoch, newRules, expectedRulesVersion)
-					test(rules.StartingEpoch, newRules, expectedRulesVersion)
-				})
+				e.test(t, rules.StartingEpoch, newRules, expectedRulesVersion)
+				e.test(t, rules.StartingEpoch, newRules, expectedRulesVersion)
 			})
 		})
 	})

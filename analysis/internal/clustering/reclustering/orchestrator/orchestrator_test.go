@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -48,7 +47,16 @@ import (
 )
 
 func TestOrchestrator(t *testing.T) {
-	ftt.Run(`With Spanner Test Database`, t, func(t *ftt.Test) {
+	type baseEnv struct {
+		ctx                         context.Context
+		tc                          testclock.TestClock
+		skdr                        *tqtesting.Scheduler
+		cfg                         *configpb.Config
+		testProjects                []string
+		testOrchestratorDoesNothing func(t testing.TB)
+	}
+	setup := func(t *testing.T) *baseEnv {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 
 		// Simulate the Orchestrator job running one second past the hour.
@@ -79,19 +87,45 @@ func TestOrchestrator(t *testing.T) {
 			assert.Loosely(t, afterRuns, should.Match(beforeRuns), truth.LineContext())
 		}
 
-		t.Run("Without Projects", func(t *ftt.Test) {
-			testutil.MustApply(ctx, t,
-				spanner.Delete("ClusteringState", spanner.AllKeys()))
+		return &baseEnv{
+			ctx:                         ctx,
+			tc:                          tc,
+			skdr:                        skdr,
+			cfg:                         cfg,
+			testProjects:                testProjects,
+			testOrchestratorDoesNothing: testOrchestratorDoesNothing,
+		}
+	}
 
-			testOrchestratorDoesNothing(t)
-		})
-		t.Run("With Projects", func(t *ftt.Test) {
+	t.Run("Without Projects", func(t *testing.T) {
+		e := setup(t)
+		testutil.MustApply(e.ctx, t,
+			spanner.Delete("ClusteringState", spanner.AllKeys()))
+
+		e.testOrchestratorDoesNothing(t)
+	})
+	t.Run("With Projects", func(t *testing.T) {
+		type projectsEnv struct {
+			*baseEnv
+			configVersionB      time.Time
+			rulesVersionB       time.Time
+			expectedRunEndTime  time.Time
+			expectedTasks       []*taskspb.ReclusterChunks
+			expectedShards      []shards.ReclusteringShard
+			expectedRunB        *runs.ReclusteringRun
+			expectedRuns        map[string]*runs.ReclusteringRun
+			updateExpectedTasks func()
+		}
+		setupWithProjects := func(t *testing.T) *projectsEnv {
+			t.Helper()
+			base := setup(t)
+
 			// Orchestrator only looks at the projects in ClusteringState table.
 			var projectEntries []*state.Entry
-			for _, p := range testProjects {
+			for _, p := range base.testProjects {
 				projectEntries = append(projectEntries, state.NewEntry(0).WithProject(p).Build())
 			}
-			_, err := state.CreateEntriesForTesting(ctx, projectEntries)
+			_, err := state.CreateEntriesForTesting(base.ctx, projectEntries)
 			assert.Loosely(t, err, should.BeNil)
 
 			// Some projects have config.
@@ -104,7 +138,7 @@ func TestOrchestrator(t *testing.T) {
 			projectCfg["project-b"] = &configpb.ProjectConfig{
 				LastUpdated: timestamppb.New(configVersionB),
 			}
-			config.SetTestProjectConfig(ctx, projectCfg)
+			config.SetTestProjectConfig(base.ctx, projectCfg)
 
 			// Create chunks in project-b. After this, the row estimates
 			// for the projects should be:
@@ -115,15 +149,15 @@ func TestOrchestrator(t *testing.T) {
 			for i := 1; i < 450; i++ {
 				entries = append(entries, state.NewEntry(i).WithProject("project-b").Build())
 			}
-			_, err = state.CreateEntriesForTesting(ctx, entries)
+			_, err = state.CreateEntriesForTesting(base.ctx, entries)
 			assert.Loosely(t, err, should.BeNil)
 
 			rulesVersionB := time.Date(2020, time.January, 10, 9, 8, 7, 0, time.UTC)
 			rule := rules.NewRule(1).WithProject("project-b").WithPredicateLastUpdateTime(rulesVersionB).Build()
-			err = rules.SetForTesting(ctx, t, []*rules.Entry{rule})
+			err = rules.SetForTesting(base.ctx, t, []*rules.Entry{rule})
 			assert.Loosely(t, err, should.BeNil)
 
-			expectedRunStartTime := tc.Now().Truncate(time.Minute)
+			expectedRunStartTime := base.tc.Now().Truncate(time.Minute)
 			expectedRunEndTime := expectedRunStartTime.Add(time.Minute)
 			expectedTasks := []*taskspb.ReclusterChunks{
 				{
@@ -264,175 +298,213 @@ func TestOrchestrator(t *testing.T) {
 			}
 			updateExpectedTasks()
 
-			t.Run("Disabled orchestrator does nothing", func(t *ftt.Test) {
-				t.Run("Workers is zero", func(t *ftt.Test) {
-					cfg.ReclusteringWorkers = 0
-					config.SetTestConfig(ctx, cfg)
+			return &projectsEnv{
+				baseEnv:             base,
+				configVersionB:      configVersionB,
+				rulesVersionB:       rulesVersionB,
+				expectedRunEndTime:  expectedRunEndTime,
+				expectedTasks:       expectedTasks,
+				expectedShards:      expectedShards,
+				expectedRunB:        expectedRunB,
+				expectedRuns:        expectedRuns,
+				updateExpectedTasks: updateExpectedTasks,
+			}
+		}
 
-					testOrchestratorDoesNothing(t)
-				})
+		t.Run("Disabled orchestrator does nothing", func(t *testing.T) {
+			t.Run("Workers is zero", func(t *testing.T) {
+				e := setupWithProjects(t)
+				e.cfg.ReclusteringWorkers = 0
+				config.SetTestConfig(e.ctx, e.cfg)
+
+				e.testOrchestratorDoesNothing(t)
 			})
-			t.Run("Schedules successfully without existing runs", func(t *ftt.Test) {
-				err := CronHandler(ctx)
-				assert.Loosely(t, err, should.BeNil)
+		})
+		t.Run("Schedules successfully without existing runs", func(t *testing.T) {
+			e := setupWithProjects(t)
+			err := CronHandler(e.ctx)
+			assert.Loosely(t, err, should.BeNil)
 
-				actualTasks := tasks(skdr)
-				assert.Loosely(t, actualTasks, should.Match(expectedTasks))
+			actualTasks := tasks(e.skdr)
+			assert.Loosely(t, actualTasks, should.Match(e.expectedTasks))
 
-				actualRuns := readRuns(ctx, t, testProjects)
-				assert.Loosely(t, actualRuns, should.Match(expectedRuns))
+			actualRuns := readRuns(e.ctx, t, e.testProjects)
+			assert.Loosely(t, actualRuns, should.Match(e.expectedRuns))
 
-				actualShards, err := shards.ReadAll(span.Single(ctx))
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, actualShards, should.Match(expectedShards))
-			})
-			t.Run("Schedules successfully with a previous run", func(t *ftt.Test) {
+			actualShards, err := shards.ReadAll(span.Single(e.ctx))
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, actualShards, should.Match(e.expectedShards))
+		})
+		t.Run("Schedules successfully with a previous run", func(t *testing.T) {
+			type previousRunEnv struct {
+				*projectsEnv
+				previousRunB           *runs.ReclusteringRun
+				previousShards         []shards.ReclusteringShard
+				expectedProgress       int
+				expectedShardsReported int
+				test                   func(t *testing.T)
+			}
+			setupWithPreviousRun := func(t *testing.T) *previousRunEnv {
+				t.Helper()
+				e := setupWithProjects(t)
 				previousRunB := &runs.ReclusteringRun{
 					Project:           "project-b",
-					AttemptTimestamp:  expectedRunEndTime.Add(-1 * time.Minute),
+					AttemptTimestamp:  e.expectedRunEndTime.Add(-1 * time.Minute),
 					AlgorithmsVersion: 1,
-					ConfigVersion:     configVersionB.Add(-1 * time.Hour),
-					RulesVersion:      rulesVersionB.Add(-1 * time.Hour),
+					ConfigVersion:     e.configVersionB.Add(-1 * time.Hour),
+					RulesVersion:      e.rulesVersionB.Add(-1 * time.Hour),
 					ShardCount:        10,
 				}
 				var previousShards []shards.ReclusteringShard
 				for i := range 10 {
 					previousShards = append(previousShards, shards.ReclusteringShard{
 						ShardNumber:      int64(50 + i),
-						AttemptTimestamp: expectedRunEndTime.Add(-1 * time.Minute),
+						AttemptTimestamp: e.expectedRunEndTime.Add(-1 * time.Minute),
 						Project:          "project-b",
 						Progress:         spanner.NullInt64{Valid: true, Int64: 1000},
 					})
 				}
 
-				expectedProgress := 10 * 1000
-				expectedShardsReported := 10
-				test := func() {
-					err = CronHandler(ctx)
+				env := &previousRunEnv{
+					projectsEnv:            e,
+					previousRunB:           previousRunB,
+					previousShards:         previousShards,
+					expectedProgress:       10 * 1000,
+					expectedShardsReported: 10,
+				}
+				env.test = func(t *testing.T) {
+					t.Helper()
+					err := CronHandler(e.ctx)
 					assert.Loosely(t, err, should.BeNil)
 
 					// Verify that the previous run had its progress set correctly.
-					updatedPreviousRun, err := runs.Read(span.Single(ctx), previousRunB.Project, previousRunB.AttemptTimestamp)
+					updatedPreviousRun, err := runs.Read(span.Single(e.ctx), previousRunB.Project, previousRunB.AttemptTimestamp)
 					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, updatedPreviousRun.Progress, should.Equal(expectedProgress))
-					assert.Loosely(t, updatedPreviousRun.ShardsReported, should.Equal(expectedShardsReported))
+					assert.Loosely(t, updatedPreviousRun.Progress, should.Equal(env.expectedProgress))
+					assert.Loosely(t, updatedPreviousRun.ShardsReported, should.Equal(env.expectedShardsReported))
 
 					// Verify that correct shards were created and that shards
 					// from previous runs were deleted.
-					actualShards, err := shards.ReadAll(span.Single(ctx))
+					actualShards, err := shards.ReadAll(span.Single(e.ctx))
 					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, actualShards, should.Match(expectedShards))
+					assert.Loosely(t, actualShards, should.Match(e.expectedShards))
 
-					actualTasks := tasks(skdr)
-					assert.Loosely(t, actualTasks, should.Match(expectedTasks))
+					actualTasks := tasks(e.skdr)
+					assert.Loosely(t, actualTasks, should.Match(e.expectedTasks))
 
-					actualRuns := readRuns(ctx, t, testProjects)
-					assert.Loosely(t, actualRuns, should.Match(expectedRuns))
+					actualRuns := readRuns(e.ctx, t, e.testProjects)
+					assert.Loosely(t, actualRuns, should.Match(e.expectedRuns))
 				}
+				return env
+			}
 
-				t.Run("existing complete run", func(t *ftt.Test) {
-					err := runs.SetRunsForTesting(ctx, t, []*runs.ReclusteringRun{previousRunB})
-					assert.Loosely(t, err, should.BeNil)
+			t.Run("existing complete run", func(t *testing.T) {
+				e := setupWithPreviousRun(t)
+				err := runs.SetRunsForTesting(e.ctx, t, []*runs.ReclusteringRun{e.previousRunB})
+				assert.Loosely(t, err, should.BeNil)
 
-					err = shards.SetShardsForTesting(ctx, t, previousShards)
-					assert.Loosely(t, err, should.BeNil)
+				err = shards.SetShardsForTesting(e.ctx, t, e.previousShards)
+				assert.Loosely(t, err, should.BeNil)
 
-					// A run scheduled after an existing complete run should
-					// use the latest algorithms, config and rules available. So
-					// our expectations are unchanged.
-					test()
-				})
-				t.Run("existing incomplete run", func(t *ftt.Test) {
-					for i := range previousShards {
-						previousShards[i].Progress = spanner.NullInt64{Valid: true, Int64: 500}
-					}
-					expectedProgress = 10 * 500
-					expectedShardsReported = 10
+				// A run scheduled after an existing complete run should
+				// use the latest algorithms, config and rules available. So
+				// our expectations are unchanged.
+				e.test(t)
+			})
+			t.Run("existing incomplete run", func(t *testing.T) {
+				e := setupWithPreviousRun(t)
+				for i := range e.previousShards {
+					e.previousShards[i].Progress = spanner.NullInt64{Valid: true, Int64: 500}
+				}
+				e.expectedProgress = 10 * 500
+				e.expectedShardsReported = 10
 
-					err := runs.SetRunsForTesting(ctx, t, []*runs.ReclusteringRun{previousRunB})
-					assert.Loosely(t, err, should.BeNil)
+				err := runs.SetRunsForTesting(e.ctx, t, []*runs.ReclusteringRun{e.previousRunB})
+				assert.Loosely(t, err, should.BeNil)
 
-					err = shards.SetShardsForTesting(ctx, t, previousShards)
-					assert.Loosely(t, err, should.BeNil)
+				err = shards.SetShardsForTesting(e.ctx, t, e.previousShards)
+				assert.Loosely(t, err, should.BeNil)
 
-					sds, err := shards.ReadAll(span.Single(ctx))
-					assert.Loosely(t, err, should.BeNil)
-					assert.Loosely(t, sds, should.Match(previousShards))
+				sds, err := shards.ReadAll(span.Single(e.ctx))
+				assert.Loosely(t, err, should.BeNil)
+				assert.Loosely(t, sds, should.Match(e.previousShards))
 
-					// Expect the same algorithms and rules version to be used as
-					// the previous run, to ensure forward progress (if new rules
-					// are being constantly created, we don't want to be
-					// reclustering only the beginning of the workers' keyspaces).
-					expectedRunB.AlgorithmsVersion = previousRunB.AlgorithmsVersion
-					expectedRunB.ConfigVersion = previousRunB.ConfigVersion
-					expectedRunB.RulesVersion = previousRunB.RulesVersion
-					updateExpectedTasks()
-					test()
-				})
-				t.Run("existing unreported run", func(t *ftt.Test) {
-					for i := range previousShards {
-						// Assume the shards did not report progress at all.
-						previousShards[i].Progress = spanner.NullInt64{}
-					}
-					expectedProgress = 0
-					expectedShardsReported = 0
+				// Expect the same algorithms and rules version to be used as
+				// the previous run, to ensure forward progress (if new rules
+				// are being constantly created, we don't want to be
+				// reclustering only the beginning of the workers' keyspaces).
+				e.expectedRunB.AlgorithmsVersion = e.previousRunB.AlgorithmsVersion
+				e.expectedRunB.ConfigVersion = e.previousRunB.ConfigVersion
+				e.expectedRunB.RulesVersion = e.previousRunB.RulesVersion
+				e.updateExpectedTasks()
+				e.test(t)
+			})
+			t.Run("existing unreported run", func(t *testing.T) {
+				e := setupWithPreviousRun(t)
+				for i := range e.previousShards {
+					// Assume the shards did not report progress at all.
+					e.previousShards[i].Progress = spanner.NullInt64{}
+				}
+				e.expectedProgress = 0
+				e.expectedShardsReported = 0
 
-					err := runs.SetRunsForTesting(ctx, t, []*runs.ReclusteringRun{previousRunB})
-					assert.Loosely(t, err, should.BeNil)
+				err := runs.SetRunsForTesting(e.ctx, t, []*runs.ReclusteringRun{e.previousRunB})
+				assert.Loosely(t, err, should.BeNil)
 
-					err = shards.SetShardsForTesting(ctx, t, previousShards)
-					assert.Loosely(t, err, should.BeNil)
+				err = shards.SetShardsForTesting(e.ctx, t, e.previousShards)
+				assert.Loosely(t, err, should.BeNil)
 
-					// Expect the same algorithms and rules version to be used as
-					// the previous run, to ensure forward progress (if new rules
-					// are being constantly created, we don't want to be
-					// reclustering only the beginning of the workers' keyspaces).
-					expectedRunB.AlgorithmsVersion = previousRunB.AlgorithmsVersion
-					expectedRunB.ConfigVersion = previousRunB.ConfigVersion
-					expectedRunB.RulesVersion = previousRunB.RulesVersion
-					updateExpectedTasks()
-					test()
-				})
-				t.Run("existing complete run with later algorithms version", func(t *ftt.Test) {
-					previousRunB.AlgorithmsVersion = algorithms.AlgorithmsVersion + 5
+				// Expect the same algorithms and rules version to be used as
+				// the previous run, to ensure forward progress (if new rules
+				// are being constantly created, we don't want to be
+				// reclustering only the beginning of the workers' keyspaces).
+				e.expectedRunB.AlgorithmsVersion = e.previousRunB.AlgorithmsVersion
+				e.expectedRunB.ConfigVersion = e.previousRunB.ConfigVersion
+				e.expectedRunB.RulesVersion = e.previousRunB.RulesVersion
+				e.updateExpectedTasks()
+				e.test(t)
+			})
+			t.Run("existing complete run with later algorithms version", func(t *testing.T) {
+				e := setupWithPreviousRun(t)
+				e.previousRunB.AlgorithmsVersion = algorithms.AlgorithmsVersion + 5
 
-					err := runs.SetRunsForTesting(ctx, t, []*runs.ReclusteringRun{previousRunB})
-					assert.Loosely(t, err, should.BeNil)
+				err := runs.SetRunsForTesting(e.ctx, t, []*runs.ReclusteringRun{e.previousRunB})
+				assert.Loosely(t, err, should.BeNil)
 
-					err = shards.SetShardsForTesting(ctx, t, previousShards)
-					assert.Loosely(t, err, should.BeNil)
+				err = shards.SetShardsForTesting(e.ctx, t, e.previousShards)
+				assert.Loosely(t, err, should.BeNil)
 
-					// If new algorithms are being rolled out, some GAE instances
-					// may be running old code. This includes the instance that
-					// runs the orchestrator.
-					// To simplify reasoning about re-clustering runs, and ensure
-					// correctness of re-clustering progress logic, we require
-					// the algorithms version of subsequent runs to always be
-					// non-decreasing.
-					expectedRunB.AlgorithmsVersion = previousRunB.AlgorithmsVersion
-					updateExpectedTasks()
-					test()
-				})
-				t.Run("existing complete run with later config version", func(t *ftt.Test) {
-					previousRunB.ConfigVersion = configVersionB.Add(time.Hour)
+				// If new algorithms are being rolled out, some GAE instances
+				// may be running old code. This includes the instance that
+				// runs the orchestrator.
+				// To simplify reasoning about re-clustering runs, and ensure
+				// correctness of re-clustering progress logic, we require
+				// the algorithms version of subsequent runs to always be
+				// non-decreasing.
+				e.expectedRunB.AlgorithmsVersion = e.previousRunB.AlgorithmsVersion
+				e.updateExpectedTasks()
+				e.test(t)
+			})
+			t.Run("existing complete run with later config version", func(t *testing.T) {
+				e := setupWithPreviousRun(t)
+				e.previousRunB.ConfigVersion = e.configVersionB.Add(time.Hour)
 
-					err := runs.SetRunsForTesting(ctx, t, []*runs.ReclusteringRun{previousRunB})
-					assert.Loosely(t, err, should.BeNil)
+				err := runs.SetRunsForTesting(e.ctx, t, []*runs.ReclusteringRun{e.previousRunB})
+				assert.Loosely(t, err, should.BeNil)
 
-					err = shards.SetShardsForTesting(ctx, t, previousShards)
-					assert.Loosely(t, err, should.BeNil)
+				err = shards.SetShardsForTesting(e.ctx, t, e.previousShards)
+				assert.Loosely(t, err, should.BeNil)
 
-					// If new config is being rolled out, some GAE instances
-					// may still have old config cached. This includes the instance
-					// that runs the orchestrator.
-					// To simplify reasoning about re-clustering runs, and ensure
-					// correctness of re-clustering progress logic, we require
-					// the config version of subsequent runs to always be
-					// non-decreasing.
-					expectedRunB.ConfigVersion = previousRunB.ConfigVersion
-					updateExpectedTasks()
-					test()
-				})
+				// If new config is being rolled out, some GAE instances
+				// may still have old config cached. This includes the instance
+				// that runs the orchestrator.
+				// To simplify reasoning about re-clustering runs, and ensure
+				// correctness of re-clustering progress logic, we require
+				// the config version of subsequent runs to always be
+				// non-decreasing.
+				e.expectedRunB.ConfigVersion = e.previousRunB.ConfigVersion
+				e.updateExpectedTasks()
+				e.test(t)
 			})
 		})
 	})

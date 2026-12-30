@@ -17,22 +17,19 @@ package exporter
 import (
 	"testing"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 )
 
 func TestSchema(t *testing.T) {
 	t.Parallel()
-	ftt.Run(`With Schema`, t, func(t *ftt.Test) {
-		var fieldNames []string
-		for _, field := range tableMetadata.Schema {
-			fieldNames = append(fieldNames, field.Name)
+	var fieldNames []string
+	for _, field := range tableMetadata.Schema {
+		fieldNames = append(fieldNames, field.Name)
+	}
+	t.Run(`Clustering fields are defined`, func(t *testing.T) {
+		for _, clusteringField := range tableMetadata.Clustering.Fields {
+			assert.Loosely(t, clusteringField, should.BeIn(fieldNames...))
 		}
-		t.Run(`Clustering fields are defined`, func(t *ftt.Test) {
-			for _, clusteringField := range tableMetadata.Clustering.Fields {
-				assert.Loosely(t, clusteringField, should.BeIn(fieldNames...))
-			}
-		})
 	})
 }

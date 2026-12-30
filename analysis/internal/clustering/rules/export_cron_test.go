@@ -22,7 +22,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 
@@ -36,28 +35,28 @@ import (
 )
 
 func TestExportRules(t *testing.T) {
-	ftt.Run(`TestExportRules`, t, func(t *ftt.Test) {
+	t.Run(`TestExportRules`, func(t *testing.T) {
 		exportTime, _ := time.Parse(time.RFC3339Nano, "2023-02-05T07:20:44.639000000Z")
 
 		sortF := func(rows []*bqpb.FailureAssociationRulesHistoryRow) {
 			sort.Slice(rows, func(i, j int) bool { return rows[i].RuleId < rows[j].RuleId })
 		}
 
-		t.Run(`failed to get last updated`, func(t *ftt.Test) {
+		t.Run(`failed to get last updated`, func(t *testing.T) {
 			mockClient := exporter.NewFakeClient().Errs([]error{errors.New("BOOM")})
 
 			err := exportRules(testutil.IntegrationTestContext(t), mockClient, exportTime)
 			assert.Loosely(t, err, should.ErrLike("BOOM"))
 		})
 
-		t.Run(`failed to insert`, func(t *ftt.Test) {
+		t.Run(`failed to insert`, func(t *testing.T) {
 			mockClient := exporter.NewFakeClient().Errs([]error{nil, errors.New("BOOM")})
 
 			err := exportRules(testutil.IntegrationTestContext(t), mockClient, exportTime)
 			assert.Loosely(t, err, should.ErrLike("BOOM"))
 		})
 
-		t.Run(`empty Spanner rules table`, func(t *ftt.Test) {
+		t.Run(`empty Spanner rules table`, func(t *testing.T) {
 			mockClient := exporter.NewFakeClient()
 			err := exportRules(testutil.IntegrationTestContext(t), mockClient, exportTime)
 
@@ -65,7 +64,7 @@ func TestExportRules(t *testing.T) {
 			assert.Loosely(t, mockClient.Insertions, should.Match([]*bqpb.FailureAssociationRulesHistoryRow{}))
 		})
 
-		t.Run(`empty BigQuery table`, func(t *ftt.Test) {
+		t.Run(`empty BigQuery table`, func(t *testing.T) {
 			mockClient := exporter.NewFakeClient()
 			ctx := testutil.IntegrationTestContext(t)
 			r1 := NewRule(1).Build()
@@ -87,7 +86,7 @@ func TestExportRules(t *testing.T) {
 			assert.Loosely(t, mockClient.Insertions, should.Match(expected))
 		})
 
-		t.Run(`incremental export`, func(t *ftt.Test) {
+		t.Run(`incremental export`, func(t *testing.T) {
 			lastUpdatedTime, _ := time.Parse(time.RFC3339Nano, "2023-02-05T07:15:44.639000000Z")
 			mockClient := exporter.NewFakeClient().LastUpdate(lastUpdatedTime)
 			ctx := testutil.IntegrationTestContext(t)
@@ -111,7 +110,7 @@ func TestExportRules(t *testing.T) {
 		})
 	})
 	// The behaviour of this method is assumed in the tests above.
-	ftt.Run(`toFailureAssociationRulesHistoryRow`, t, func(t *ftt.Test) {
+	t.Run(`toFailureAssociationRulesHistoryRow`, func(t *testing.T) {
 		r := NewRule(1).
 			WithProject("myproject").
 			WithRuleID("11111111111111111111111111111111").
