@@ -25,7 +25,6 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
@@ -55,41 +54,49 @@ const (
 )
 
 func TestSchedule(t *testing.T) {
-	ftt.Run(`TestSchedule`, t, func(t *ftt.Test) {
-		ctx := testutil.IntegrationTestContext(t)
-		ctx, skdr := tq.TestingContext(ctx, nil)
+	ctx := testutil.IntegrationTestContext(t)
+	ctx, skdr := tq.TestingContext(ctx, nil)
 
-		task := &taskspb.IngestArtifacts{
-			RootInvocationNotification: &resultpb.RootInvocationFinalizedNotification{
-				ResultdbHost: testResultDBHost,
-				RootInvocation: &resultpb.RootInvocation{
-					Name:             testRootInvocationName,
-					Realm:            testRealm,
-					FinalizeTime:     timestamppb.New(time.Date(2025, 4, 8, 0, 0, 0, 0, time.UTC)),
-					RootInvocationId: testRootInvocationID,
-				},
+	task := &taskspb.IngestArtifacts{
+		RootInvocationNotification: &resultpb.RootInvocationFinalizedNotification{
+			ResultdbHost: testResultDBHost,
+			RootInvocation: &resultpb.RootInvocation{
+				Name:             testRootInvocationName,
+				Realm:            testRealm,
+				FinalizeTime:     timestamppb.New(time.Date(2025, 4, 8, 0, 0, 0, 0, time.UTC)),
+				RootInvocationId: testRootInvocationID,
 			},
-			PageToken: "initial-token",
-			TaskIndex: 1,
-		}
-		expected := proto.Clone(task).(*taskspb.IngestArtifacts)
+		},
+		PageToken: "initial-token",
+		TaskIndex: 1,
+	}
+	expected := proto.Clone(task).(*taskspb.IngestArtifacts)
 
-		Schedule(ctx, task)
+	Schedule(ctx, task)
 
-		// Verify that one task was scheduled.
-		scheduledTasks := skdr.Tasks().Payloads()
-		assert.Loosely(t, scheduledTasks, should.HaveLength(1))
+	// Verify that one task was scheduled.
+	scheduledTasks := skdr.Tasks().Payloads()
+	assert.Loosely(t, scheduledTasks, should.HaveLength(1))
 
-		// Verify the scheduled task matches the expected payload.
-		// Note: The `Title` field is generated dynamically, so we only compare Payload.
-		actualTaskPayload, ok := scheduledTasks[0].(*taskspb.IngestArtifacts)
-		assert.Loosely(t, ok, should.BeTrue)
-		assert.Loosely(t, actualTaskPayload, should.Match(expected))
-	})
+	// Verify the scheduled task matches the expected payload.
+	// Note: The `Title` field is generated dynamically, so we only compare Payload.
+	actualTaskPayload, ok := scheduledTasks[0].(*taskspb.IngestArtifacts)
+	assert.Loosely(t, ok, should.BeTrue)
+	assert.Loosely(t, actualTaskPayload, should.Match(expected))
 }
 
 func TestArtifactIngesterRun(t *testing.T) {
-	ftt.Run(`TestArtifactIngesterRun`, t, func(t *ftt.Test) {
+	type baseFixture struct {
+		ctx                     context.Context
+		skdr                    *tqtesting.Scheduler
+		antsClient              *antsexporter.FakeClient
+		ingester                *artifactIngester
+		invocationFinalizedTime *timestamppb.Timestamp
+		basePayload             *taskspb.IngestArtifacts
+	}
+
+	setupBase := func(t *testing.T) *baseFixture {
+		t.Helper()
 		ctx := testutil.IntegrationTestContext(t)
 		ctx, skdr := tq.TestingContext(ctx, nil)
 		ctx = memory.Use(ctx) // Use in-memory datastore for checkpoints
@@ -116,13 +123,35 @@ func TestArtifactIngesterRun(t *testing.T) {
 			PageToken: "initial-page-token",
 			TaskIndex: 1,
 		}
+		return &baseFixture{
+			ctx:                     ctx,
+			skdr:                    skdr,
+			antsClient:              antsClient,
+			ingester:                ingester,
+			invocationFinalizedTime: invocationFinalizedTime,
+			basePayload:             basePayload,
+		}
+	}
 
-		t.Run(`Valid payload`, func(t *ftt.Test) {
+	t.Run(`Valid payload`, func(t *testing.T) {
+		type validFixture struct {
+			*baseFixture
+			mrc                      *resultdb.MockedClient
+			req                      *resultpb.QueryArtifactsRequest
+			expectedAntsArtifactRows []*bqpb.AntsArtifactRow
+			setupQueryArtifactsMock  func(req *resultpb.QueryArtifactsRequest, modifiers ...func(*resultpb.QueryArtifactsResponse))
+			cfg                      *configpb.Config
+		}
+
+		setup := func(t *testing.T) *validFixture {
+			t.Helper()
+			f := setupBase(t)
+
 			ctl := gomock.NewController(t)
-			defer ctl.Finish()
+			t.Cleanup(ctl.Finish)
 			// Mock the ResultDB client.
-			mrc := resultdb.NewMockedClient(ctx, ctl)
-			ctx = mrc.Ctx
+			mrc := resultdb.NewMockedClient(f.ctx, ctl)
+			f.ctx = mrc.Ctx
 
 			req := &resultpb.QueryArtifactsRequest{
 				Parent:    testRootInvocationName,
@@ -159,7 +188,7 @@ func TestArtifactIngesterRun(t *testing.T) {
 					Size:           102400,
 					ContentType:    "image/png",
 					ArtifactType:   "",
-					CompletionTime: invocationFinalizedTime,
+					CompletionTime: f.invocationFinalizedTime,
 				},
 				{
 					InvocationId:   testRootInvocationID,
@@ -169,7 +198,7 @@ func TestArtifactIngesterRun(t *testing.T) {
 					Size:           5120,
 					ContentType:    "text/plain",
 					ArtifactType:   "LOGCAT",
-					CompletionTime: invocationFinalizedTime,
+					CompletionTime: f.invocationFinalizedTime,
 				},
 			}
 
@@ -186,158 +215,173 @@ func TestArtifactIngesterRun(t *testing.T) {
 
 			// Set up service config.
 			cfg := &configpb.Config{}
-			err := config.SetTestConfig(ctx, cfg)
+			err := config.SetTestConfig(f.ctx, cfg)
 			assert.Loosely(t, err, should.BeNil)
 
-			t.Run(`with next page`, func(t *ftt.Test) {
-				setupQueryArtifactsMock(req)
+			return &validFixture{
+				baseFixture:              f,
+				mrc:                      mrc,
+				req:                      req,
+				expectedAntsArtifactRows: expectedAntsArtifactRows,
+				setupQueryArtifactsMock:  setupQueryArtifactsMock,
+				cfg:                      cfg,
+			}
+		}
 
-				err := ingester.run(ctx, basePayload)
-				assert.Loosely(t, err, should.BeNil)
+		t.Run(`with next page`, func(t *testing.T) {
+			f := setup(t)
+			f.setupQueryArtifactsMock(f.req)
 
-				// A continuation task should be scheduled.
-				expectedContinuationPayload := proto.Clone(basePayload).(*taskspb.IngestArtifacts)
-				expectedContinuationPayload.PageToken = "continuation-token"
-				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1 // TaskIndex increments
-				verifyScheduledArtifactTask(t, skdr, expectedContinuationPayload)
+			err := f.ingester.run(f.ctx, f.basePayload)
+			assert.Loosely(t, err, should.BeNil)
 
-				// A checkpoint should be created.
-				expectedCheckpoints := []checkpoints.Checkpoint{
-					{
-						Key: checkpoints.Key{
-							Project:    testProject,
-							ResourceID: fmt.Sprintf("rootInvocation/%s/%s", testResultDBHost, "test-invocation-123"),
-							ProcessID:  "artifact-ingestion/schedule-continuation",
-							Uniquifier: fmt.Sprintf("%v", basePayload.TaskIndex), // Uniquifier is current TaskIndex
-						},
-					},
-				}
-				verifyCheckpoints(ctx, t, expectedCheckpoints)
-				// Check exported artifacts.
-				assert.Loosely(t, antsClient.Insertions, should.Match(expectedAntsArtifactRows))
-			})
+			// A continuation task should be scheduled.
+			expectedContinuationPayload := proto.Clone(f.basePayload).(*taskspb.IngestArtifacts)
+			expectedContinuationPayload.PageToken = "continuation-token"
+			expectedContinuationPayload.TaskIndex = f.basePayload.TaskIndex + 1 // TaskIndex increments
+			verifyScheduledArtifactTask(t, f.skdr, expectedContinuationPayload)
 
-			t.Run(`last page`, func(t *ftt.Test) {
-				setupQueryArtifactsMock(req, func(res *resultpb.QueryArtifactsResponse) {
-					res.NextPageToken = ""
-				})
-
-				err := ingester.run(ctx, basePayload)
-				assert.Loosely(t, err, should.BeNil)
-				// No continuation task should be scheduled.
-				assert.Loosely(t, skdr.Tasks().Payloads(), should.BeEmpty)
-				// No checkpoints should be created.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{})
-				// Check exported artifacts.
-				assert.Loosely(t, antsClient.Insertions, should.Match(expectedAntsArtifactRows))
-			})
-
-			t.Run(`Retry Task After Continuation Task Already Created`, func(t *ftt.Test) {
-				setupQueryArtifactsMock(req, func(res *resultpb.QueryArtifactsResponse) {
-					res.NextPageToken = "next-page-token"
-				})
-
-				// Pre-populate a checkpoint, simulating a previous (failed) attempt
-				// that successfully scheduled the continuation task.
-				existingCheckpoint := checkpoints.Checkpoint{
+			// A checkpoint should be created.
+			expectedCheckpoints := []checkpoints.Checkpoint{
+				{
 					Key: checkpoints.Key{
 						Project:    testProject,
-						ResourceID: fmt.Sprintf("rootInvocation/%s/%s", testResultDBHost, testRootInvocationID),
+						ResourceID: fmt.Sprintf("rootInvocation/%s/%s", testResultDBHost, "test-invocation-123"),
 						ProcessID:  "artifact-ingestion/schedule-continuation",
-						Uniquifier: fmt.Sprintf("%v", basePayload.TaskIndex),
+						Uniquifier: fmt.Sprintf("%v", f.basePayload.TaskIndex), // Uniquifier is current TaskIndex
 					},
-					ExpiryTime: time.Now().Add(checkpointTTL), // Needs a valid expiry
-				}
-				err := checkpoints.SetForTesting(ctx, t, existingCheckpoint)
-				assert.Loosely(t, err, should.BeNil)
-
-				err = ingester.run(ctx, basePayload)
-				assert.Loosely(t, err, should.BeNil)
-				// No new continuation task should be scheduled because the checkpoint exists.
-				assert.Loosely(t, skdr.Tasks().Payloads(), should.BeEmpty)
-				// The checkpoint should still exist.
-				verifyCheckpoints(ctx, t, []checkpoints.Checkpoint{existingCheckpoint})
-				// Check exported artifacts.
-				assert.Loosely(t, antsClient.Insertions, should.Match(expectedAntsArtifactRows))
-			})
-			t.Run("legacy invocation payload", func(t *ftt.Test) {
-				basePayload.Notification = &resultpb.InvocationFinalizedNotification{
-					ResultdbHost: testResultDBHost,
-					Invocation:   "invocations/test-invocation",
-					Realm:        testRealm,
-				}
-				basePayload.RootInvocationNotification = nil
-				// Set up invocation mock.
-				invReq := &resultpb.GetInvocationRequest{
-					Name: "invocations/test-invocation",
-				}
-				invRes := &resultpb.Invocation{
-					Name:         "invocations/test-invocation",
-					Realm:        testRealm,
-					IsExportRoot: true,
-					FinalizeTime: invocationFinalizedTime,
-				}
-				mrc.GetInvocation(invReq, invRes)
-				req.Parent = ""
-				req.Invocations = []string{"invocations/test-invocation"}
-				setupQueryArtifactsMock(req)
-
-				err := ingester.run(ctx, basePayload)
-				assert.Loosely(t, err, should.BeNil)
-
-				// A continuation task should be scheduled.
-				expectedContinuationPayload := proto.Clone(basePayload).(*taskspb.IngestArtifacts)
-				expectedContinuationPayload.PageToken = "continuation-token"
-				expectedContinuationPayload.TaskIndex = basePayload.TaskIndex + 1 // TaskIndex increments
-				verifyScheduledArtifactTask(t, skdr, expectedContinuationPayload)
-
-				// A checkpoint should be created.
-				expectedCheckpoints := []checkpoints.Checkpoint{
-					{
-						Key: checkpoints.Key{
-							Project:    testProject,
-							ResourceID: fmt.Sprintf("%s/%s", testResultDBHost, "test-invocation"),
-							ProcessID:  "artifact-ingestion/schedule-continuation",
-							Uniquifier: fmt.Sprintf("%v", basePayload.TaskIndex), // Uniquifier is current TaskIndex
-						},
-					},
-				}
-				verifyCheckpoints(ctx, t, expectedCheckpoints)
-
-				// Check exported artifacts.
-				expectedAntsArtifactRows[0].WorkUnitId = ""
-				expectedAntsArtifactRows[0].InvocationId = "test-invocation"
-				expectedAntsArtifactRows[1].WorkUnitId = ""
-				expectedAntsArtifactRows[1].InvocationId = "test-invocation"
-				assert.Loosely(t, antsClient.Insertions, should.Match(expectedAntsArtifactRows))
-			})
-			t.Run(`Project not allowlisted for ingestion`, func(t *ftt.Test) {
-				cfg.Ingestion = &configpb.Ingestion{
-					ProjectAllowlistEnabled: true,
-					ProjectAllowlist:        []string{"other"},
-				}
-				err := config.SetTestConfig(ctx, cfg)
-				assert.Loosely(t, err, should.BeNil)
-
-				err = ingester.run(ctx, basePayload)
-				assert.Loosely(t, err, should.BeNil)
-				assert.Loosely(t, antsClient.Insertions, should.BeEmpty)
-			})
+				},
+			}
+			verifyCheckpoints(f.ctx, t, expectedCheckpoints)
+			// Check exported artifacts.
+			assert.Loosely(t, f.antsClient.Insertions, should.Match(f.expectedAntsArtifactRows))
 		})
 
-		t.Run(`Invalid payload`, func(t *ftt.Test) {
-			t.Run(`TaskIndex Zero`, func(t *ftt.Test) {
-				payload := proto.Clone(basePayload).(*taskspb.IngestArtifacts)
-				payload.TaskIndex = 0
-
-				err := ingester.run(ctx, payload)
-				assert.Loosely(t, err, should.ErrLike("validate payload: task index must be positive"))
+		t.Run(`last page`, func(t *testing.T) {
+			f := setup(t)
+			f.setupQueryArtifactsMock(f.req, func(res *resultpb.QueryArtifactsResponse) {
+				res.NextPageToken = ""
 			})
 
-			// Other invalid payload cases are not tested because validatePayload is intended
-			// only as a sanity check for logic errors, not as a comprehensive validation
-			// of trusted input.
+			err := f.ingester.run(f.ctx, f.basePayload)
+			assert.Loosely(t, err, should.BeNil)
+			// No continuation task should be scheduled.
+			assert.Loosely(t, f.skdr.Tasks().Payloads(), should.BeEmpty)
+			// No checkpoints should be created.
+			verifyCheckpoints(f.ctx, t, []checkpoints.Checkpoint{})
+			// Check exported artifacts.
+			assert.Loosely(t, f.antsClient.Insertions, should.Match(f.expectedAntsArtifactRows))
 		})
+
+		t.Run(`Retry Task After Continuation Task Already Created`, func(t *testing.T) {
+			f := setup(t)
+			f.setupQueryArtifactsMock(f.req, func(res *resultpb.QueryArtifactsResponse) {
+				res.NextPageToken = "next-page-token"
+			})
+
+			// Pre-populate a checkpoint, simulating a previous (failed) attempt
+			// that successfully scheduled the continuation task.
+			existingCheckpoint := checkpoints.Checkpoint{
+				Key: checkpoints.Key{
+					Project:    testProject,
+					ResourceID: fmt.Sprintf("rootInvocation/%s/%s", testResultDBHost, testRootInvocationID),
+					ProcessID:  "artifact-ingestion/schedule-continuation",
+					Uniquifier: fmt.Sprintf("%v", f.basePayload.TaskIndex),
+				},
+				ExpiryTime: time.Now().Add(checkpointTTL), // Needs a valid expiry
+			}
+			err := checkpoints.SetForTesting(f.ctx, t, existingCheckpoint)
+			assert.Loosely(t, err, should.BeNil)
+
+			err = f.ingester.run(f.ctx, f.basePayload)
+			assert.Loosely(t, err, should.BeNil)
+			// No new continuation task should be scheduled because the checkpoint exists.
+			assert.Loosely(t, f.skdr.Tasks().Payloads(), should.BeEmpty)
+			// The checkpoint should still exist.
+			verifyCheckpoints(f.ctx, t, []checkpoints.Checkpoint{existingCheckpoint})
+			// Check exported artifacts.
+			assert.Loosely(t, f.antsClient.Insertions, should.Match(f.expectedAntsArtifactRows))
+		})
+		t.Run("legacy invocation payload", func(t *testing.T) {
+			f := setup(t)
+			f.basePayload.Notification = &resultpb.InvocationFinalizedNotification{
+				ResultdbHost: testResultDBHost,
+				Invocation:   "invocations/test-invocation",
+				Realm:        testRealm,
+			}
+			f.basePayload.RootInvocationNotification = nil
+			// Set up invocation mock.
+			invReq := &resultpb.GetInvocationRequest{
+				Name: "invocations/test-invocation",
+			}
+			invRes := &resultpb.Invocation{
+				Name:         "invocations/test-invocation",
+				Realm:        testRealm,
+				IsExportRoot: true,
+				FinalizeTime: f.invocationFinalizedTime,
+			}
+			f.mrc.GetInvocation(invReq, invRes)
+			f.req.Parent = ""
+			f.req.Invocations = []string{"invocations/test-invocation"}
+			f.setupQueryArtifactsMock(f.req)
+
+			err := f.ingester.run(f.ctx, f.basePayload)
+			assert.Loosely(t, err, should.BeNil)
+
+			// A continuation task should be scheduled.
+			expectedContinuationPayload := proto.Clone(f.basePayload).(*taskspb.IngestArtifacts)
+			expectedContinuationPayload.PageToken = "continuation-token"
+			expectedContinuationPayload.TaskIndex = f.basePayload.TaskIndex + 1 // TaskIndex increments
+			verifyScheduledArtifactTask(t, f.skdr, expectedContinuationPayload)
+
+			// A checkpoint should be created.
+			expectedCheckpoints := []checkpoints.Checkpoint{
+				{
+					Key: checkpoints.Key{
+						Project:    testProject,
+						ResourceID: fmt.Sprintf("%s/%s", testResultDBHost, "test-invocation"),
+						ProcessID:  "artifact-ingestion/schedule-continuation",
+						Uniquifier: fmt.Sprintf("%v", f.basePayload.TaskIndex), // Uniquifier is current TaskIndex
+					},
+				},
+			}
+			verifyCheckpoints(f.ctx, t, expectedCheckpoints)
+
+			// Check exported artifacts.
+			f.expectedAntsArtifactRows[0].WorkUnitId = ""
+			f.expectedAntsArtifactRows[0].InvocationId = "test-invocation"
+			f.expectedAntsArtifactRows[1].WorkUnitId = ""
+			f.expectedAntsArtifactRows[1].InvocationId = "test-invocation"
+			assert.Loosely(t, f.antsClient.Insertions, should.Match(f.expectedAntsArtifactRows))
+		})
+		t.Run(`Project not allowlisted for ingestion`, func(t *testing.T) {
+			f := setup(t)
+			f.cfg.Ingestion = &configpb.Ingestion{
+				ProjectAllowlistEnabled: true,
+				ProjectAllowlist:        []string{"other"},
+			}
+			err := config.SetTestConfig(f.ctx, f.cfg)
+			assert.Loosely(t, err, should.BeNil)
+
+			err = f.ingester.run(f.ctx, f.basePayload)
+			assert.Loosely(t, err, should.BeNil)
+			assert.Loosely(t, f.antsClient.Insertions, should.BeEmpty)
+		})
+	})
+
+	t.Run(`Invalid payload`, func(t *testing.T) {
+		t.Run(`TaskIndex Zero`, func(t *testing.T) {
+			f := setupBase(t)
+			payload := proto.Clone(f.basePayload).(*taskspb.IngestArtifacts)
+			payload.TaskIndex = 0
+
+			err := f.ingester.run(f.ctx, payload)
+			assert.Loosely(t, err, should.ErrLike("validate payload: task index must be positive"))
+		})
+
+		// Other invalid payload cases are not tested because validatePayload is intended
+		// only as a sanity check for logic errors, not as a comprehensive validation
+		// of trusted input.
 	})
 }
 

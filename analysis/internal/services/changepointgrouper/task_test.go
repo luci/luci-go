@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.chromium.org/luci/common/clock/testclock"
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/tq"
@@ -37,45 +36,64 @@ import (
 )
 
 func TestGroupChangepoints(t *testing.T) {
-	ftt.Run("TestGroupChangepoints", t, func(t *ftt.Test) {
+	type fixture struct {
+		ctx               context.Context
+		now               time.Time
+		exportClient      *groupexporter.FakeClient
+		changepointClient *fakeChangepointClient
+		grouper           *changepointGrouper
+		payload           *taskspb.GroupChangepoints
+	}
+
+	setup := func() *fixture {
 		ctx := context.Background()
 		now := time.Date(2024, time.April, 4, 4, 4, 4, 4, time.UTC)
 		ctx, _ = testclock.UseTime(ctx, now)
 
 		exportClient := groupexporter.NewFakeClient()
-		changepointClient := fakeChangepointClient{}
+		changepointClient := &fakeChangepointClient{}
 		grouper := &changepointGrouper{
-			changepointClient: &changepointClient,
+			changepointClient: changepointClient,
 			exporter:          *groupexporter.NewExporter(exportClient),
 		}
 		payload := &taskspb.GroupChangepoints{
 			Week:         timestamppb.New(time.Date(2024, 9, 8, 0, 0, 0, 0, time.UTC)),
 			ScheduleTime: timestamppb.New(now),
 		}
+		return &fixture{
+			ctx:               ctx,
+			now:               now,
+			exportClient:      exportClient,
+			changepointClient: changepointClient,
+			grouper:           grouper,
+			payload:           payload,
+		}
+	}
 
-		t.Run("drop old task", func(t *ftt.Test) {
-			payload.ScheduleTime = timestamppb.New(now.Add(-11 * time.Minute))
+	t.Run("drop old task", func(t *testing.T) {
+		f := setup()
+		f.payload.ScheduleTime = timestamppb.New(f.now.Add(-11 * time.Minute))
 
-			err := grouper.run(ctx, payload)
-			assert.That(t, err, should.ErrLike("drop task older than 10 minutes"))
-			assert.That(t, tq.Fatal.In(err), should.BeTrue)
-		})
-		t.Run("e2e", func(t *ftt.Test) {
-			cp1 := makeChangepointRow(1, 2, 4, "chromium")
-			cp2 := makeChangepointRow(2, 2, 3, "chromium")
-			cp3 := makeChangepointRow(2, 10, 12, "chromium")
-			cp4 := makeChangepointRow(1, 2, 4, "chromeos")
-			changepointClient.ReadChangepointsResult = []*changepoints.ChangepointDetailRow{cp1, cp2, cp3, cp4}
+		err := f.grouper.run(f.ctx, f.payload)
+		assert.That(t, err, should.ErrLike("drop task older than 10 minutes"))
+		assert.That(t, tq.Fatal.In(err), should.BeTrue)
+	})
+	t.Run("e2e", func(t *testing.T) {
+		f := setup()
+		cp1 := makeChangepointRow(1, 2, 4, "chromium")
+		cp2 := makeChangepointRow(2, 2, 3, "chromium")
+		cp3 := makeChangepointRow(2, 10, 12, "chromium")
+		cp4 := makeChangepointRow(1, 2, 4, "chromeos")
+		f.changepointClient.ReadChangepointsResult = []*changepoints.ChangepointDetailRow{cp1, cp2, cp3, cp4}
 
-			err := grouper.run(ctx, payload)
-			assert.NoErr(t, err)
-			assert.That(t, exportClient.Insertions, should.Match([]*bqpb.GroupedChangepointRow{
-				makeGroupedChangepointRow(1, 2, 4, "chromeos", groupexporter.ChangepointKey(cp4)),
-				makeGroupedChangepointRow(2, 2, 3, "chromium", groupexporter.ChangepointKey(cp1)),
-				makeGroupedChangepointRow(1, 2, 4, "chromium", groupexporter.ChangepointKey(cp1)),
-				makeGroupedChangepointRow(2, 10, 12, "chromium", groupexporter.ChangepointKey(cp3)),
-			}))
-		})
+		err := f.grouper.run(f.ctx, f.payload)
+		assert.NoErr(t, err)
+		assert.That(t, f.exportClient.Insertions, should.Match([]*bqpb.GroupedChangepointRow{
+			makeGroupedChangepointRow(1, 2, 4, "chromeos", groupexporter.ChangepointKey(cp4)),
+			makeGroupedChangepointRow(2, 2, 3, "chromium", groupexporter.ChangepointKey(cp1)),
+			makeGroupedChangepointRow(1, 2, 4, "chromium", groupexporter.ChangepointKey(cp1)),
+			makeGroupedChangepointRow(2, 10, 12, "chromium", groupexporter.ChangepointKey(cp3)),
+		}))
 	})
 }
 

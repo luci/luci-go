@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"go.chromium.org/luci/common/testing/ftt"
 	"go.chromium.org/luci/common/testing/truth/assert"
 	"go.chromium.org/luci/common/testing/truth/should"
 	"go.chromium.org/luci/server/tq"
@@ -34,17 +33,15 @@ import (
 )
 
 func TestSchedule(t *testing.T) {
-	ftt.Run(`TestSchedule`, t, func(t *ftt.Test) {
-		ctx, skdr := tq.TestingContext(testutil.TestingContext(), nil)
+	ctx, skdr := tq.TestingContext(testutil.TestingContext(), nil)
 
-		task := &taskspb.ReclusterChunks{
-			Project:      "chromium",
-			AttemptTime:  timestamppb.New(time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)),
-			StartChunkId: "",
-			EndChunkId:   strings.Repeat("ff", 16),
-		}
-		expected := proto.Clone(task).(*taskspb.ReclusterChunks)
-		assert.Loosely(t, Schedule(ctx, task), should.BeNil)
-		assert.Loosely(t, skdr.Tasks().Payloads()[0], should.Match(expected))
-	})
+	task := &taskspb.ReclusterChunks{
+		Project:      "chromium",
+		AttemptTime:  timestamppb.New(time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)),
+		StartChunkId: "",
+		EndChunkId:   strings.Repeat("ff", 16),
+	}
+	expected := proto.Clone(task).(*taskspb.ReclusterChunks)
+	assert.Loosely(t, Schedule(ctx, task), should.BeNil)
+	assert.Loosely(t, skdr.Tasks().Payloads()[0], should.Match(expected))
 }
