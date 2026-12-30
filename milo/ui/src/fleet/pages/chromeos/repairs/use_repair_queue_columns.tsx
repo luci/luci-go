@@ -81,24 +81,11 @@ export interface UseRepairQueueColumnsOptions {
   onAutorepairTriggered?: (taskId: string, url?: string) => void;
 }
 
-const BaseDeviceIdCell = renderCellWithLink<RepairQueueRow>({
-  linkGenerator: (value) => {
-    const trimmed = (value ?? '').trim();
-    if (!trimmed) {
-      return '';
-    }
-    return generateChromeOsDeviceDetailsURL(trimmed);
-  },
+const DeviceIdCell = renderCellWithLink<RepairQueueRow>({
+  linkGenerator: (value) => generateChromeOsDeviceDetailsURL(value.trim()),
   newTab: true,
+  emptyFallback: <EllipsisTooltip>-</EllipsisTooltip>,
 });
-
-const DeviceIdCell = (props: FC_CellProps<RepairQueueRow>) => {
-  const value = String(props.cell.getValue() ?? '').trim();
-  if (!value) {
-    return <EllipsisTooltip>-</EllipsisTooltip>;
-  }
-  return <BaseDeviceIdCell {...props} />;
-};
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useRepairQueueColumns = ({

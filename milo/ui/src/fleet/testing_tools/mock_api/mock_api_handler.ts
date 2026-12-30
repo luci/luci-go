@@ -88,6 +88,7 @@ export interface FleetConsoleMockFixtures {
   GetDeviceACLs: unknown;
   UpdateChromeOSDevice: unknown;
   ListRepairQueue: unknown;
+  ListRepairHistory: unknown;
   ClaimRepairTask: unknown;
   UnclaimRepairTask: unknown;
   UpdateRepairActions: unknown;
@@ -600,6 +601,11 @@ const DEFAULT_FIXTURES: FleetConsoleMockFixtures = {
       taskId: 'task-001',
       repairActions: [],
     },
+  },
+  ListRepairHistory: {
+    items: [],
+    nextPageToken: '',
+    totalSize: 0,
   },
   ListPriorityRules: {
     priorityRules: [],

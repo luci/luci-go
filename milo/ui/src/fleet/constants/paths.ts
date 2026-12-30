@@ -24,6 +24,7 @@ export const PLATFORM_SUBROUTE = 'p/:platform';
 export const DEVICES_SUBROUTE = 'devices';
 export const REPAIRS_SUBROUTE = 'repairs';
 export const WORKFORCE_SUBROUTE = 'workforce';
+export const HISTORY_SUBROUTE = 'history';
 export const ADMIN_TASKS_SUBROUTE = 'admin-tasks';
 export const HEALTH_SUBROUTE = 'health';
 export const REQUESTS_SUBROUTE = 'requests';
@@ -34,6 +35,7 @@ export const DEVICE_LIST_PATH = `${PLATFORM_PATH}/${DEVICES_SUBROUTE}`;
 export const DEVICE_DETAILS_PATH = `${PLATFORM_PATH}/${DEVICES_SUBROUTE}/:id`;
 export const REPAIRS_PATH = `${PLATFORM_PATH}/${REPAIRS_SUBROUTE}`;
 export const REPAIRS_WORKFORCE_PATH = `${REPAIRS_PATH}/${WORKFORCE_SUBROUTE}`;
+export const REPAIRS_HISTORY_PATH = `${REPAIRS_PATH}/${HISTORY_SUBROUTE}`;
 export const ADMIN_TASKS_PATH = `${PLATFORM_PATH}/${ADMIN_TASKS_SUBROUTE}`;
 export const HEALTH_PATH = `${PLATFORM_PATH}/${HEALTH_SUBROUTE}`;
 
@@ -111,6 +113,10 @@ export const generateRepairsURL = (platform: string) => {
 
 export const generateRepairsWorkforceURL = (platform: string) => {
   return `${FLEET_CONSOLE_BASE_URL}/p/${platform}/${REPAIRS_SUBROUTE}/${WORKFORCE_SUBROUTE}`;
+};
+
+export const generateRepairsHistoryURL = (platform: string) => {
+  return `${FLEET_CONSOLE_BASE_URL}/p/${platform}/${REPAIRS_SUBROUTE}/${HISTORY_SUBROUTE}`;
 };
 
 export const generateAdminTasksURL = (platform: string) => {

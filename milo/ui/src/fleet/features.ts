@@ -133,6 +133,17 @@ export const enableChromeOsRepairActions = createFleetFeatureFlag({
   allowedEnvironments: ['dev', 'prod'],
 });
 
+export const enableChromeOsRepairHistory = createFleetFeatureFlag({
+  description:
+    'Displays the ChromeOS Repair History page and toolbar button in the Manual Repair Queue.',
+  name: 'chromeos-repair-history',
+  percentage: {
+    dev: 100,
+    prod: 0,
+  },
+  allowedEnvironments: ['dev', 'prod'],
+});
+
 export const enableAndroidWorkforceActivity = createFleetFeatureFlag({
   description:
     'Enables the Workforce Activity view and entry point for Android and Pixel.',

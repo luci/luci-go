@@ -1288,6 +1288,56 @@ export interface GetWorkforceActivityResponse {
   readonly technicians: readonly TechnicianActivity[];
 }
 
+export interface RepairHistoryItem {
+  readonly id: string;
+  readonly dutId: string;
+  readonly deviceId: string;
+  readonly board: string;
+  readonly model: string;
+  readonly pools: readonly string[];
+  readonly dutState: string;
+  readonly servoState: PeripheralState;
+  readonly wifiState: PeripheralState;
+  readonly bluetoothState: PeripheralState;
+  readonly historicalPriorityScore: string;
+  readonly claimedBy: string;
+  readonly createdAt: string | undefined;
+  readonly claimedAt: string | undefined;
+  readonly closedAt: string | undefined;
+  readonly activeIrmIds: readonly string[];
+  readonly poolHealthPct?: number | undefined;
+  readonly modelHealthPct?: number | undefined;
+  readonly chameleonState: PeripheralState;
+  readonly audioboxJackpluggerState: PeripheralState;
+  readonly repairActions: readonly RepairActionEntry[];
+  readonly repairDurationMinutes?: number | undefined;
+  readonly repairNotes: string;
+  /**
+   * Closed repair counts for this device over the last 4 rolling 7-day buckets,
+   * ordered oldest to newest: [3w ago, 2w ago, 1w ago, this week].
+   */
+  readonly recentWeeklyRepairCounts: readonly number[];
+}
+
+export interface ListRepairHistoryRequest {
+  /** The maximum number of items to return. Defaults to 100, capped at 1000. */
+  readonly pageSize: number;
+  /** A page token received from a previous ListRepairHistory call. */
+  readonly pageToken: string;
+  /**
+   * AIP-160 filter expression over RepairTasksFilterMap fields
+   * (e.g. `device_id = "..." AND model = "kohaku"`).
+   */
+  readonly filter: string;
+}
+
+export interface ListRepairHistoryResponse {
+  readonly items: readonly RepairHistoryItem[];
+  readonly nextPageToken: string;
+  readonly totalSize: number;
+}
+
+
 export interface SupportRiskIncident {
   readonly id: string;
   /** Explicit model from the Buganizer Model custom field, if set. */
@@ -10984,6 +11034,779 @@ export const GetWorkforceActivityResponse: MessageFns<GetWorkforceActivityRespon
     return message;
   },
 };
+
+function createBaseRepairHistoryItem(): RepairHistoryItem {
+  return {
+    id: "0",
+    dutId: "",
+    deviceId: "",
+    board: "",
+    model: "",
+    pools: [],
+    dutState: "",
+    servoState: 0,
+    wifiState: 0,
+    bluetoothState: 0,
+    historicalPriorityScore: "0",
+    claimedBy: "",
+    createdAt: undefined,
+    claimedAt: undefined,
+    closedAt: undefined,
+    activeIrmIds: [],
+    poolHealthPct: undefined,
+    modelHealthPct: undefined,
+    chameleonState: 0,
+    audioboxJackpluggerState: 0,
+    repairActions: [],
+    repairDurationMinutes: undefined,
+    repairNotes: "",
+    recentWeeklyRepairCounts: [],
+  };
+}
+
+export const RepairHistoryItem: MessageFns<RepairHistoryItem> = {
+  encode(message: RepairHistoryItem, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "0") {
+      writer.uint32(8).int64(message.id);
+    }
+    if (message.dutId !== "") {
+      writer.uint32(18).string(message.dutId);
+    }
+    if (message.deviceId !== "") {
+      writer.uint32(26).string(message.deviceId);
+    }
+    if (message.board !== "") {
+      writer.uint32(34).string(message.board);
+    }
+    if (message.model !== "") {
+      writer.uint32(42).string(message.model);
+    }
+    for (const v of message.pools) {
+      writer.uint32(50).string(v!);
+    }
+    if (message.dutState !== "") {
+      writer.uint32(58).string(message.dutState);
+    }
+    if (message.servoState !== 0) {
+      writer.uint32(64).int32(message.servoState);
+    }
+    if (message.wifiState !== 0) {
+      writer.uint32(72).int32(message.wifiState);
+    }
+    if (message.bluetoothState !== 0) {
+      writer.uint32(80).int32(message.bluetoothState);
+    }
+    if (message.historicalPriorityScore !== "0") {
+      writer.uint32(88).int64(message.historicalPriorityScore);
+    }
+    if (message.claimedBy !== "") {
+      writer.uint32(98).string(message.claimedBy);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(106).fork()).join();
+    }
+    if (message.claimedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.claimedAt), writer.uint32(114).fork()).join();
+    }
+    if (message.closedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.closedAt), writer.uint32(122).fork()).join();
+    }
+    for (const v of message.activeIrmIds) {
+      writer.uint32(130).string(v!);
+    }
+    if (message.poolHealthPct !== undefined) {
+      writer.uint32(137).double(message.poolHealthPct);
+    }
+    if (message.modelHealthPct !== undefined) {
+      writer.uint32(145).double(message.modelHealthPct);
+    }
+    if (message.chameleonState !== 0) {
+      writer.uint32(152).int32(message.chameleonState);
+    }
+    if (message.audioboxJackpluggerState !== 0) {
+      writer.uint32(160).int32(message.audioboxJackpluggerState);
+    }
+    for (const v of message.repairActions) {
+      RepairActionEntry.encode(v!, writer.uint32(170).fork()).join();
+    }
+    if (message.repairDurationMinutes !== undefined) {
+      writer.uint32(176).int32(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== "") {
+      writer.uint32(186).string(message.repairNotes);
+    }
+    writer.uint32(194).fork();
+    for (const v of message.recentWeeklyRepairCounts) {
+      writer.int32(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RepairHistoryItem {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRepairHistoryItem() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.int64().toString();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.dutId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.deviceId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.board = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.model = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.pools.push(reader.string());
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.dutState = reader.string();
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.servoState = reader.int32() as any;
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.wifiState = reader.int32() as any;
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.bluetoothState = reader.int32() as any;
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.historicalPriorityScore = reader.int64().toString();
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.claimedBy = reader.string();
+            continue;
+          }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 14: {
+            if (tag !== 114) {
+              break;
+            }
+
+            message.claimedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 15: {
+            if (tag !== 122) {
+              break;
+            }
+
+            message.closedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 16: {
+            if (tag !== 130) {
+              break;
+            }
+
+            message.activeIrmIds.push(reader.string());
+            continue;
+          }
+          case 17: {
+            if (tag !== 137) {
+              break;
+            }
+
+            message.poolHealthPct = reader.double();
+            continue;
+          }
+          case 18: {
+            if (tag !== 145) {
+              break;
+            }
+
+            message.modelHealthPct = reader.double();
+            continue;
+          }
+          case 19: {
+            if (tag !== 152) {
+              break;
+            }
+
+            message.chameleonState = reader.int32() as any;
+            continue;
+          }
+          case 20: {
+            if (tag !== 160) {
+              break;
+            }
+
+            message.audioboxJackpluggerState = reader.int32() as any;
+            continue;
+          }
+          case 21: {
+            if (tag !== 170) {
+              break;
+            }
+
+            message.repairActions.push(RepairActionEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 22: {
+            if (tag !== 176) {
+              break;
+            }
+
+            message.repairDurationMinutes = reader.int32();
+            continue;
+          }
+          case 23: {
+            if (tag !== 186) {
+              break;
+            }
+
+            message.repairNotes = reader.string();
+            continue;
+          }
+          case 24: {
+            if (tag === 192) {
+              message.recentWeeklyRepairCounts.push(reader.int32());
+
+              continue;
+            }
+
+            if (tag === 194) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.recentWeeklyRepairCounts.push(reader.int32());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): RepairHistoryItem {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "0",
+      dutId: isSet(object.dutId)
+        ? globalThis.String(object.dutId)
+        : isSet(object.dut_id)
+        ? globalThis.String(object.dut_id)
+        : "",
+      deviceId: isSet(object.deviceId)
+        ? globalThis.String(object.deviceId)
+        : isSet(object.device_id)
+        ? globalThis.String(object.device_id)
+        : "",
+      board: isSet(object.board) ? globalThis.String(object.board) : "",
+      model: isSet(object.model) ? globalThis.String(object.model) : "",
+      pools: globalThis.Array.isArray(object?.pools) ? object.pools.map((e: any) => globalThis.String(e)) : [],
+      dutState: isSet(object.dutState)
+        ? globalThis.String(object.dutState)
+        : isSet(object.dut_state)
+        ? globalThis.String(object.dut_state)
+        : "",
+      servoState: isSet(object.servoState)
+        ? peripheralStateFromJSON(object.servoState)
+        : isSet(object.servo_state)
+        ? peripheralStateFromJSON(object.servo_state)
+        : 0,
+      wifiState: isSet(object.wifiState)
+        ? peripheralStateFromJSON(object.wifiState)
+        : isSet(object.wifi_state)
+        ? peripheralStateFromJSON(object.wifi_state)
+        : 0,
+      bluetoothState: isSet(object.bluetoothState)
+        ? peripheralStateFromJSON(object.bluetoothState)
+        : isSet(object.bluetooth_state)
+        ? peripheralStateFromJSON(object.bluetooth_state)
+        : 0,
+      historicalPriorityScore: isSet(object.historicalPriorityScore)
+        ? globalThis.String(object.historicalPriorityScore)
+        : isSet(object.historical_priority_score)
+        ? globalThis.String(object.historical_priority_score)
+        : "0",
+      claimedBy: isSet(object.claimedBy)
+        ? globalThis.String(object.claimedBy)
+        : isSet(object.claimed_by)
+        ? globalThis.String(object.claimed_by)
+        : "",
+      createdAt: isSet(object.createdAt)
+        ? globalThis.String(object.createdAt)
+        : isSet(object.created_at)
+        ? globalThis.String(object.created_at)
+        : undefined,
+      claimedAt: isSet(object.claimedAt)
+        ? globalThis.String(object.claimedAt)
+        : isSet(object.claimed_at)
+        ? globalThis.String(object.claimed_at)
+        : undefined,
+      closedAt: isSet(object.closedAt)
+        ? globalThis.String(object.closedAt)
+        : isSet(object.closed_at)
+        ? globalThis.String(object.closed_at)
+        : undefined,
+      activeIrmIds: globalThis.Array.isArray(object?.activeIrmIds)
+        ? object.activeIrmIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.active_irm_ids)
+        ? object.active_irm_ids.map((e: any) => globalThis.String(e))
+        : [],
+      poolHealthPct: isSet(object.poolHealthPct)
+        ? globalThis.Number(object.poolHealthPct)
+        : isSet(object.pool_health_pct)
+        ? globalThis.Number(object.pool_health_pct)
+        : undefined,
+      modelHealthPct: isSet(object.modelHealthPct)
+        ? globalThis.Number(object.modelHealthPct)
+        : isSet(object.model_health_pct)
+        ? globalThis.Number(object.model_health_pct)
+        : undefined,
+      chameleonState: isSet(object.chameleonState)
+        ? peripheralStateFromJSON(object.chameleonState)
+        : isSet(object.chameleon_state)
+        ? peripheralStateFromJSON(object.chameleon_state)
+        : 0,
+      audioboxJackpluggerState: isSet(object.audioboxJackpluggerState)
+        ? peripheralStateFromJSON(object.audioboxJackpluggerState)
+        : isSet(object.audiobox_jackplugger_state)
+        ? peripheralStateFromJSON(object.audiobox_jackplugger_state)
+        : 0,
+      repairActions: globalThis.Array.isArray(object?.repairActions)
+        ? object.repairActions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : globalThis.Array.isArray(object?.repair_actions)
+        ? object.repair_actions.map((e: any) => RepairActionEntry.fromJSON(e))
+        : [],
+      repairDurationMinutes: isSet(object.repairDurationMinutes)
+        ? globalThis.Number(object.repairDurationMinutes)
+        : isSet(object.repair_duration_minutes)
+        ? globalThis.Number(object.repair_duration_minutes)
+        : undefined,
+      repairNotes: isSet(object.repairNotes)
+        ? globalThis.String(object.repairNotes)
+        : isSet(object.repair_notes)
+        ? globalThis.String(object.repair_notes)
+        : "",
+      recentWeeklyRepairCounts: globalThis.Array.isArray(object?.recentWeeklyRepairCounts)
+        ? object.recentWeeklyRepairCounts.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.recent_weekly_repair_counts)
+        ? object.recent_weekly_repair_counts.map((e: any) => globalThis.Number(e))
+        : [],
+    };
+  },
+
+  toJSON(message: RepairHistoryItem): unknown {
+    const obj: any = {};
+    if (message.id !== "0") {
+      obj.id = message.id;
+    }
+    if (message.dutId !== "") {
+      obj.dutId = message.dutId;
+    }
+    if (message.deviceId !== "") {
+      obj.deviceId = message.deviceId;
+    }
+    if (message.board !== "") {
+      obj.board = message.board;
+    }
+    if (message.model !== "") {
+      obj.model = message.model;
+    }
+    if (message.pools?.length) {
+      obj.pools = message.pools;
+    }
+    if (message.dutState !== "") {
+      obj.dutState = message.dutState;
+    }
+    if (message.servoState !== 0) {
+      obj.servoState = peripheralStateToJSON(message.servoState);
+    }
+    if (message.wifiState !== 0) {
+      obj.wifiState = peripheralStateToJSON(message.wifiState);
+    }
+    if (message.bluetoothState !== 0) {
+      obj.bluetoothState = peripheralStateToJSON(message.bluetoothState);
+    }
+    if (message.historicalPriorityScore !== "0") {
+      obj.historicalPriorityScore = message.historicalPriorityScore;
+    }
+    if (message.claimedBy !== "") {
+      obj.claimedBy = message.claimedBy;
+    }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt;
+    }
+    if (message.claimedAt !== undefined) {
+      obj.claimedAt = message.claimedAt;
+    }
+    if (message.closedAt !== undefined) {
+      obj.closedAt = message.closedAt;
+    }
+    if (message.activeIrmIds?.length) {
+      obj.activeIrmIds = message.activeIrmIds;
+    }
+    if (message.poolHealthPct !== undefined) {
+      obj.poolHealthPct = message.poolHealthPct;
+    }
+    if (message.modelHealthPct !== undefined) {
+      obj.modelHealthPct = message.modelHealthPct;
+    }
+    if (message.chameleonState !== 0) {
+      obj.chameleonState = peripheralStateToJSON(message.chameleonState);
+    }
+    if (message.audioboxJackpluggerState !== 0) {
+      obj.audioboxJackpluggerState = peripheralStateToJSON(message.audioboxJackpluggerState);
+    }
+    if (message.repairActions?.length) {
+      obj.repairActions = message.repairActions.map((e) => RepairActionEntry.toJSON(e));
+    }
+    if (message.repairDurationMinutes !== undefined) {
+      obj.repairDurationMinutes = Math.round(message.repairDurationMinutes);
+    }
+    if (message.repairNotes !== "") {
+      obj.repairNotes = message.repairNotes;
+    }
+    if (message.recentWeeklyRepairCounts?.length) {
+      obj.recentWeeklyRepairCounts = message.recentWeeklyRepairCounts.map((e) => Math.round(e));
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<RepairHistoryItem>): RepairHistoryItem {
+    return RepairHistoryItem.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<RepairHistoryItem>): RepairHistoryItem {
+    const message = createBaseRepairHistoryItem() as any;
+    message.id = object.id ?? "0";
+    message.dutId = object.dutId ?? "";
+    message.deviceId = object.deviceId ?? "";
+    message.board = object.board ?? "";
+    message.model = object.model ?? "";
+    message.pools = object.pools?.map((e) => e) || [];
+    message.dutState = object.dutState ?? "";
+    message.servoState = object.servoState ?? 0;
+    message.wifiState = object.wifiState ?? 0;
+    message.bluetoothState = object.bluetoothState ?? 0;
+    message.historicalPriorityScore = object.historicalPriorityScore ?? "0";
+    message.claimedBy = object.claimedBy ?? "";
+    message.createdAt = object.createdAt ?? undefined;
+    message.claimedAt = object.claimedAt ?? undefined;
+    message.closedAt = object.closedAt ?? undefined;
+    message.activeIrmIds = object.activeIrmIds?.map((e) => e) || [];
+    message.poolHealthPct = object.poolHealthPct ?? undefined;
+    message.modelHealthPct = object.modelHealthPct ?? undefined;
+    message.chameleonState = object.chameleonState ?? 0;
+    message.audioboxJackpluggerState = object.audioboxJackpluggerState ?? 0;
+    message.repairActions = object.repairActions?.map((e) => RepairActionEntry.fromPartial(e)) || [];
+    message.repairDurationMinutes = object.repairDurationMinutes ?? undefined;
+    message.repairNotes = object.repairNotes ?? "";
+    message.recentWeeklyRepairCounts = object.recentWeeklyRepairCounts?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseListRepairHistoryRequest(): ListRepairHistoryRequest {
+  return { pageSize: 0, pageToken: "", filter: "" };
+}
+
+export const ListRepairHistoryRequest: MessageFns<ListRepairHistoryRequest> = {
+  encode(message: ListRepairHistoryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pageSize !== 0) {
+      writer.uint32(8).int32(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(18).string(message.pageToken);
+    }
+    if (message.filter !== "") {
+      writer.uint32(26).string(message.filter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRepairHistoryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRepairHistoryRequest() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.filter = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ListRepairHistoryRequest {
+    return {
+      pageSize: isSet(object.pageSize)
+        ? globalThis.Number(object.pageSize)
+        : isSet(object.page_size)
+        ? globalThis.Number(object.page_size)
+        : 0,
+      pageToken: isSet(object.pageToken)
+        ? globalThis.String(object.pageToken)
+        : isSet(object.page_token)
+        ? globalThis.String(object.page_token)
+        : "",
+      filter: isSet(object.filter) ? globalThis.String(object.filter) : "",
+    };
+  },
+
+  toJSON(message: ListRepairHistoryRequest): unknown {
+    const obj: any = {};
+    if (message.pageSize !== 0) {
+      obj.pageSize = Math.round(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      obj.pageToken = message.pageToken;
+    }
+    if (message.filter !== "") {
+      obj.filter = message.filter;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ListRepairHistoryRequest>): ListRepairHistoryRequest {
+    return ListRepairHistoryRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ListRepairHistoryRequest>): ListRepairHistoryRequest {
+    const message = createBaseListRepairHistoryRequest() as any;
+    message.pageSize = object.pageSize ?? 0;
+    message.pageToken = object.pageToken ?? "";
+    message.filter = object.filter ?? "";
+    return message;
+  },
+};
+
+function createBaseListRepairHistoryResponse(): ListRepairHistoryResponse {
+  return { items: [], nextPageToken: "", totalSize: 0 };
+}
+
+export const ListRepairHistoryResponse: MessageFns<ListRepairHistoryResponse> = {
+  encode(message: ListRepairHistoryResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      RepairHistoryItem.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(18).string(message.nextPageToken);
+    }
+    if (message.totalSize !== 0) {
+      writer.uint32(24).int32(message.totalSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRepairHistoryResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRepairHistoryResponse() as any;
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.items.push(RepairHistoryItem.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.totalSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ListRepairHistoryResponse {
+    return {
+      items: globalThis.Array.isArray(object?.items) ? object.items.map((e: any) => RepairHistoryItem.fromJSON(e)) : [],
+      nextPageToken: isSet(object.nextPageToken)
+        ? globalThis.String(object.nextPageToken)
+        : isSet(object.next_page_token)
+        ? globalThis.String(object.next_page_token)
+        : "",
+      totalSize: isSet(object.totalSize)
+        ? globalThis.Number(object.totalSize)
+        : isSet(object.total_size)
+        ? globalThis.Number(object.total_size)
+        : 0,
+    };
+  },
+
+  toJSON(message: ListRepairHistoryResponse): unknown {
+    const obj: any = {};
+    if (message.items?.length) {
+      obj.items = message.items.map((e) => RepairHistoryItem.toJSON(e));
+    }
+    if (message.nextPageToken !== "") {
+      obj.nextPageToken = message.nextPageToken;
+    }
+    if (message.totalSize !== 0) {
+      obj.totalSize = Math.round(message.totalSize);
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ListRepairHistoryResponse>): ListRepairHistoryResponse {
+    return ListRepairHistoryResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ListRepairHistoryResponse>): ListRepairHistoryResponse {
+    const message = createBaseListRepairHistoryResponse() as any;
+    message.items = object.items?.map((e) => RepairHistoryItem.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
+    message.totalSize = object.totalSize ?? 0;
+    return message;
+  },
+};
+
 
 function createBaseSupportRiskIncident(): SupportRiskIncident {
   return { id: "0", model: "", buganizerId: "", title: "", heuristicModel: "" };

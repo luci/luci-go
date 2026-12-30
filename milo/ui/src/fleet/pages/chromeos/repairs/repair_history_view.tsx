@@ -1,0 +1,359 @@
+// Copyright 2026 The LUCI Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { Alert, Box, Button, Typography } from '@mui/material';
+import { MaterialReactTable, MRT_ColumnDef } from 'material-react-table';
+import { useMemo, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+
+import { RecoverableErrorBoundary } from '@/common/components/error_handling';
+import { usePagerContext } from '@/common/components/params_pager';
+import { labelValuesToString } from '@/fleet/components/device_table/dimensions';
+import { EllipsisTooltip } from '@/fleet/components/ellipsis_tooltip';
+import { FleetBottomToolbar } from '@/fleet/components/fc_data_table/fleet_bottom_toolbar';
+import {
+  FC_TableOptions,
+  useFCDataTable,
+} from '@/fleet/components/fc_data_table/use_fc_data_table';
+import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
+import { AssigneeCell } from '@/fleet/components/repair_queue/assignee_cell';
+import { HealthPairCell } from '@/fleet/components/repair_queue/health_metric_cell';
+import { RepairActionsCell } from '@/fleet/components/repair_queue/repair_actions_cell';
+import { formatPoints } from '@/fleet/components/repair_queue/utils';
+import { renderCellWithLink } from '@/fleet/components/table/cell_with_link';
+import {
+  CHROMEOS_PLATFORM,
+  generateChromeOsDeviceDetailsURL,
+  generateRepairsURL,
+  platformToURL,
+} from '@/fleet/constants/paths';
+import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
+import { usePager } from '@/fleet/hooks/use_pager';
+import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
+import { DutStateCell } from '@/fleet/pages/device_list_page/chromeos/dut_state_cell';
+import { fleetColors, fontSizes, iconSizes } from '@/fleet/theme/tokens';
+import { FC_CellProps } from '@/fleet/types/table';
+import { prettyDateTime, prettySeconds } from '@/fleet/utils/dates';
+import { getErrorMessage } from '@/fleet/utils/errors';
+import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
+import {
+  ListRepairHistoryRequest,
+  RepairHistoryItem,
+} from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
+
+import { PeripheralsCell } from './peripheral_state_indicator';
+import { useRepairHistory } from './use_repair_history';
+
+const EMPTY_HISTORY_ITEMS: readonly RepairHistoryItem[] = [];
+const getRepairHistoryRowId = (row: RepairHistoryItem) => row.id;
+
+const DeviceIdCell = renderCellWithLink<RepairHistoryItem>({
+  linkGenerator: (value) => generateChromeOsDeviceDetailsURL(value.trim()),
+  newTab: true,
+  emptyFallback: <EllipsisTooltip>-</EllipsisTooltip>,
+});
+
+function computeDurationSeconds(item: RepairHistoryItem): number | null {
+  const closedMs = item.closedAt ? new Date(item.closedAt).getTime() : NaN;
+  const startIso = item.claimedAt || item.createdAt;
+  const startMs = startIso ? new Date(startIso).getTime() : NaN;
+  if (Number.isNaN(closedMs) || Number.isNaN(startMs)) {
+    return null;
+  }
+  return Math.max(0, Math.round((closedMs - startMs) / 1000));
+}
+
+export function RepairHistoryView() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const currentPlatform = useCurrentPlatform();
+  const locationReturnTo =
+    typeof location.state === 'object' &&
+    location.state !== null &&
+    'returnTo' in location.state &&
+    typeof location.state.returnTo === 'string' &&
+    location.state.returnTo.startsWith('/')
+      ? location.state.returnTo
+      : undefined;
+  const initialReturnToRef = useRef(locationReturnTo);
+  const returnTo = locationReturnTo ?? initialReturnToRef.current;
+  const pagerCtx = usePagerContext({
+    pageSizeOptions: [25, 50, 100],
+    defaultPageSize: 50,
+  });
+  const { pageSize, pageToken } = usePager(pagerCtx);
+
+  const request = useMemo(
+    () =>
+      ListRepairHistoryRequest.fromPartial({
+        pageSize,
+        pageToken,
+      }),
+    [pageSize, pageToken],
+  );
+
+  const historyQuery = useRepairHistory(request);
+  const items = historyQuery.data?.items ?? EMPTY_HISTORY_ITEMS;
+  const totalSize = historyQuery.data?.totalSize ?? 0;
+  const nextPageToken = historyQuery.data?.nextPageToken ?? '';
+
+  const columns = useMemo<MRT_ColumnDef<RepairHistoryItem>[]>(
+    () => [
+      {
+        id: 'id',
+        header: 'ID',
+        size: 190,
+        accessorFn: (row) => row.deviceId || '',
+        Cell: DeviceIdCell,
+      },
+      {
+        id: 'pool',
+        header: 'Pool',
+        size: 140,
+        accessorFn: (row) => labelValuesToString(row.pools || []),
+        Cell: ({ cell }: FC_CellProps<RepairHistoryItem>) => (
+          <EllipsisTooltip>{cell.getValue<string>() || '-'}</EllipsisTooltip>
+        ),
+      },
+      {
+        id: 'model',
+        header: 'Model',
+        size: 110,
+        accessorKey: 'model',
+        Cell: ({ cell }: FC_CellProps<RepairHistoryItem>) => (
+          <EllipsisTooltip>{cell.getValue<string>() || '-'}</EllipsisTooltip>
+        ),
+      },
+      {
+        id: 'dut_state',
+        header: 'State',
+        size: 160,
+        accessorKey: 'dutState',
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <DutStateCell state={row.original.dutState} />
+        ),
+      },
+      {
+        id: 'assignee',
+        header: 'Assignee',
+        size: 80,
+        muiTableHeadCellProps: { align: 'center' },
+        muiTableBodyCellProps: { align: 'center' },
+        accessorKey: 'claimedBy',
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <AssigneeCell claimedBy={row.original.claimedBy} readOnly />
+        ),
+      },
+      {
+        id: 'peripherals',
+        header: 'Peripherals',
+        size: 120,
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <PeripheralsCell
+            wifiState={row.original.wifiState}
+            bluetoothState={row.original.bluetoothState}
+            servoState={row.original.servoState}
+            chameleonState={row.original.chameleonState}
+            audioboxJackpluggerState={row.original.audioboxJackpluggerState}
+          />
+        ),
+      },
+      {
+        id: 'repair_actions',
+        header: 'Repair Actions',
+        size: 140,
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <RepairActionsCell row={row.original} />
+        ),
+      },
+      {
+        id: 'pool_model_health',
+        header: 'Pool / Model Health',
+        size: 150,
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <HealthPairCell
+            primaryLabel="Pool"
+            primaryHealthPct={row.original.poolHealthPct}
+            secondaryLabel="Model"
+            secondaryHealthPct={row.original.modelHealthPct}
+          />
+        ),
+      },
+      {
+        id: 'priority_score',
+        header: 'Priority Score',
+        size: 120,
+        accessorFn: (row) => Number(row.historicalPriorityScore || 0),
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <Typography
+            component="span"
+            variant="body2"
+            sx={{ fontSize: fontSizes.label, fontWeight: 600 }}
+          >
+            {formatPoints(row.original.historicalPriorityScore || '0')}
+          </Typography>
+        ),
+      },
+      {
+        id: 'duration',
+        header: 'Duration',
+        size: 120,
+        accessorFn: (row) => computeDurationSeconds(row),
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => {
+          const durationSeconds = computeDurationSeconds(row.original);
+          return (
+            <EllipsisTooltip>
+              {durationSeconds === null ? '-' : prettySeconds(durationSeconds)}
+            </EllipsisTooltip>
+          );
+        },
+      },
+      {
+        id: 'closed_at',
+        header: 'Closed',
+        size: 180,
+        accessorKey: 'closedAt',
+        Cell: ({ row }: FC_CellProps<RepairHistoryItem>) => (
+          <EllipsisTooltip>
+            {prettyDateTime(row.original.closedAt) || '-'}
+          </EllipsisTooltip>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const tableOptions: FC_TableOptions<RepairHistoryItem> = useMemo(
+    () => ({
+      columns,
+      data: items,
+      enableRowSelection: false,
+      enableColumnActions: false,
+      enableHiding: false,
+      defaultColumn: {
+        enableColumnActions: false,
+        enableColumnFilter: false,
+        enableHiding: false,
+      },
+      positionToolbarAlertBanner: 'none',
+      renderBottomToolbarCustomActions: ({ table }) => (
+        <FleetBottomToolbar
+          table={table}
+          totalSize={totalSize}
+          nextPageToken={nextPageToken}
+          pagerCtx={pagerCtx}
+        />
+      ),
+      getRowId: getRepairHistoryRowId,
+      enableSorting: false,
+      enablePagination: false,
+      enableTopToolbar: false,
+      manualPagination: true,
+      state: {
+        isLoading: historyQuery.isPending && !historyQuery.isPlaceholderData,
+        showProgressBars: historyQuery.isFetching,
+      },
+      renderEmptyRowsFallback: () => (
+        <Box sx={{ py: 6, textAlign: 'center' }}>
+          <Typography variant="body2" sx={{ color: fleetColors.textSecondary }}>
+            No closed repair tasks found.
+          </Typography>
+        </Box>
+      ),
+    }),
+    [
+      columns,
+      items,
+      totalSize,
+      nextPageToken,
+      pagerCtx,
+      historyQuery.isPending,
+      historyQuery.isPlaceholderData,
+      historyQuery.isFetching,
+    ],
+  );
+
+  const table = useFCDataTable({
+    ...tableOptions,
+    error: historyQuery.error
+      ? getErrorMessage(historyQuery.error, 'load repair history')
+      : undefined,
+  });
+
+  return (
+    <Box sx={{ m: 3, pb: 5 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          flexWrap: 'wrap',
+          gap: 2,
+          mb: 2,
+        }}
+      >
+        <div>
+          <Typography variant="h4">ChromeOS Repair History</Typography>
+          <Typography
+            variant="body2"
+            sx={{ mt: 0.5, color: fleetColors.textSecondary }}
+          >
+            Closed manual repair tasks ordered by most recently resolved.
+          </Typography>
+        </div>
+
+        <Button
+          variant="toolbar"
+          startIcon={<ArrowBackIcon sx={{ fontSize: iconSizes.control }} />}
+          onClick={() =>
+            navigate(
+              returnTo ??
+                generateRepairsURL(
+                  currentPlatform
+                    ? platformToURL(currentPlatform)
+                    : CHROMEOS_PLATFORM,
+                ),
+            )
+          }
+        >
+          Manual Repair Queue
+        </Button>
+      </Box>
+
+      {historyQuery.isError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {getErrorMessage(historyQuery.error, 'load repair history')}
+        </Alert>
+      )}
+
+      <MaterialReactTable table={table} />
+    </Box>
+  );
+}
+
+export function Component() {
+  return (
+    <TrackLeafRoutePageView contentGroup="fleet-console-repair-history">
+      <FleetHelmet pageTitle="ChromeOS Repair History" />
+      <RecoverableErrorBoundary key="fleet-repair-history">
+        <LoggedInBoundary>
+          <RepairHistoryView />
+        </LoggedInBoundary>
+      </RecoverableErrorBoundary>
+    </TrackLeafRoutePageView>
+  );
+}
+
+export default Component;

@@ -111,6 +111,8 @@ import {
   GetSmartRepairResponse,
   GetWorkforceActivityRequest,
   GetWorkforceActivityResponse,
+  ListRepairHistoryRequest,
+  ListRepairHistoryResponse,
   ListDevicesRequest,
   ListDevicesResponse,
   ListHealthSlicesRequest,
@@ -512,6 +514,7 @@ export interface FleetConsole {
   GetDefaultQuota(request: GetDefaultQuotaRequest): Promise<GetDefaultQuotaResponse>;
   SetDefaultQuota(request: SetDefaultQuotaRequest): Promise<SetDefaultQuotaResponse>;
   GetWorkforceActivity(request: GetWorkforceActivityRequest): Promise<GetWorkforceActivityResponse>;
+  ListRepairHistory(request: ListRepairHistoryRequest): Promise<ListRepairHistoryResponse>;
   ListSupportRiskIncidents(request: ListSupportRiskIncidentsRequest): Promise<ListSupportRiskIncidentsResponse>;
   SetModelQuotaOverride(request: SetModelQuotaOverrideRequest): Promise<SetModelQuotaOverrideResponse>;
   DeleteModelQuotaOverride(request: DeleteModelQuotaOverrideRequest): Promise<DeleteModelQuotaOverrideResponse>;
@@ -632,6 +635,7 @@ export class FleetConsoleClientImpl implements FleetConsole {
     this.GetDefaultQuota = this.GetDefaultQuota.bind(this);
     this.SetDefaultQuota = this.SetDefaultQuota.bind(this);
     this.GetWorkforceActivity = this.GetWorkforceActivity.bind(this);
+    this.ListRepairHistory = this.ListRepairHistory.bind(this);
     this.ListSupportRiskIncidents = this.ListSupportRiskIncidents.bind(this);
     this.SetModelQuotaOverride = this.SetModelQuotaOverride.bind(this);
     this.DeleteModelQuotaOverride = this.DeleteModelQuotaOverride.bind(this);
@@ -1066,6 +1070,12 @@ export class FleetConsoleClientImpl implements FleetConsole {
     const data = GetWorkforceActivityRequest.toJSON(request);
     const promise = this.rpc.request(this.service, "GetWorkforceActivity", data);
     return promise.then((data) => GetWorkforceActivityResponse.fromJSON(data));
+  }
+
+  ListRepairHistory(request: ListRepairHistoryRequest): Promise<ListRepairHistoryResponse> {
+    const data = ListRepairHistoryRequest.toJSON(request);
+    const promise = this.rpc.request(this.service, "ListRepairHistory", data);
+    return promise.then((data) => ListRepairHistoryResponse.fromJSON(data));
   }
 
   ListSupportRiskIncidents(request: ListSupportRiskIncidentsRequest): Promise<ListSupportRiskIncidentsResponse> {

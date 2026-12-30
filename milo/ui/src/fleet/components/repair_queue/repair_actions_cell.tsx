@@ -33,7 +33,6 @@ import {
 } from '@/fleet/theme/tokens';
 import {
   RepairActionEntry,
-  RepairQueueItem,
   UpdateRepairActionsRequest,
 } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
@@ -50,8 +49,23 @@ import {
 } from './use_autorepair_status';
 import { isClaimedByCurrentUser } from './utils';
 
+/**
+ * The fields of a repair task that RepairActionsCell reads.
+ * Structurally compatible with both RepairQueueItem and RepairHistoryItem.
+ */
+export interface RepairActionsItem {
+  readonly taskId?: string;
+  readonly id?: string;
+  readonly deviceId?: string;
+  readonly dutId?: string;
+  readonly claimedBy?: string;
+  readonly repairActions?: readonly RepairActionEntry[];
+  readonly repairDurationMinutes?: number;
+  readonly repairNotes?: string;
+}
+
 export interface RepairActionsCellProps {
-  readonly row: RepairQueueItem;
+  readonly row: RepairActionsItem;
   readonly currentUser?: string;
   readonly autorepairStatus?: AutorepairStatus;
   readonly onUpdateActions?: (req: UpdateRepairActionsRequest) => void;
@@ -176,13 +190,14 @@ export const RepairActionsCell = ({
     return null;
   }
 
+  const taskId = row.taskId ?? row.id ?? '';
   const deviceId = (row.deviceId ?? '').trim();
-  const hostLabel = deviceId || row.dutId || row.taskId;
+  const hostLabel = deviceId || row.dutId || taskId;
 
   const handleUpdate = (update: RepairActionsUpdate) => {
     onUpdateActions?.(
       UpdateRepairActionsRequest.fromPartial({
-        taskId: row.taskId,
+        taskId,
         repairActions: update.repairActions,
         repairDurationMinutes: update.repairDurationMinutes,
         repairNotes: update.repairNotes,
@@ -306,7 +321,7 @@ export const RepairActionsCell = ({
           <Box
             component="span"
             tabIndex={0}
-            data-testid={`row-repair-duration-${row.taskId}`}
+            data-testid={`row-repair-duration-${taskId}`}
             sx={{
               ...focusRingSx,
               display: 'inline-flex',
@@ -336,7 +351,7 @@ export const RepairActionsCell = ({
             component="span"
             tabIndex={0}
             role="img"
-            data-testid={`row-repair-notes-${row.taskId}`}
+            data-testid={`row-repair-notes-${taskId}`}
             aria-label={`Repair note: ${notes.trim()}`}
             sx={{
               ...focusRingSx,
@@ -359,7 +374,7 @@ export const RepairActionsCell = ({
 
       {isMine && (
         <ClaimedRepairActionsTrigger
-          taskId={row.taskId}
+          taskId={taskId}
           deviceId={deviceId}
           hostLabel={hostLabel}
           actions={actions}
@@ -368,9 +383,7 @@ export const RepairActionsCell = ({
           autorepairStatus={autorepairStatus}
           isPending={isPending}
           onUpdate={handleUpdate}
-          onAutorepairTriggered={(url) =>
-            onAutorepairTriggered?.(row.taskId, url)
-          }
+          onAutorepairTriggered={(url) => onAutorepairTriggered?.(taskId, url)}
         />
       )}
     </Box>

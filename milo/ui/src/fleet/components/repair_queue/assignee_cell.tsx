@@ -12,22 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Box, Button, Tooltip } from '@mui/material';
+import { Box, Button, Tooltip, Typography } from '@mui/material';
+
+import { fleetColors } from '@/fleet/theme/tokens';
 
 import { UserAvatar } from './user_avatar';
 import { isClaimedByCurrentUser } from './utils';
 
 export interface AssigneeCellProps {
   readonly claimedBy?: string;
-  readonly taskId: string;
+  readonly taskId?: string;
   readonly etag?: string;
-  readonly currentUser: string;
-  readonly isPending: boolean;
-  readonly claimTask: (req: {
+  readonly currentUser?: string;
+  readonly isPending?: boolean;
+  readonly readOnly?: boolean;
+  readonly claimTask?: (req: {
     readonly taskId: string;
     readonly etag: string;
   }) => void;
-  readonly unclaimTask: (req: {
+  readonly unclaimTask?: (req: {
     readonly taskId: string;
     readonly etag: string;
   }) => void;
@@ -36,13 +39,15 @@ export interface AssigneeCellProps {
 /**
  * Renders the assignee of a repair task: the claimer's avatar (click to
  * unclaim if self, or reassign to yourself) or a "Claim" button when the task is unclaimed.
+ * In `readOnly` mode (e.g. Repair History), renders a non-interactive avatar or "-".
  */
 export const AssigneeCell = ({
   claimedBy = '',
-  taskId,
+  taskId = '',
   etag = '',
-  currentUser,
-  isPending,
+  currentUser = '',
+  isPending = false,
+  readOnly = false,
   claimTask,
   unclaimTask,
 }: AssigneeCellProps) => {
@@ -50,6 +55,29 @@ export const AssigneeCell = ({
 
   if (trimmedClaimedBy) {
     const displayClaimedBy = trimmedClaimedBy.replace(/^user:/, '');
+    if (readOnly) {
+      return (
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'center',
+            width: '100%',
+          }}
+        >
+          <Tooltip title={`Assigned to ${displayClaimedBy}`}>
+            <UserAvatar
+              email={displayClaimedBy}
+              sx={{
+                width: 26,
+                height: 26,
+                fontSize: '0.85rem',
+              }}
+            />
+          </Tooltip>
+        </Box>
+      );
+    }
+
     const isSelf = isClaimedByCurrentUser(trimmedClaimedBy, currentUser);
 
     const tooltipTitle = isSelf
@@ -59,9 +87,9 @@ export const AssigneeCell = ({
     const handleClick = () => {
       if (isPending) return;
       if (isSelf) {
-        unclaimTask({ taskId, etag });
+        unclaimTask?.({ taskId, etag });
       } else {
-        claimTask({ taskId, etag });
+        claimTask?.({ taskId, etag });
       }
     };
 
@@ -94,6 +122,16 @@ export const AssigneeCell = ({
     );
   }
 
+  if (readOnly) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
+        <Typography variant="body2" sx={{ color: fleetColors.textSecondary }}>
+          -
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
       <Button
@@ -106,7 +144,7 @@ export const AssigneeCell = ({
           minWidth: '64px',
           height: '26px',
         }}
-        onClick={() => claimTask({ taskId, etag })}
+        onClick={() => claimTask?.({ taskId, etag })}
       >
         Claim
       </Button>

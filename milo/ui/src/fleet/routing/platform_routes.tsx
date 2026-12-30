@@ -17,7 +17,10 @@ import { lazy, ReactElement } from 'react';
 import { Navigate, RouteObject } from 'react-router';
 
 import { useFeatureFlag } from '@/common/feature_flags';
-import { enableAndroidHealth } from '@/fleet/features';
+import {
+  enableAndroidHealth,
+  enableChromeOsRepairHistory,
+} from '@/fleet/features';
 import { Platform } from '@/proto/go.chromium.org/infra/fleetconsole/api/fleetconsolerpc';
 
 import { initiateSurvey } from '../utils/survey';
@@ -39,6 +42,10 @@ const ChromeOsRepairsPage = lazy(
 
 const WorkforceActivityPage = lazy(
   () => import('@/fleet/pages/chromeos/repairs/workforce_activity_view'),
+);
+
+const ChromeOsRepairHistoryPage = lazy(
+  () => import('@/fleet/pages/chromeos/repairs/repair_history_view'),
 );
 
 const AndroidWorkforceActivityPage = lazy(
@@ -81,6 +88,20 @@ const WorkforceRouteElement = () => {
         ),
         [Platform.PIXEL]: <AndroidWorkforceActivityPage workspace="Pixel" />,
         [Platform.CHROMEOS]: WorkforceActivityPage,
+      }}
+    />
+  );
+};
+
+const RepairHistoryRouteElement = () => {
+  const isRepairHistoryEnabled = useFeatureFlag(enableChromeOsRepairHistory);
+  if (!isRepairHistoryEnabled) {
+    return <Navigate to=".." replace />;
+  }
+  return (
+    <PlatformDependentPage
+      pageComponentMap={{
+        [Platform.CHROMEOS]: ChromeOsRepairHistoryPage,
       }}
     />
   );
@@ -132,6 +153,10 @@ export const platformRoutes: RouteObject[] = [
       {
         path: 'workforce',
         element: <WorkforceRouteElement />,
+      },
+      {
+        path: 'history',
+        element: <RepairHistoryRouteElement />,
       },
     ],
   },

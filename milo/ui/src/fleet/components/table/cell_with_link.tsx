@@ -37,6 +37,7 @@ export interface RenderCellWithLinkOptions<R extends MRT_RowData> {
   linkGenerator: (value: string, rowOrProps: R) => string;
   newTab?: boolean;
   valueGetter?: (rowOrProps: R) => string;
+  emptyFallback?: React.ReactNode;
   getTrackingEvent?: (
     value: string,
     url: string,
@@ -55,6 +56,7 @@ const LinkCell = <R extends MRT_RowData>(props: LinkCellProps<R>) => {
     linkGenerator,
     newTab = true,
     valueGetter,
+    emptyFallback,
     getTrackingEvent,
     cellProps,
   } = props;
@@ -70,6 +72,10 @@ const LinkCell = <R extends MRT_RowData>(props: LinkCellProps<R>) => {
   const sortedValues = sortLabelValues(values);
   const displayString = sortedValues.join(DIMENSION_SEPARATOR);
   const { trackEvent } = useFleetAnalytics();
+
+  if (!displayString.trim() && emptyFallback !== undefined) {
+    return <>{emptyFallback}</>;
+  }
 
   return (
     <CellWithTooltip

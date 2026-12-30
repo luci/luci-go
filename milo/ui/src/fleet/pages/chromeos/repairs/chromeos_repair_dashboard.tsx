@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { Box, Divider, Typography } from '@mui/material';
+import HistoryIcon from '@mui/icons-material/History';
+import { Box, Button, Divider, Typography } from '@mui/material';
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 import { RecoverableErrorBoundary } from '@/common/components/error_handling';
+import { useFeatureFlag } from '@/common/feature_flags';
 import { usePriorityRulesPermission } from '@/fleet/components/actions/shared/use_admin_task_permission';
 import { LoggedInBoundary } from '@/fleet/components/logged_in_boundary';
 import { MyRepairTasksActions } from '@/fleet/components/repair_queue/my_repair_tasks_actions';
@@ -25,12 +27,15 @@ import { useQueueSuggestions } from '@/fleet/components/repair_queue/use_queue_s
 import { WorkforceActivityButton } from '@/fleet/components/repair_queue/workforce_activity_button';
 import {
   CHROMEOS_PLATFORM,
+  generateRepairsHistoryURL,
   generateRepairsWorkforceURL,
   platformToURL,
 } from '@/fleet/constants/paths';
+import { enableChromeOsRepairHistory } from '@/fleet/features';
 import { useCurrentPlatform } from '@/fleet/hooks/usePlatform';
 import { FleetHelmet } from '@/fleet/layouts/fleet_helmet';
 import { surfaceCardSx } from '@/fleet/theme/recipes';
+import { iconSizes } from '@/fleet/theme/tokens';
 import { TrackLeafRoutePageView } from '@/generic_libs/components/google_analytics';
 import {
   ListRepairQueueRequest,
@@ -45,8 +50,10 @@ import { buildRepairLabQuery, useRepairLab } from './use_repair_lab';
 import { useRepairQueue } from './use_repair_queue';
 
 export const ChromeOSRepairDashboard = () => {
+  const location = useLocation();
   const navigate = useNavigate();
   const currentPlatform = useCurrentPlatform();
+  const isRepairHistoryEnabled = useFeatureFlag(enableChromeOsRepairHistory);
   const { lab, isPending, searchParamKey } = useRepairLab();
 
   const request = useMemo(
@@ -124,6 +131,28 @@ export const ChromeOSRepairDashboard = () => {
               )
             }
           />
+          {isRepairHistoryEnabled && (
+            <Button
+              variant="toolbar"
+              startIcon={<HistoryIcon sx={{ fontSize: iconSizes.control }} />}
+              onClick={() =>
+                navigate(
+                  generateRepairsHistoryURL(
+                    currentPlatform
+                      ? platformToURL(currentPlatform)
+                      : CHROMEOS_PLATFORM,
+                  ),
+                  {
+                    state: {
+                      returnTo: `${location.pathname}${location.search}`,
+                    },
+                  },
+                )
+              }
+            >
+              Repair history
+            </Button>
+          )}
         </Box>
       </Box>
 
